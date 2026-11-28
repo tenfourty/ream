@@ -62,6 +62,17 @@ def _handlers(name: str) -> bool:
     return name in _HANDLERS or name.startswith("handle_")
 
 
+def _is_html5lib_parser(node: ast.Attribute) -> bool:
+    """`html5parser.HTMLParser`: html5lib's own class of that name (what `sections.py`
+    subclasses to look at the clock while a browser-faithful parse runs), not the standard
+    library's. Only that spelling, through a name `html5parser`; any other is still named."""
+    return (
+        node.attr == "HTMLParser"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "html5parser"
+    )
+
+
 def _spellings(tree: ast.AST) -> list[str]:
     """What in this module names the standard parser, however it is spelled."""
     found: list[str] = []
@@ -86,7 +97,7 @@ def _spellings(tree: ast.AST) -> list[str]:
         elif isinstance(node, ast.Name) and node.id in _PARSER_NAMES:
             found.append(f"names {node.id}")
         elif isinstance(node, ast.Attribute):
-            if node.attr in _PARSER_NAMES:
+            if node.attr in _PARSER_NAMES and not _is_html5lib_parser(node):
                 found.append(f"names .{node.attr}")
             if node.attr == "parser" and getattr(node.value, "id", "") == "html":
                 found.append("names html.parser")
@@ -187,6 +198,18 @@ def test_no_class_of_src_reads_html_except_through_the_bounded_base():
     sources = _the_source()
     assert str(BASE) in sources and len(sources) > 20, "the walk did not find src"
     assert violations(sources) == []
+
+
+def test_html5libs_own_parser_class_is_not_the_standard_one():
+    assert (
+        _only(
+            "from html5lib import html5parser\nclass P(html5parser.HTMLParser): ...\n"
+        )
+        == []
+    )
+    assert _only("from html import parser\nclass P(parser.HTMLParser): ...\n")
+    assert _only("import html5lib\nclass P(html5lib.HTMLParser): ...\n")
+    assert _only("from html.parser import HTMLParser\nclass P(HTMLParser): ...\n")
 
 
 def test_the_base_replaces_what_the_guard_says_it_replaces():
