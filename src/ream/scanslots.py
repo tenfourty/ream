@@ -29,8 +29,9 @@ every scan through `settings.current()`). When all are taken it waits up to
   limits (`sections._deadline`: `scan.SCAN_CPU_SECONDS` of CPU time and the wall
   backstop, checked every 64 tokens or items of each): past either, `scan.ScanTimeout`,
   answered 503 as above, nothing stored, the slot given back. The limit is kept to
-  about: one html5lib token's work cannot be interrupted (measured gaps between checks
-  up to 1.7 s at 4,000 open formatting elements), so a slot may be held 1-2 s past it;
+  about: the work between two checks (up to 64 html5lib tokens, which cannot be
+  interrupted) is not cut short: measured 0.5 s on a 9 KB page and 1.7 s at 4,000 open
+  formatting elements, so a slot may be held 1-2 s past it;
 * the secret scan (`scan.scan`, through `store._check_secrets`) is one of those: a body it
   could not scan (no slot in time, or the scan itself ran past `scan.SCAN_CPU_SECONDS` of
   its thread's CPU time or the wall backstop, `scan.ScanTimeout`) is never stored, the request answers 503 as above, and it is not counted
