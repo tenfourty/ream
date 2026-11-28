@@ -575,7 +575,7 @@ def _parse(body: str, deadline: scan._Deadline | None = None):
     return tree
 
 
-def _render(root) -> str:
+def _render(root, deadline=None) -> str:
     from html5lib import serializer, treewalkers
 
     walker = treewalkers.getTreeWalker("etree")
@@ -585,7 +585,13 @@ def _render(root) -> str:
         alphabetical_attributes=True,
         resolve_entities=False,
     )
-    return out.render(walker(root))
+    # `HTMLSerializer.render` is this join over `serialize`; spelled out to look at the clock.
+    parts = []
+    for seen, piece in enumerate(out.serialize(walker(root)), 1):
+        if deadline is not None and not seen % _CHECK_EVERY:
+            scan._check_deadline(deadline)
+        parts.append(piece)
+    return "".join(parts)
 
 
 def _with_id(root, element_id: str, deadline=None) -> list[tuple]:
@@ -700,7 +706,7 @@ def _verify(old: str, new: str, element_id: str, op: str, deadline) -> tuple[set
     tag, attrs = target.tag, dict(target.attrib)
     slots_before = _slots_in(before_tree, deadline)
     _excise(target, parent)
-    outside_before = _render(before_tree)
+    outside_before = _render(before_tree, deadline)
     scan._check_deadline(deadline)
 
     after_tree = _parse(new, deadline)
@@ -713,7 +719,7 @@ def _verify(old: str, new: str, element_id: str, op: str, deadline) -> tuple[set
         if _with_id(after_tree, element_id, deadline):
             raise outside
         mark = f"<!--{_PLACEHOLDER}-->"
-        rendered = _render(after_tree)
+        rendered = _render(after_tree, deadline)
         scan._check_deadline(deadline)
         if outside_before.replace(mark, "") != rendered:
             raise outside
@@ -725,7 +731,7 @@ def _verify(old: str, new: str, element_id: str, op: str, deadline) -> tuple[set
     if el.tag != tag or dict(el.attrib) != attrs:
         raise outside
     _excise(el, el_parent)
-    rendered = _render(after_tree)
+    rendered = _render(after_tree, deadline)
     scan._check_deadline(deadline)
     if rendered != outside_before:
         raise outside

@@ -977,23 +977,78 @@ def test_a_section_reading_past_its_time_is_a_busy_refusal_and_gives_its_slot_ba
 
 
 def test_the_parse_is_stopped_between_tokens_not_only_after_it(monkeypatch):
-    """The check is inside html5lib's token loop: a parse that is slow never finishes."""
+    """The check is inside html5lib's token loop: it raises after a few tokens, with the
+    rest of the page unread."""
     import html5lib
 
     from ream import scan
 
     monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", -1.0)
-    finished = []
-    real = html5lib.html5parser.HTMLParser.mainLoop
+    seen = []
+    total = []
+    real_iter = html5lib._tokenizer.HTMLTokenizer.__iter__
 
-    def after(self):
-        real(self)
-        finished.append(True)
+    def counting(self):
+        for token in real_iter(self):
+            seen.append(token)
+            yield token
+        total.append(len(seen))
 
-    monkeypatch.setattr(html5lib.html5parser.HTMLParser, "mainLoop", after)
+    monkeypatch.setattr(html5lib._tokenizer.HTMLTokenizer, "__iter__", counting)
     with pytest.raises(scan.ScanTimeout):
         sections.check_target(_many_tags(), "log")
-    assert not finished
+    assert sections._CHECK_EVERY <= len(seen) < 800  # it ran, and stopped early
+    assert not total  # the tokenizer never reached its end
+
+
+def _expire_after(monkeypatch, where: str):
+    """Let the parse finish, then have the clock say time is up at `where`: the deadline
+    is checked only from there on."""
+    from ream import scan
+
+    real = scan._check_deadline
+    state = {"parsed": False}
+    real_parse = sections._parse
+
+    def parse(body, deadline=None):
+        tree = real_parse(body, deadline)
+        state["parsed"] = True
+        return tree
+
+    def check(deadline):
+        if state["parsed"] and where in _caller_names():
+            raise scan.ScanTimeout
+        real(deadline)
+
+    monkeypatch.setattr(sections, "_parse", parse)
+    monkeypatch.setattr(scan, "_check_deadline", check)
+
+
+def _caller_names() -> set[str]:
+    import sys
+
+    names, frame = set(), sys._getframe(2)
+    while frame is not None:
+        names.add(frame.f_code.co_name)
+        frame = frame.f_back
+    return names
+
+
+@pytest.mark.parametrize("where", ["_render", "_with_id", "_slots_in"])
+def test_a_walk_or_the_serialising_that_runs_over_is_refused_after_the_parse(
+    monkeypatch, where
+):
+    from ream import scan, scanslots
+
+    # Plenty outside the target too, so the serialising of the rest has items to check.
+    rows = "".join(f"<li>row {i}</li>" for i in range(400))
+    page = (
+        f'<!doctype html><html><body><ul>{rows}</ul><div id="log">x</div></body></html>'
+    )
+    _expire_after(monkeypatch, where)
+    with pytest.raises(scan.ScanTimeout):
+        sections.verify(page, page.replace(">x</div>", ">y</div>"), "log", "replace")
+    assert scanslots.in_use() == 0
 
 
 def test_a_section_reading_within_its_time_is_unchanged():

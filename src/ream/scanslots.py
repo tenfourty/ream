@@ -25,10 +25,12 @@ every scan through `settings.current()`). When all are taken it waits up to
   is saved) let it go up: the two apps answer 503 with `Retry-After`
   (`app._refuse_busy_scans`), and an MCP tool answers an error;
 * the section readings (`sections.check_target`, `verify`, `slots`) hold a slot across
-  html5lib's parse and the walks of its tree, under the secret scan's limits
-  (`sections._deadline`: `scan.SCAN_CPU_SECONDS` of CPU time and the wall backstop,
-  checked every 64 tokens of the parse and of each walk): past either, `scan.ScanTimeout`,
-  answered 503 as above, nothing stored, the slot given back;
+  html5lib's parse, the walks of its tree and its serialising, under the secret scan's
+  limits (`sections._deadline`: `scan.SCAN_CPU_SECONDS` of CPU time and the wall
+  backstop, checked every 64 tokens or items of each): past either, `scan.ScanTimeout`,
+  answered 503 as above, nothing stored, the slot given back. The limit is kept to
+  about: one html5lib token's work cannot be interrupted (measured gaps between checks
+  up to 1.7 s at 4,000 open formatting elements), so a slot may be held 1-2 s past it;
 * the secret scan (`scan.scan`, through `store._check_secrets`) is one of those: a body it
   could not scan (no slot in time, or the scan itself ran past `scan.SCAN_CPU_SECONDS` of
   its thread's CPU time or the wall backstop, `scan.ScanTimeout`) is never stored, the request answers 503 as above, and it is not counted
