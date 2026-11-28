@@ -62,12 +62,25 @@ def _handlers(name: str) -> bool:
     return name in _HANDLERS or name.startswith("handle_")
 
 
+# Builtins that can bind a module's name with no statement that does.
+_REBINDERS = frozenset(
+    {"globals", "vars", "locals", "exec", "eval", "setattr", "__import__"}
+)
+
+
 def _html5parser_is_html5libs(tree: ast.AST) -> bool:
     """Whether, in this module, the name `html5parser` is bound only by
     `from html5lib import html5parser`: no other import, assignment, parameter, loop or
-    `with` target, definition, `except` name or pattern of that name, and at least that one."""
+    `with` target, definition, `except` name or pattern of that name, and at least that one.
+    A module that names `globals`, `vars`, `locals`, `exec`, `eval`, `setattr` or `__import__`
+    is not clean either, since each can rebind the name with no statement that says so
+    (`globals().update(html5parser=...)`). It is a cheap catch, not a proof: the guard
+    claims no more against deliberate obfuscation (`getattr(builtins, ...)`, a computed
+    name), which review is for."""
     blessed = 0
     for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in _REBINDERS:
+            return False
         if isinstance(node, ast.ImportFrom | ast.Import):
             for alias in node.names:
                 bound = alias.asname or alias.name.split(".")[0]
@@ -273,6 +286,16 @@ def test_html5libs_own_parser_class_is_not_the_standard_one():
     assert _only(
         imp
         + "import html.parser as html5parser\nclass P(html5parser.HTMLParser): ...\n"
+    )
+    assert _only(
+        imp
+        + "globals().update(html5parser=__import__('html').parser)\n"
+        + "class P(html5parser.HTMLParser): ...\n"
+    )
+    assert _only(
+        imp
+        + "setattr(__import__('sys').modules[__name__], 'html5parser', 1)\n"
+        + "class P(html5parser.HTMLParser): ...\n"
     )
     assert _only(imp + "def f(html5parser):\n    return html5parser.HTMLParser\n")
     assert _only(

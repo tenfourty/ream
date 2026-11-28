@@ -18,6 +18,7 @@ element is not an element, and a regex cannot tell.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from dataclasses import dataclass
@@ -500,37 +501,54 @@ def _deadline() -> scan._Deadline:
     return scan._Deadline(scan.SCAN_CPU_SECONDS, wall)
 
 
-# How many of html5lib's tokens go by between two looks at the clock.
+# How many of html5lib's tokenizer steps go by between two looks at the clock. A step is
+# one call of a tokenizer state (a run of characters, not a token): a start tag of 60,000
+# attributes is one token but some 180,000 steps, and html5lib compares each new attribute
+# name with every earlier one inside it, so only a check between steps can stop it. Each
+# step's own work is bounded by the page cap (one comparison loop or one string join
+# over at most SECTION_PAGE_MAX), so the clock is never more than a few tens of
+# milliseconds late.
 _CHECK_EVERY = 64
 
 
-class _Watched:
-    """html5lib's tokenizer, asked about the deadline every `_CHECK_EVERY` tokens: the
-    parser has no bound of its own, and this is where it can be stopped. Everything
-    but iteration is the real tokenizer's."""
+@functools.cache
+def _watched_class():
+    from html5lib import _tokenizer
 
-    def __init__(self, real, deadline) -> None:
-        object.__setattr__(self, "_real", real)
-        object.__setattr__(self, "_deadline", deadline)
-
-    def __iter__(self):
-        for count, token in enumerate(self._real, 1):
-            if not count % _CHECK_EVERY:
+    class _WatchedTokenizer(_tokenizer.HTMLTokenizer):
+        # html5lib's loop reads `self.state` once per step and calls it, so reading it
+        # is the one place every step passes through. Assigning it is unchanged.
+        @property
+        def state(self):
+            self._steps += 1
+            if not self._steps % _CHECK_EVERY:
                 scan._check_deadline(self._deadline)
-            yield token
+            return self._state
 
-    def __getattr__(self, name):
-        return getattr(self._real, name)
+        @state.setter
+        def state(self, value) -> None:
+            self._state = value
 
-    def __setattr__(self, name, value):
-        setattr(self._real, name, value)
+    return _WatchedTokenizer
 
 
-def _parse(body: str, deadline: scan._Deadline | None = None):
+def _watch(tokenizer, deadline) -> None:
+    """Make `tokenizer` (html5lib's) ask about `deadline` every `_CHECK_EVERY` steps.
+    Done by changing its class, because html5lib makes the tokenizer itself and offers
+    no way to give it another."""
+    watched = _watched_class()
+    if not isinstance(tokenizer, watched):
+        tokenizer.__class__ = watched
+        # What was assigned to `state` so far is in the instance; the property reads `_state`.
+        tokenizer._state = tokenizer.__dict__.pop("state")
+    tokenizer._steps = 0
+    tokenizer._deadline = deadline
+
+
+def _parse(body: str, deadline: scan._Deadline):
     """The one way into html5lib: a page over SECTION_PAGE_MAX is refused here, so no
-    caller can hand it a page it would take minutes and a gigabyte on. With a
-    `deadline` (every reading that holds a slot passes one) the parse is stopped past
-    it, by `scan.ScanTimeout`."""
+    caller can hand it a page it would take minutes and a gigabyte on. The parse is
+    stopped past `deadline` (there is no parse without one), by `scan.ScanTimeout`."""
     size = len(body.encode("utf-8"))
     if size > SECTION_PAGE_MAX:
         raise TooLargeError(
@@ -541,29 +559,15 @@ def _parse(body: str, deadline: scan._Deadline | None = None):
     import html5lib
     from html5lib import html5parser
 
-    if deadline is None:
-        parse = html5lib.parse
-    else:
-
-        class _Parser(html5parser.HTMLParser):
-            def mainLoop(self):
-                real = self.tokenizer
-                if isinstance(real, _Watched):  # a reparse: already wrapped
-                    real = real._real
-                self.tokenizer = _Watched(real, deadline)
-                try:
-                    super().mainLoop()
-                finally:
-                    self.tokenizer = real
-
-        def parse(doc, treebuilder, namespaceHTMLElements):
-            return _Parser(
-                tree=html5lib.getTreeBuilder(treebuilder),
-                namespaceHTMLElements=namespaceHTMLElements,
-            ).parse(doc)
+    class _Parser(html5parser.HTMLParser):
+        def mainLoop(self):
+            _watch(self.tokenizer, deadline)
+            super().mainLoop()
 
     try:
-        tree = parse(body, treebuilder="etree", namespaceHTMLElements=False)
+        tree = _Parser(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        ).parse(body)
     except ValueError as exc:
         # html5lib reads a decimal reference with `int()`, which refuses over 4300
         # digits (`sys.get_int_max_str_digits()`): a page it cannot read, not a 500.

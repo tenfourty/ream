@@ -739,7 +739,7 @@ def test_every_way_into_html5lib_is_behind_the_cap():
     wide = "\u00e9" * (sections.SECTION_PAGE_MAX // 2 + 1)  # two bytes each
     assert len(wide) < sections.SECTION_PAGE_MAX < len(wide.encode())
     with pytest.raises(sections.TooLargeError, match="whole page"):
-        sections._parse("<p>" + wide + "</p>")
+        sections._parse("<p>" + wide + "</p>", sections._deadline())
     with pytest.raises(sections.TooLargeError, match="whole page"):
         sections.verify(_over_the_cap(), small, "log", "replace")
     with pytest.raises(sections.TooLargeError, match="whole page"):
@@ -753,7 +753,7 @@ def test_a_decimal_reference_over_the_digit_limit_is_too_complex_to_read():
 
     digits = "9" * (sys.get_int_max_str_digits() + 1)
     with pytest.raises(sections.TooComplexError):
-        sections._parse(f"<p>&#{digits};</p>")
+        sections._parse(f"<p>&#{digits};</p>", sections._deadline())
 
 
 def test_another_value_error_from_html5lib_is_not_taken_for_the_digit_limit(
@@ -765,9 +765,9 @@ def test_another_value_error_from_html5lib_is_not_taken_for_the_digit_limit(
     def broken(*_a, **_k):
         raise ValueError("something else entirely")
 
-    monkeypatch.setattr(html5lib, "parse", broken)
+    monkeypatch.setattr(html5lib.html5parser.HTMLParser, "mainLoop", broken)
     with pytest.raises(ValueError, match="something else") as caught:
-        sections._parse("<p>x</p>")
+        sections._parse("<p>x</p>", sections._deadline())
     assert not isinstance(caught.value, sections.TooComplexError)
 
 
@@ -977,7 +977,7 @@ def test_a_section_reading_past_its_time_is_a_busy_refusal_and_gives_its_slot_ba
 
 
 def test_the_parse_is_stopped_between_tokens_not_only_after_it(monkeypatch):
-    """The check is inside html5lib's token loop: it raises after a few tokens, with the
+    """The check is inside html5lib's tokenizer loop: it raises after a few steps, with the
     rest of the page unread."""
     import html5lib
 
@@ -997,8 +997,36 @@ def test_the_parse_is_stopped_between_tokens_not_only_after_it(monkeypatch):
     monkeypatch.setattr(html5lib._tokenizer.HTMLTokenizer, "__iter__", counting)
     with pytest.raises(scan.ScanTimeout):
         sections.check_target(_many_tags(), "log")
-    assert sections._CHECK_EVERY <= len(seen) < 800  # it ran, and stopped early
+    assert 0 < len(seen) < 100  # it ran (64 steps), and stopped early
     assert not total  # the tokenizer never reached its end
+
+
+@pytest.mark.scaling
+@pytest.mark.parametrize("call", ["check_target", "verify", "slots"])
+def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(call):
+    """html5lib compares each new attribute name with every earlier one of the tag, all
+    inside ONE token: on 60,000 attributes (under the page cap) that was 157 s of CPU with
+    no look at the clock. The look is between tokenizer steps, so it is stopped at
+    the limit (`scan.SCAN_CPU_SECONDS`, 10 s), and the slot is free again."""
+    import time
+
+    from ream import scan, scanslots
+
+    attrs = " ".join(f"a{i}" for i in range(60_000))
+    page = f'<div id="t"><p {attrs}>x</p></div>'
+    assert len(page) < sections.SECTION_PAGE_MAX
+    cpu, wall = time.thread_time(), time.monotonic()
+    with pytest.raises(scan.ScanTimeout):
+        if call == "check_target":
+            sections.check_target(page, "t")
+        elif call == "verify":
+            sections.verify(page, page.replace(">x<", ">y<"), "t", "replace")
+        else:
+            sections.slots(page)
+    spent = time.thread_time() - cpu
+    assert scan.SCAN_CPU_SECONDS <= spent < scan.SCAN_CPU_SECONDS + 3
+    assert time.monotonic() - wall < scan.SCAN_CPU_SECONDS + 5
+    assert scanslots.in_use() == 0
 
 
 def _expire_after(monkeypatch, where: str):
@@ -1010,7 +1038,7 @@ def _expire_after(monkeypatch, where: str):
     state = {"parsed": False}
     real_parse = sections._parse
 
-    def parse(body, deadline=None):
+    def parse(body, deadline):
         tree = real_parse(body, deadline)
         state["parsed"] = True
         return tree
