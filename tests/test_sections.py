@@ -942,3 +942,65 @@ def test_a_section_on_a_page_of_newlines_is_found_in_no_list():
     assert where.start == count
     assert where.inner(body) == "x"
     assert peak < 40 * 1024 * 1024, "no per-line list is made"
+
+
+# --- a section reading gives its slot back within a stated time ----------------
+
+
+def _many_tags() -> str:
+    rows = "".join(f"<li>row {i}</li>" for i in range(400))
+    return f'<!doctype html><html><body><ul id="log">{rows}</ul></body></html>'
+
+
+@pytest.mark.parametrize("limit", ["SCAN_CPU_SECONDS", "SCAN_WALL_SECONDS_PER_SLOT"])
+@pytest.mark.parametrize("call", ["check_target", "verify", "slots"])
+def test_a_section_reading_past_its_time_is_a_busy_refusal_and_gives_its_slot_back(
+    monkeypatch, limit, call
+):
+    """The reading holds a scan slot across html5lib, which has no bound of its own: past
+    the secret scan's limits it raises `scan.ScanTimeout` (a `ScanBusy`: 503 with
+    `Retry-After`, nothing stored), mid-parse, and the slot is free again."""
+    from ream import scan, scanslots
+
+    monkeypatch.setattr(scan, limit, -1.0)
+    page = _many_tags()
+    assert scanslots.in_use() == 0
+    with pytest.raises(scanslots.ScanBusy) as caught:
+        if call == "check_target":
+            sections.check_target(page, "log")
+        elif call == "verify":
+            sections.verify(page, page.replace("row 1<", "row x<"), "log", "replace")
+        else:
+            sections.slots(page)
+    assert isinstance(caught.value, scan.ScanTimeout)
+    assert scanslots.in_use() == 0
+
+
+def test_the_parse_is_stopped_between_tokens_not_only_after_it(monkeypatch):
+    """The check is inside html5lib's token loop: a parse that is slow never finishes."""
+    import html5lib
+
+    from ream import scan
+
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", -1.0)
+    finished = []
+    real = html5lib.html5parser.HTMLParser.mainLoop
+
+    def after(self):
+        real(self)
+        finished.append(True)
+
+    monkeypatch.setattr(html5lib.html5parser.HTMLParser, "mainLoop", after)
+    with pytest.raises(scan.ScanTimeout):
+        sections.check_target(_many_tags(), "log")
+    assert not finished
+
+
+def test_a_section_reading_within_its_time_is_unchanged():
+    page = _many_tags()
+    sections.check_target(page, "log")
+    before, after = sections.verify(
+        page, page.replace("row 1<", "row x<"), "log", "replace"
+    )
+    assert before == after == set()
+    assert sections.slots(page) == frozenset()
