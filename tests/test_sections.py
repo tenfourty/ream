@@ -1077,14 +1077,33 @@ def test_switching_off_the_character_errors_leaves_the_tree_unchanged():
     assert parse(True) == parse(False)
 
 
-def test_every_token_and_error_counts_toward_the_check(monkeypatch):
+@pytest.mark.scaling
+def test_the_errors_one_step_queues_are_drained_under_the_clock(monkeypatch):
+    """One tokenizer step reads a whole CDATA section (inside `<svg>`, foreign content)
+    and queues one parse error per NUL in it: 500,000 queued items from one step, which
+    only `_WatchedTokenizer.__iter__` counts as it yields them. Without that the clock is
+    not looked at while they drain (one gap of 3.6 s of CPU here); with it, the longest
+    gap between two looks is the step that queued them (0.3 s here, kept under 1 s)."""
+    import time
+
     from ream import scan
 
-    checks = []
-    monkeypatch.setattr(scan, "_check_deadline", lambda d: checks.append(1))
-    sections._parse("<p>" + "<b></b>" * 2000, sections._deadline())
-    # 4,000 tags yield tokens as well as steps: more checks than steps alone give.
-    assert len(checks) >= 4000 // sections._CHECK_EVERY
+    page = '<div id="t"><svg><![CDATA[' + "\x00" * 500_000 + "]]></svg></div>"
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    real = scan._check_deadline
+    last = [time.thread_time()]
+    gaps: list[float] = []
+
+    def check(deadline):
+        now = time.thread_time()
+        gaps.append(now - last[0])
+        last[0] = now
+        real(deadline)
+
+    monkeypatch.setattr(scan, "_check_deadline", check)
+    sections._parse(page, sections._deadline())
+    assert max(gaps) < 1.0
+    assert len(gaps) > 500_000 // sections._CHECK_EVERY
 
 
 def _expire_after(monkeypatch, where: str):

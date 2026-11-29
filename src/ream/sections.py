@@ -506,11 +506,11 @@ def _deadline() -> scan._Deadline:
 # not a token): a start tag of 60,000 attributes is one token but some 180,000 steps, and
 # html5lib compares each new attribute name with every earlier one inside it, so only a
 # check between steps can stop it. Each step's own work is bounded by the page cap (one
-# comparison loop or one string join over at most SECTION_PAGE_MAX), and the input
-# stream's per-character error list is switched off (`_watch`), the one thing a step
-# could queue without bound; what `__iter__` yields (a token or an error) is counted
-# toward the same look too. So the clock is never more than a few tens of milliseconds
-# late.
+# comparison loop or one string join over at most SECTION_PAGE_MAX). Two things a step
+# could queue without bound: the input stream's per-character error list, switched off
+# (`_watch`); and the tokenizer's own queue (one error per NUL inside CDATA, say),
+# whose items `__iter__` counts toward the same look as it yields them. So the clock is
+# never more than a few tens of milliseconds late.
 _CHECK_EVERY = 64
 
 
