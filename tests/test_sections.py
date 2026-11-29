@@ -1198,6 +1198,16 @@ def test_the_clock_is_looked_at_often_inside_the_tree_work(shape, monkeypatch):
     assert max(gaps) < 1.0, max(gaps)
 
 
+def test_html5lib_is_the_version_the_formatting_rebuild_mirrors():
+    """`sections._reconstruct` is a set-based copy of html5lib 1.1's private
+    `reconstructActiveFormattingElements`, so the pin in pyproject.toml is exact. Before
+    moving it, re-check the copy against the new version's algorithm with the differential
+    test `test_the_set_based_rebuild_makes_the_same_tree_as_html5lib_s`."""
+    import html5lib
+
+    assert html5lib.__version__ == "1.1"
+
+
 def test_the_set_based_rebuild_makes_the_same_tree_as_html5lib_s():
     import html5lib
     from html5lib import html5parser

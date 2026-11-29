@@ -22,7 +22,8 @@ dependencies = []
 server = [
     "cryptography>=46",
     "fastapi>=0.141.1",
-    "html5lib>=1.1",
+    # Held at 1.1: sections._reconstruct is a copy of its private reconstructActiveFormattingElements.
+    "html5lib==1.1",
     "markdown-it-py>=4",
     "markupsafe>=3.0.3",
     "mdit-py-plugins>=0.5",

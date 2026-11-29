@@ -850,7 +850,7 @@ dev = [
 requires-dist = [
     { name = "cryptography", marker = "extra == 'server'", specifier = ">=46" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.141.1" },
-    { name = "html5lib", marker = "extra == 'server'", specifier = ">=1.1" },
+    { name = "html5lib", marker = "extra == 'server'", specifier = "==1.1" },
     { name = "markdown-it-py", marker = "extra == 'server'", specifier = ">=4" },
     { name = "markupsafe", marker = "extra == 'server'", specifier = ">=3.0.3" },
     { name = "mdit-py-plugins", marker = "extra == 'server'", specifier = ">=0.5" },
