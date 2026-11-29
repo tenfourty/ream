@@ -501,13 +501,16 @@ def _deadline() -> scan._Deadline:
     return scan._Deadline(scan.SCAN_CPU_SECONDS, wall)
 
 
-# How many of html5lib's tokenizer steps go by between two looks at the clock. A step is
-# one call of a tokenizer state (a run of characters, not a token): a start tag of 60,000
-# attributes is one token but some 180,000 steps, and html5lib compares each new attribute
-# name with every earlier one inside it, so only a check between steps can stop it. Each
-# step's own work is bounded by the page cap (one comparison loop or one string join
-# over at most SECTION_PAGE_MAX), so the clock is never more than a few tens of
-# milliseconds late.
+# How many of html5lib's tokenizer steps (and tokens and queued errors) go by between
+# two looks at the clock. A step is one call of a tokenizer state (a run of characters,
+# not a token): a start tag of 60,000 attributes is one token but some 180,000 steps, and
+# html5lib compares each new attribute name with every earlier one inside it, so only a
+# check between steps can stop it. Each step's own work is bounded by the page cap (one
+# comparison loop or one string join over at most SECTION_PAGE_MAX), and the input
+# stream's per-character error list is switched off (`_watch`), the one thing a step
+# could queue without bound; what `__iter__` yields (a token or an error) is counted
+# toward the same look too. So the clock is never more than a few tens of milliseconds
+# late.
 _CHECK_EVERY = 64
 
 
@@ -520,14 +523,24 @@ def _watched_class():
         # is the one place every step passes through. Assigning it is unchanged.
         @property
         def state(self):
-            self._steps += 1
-            if not self._steps % _CHECK_EVERY:
-                scan._check_deadline(self._deadline)
+            self._tick()
             return self._state
 
         @state.setter
         def state(self, value) -> None:
             self._state = value
+
+        def _tick(self) -> None:
+            self._steps += 1
+            if not self._steps % _CHECK_EVERY:
+                scan._check_deadline(self._deadline)
+
+        def __iter__(self):
+            # Every token and every parse error that comes out counts as a step, so a
+            # queue that one step filled is drained under the clock as well.
+            for item in super().__iter__():
+                self._tick()
+                yield item
 
     return _WatchedTokenizer
 
@@ -535,7 +548,10 @@ def _watched_class():
 def _watch(tokenizer, deadline) -> None:
     """Make `tokenizer` (html5lib's) ask about `deadline` every `_CHECK_EVERY` steps.
     Done by changing its class, because html5lib makes the tokenizer itself and offers
-    no way to give it another."""
+    no way to give it another. Also stops the input stream from queueing one parse error
+    per control character (`reportCharacterErrors`): a page of 500,000 of them queued as
+    many errors inside one step, drained in quadratic time. Nothing here reads parse
+    errors, so the tree is the same (`tests/test_sections.py`)."""
     watched = _watched_class()
     if not isinstance(tokenizer, watched):
         tokenizer.__class__ = watched
@@ -543,6 +559,7 @@ def _watch(tokenizer, deadline) -> None:
         tokenizer._state = tokenizer.__dict__.pop("state")
     tokenizer._steps = 0
     tokenizer._deadline = deadline
+    tokenizer.stream.reportCharacterErrors = None
 
 
 def _parse(body: str, deadline: scan._Deadline):

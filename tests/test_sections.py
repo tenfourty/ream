@@ -1029,6 +1029,64 @@ def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(c
     assert scanslots.in_use() == 0
 
 
+@pytest.mark.scaling
+@pytest.mark.parametrize("char,count", [("\x01", 500_000), ("\x85", 250_000)])
+def test_a_page_of_control_characters_is_read_fast_and_the_slot_is_freed(char, count):
+    """html5lib's input stream queued one parse error per control character, 500,000 of
+    them inside one tokenizer step, and drained them in quadratic time (91 s of CPU on
+    488 KiB, with no look at the clock). The errors are not read here, so they are not
+    queued: the page is read in well under the limit, and a slot is free after."""
+    import time
+
+    from ream import scan, scanslots
+
+    page = f'<div id="t"><p>{char * count}</p></div>'
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    cpu = time.thread_time()
+    try:
+        sections.check_target(page, "t")
+    except scan.ScanTimeout:
+        pass
+    spent = time.thread_time() - cpu
+    assert spent < scan.SCAN_CPU_SECONDS + 3
+    assert spent < 3  # in practice a tenth of a second
+    assert scanslots.in_use() == 0
+
+
+def test_switching_off_the_character_errors_leaves_the_tree_unchanged():
+    import html5lib
+    from html5lib import html5parser
+
+    page = (
+        '<div id="t"><p class="a\x01b">x\x01\x08\x0b\x7f\x85\ufdd0y</p>'
+        "<!-- \x01 --><table>\x02<tr><td>z\x1f</table></div>\x01"
+    )
+
+    def parse(watch: bool):
+        class P(html5parser.HTMLParser):
+            def mainLoop(self):
+                if watch:
+                    sections._watch(self.tokenizer, sections._deadline())
+                super().mainLoop()
+
+        tree = P(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        ).parse(page)
+        return sections._render(tree)
+
+    assert parse(True) == parse(False)
+
+
+def test_every_token_and_error_counts_toward_the_check(monkeypatch):
+    from ream import scan
+
+    checks = []
+    monkeypatch.setattr(scan, "_check_deadline", lambda d: checks.append(1))
+    sections._parse("<p>" + "<b></b>" * 2000, sections._deadline())
+    # 4,000 tags yield tokens as well as steps: more checks than steps alone give.
+    assert len(checks) >= 4000 // sections._CHECK_EVERY
+
+
 def _expire_after(monkeypatch, where: str):
     """Let the parse finish, then have the clock say time is up at `where`: the deadline
     is checked only from there on."""
