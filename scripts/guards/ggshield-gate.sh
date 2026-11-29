@@ -107,8 +107,10 @@ unset CDPATH
 # colour, format.pretty, the diff prefixes, diff.relative (from a subdirectory
 # it dropped the file), i18n.logOutputEncoding, log.showSignature,
 # log.showRoot (off, it emptied the patch of a first commit, or of any commit
-# the shallow list names) and core.commitGraph (off: a planted commit-graph
-# gave the scanned commit another tree) (see SCAN_PINS). Also for ggshield's
+# the shallow list names), core.commitGraph (off: a planted commit-graph
+# gave the scanned commit another tree) and core.useReplaceRefs (off: on a git
+# older than 2.42 a repository's own true re-enables replace refs despite
+# GIT_NO_REPLACE_OBJECTS=1) (see SCAN_PINS). Also for ggshield's
 # git: GIT_LITERAL_PATHSPECS=1 with the glob, noglob and icase variables
 # unset (a path is never read as pathspec magic; ggshield 1.56.1 itself dies on
 # a staged path that starts with ":" before it asks for the patch, measured,
@@ -161,8 +163,8 @@ unset CDPATH
 # judge should refuse (inferred, not run through ggshield). These are the
 # settings measured, not a proof that no other one exists: a git setting or
 # variable not listed here is outside what this gate defends. The gate's own
-# git calls run with core.fsmonitor and core.commitGraph off, no replace refs
-# and no grafts, and an inherited GIT_CONFIG_COUNT group is dropped.
+# git calls run with core.fsmonitor, core.commitGraph and core.useReplaceRefs
+# off, no replace refs and no grafts, and an inherited GIT_CONFIG_COUNT group is dropped.
 # GIT_CONFIG_PARAMETERS is dropped for ggshield's git. A machine whose git
 # config holds git-lfs's filter.lfs.* is accepted only when every filter.lfs
 # key present is one of clean, smudge, process and required, at exactly git-lfs's
@@ -444,11 +446,13 @@ git_env_proven() {
 }
 
 # ggit: git for the gate's own reads of the repository, with core.fsmonitor off (an inherited setting of
-# it would run a program inside write-tree and diff-index), and with replace refs and grafts ignored. A
+# it would run a program inside write-tree and diff-index), and with replace refs and grafts ignored (the
+# variable GIT_NO_REPLACE_OBJECTS=1 and core.useReplaceRefs=false: on a git older than 2.42 a repository's own
+# true re-enables replace refs despite the variable). A
 # filter driver's program also runs in write-tree: settings_proven refuses those before it is called,
 # except git-lfs's own stock one (its stock program may run there; filters_proven and pointers_proven then refuse
 # what it would have changed).
-GGIT_OPTS=(-c core.fsmonitor=false -c core.commitGraph=false)
+GGIT_OPTS=(-c core.fsmonitor=false -c core.commitGraph=false -c core.useReplaceRefs=false)
 ggit() { GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null git "${GGIT_OPTS[@]}" "$@"; }
 
 # glist <out file> <what> <git arguments...>: ggit with its output to <out file>, stopped after LIST_TIMEOUT
@@ -566,7 +570,7 @@ glist_stop() {
 SCAN_PINS=(core.fsmonitor=false core.bigFileThreshold=512m color.ui=never color.diff=never
   format.pretty=medium diff.noprefix=false diff.mnemonicPrefix=false diff.srcPrefix=a/ diff.dstPrefix=b/
   diff.relative=false i18n.logOutputEncoding=UTF-8 log.showSignature=false advice.graftFileDeprecated=false
-  log.showRoot=true core.commitGraph=false)
+  log.showRoot=true core.commitGraph=false core.useReplaceRefs=false)
 
 # scan_env: sets, in the current shell (always a subshell), the environment ggshield and its git get. The
 # settings check and the scan call both use it, so the check reads what the scan's git reads.
@@ -1307,6 +1311,12 @@ mode=${GGSHIELD_STUB_MODE:-auto}
   echo "pythonuserbase=${PYTHONUSERBASE-unset} pythoninspect=${PYTHONINSPECT-unset}"
   echo "no_replace=${GIT_NO_REPLACE_OBJECTS-unset} graft_file=${GIT_GRAFT_FILE-unset} gg_git_config=${GG_GIT_CONFIG-unset} attr_source=${GIT_ATTR_SOURCE-unset} ext_diff=${GIT_EXTERNAL_DIFF-unset}"
   echo "config_file=${GIT_CONFIG-unset} shallow_file=${GIT_SHALLOW_FILE-unset} literal=${GIT_LITERAL_PATHSPECS-unset}"
+  pins=
+  for ((i = 0; i < ${GIT_CONFIG_COUNT:-0}; i++)); do
+    k=GIT_CONFIG_KEY_$i v=GIT_CONFIG_VALUE_$i
+    pins="$pins ${!k-unset}=${!v-unset}"
+  done
+  echo "pins=$pins"
   echo "notes_ref=${GIT_NOTES_REF-unset} notes_display=${GIT_NOTES_DISPLAY_REF-unset}"
   echo "commits=$(git rev-list "$range" -- 2>/dev/null | wc -l)"
   echo "tree=$(git rev-parse -q --verify "$id^{tree}" 2>/dev/null)"
@@ -1378,17 +1388,30 @@ for d in (re.split(r"^diff ", toks[1], flags=re.M) if len(toks) == 2 else []):
         sys.stdout.write(json.dumps(re.match(r"--git a/.* b/(.*)\n", d).group(1)) + "\n")
 ' "$id"
 }
+# The entries of the commit under scan are as the documents it sends, except in these two modes: the report is
+# clean, with the last document's entry dropped (short-reply) or one more entry than documents (extra-entry).
+shape=
+case "$mode" in
+  short-reply) shape=short mode=clean ;;
+  extra-entry) shape=extra mode=clean ;;
+esac
 scan() { # scan <commit id> <incidents in it>
-  local ents="" f first=1 inc="" n
+  local ents="" f first=1 inc="" n es=() e
   if [ "$1" = "$id" ]; then
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       inc='[]' n=0
       if [ "$2" != 0 ] && [ "$first" = 1 ]; then inc='[{"type": "Stub Detector", "occurrences": [{"match": "st**ub"}]}]' n=1; fi
-      [ "$first" = 1 ] || ents="$ents, "
-      ents="$ents{\"mode\": \"NEW\", \"filename\": $f, \"incidents\": $inc, \"total_incidents\": $n}"
+      es+=("{\"mode\": \"NEW\", \"filename\": $f, \"incidents\": $inc, \"total_incidents\": $n}")
       first=0
     done < <(docnames)
+    # short-reply drops the last document's entry; extra-entry adds one for a file that was never sent
+    [ "$shape" != short ] || [ "${#es[@]}" -eq 0 ] || unset 'es[${#es[@]}-1]'
+    [ "$shape" != extra ] || es+=('{"mode": "NEW", "filename": "never-sent.txt", "incidents": [], "total_incidents": 0}')
+    for e in "${es[@]}"; do
+      [ -z "$ents" ] || ents="$ents, "
+      ents="$ents$e"
+    done
   fi
   if [ -z "$ents" ] && [ "$2" != 0 ]; then
     ents='{"mode": "NEW", "filename": "stub.txt", "incidents": [{"type": "Stub Detector", "occurrences": [{"match": "st**ub"}]}], "total_incidents": 1}'
@@ -1507,7 +1530,7 @@ EOF
   local m
   for m in errors text cut twice-json silent error-line coloured-error-line log-error-line \
     scanning-failed may-be-incomplete no-commit other-commit extra-commit commit-twice \
-    wrong-type skipped-file; do
+    wrong-type skipped-file short-reply extra-entry; do
     out=$(gate GGSHIELD_STUB_RC=0 GGSHIELD_STUB_MODE=$m); rc=$?
     check "rc 0, report '$m': BLOCKS, not scanned" "$rc" 1 "$out" "NOT scanned"
   done
@@ -1522,6 +1545,10 @@ EOF
   fi
   out=$(gate GGSHIELD_STUB_RC=0 GGSHIELD_STUB_MODE=no-commit); rc=$?
   check "a report covering less than was handed over says so" "$rc" 1 "$out" "commits scanned are not the range's"
+  out=$(gate GGSHIELD_STUB_RC=0 GGSHIELD_STUB_MODE=short-reply); rc=$?
+  check "a reply with one document's entry dropped is refused, naming the document sent without a result" "$rc" 1 "$out" "1 sent without a result"
+  out=$(gate GGSHIELD_STUB_RC=0 GGSHIELD_STUB_MODE=extra-entry); rc=$?
+  check "a reply with an entry for a file never sent is refused, naming the result not for a document" "$rc" 1 "$out" "1 result(s) not for a document sent"
   out=$(gate GGSHIELD_STUB_RC=0 GGSHIELD_STUB_MODE=skipped-file); rc=$?
   check "a file ggshield skipped is named as skipped, not scanned" "$rc" 1 "$out" "skipped 1 file(s)"
   # A scan that does not finish is stopped at the judge's time limit (lowered here), not waited for.
@@ -2215,6 +2242,13 @@ PROTO
   out=$(mgate "$mk" GGSHIELD_STUB_LOG="$log"); rc=$?
   check "a replace ref for HEAD is ignored by the gate's and ggshield's git: the marker is seen" "$rc" 1 "$out" "found a secret"
   check "…GIT_NO_REPLACE_OBJECTS=1 for the scan" 0 0 "$(cat "$log")" "no_replace=1"
+  # Before git 2.42 a repository's core.useReplaceRefs=true re-enables replace refs despite that variable, so the
+  # scan's group pins it off (this git is newer, so only the pin reaching the scan can be shown, not the bypass).
+  git -C "$mk" config core.useReplaceRefs true
+  : >"$log"
+  out=$(mgate "$mk" GGSHIELD_STUB_LOG="$log"); rc=$?
+  check "a repository's core.useReplaceRefs=true does not stop the scan: the marker is seen" "$rc" 1 "$out" "found a secret"
+  check "…core.useReplaceRefs=false is in the scan's pinned group" 0 0 "$(cat "$log")" " core.useReplaceRefs=false"
   # A graft giving the scanned commit a parent that already holds its tree. The commit is predictable
   # because the date is fixed here, and made exactly as the gate makes it.
   mk="$tmp/mk15"; mkmark "$mk"
@@ -2807,6 +2841,19 @@ exec %q "$@"
   check "…and says the staged index is not the tree scanned" "$rc" 1 "$out" "not exactly the tree that was scanned"
   out=$(gate GGSHIELD_STUB_RC=0); rc=$?
   check "a clean scan says how many staged files it covered" "$rc" 0 "$out" "2 staged file(s) scanned"
+  # The gate's own git calls (those with core.fsmonitor=false among their options, the listings of the change
+  # included) all carry core.useReplaceRefs=false: a logging git sees every call's options.
+  local glog="$tmp/gitcalls.log" gshim="$tmp/gitlogshim" calls nopin
+  mkdir -p "$gshim"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>%q\nexec %q "$@"\n' "$glog" "$realgit" >"$gshim/git"
+  chmod +x "$gshim/git"
+  : >"$glog"
+  out=$(cd "$repo" && PATH="$gshim:$stub_dir:$PATH" GGSHIELD_STUB_RC=0 bash "$self" 2>&1); rc=$?
+  check "with a logging git the scan still allows a clean change" "$rc" 0 "$out" "$SELF: clean"
+  calls=$(grep -c 'core.fsmonitor=false' "$glog")
+  nopin=$(grep 'core.fsmonitor=false' "$glog" | grep -vc 'core.useReplaceRefs=false')
+  check "the gate's own git calls were seen" 0 0 "gate_calls=$calls" "gate_calls=[1-9]"
+  check "…and every one of them carries core.useReplaceRefs=false" 0 0 "without_pin=$nopin" "without_pin=0$"
   # A git whose write-tree answers a tree of its own with as many changed files as are staged (counts
   # equal, content not): what is scanned is not what is staged, so it is refused.
   local swap="$tmp/swap" alt

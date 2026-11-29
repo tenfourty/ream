@@ -2027,18 +2027,321 @@ def _belongs_form(ident: str, agent: str, people_rows, mine) -> str:
         return ""
     current = mine.get(agent, "")
     options = [
-        f'<option value=""{" selected" if not current else ""}>Shared (the house\u2019s)</option>'
+        f'<option value=""{" selected" if not current else ""}>Shared (the house’s)</option>'
     ] + [
         f'<option value="{escape(pid)}"{" selected" if pid == current else ""}>'
         f"{escape(label)}</option>"
         for pid, label in people_rows
     ]
     return (
-        f'<form method="post" action="/machines/{ident}/belongs" class="row">'
+        f'<form method="post" action="/machines/{ident}/belongs" class="mx-row">'
         '<label>Belongs to <select name="belongs_to">' + "".join(options) + "</select>"
-        '</label><button class="btn" type="submit">Save</button></form>'
-        '<p class="muted">A personal machine reads what its person reads, pages closed to '
+        '</label><button class="btn primary" type="submit">Save</button></form>'
+        '<p class="mx-muted">A personal machine reads what its person reads, pages closed to '
         "agents included for the owner. It still changes only its own pages.</p>"
+    )
+
+
+class _KeyState(NamedTuple):
+    """How a machine's key reads at a glance: `css` picks the badge colour, `attn` puts the
+    machine under "Needs attention", `bad` makes that red rather than amber."""
+
+    css: str
+    text: str
+    attn: bool = False
+    bad: bool = False
+    why: str = ""
+    expired: bool = False
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _machine_state(m, now: datetime) -> _KeyState:
+    """The key's state, worked out from what the page already has (there is no stored expiry):
+    revoked; never used; idle over 14 days; a weekly key more than 7 days old (its swap is
+    overdue); a weekly key in its last two days (renews soon); otherwise live."""
+    if m.revoked_at is not None:
+        return _KeyState("off", "Revoked")
+
+    def age(moment: datetime) -> timedelta:
+        return now - (moment if moment.tzinfo else moment.replace(tzinfo=UTC))
+
+    issued = age(m.created_at)
+    # The server refuses a weekly key older than ROTATING_MAX_AGE (keys.verify), whether
+    # or not it was ever used: it no longer works, so it is not "a working key".
+    if m.rotating and issued > keys.ROTATING_MAX_AGE:
+        return _KeyState(
+            "bad",
+            "Expired",
+            True,
+            True,
+            "Its key expired and is refused; connect it again",
+            expired=True,
+        )
+    if m.last_used_at is None:
+        return _KeyState(
+            "warn", "Never used", True, False, "Not used since it connected"
+        )
+    idle = age(m.last_used_at)
+    if idle > timedelta(days=14):
+        return _KeyState(
+            "warn", "Idle", True, False, f"Not seen for {_plural(idle.days, 'day')}"
+        )
+    if m.rotating and issued > timedelta(days=7):
+        late = issued.days - 7
+        return _KeyState(
+            "bad",
+            "Swap overdue",
+            True,
+            True,
+            f"Weekly swap is {_plural(late, 'day')} late"
+            if late > 0
+            else "Weekly swap is due now",
+        )
+    if m.rotating and issued >= timedelta(days=5):
+        return _KeyState("warn", "Key renews soon")
+    return _KeyState("ok", "Live")
+
+
+# The house's mark: a fixed drawing, no value of the page in it.
+_HOUSE_ICON = (
+    '<svg viewBox="0 0 16 16" aria-hidden="true">'
+    '<path d="M8 2 1.5 7.5h2V13h3.5V9.5h2V13h3.5V7.5h2z"/></svg>'
+)
+
+_MACHINE_FILTERS = (
+    ("all", "All"),
+    ("shared", "Shared"),
+    ("personal", "Personal"),
+    ("attention", "Needs attention"),
+)
+
+# The Machines page's own look: one card per machine, built only from the named values in
+# design.py. The filter is radio buttons and :has(), not script (the gallery's pages stay
+# usable with scripts off), and every class here is prefixed so none can clash with the
+# wall's own (.row, .btn, .bar).
+_MACHINES_CSS = (
+    "<style>.mx{margin:var(--space-10) 0 0}"
+    ".mx-note{display:flex;align-items:center;border:1px solid var(--line);"
+    "border-radius:.6rem;padding:var(--space-5) var(--space-75);margin:0 0 var(--space-10);"
+    "font-size:var(--text-md);background:var(--accent-soft);color:var(--accent-ink)}"
+    ".mx-head{display:flex;align-items:center;gap:var(--space-7);flex-wrap:wrap;"
+    "margin:0 0 var(--space-6)}"
+    ".mx-head h2{font:600 1.05rem/1.4 var(--sans);margin:0;flex:1 1 auto}"
+    ".mx-head h2 span{font-weight:400;color:var(--muted);font-size:var(--text-md);"
+    "margin-left:var(--space-5)}"
+    ".mx-filters{display:flex;gap:var(--space-4);flex-wrap:wrap;margin:0 0 1.1rem}"
+    ".mx-fr{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}"
+    ".mx-filters label{cursor:pointer;border:1px solid var(--line);border-radius:999px;"
+    "padding:var(--space-2) .7rem;font-size:var(--text-sm);color:var(--muted)}"
+    ".mx-filters label:hover{border-color:var(--line-hover);color:var(--ink)}"
+    ".mx-fr:checked+label{background:var(--accent-soft);border-color:transparent;"
+    "color:var(--accent-ink);font-weight:600}"
+    ".mx-fr:focus-visible+label{outline:2px solid var(--accent);outline-offset:2px}"
+    ".mx-filters .mx-n{font-variant-numeric:tabular-nums;opacity:.75;"
+    "margin-left:var(--space-3);font-weight:400}"
+    ".mx:has(#mx-f-shared:checked) .mx-card[data-who=personal]{display:none}"
+    ".mx:has(#mx-f-personal:checked) .mx-card[data-who=shared]{display:none}"
+    ".mx:has(#mx-f-attention:checked) .mx-card:not([data-attn]){display:none}"
+    ".mx:not(:has(#mx-f-all:checked)) .mx-gone{display:none}"
+    ".mx-empty{display:none;border:1px dashed var(--line);border-radius:.7rem;"
+    "padding:1.4rem;text-align:center;color:var(--muted);grid-column:1/-1}"
+    ".mx:has(#mx-f-all:checked) .mx-empty[data-for=all],"
+    ".mx:has(#mx-f-shared:checked) .mx-empty[data-for=shared],"
+    ".mx:has(#mx-f-personal:checked) .mx-empty[data-for=personal],"
+    ".mx:has(#mx-f-attention:checked) .mx-empty[data-for=attention]{display:block}"
+    ".mx-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-10);"
+    "align-items:stretch}"
+    "@media (max-width:46rem){.mx-grid{grid-template-columns:minmax(0,1fr)}}"
+    ".mx-card{background:var(--card);border:1px solid var(--line);border-radius:.7rem;"
+    "padding:.95rem 1.1rem .5rem;box-shadow:var(--shadow);display:flex;flex-direction:column;"
+    "min-width:0}"
+    ".mx-card[data-attn]{border-left:3px solid var(--now)}"
+    ".mx-card[data-attn=bad]{border-left-color:var(--danger)}"
+    ".mx-card.mx-off{box-shadow:none;background:transparent}"
+    ".mx-card.mx-off .mx-name{color:var(--muted)}"
+    ".mx-top{display:flex;align-items:flex-start;gap:var(--space-6);justify-content:space-between}"
+    ".mx-name{font:600 1.05rem/1.35 var(--sans);margin:0;overflow-wrap:anywhere}"
+    ".mx-sub{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-6);"
+    "margin:var(--space-3) 0 0;font-size:var(--text-sm);color:var(--muted)}"
+    ".mx-sub code,.mx-sess code{font-family:var(--mono);font-size:.92em}"
+    ".mx-badge{display:inline-flex;align-items:center;gap:var(--space-35);white-space:nowrap;"
+    "flex:none;font:600 var(--text-2xs)/1.2 var(--sans-system);letter-spacing:.03em;"
+    "text-transform:uppercase;border-radius:999px;padding:.22rem .55rem .22rem .45rem;"
+    "margin-top:.1rem}"
+    '.mx-badge::before{content:"";width:.45rem;height:.45rem;border-radius:50%;'
+    "background:currentColor}"
+    ".mx-badge.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}"
+    ".mx-badge.warn{color:var(--now-solid);"
+    "background:color-mix(in srgb,var(--now) 16%,transparent)}"
+    ".mx-badge.bad{color:var(--danger);background:var(--danger-soft)}"
+    ".mx-badge.off{color:var(--muted);background:var(--well);border:1px solid var(--line)}"
+    ".mx-owner{display:inline-flex;align-items:center;gap:var(--space-35);color:var(--ink)}"
+    ".mx-av{display:inline-grid;place-items:center;width:1.2rem;height:1.2rem;"
+    "border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);"
+    "font:600 .65rem/1 var(--sans-system)}"
+    ".mx-av.house{background:var(--well);color:var(--muted);border:1px solid var(--line)}"
+    ".mx-av svg{width:.75rem;height:.75rem;fill:currentColor}"
+    ".mx-facts{display:grid;grid-template-columns:5rem minmax(0,1fr);"
+    "gap:var(--space-2) var(--space-6);margin:.75rem 0 0;font-size:var(--text-sm)}"
+    ".mx-facts dt{color:var(--muted)}"
+    ".mx-facts dd{margin:0;overflow-wrap:anywhere}"
+    ".mx-facts .mx-why{color:var(--now-solid)}"
+    ".mx-facts .mx-why.bad{color:var(--danger)}"
+    ".mx-sess{margin:.8rem 0 .7rem;padding:.65rem 0 0;border-top:1px solid var(--line)}"
+    ".mx-sess h4{margin:0 0 var(--space-3);font:600 var(--text-xs)/1.4 var(--sans-system);"
+    "color:var(--muted);letter-spacing:.04em;text-transform:uppercase}"
+    ".mx-sess ul{list-style:none;margin:0;padding:0}"
+    ".mx-sess li{font-size:var(--text-sm);padding:var(--space-2) 0;overflow-wrap:anywhere}"
+    '.mx-sess li::before{content:"";display:inline-block;width:.35rem;height:.35rem;'
+    "border-radius:50%;background:var(--line-hover);margin:0 .55rem .12rem 0}"
+    ".mx-sess .mx-none{color:var(--muted);font-size:var(--text-sm);margin:0}"
+    ".mx-more>summary{cursor:pointer;list-style:none;font-size:var(--text-sm);"
+    "color:var(--accent-ink);margin:var(--space-3) 0 0}"
+    ".mx-more>summary::-webkit-details-marker{display:none}"
+    ".mx-more>summary:hover{text-decoration:underline}"
+    ".mx-more .mx-less,.mx-more[open] .mx-all{display:none}"
+    ".mx-more[open] .mx-less{display:inline}"
+    ".mx-ctl{display:flex;align-items:flex-start;gap:var(--space-2);margin:auto -.45rem 0;"
+    "padding:.35rem .45rem .45rem;border-top:1px solid var(--line);flex-wrap:wrap}"
+    ".mx-ctl details{min-width:0}"
+    ".mx-ctl details[open]{flex:1 1 100%}"
+    ".mx-q{border:0;background:transparent;cursor:pointer;color:var(--muted);"
+    "font-size:var(--text-sm);padding:var(--space-2) var(--space-5);border-radius:.4rem;"
+    "text-decoration:none;list-style:none;display:inline-block}"
+    ".mx-q::-webkit-details-marker{display:none}"
+    ".mx-q:hover{background:var(--chip);color:var(--ink)}"
+    ".mx-ctl details[open]>.mx-q{color:var(--ink);font-weight:600}"
+    ".mx-q.mx-warn{margin-left:auto}"
+    ".mx-q.mx-warn:hover{background:var(--danger-soft);color:var(--danger)}"
+    ".mx-ctl form{padding:var(--space-3) var(--space-5) var(--space-5)}"
+    ".mx-panel{margin:auto 0 0;padding:.75rem 0 .7rem;border-top:1px solid var(--line)}"
+    ".mx-panel p{margin:0 0 .6rem;font-size:var(--text-sm)}"
+    ".mx-panel.mx-confirm p{color:var(--danger)}"
+    ".mx-row{display:flex;gap:var(--space-5);flex-wrap:wrap;align-items:center}"
+    ".mx-row label{display:flex;gap:var(--space-5);align-items:center;flex-wrap:wrap;"
+    "font-size:var(--text-sm);color:var(--muted)}"
+    ".mx-row select,.mx-row input{font:inherit;font-size:var(--text-md);"
+    "padding:var(--space-4) var(--space-6);border:1px solid var(--line);border-radius:.5rem;"
+    "background:var(--paper);color:var(--ink);min-width:0;flex:1 1 9rem;max-width:16rem}"
+    ".mx-row .btn{padding:var(--space-3) .7rem;font-size:var(--text-sm)}"
+    ".mx .btn.danger{background:var(--danger-soft);border-color:var(--danger);"
+    "color:var(--danger)}"
+    ".mx-muted{color:var(--muted);margin:.6rem 0 0;font-size:var(--text-sm)}"
+    ".mx-fold{margin:1.6rem 0 0}"
+    ".mx-fold>summary{cursor:pointer;color:var(--muted);font-size:var(--text-md);"
+    "padding:var(--space-3) 0}"
+    ".mx-fold>summary:hover{color:var(--ink)}"
+    ".mx-fold .mx-grid{margin-top:.7rem}"
+    ".mx-apps{max-width:none;margin:2.2rem 0 0}</style>"
+)
+
+
+def _is_personal(m, mine) -> bool:
+    return bool(mine) and m.agent in mine
+
+
+def _machine_owner(m, people_rows, mine) -> str:
+    """Whose the machine is: a person (their initial and name) or the house (shared)."""
+    if not _is_personal(m, mine):
+        return (
+            '<span class="mx-owner"><span class="mx-av house" aria-hidden="true">'
+            f"{_HOUSE_ICON}</span>Shared</span>"
+        )
+    shown = dict(people_rows).get(mine[m.agent], mine[m.agent])
+    initial = (shown[:1] or "?").upper()
+    return (
+        f'<span class="mx-owner"><span class="mx-av" aria-hidden="true">{escape(initial)}</span>'
+        f"{escape(shown)}’s</span>"
+    )
+
+
+def _machine_card(
+    m, state: _KeyState, owner: str, confirm: str, people_rows, mine
+) -> str:
+    """One machine as a card: name and key-state badge, whose it is, its facts, its sessions as
+    a short list and its controls. Every value of the machine goes through `escape`; the f-strings
+    stay plain (an `escape()` is Markup, and `str + Markup` would escape the tags on the left)."""
+    ident = escape(m.id)
+    gone = m.revoked_at is not None
+    used = _ago(m.last_used_at) if m.last_used_at else ""
+    if gone:
+        facts = [
+            f"<dt>Revoked</dt><dd>{escape(_ago(m.revoked_at) or 'just now')}</dd>",
+            f"<dt>Last used</dt><dd>{escape(used or 'not since it connected')}</dd>",
+            f"<dt>Pages</dt><dd>{m.pages} (they stay)</dd>",
+        ]
+    else:
+        facts = [
+            f"<dt>Last seen</dt><dd>{escape(used or 'not since it connected')}</dd>",
+            (
+                "<dt>Key</dt><dd>renews itself weekly; this one issued "
+                f"{escape(_ago(m.created_at) or 'just now')}</dd>"
+                if m.rotating
+                else f"<dt>Connected</dt><dd>{escape(_ago(m.created_at) or 'just now')}</dd>"
+            ),
+            f"<dt>Pages</dt><dd>{m.pages}</dd>",
+        ]
+        if state.why:
+            facts.append(
+                f'<dt>Check</dt><dd class="mx-why{" bad" if state.bad else ""}">'
+                f"{escape(state.why)}</dd>"
+            )
+    sub = owner
+    if m.label and m.label != m.agent:
+        sub += f"<span>files pages as <code>{escape(m.agent)}</code></span>"
+    body = ""
+    if not gone:
+        if m.sessions:
+            items = [f"<li><code>{escape(s)}</code></li>" for s in m.sessions]
+            more = ""
+            if len(items) > 3:
+                more = (
+                    '<details class="mx-more"><summary>'
+                    f'<span class="mx-all">Show all {len(items)}</span>'
+                    '<span class="mx-less">Show fewer</span></summary>'
+                    f"<ul>{''.join(items[3:])}</ul></details>"
+                )
+            listed = f"<ul>{''.join(items[:3])}</ul>{more}"
+        else:
+            listed = '<p class="mx-none">None labelled yet</p>'
+        body = f'<div class="mx-sess"><h4>Recent sessions</h4>{listed}</div>'
+        if confirm == m.id:
+            body += (
+                '<div class="mx-panel mx-confirm">'
+                f"<p>Revoke {escape(m.name)}? Its key stops working at once, "
+                "for every agent on that machine. Its pages stay. It can connect again "
+                "later with a new code.</p>"
+                f'<form method="post" action="/machines/{ident}/revoke" class="mx-row">'
+                '<button class="btn danger" type="submit">Revoke</button>'
+                '<a class="btn" href="/machines">Cancel</a></form></div>'
+            )
+        else:
+            belongs = _belongs_form(ident, m.agent, people_rows, mine)
+            belongs_ctl = (
+                f'<details><summary class="mx-q">Belongs to…</summary>{belongs}</details>'
+                if belongs
+                else ""
+            )
+            body += (
+                '<div class="mx-ctl">'
+                '<details><summary class="mx-q">Rename</summary>'
+                f'<form method="post" action="/machines/{ident}/rename" class="mx-row">'
+                f'<input name="label" value="{escape(m.name)}" aria-label="Name" '
+                'autocomplete="off"><button class="btn primary" type="submit">Save</button>'
+                f"</form></details>{belongs_ctl}"
+                f'<a class="mx-q mx-warn" href="/machines?revoke={ident}">Revoke</a></div>'
+            )
+    attrs = f' data-who="{"personal" if _is_personal(m, mine) else "shared"}"'
+    if state.attn:
+        attrs += f' data-attn="{"bad" if state.bad else "warn"}"'
+    return (
+        f'<article class="mx-card{" mx-off" if gone else ""}"{attrs}>'
+        f'<div class="mx-top"><h3 class="mx-name">{escape(m.name)}</h3>'
+        f'<span class="mx-badge {state.css}">{escape(state.text)}</span></div>'
+        f'<p class="mx-sub">{sub}</p><dl class="mx-facts">{"".join(facts)}</dl>{body}</article>'
     )
 
 
@@ -2051,75 +2354,90 @@ def _machines_page(
     people_rows=(),
     mine=None,
 ) -> str:
-    """Every connected machine: its name (his to change), when it connected,
-    when it was last used, which sessions have published with it, and how many
-    pages it has -- and revoke, which asks once more before it acts
-    (homelab-ij8.103)."""
-    parts = [_CONNECT_CSS, '<div class="cx">']
+    """Every connected machine as a card (the owner's approved mock-up, 27-28 Nov 2026): its
+    name, whose it is, the key's state as a badge, when it was last seen, its recent sessions and
+    its controls (rename, belongs to, revoke, which asks once more before it acts,
+    homelab-ij8.103), under a filter. All of it is worked out from the machines already read:
+    no query per machine."""
+    mine = mine or {}
+    now = datetime.now(UTC)
+    parts = [_CONNECT_CSS, _MACHINES_CSS, '<div class="mx">']
     if note:
-        parts.append(f'<section><p class="ok">{escape(note)}</p></section>')
+        parts.append(f'<p class="mx-note" role="status">{escape(note)}</p>')
     working = [m for m in machines if m.revoked_at is None]
+    states = {m.id: _machine_state(m, now) for m in machines}
+    live = [m for m in working if not states[m.id].expired]
     gone = [m for m in machines if m.revoked_at is not None]
     parts.append(
-        "<section><h2>Connected machines</h2>"
-        f"<p>{len(working)} with a working key. "
-        '<a href="/connect">Connect another</a>.</p></section>'
+        f'<div class="mx-head"><h2>Connected machines <span>{len(live)} with a working key'
+        '</span></h2><a class="btn" href="/connect">Connect another machine</a></div>'
     )
-    for m in working:
-        ident = escape(m.id)
-        used = _ago(m.last_used_at) if m.last_used_at else ""
-        facts = [
-            (
-                f"<dt>Key</dt><dd>renews itself weekly; this one issued "
-                f"{escape(_ago(m.created_at) or 'just now')}</dd>"
-                if m.rotating
-                else f"<dt>Connected</dt><dd>{escape(_ago(m.created_at) or 'just now')}</dd>"
-            ),
-            f"<dt>Last used</dt><dd>{escape(used or 'not since it connected')}</dd>",
-            f"<dt>Pages</dt><dd>{m.pages}</dd>",
-            "<dt>Sessions</dt><dd>"
-            + (escape(", ".join(m.sessions)) if m.sessions else "none labelled yet")
-            + "</dd>",
-        ]
-        if m.label and m.label != m.agent:
-            facts.insert(0, f"<dt>Files pages as</dt><dd>{escape(m.agent)}</dd>")
-        if confirm == m.id:
-            action = (
-                f'<p class="err">Revoke {escape(m.name)}? Its key stops working at once, '
-                "for every agent on that machine. Its pages stay. It can connect again "
-                "later with a new code.</p>"
-                f'<form method="post" action="/machines/{ident}/revoke" class="row">'
-                '<button class="btn primary" type="submit">Revoke</button>'
-                '<a class="btn" href="/machines">Cancel</a></form>'
-            )
-        else:
-            action = (
-                f'<form method="post" action="/machines/{ident}/rename" class="row">'
-                f'<input name="label" value="{escape(m.name)}" aria-label="Name" autocomplete="off">'
-                '<button class="btn" type="submit">Rename</button>'
-                f'<a class="btn" href="/machines?revoke={ident}">Revoke</a></form>'
-            )
-        if confirm != m.id:
-            action += _belongs_form(ident, m.agent, people_rows, mine or {})
-        if mine and m.agent in mine:
-            facts.append(
-                f"<dt>Belongs to</dt><dd>{escape(dict(people_rows).get(mine[m.agent], mine[m.agent]))}</dd>"
-            )
-        parts.append(
-            f"<section><h2>{escape(m.name)}</h2><dl>{''.join(facts)}</dl>{action}</section>"
+
+    def matches(m, which: str) -> bool:
+        if which == "shared":
+            return not _is_personal(m, mine)
+        if which == "personal":
+            return _is_personal(m, mine)
+        if which == "attention":
+            return states[m.id].attn
+        return True
+
+    counts = {
+        key: sum(1 for m in working if matches(m, key)) for key, _ in _MACHINE_FILTERS
+    }
+    pills = "".join(
+        f'<input class="mx-fr" type="radio" name="mx-filter" id="mx-f-{key}"'
+        f"{' checked' if key == 'all' else ''}>"
+        f'<label for="mx-f-{key}">{label}<span class="mx-n">{counts[key]}</span></label>'
+        for key, label in _MACHINE_FILTERS
+    )
+    parts.append(
+        f'<div class="mx-filters" role="group" aria-label="Filter machines">{pills}</div>'
+    )
+    empties = "".join(
+        f'<p class="mx-empty" data-for="{key}">'
+        + (
+            "Nothing needs attention. Every working key is live."
+            if key == "attention"
+            else "No machines here."
         )
+        + "</p>"
+        for key, _ in _MACHINE_FILTERS
+        if not counts[key]
+    )
+    cards = "".join(
+        _machine_card(
+            m,
+            states[m.id],
+            _machine_owner(m, people_rows, mine),
+            confirm,
+            people_rows,
+            mine,
+        )
+        for m in working
+    )
+    parts.append(f'<div class="mx-grid">{cards}{empties}</div>')
     if gone:
-        rows = "".join(
-            f"<li>{escape(m.name)} &middot; revoked {escape(_ago(m.revoked_at) or '')}</li>"
+        cards = "".join(
+            _machine_card(
+                m,
+                states[m.id],
+                _machine_owner(m, people_rows, mine),
+                "",
+                people_rows,
+                mine,
+            )
             for m in gone
         )
         parts.append(
-            f"<section><details><summary>Revoked ({len(gone)})</summary><ul>{rows}</ul>"
-            "</details></section>"
+            f'<details class="mx-fold mx-gone"><summary>Revoked ({len(gone)})</summary>'
+            f'<div class="mx-grid">{cards}</div></details>'
         )
-    if apps:
-        parts.append(_apps_section(apps, confirm_app))
     parts.append("</div>")
+    if apps:
+        parts.append(
+            f'<div class="cx mx-apps">{_apps_section(apps, confirm_app)}</div>'
+        )
     return "".join(parts)
 
 
@@ -3197,7 +3515,7 @@ def starter_prompt() -> str:
     read and what to tell him -- so it is safe in any chat and any transcript
     (homelab-ij8.102)."""
     return (
-        "Connect this machine to my Ream (formerly artifacts), so you can publish pages "
+        "Connect this machine to my Ream, so you can publish pages "
         "for me and ask me questions on them. Read "
         f"{gallery_origin().rstrip('/')}/api/v1/agents.txt and follow it. When it "
         "gives you a code, tell me the code and wait while I approve it. Never "
@@ -3215,10 +3533,25 @@ def _alias_note(typed: str | None, resolved: str | None) -> str:
     return ""
 
 
-def _connect_choice(taken: str, name: str, pending) -> str:
+def _taken_belongs_to(db, taken: str) -> str:
+    """The shown name of the person the existing agent `taken` was marked for
+    (`agent_person`, slice 4), or "" for a shared agent."""
+    if not taken:
+        return ""
+    with db.connect() as conn:
+        row = conn.execute(
+            "select k.person, p.name from agent_person k"
+            " left join person p on p.id = k.person where k.agent = %s",
+            (taken,),
+        ).fetchone()
+    return "" if row is None else agents.person_label(row[0], row[1])
+
+
+def _connect_choice(taken: str, name: str, pending, belongs: str = "") -> str:
     """The two ways to approve a request whose name belongs to an existing agent.
     "New agent" comes first in the form so Enter in the name box never picks the
-    move; "Same agent" needs its own deliberate press."""
+    move; "Same agent" needs its own deliberate press. An agent marked as one
+    person's says so: a new machine given to it reads what that person reads."""
     return (
         f'<p class="err">{escape(taken)} is already an agent. Is this its new machine, '
         "or a different agent?</p>"
@@ -3230,8 +3563,14 @@ def _connect_choice(taken: str, name: str, pending) -> str:
         f"<p>Or give the machine to {escape(taken)} itself: its pages, comments and "
         "decisions stay with it. Its earlier keys keep working until this machine's "
         "key is first used, then they stop.</p>"
-        '<div class="row"><button class="btn primary" type="submit" name="choice" '
-        f'value="same">Same agent, new machine</button>'
+        + (
+            f'<p class="belongs-note"><strong>{escape(taken)} belongs to {escape(belongs)}: '
+            f"this machine will read what {escape(belongs)} reads.</strong></p>"
+            if belongs
+            else ""
+        )
+        + '<div class="row"><button class="btn primary" type="submit" name="choice" '
+        'value="same">Same agent, new machine</button>'
         '<button class="btn" type="submit" formaction="/connect/deny">Deny</button>'
         '<a class="btn" href="/connect">Cancel</a></div>'
     )
@@ -3245,6 +3584,7 @@ def _connect_page(
     name: str = "",
     alias_note: str = "",
     taken: str = "",
+    belongs: str = "",
 ) -> str:
     """The page he approves a machine on. Step one asks for the code his agent
     is showing; step two shows that one request, lets him name the machine,
@@ -3289,7 +3629,7 @@ def _connect_page(
             f'<input type="hidden" name="request_id" value="{escape(pending.id)}">'
             f'<input type="hidden" name="code" value="{escape(pending.code)}">'
             + (
-                _connect_choice(taken, name, pending)
+                _connect_choice(taken, name, pending, belongs)
                 if taken
                 else (
                     "<label>Name this machine"
@@ -3427,30 +3767,116 @@ class _FolderItem(NamedTuple):
     unread: bool
 
 
+# A chat app can glue the punctuation that follows a link onto it (a Markdown `*`, a closing
+# bracket or quote, a full stop), and the reader opens `/a/<id>*` and gets a 404.
+# The id is `ids.new_id()`'s: 26 characters of a-z and 2-7. The path parameter arrives already
+# percent-decoded, so `%2A` and `%E2%80%99` are `*` and the right single quote here.
+_LINK_JUNK = re.compile(r"([a-z2-7]{26})[*).,;:\]>'\"\u2019\u201d!?]+")
+
+
+def _link_with_junk(artifact_id: str, request: Request) -> RedirectResponse | None:
+    """308 to the page's own address when the path is a well-formed id plus only trailing
+    punctuation, query kept; None for anything else. Decided on syntax alone, before any
+    lookup, so a missing or not-yours id redirects exactly as a real one does and answers
+    what it always did on the other side. Only the bare `/a/<id>` address: a sub-path
+    (`/a/<id>/share*`) is not a link anyone is handed."""
+    found = _LINK_JUNK.fullmatch(artifact_id)
+    if found is None:
+        return None
+    query = request.scope.get("query_string", b"").decode("latin-1")
+    return RedirectResponse(
+        f"/a/{found.group(1)}" + (f"?{query}" if query else ""), status_code=308
+    )
+
+
+def _search_words(needle: str) -> list[str]:
+    """The words of a search: split on whitespace, at most eight."""
+    return needle.split()[:8]
+
+
+# Letters and digits SQL can compare the same on both databases (ASCII, lower-cased).
+_SQL_RUN = re.compile(r"[a-z0-9]+")
+# Most batches of `_WALL_PAGE` rows one search reads: 10,000 pages.
+_SEARCH_BATCHES = 50
+# Each later batch of a search reads this many times the one before, up to its square.
+_SEARCH_GROWTH = 4
+
+
+# Most body clauses one search's prefilter may carry, over all its words: each re-reads and
+# lower-cases the body on every row of every batch. A word that would pass it is asked of the
+# SQL as its longest run of letters and digits (one clause), which never drops a match.
+_BODY_CLAUSES = 16
+
+
+def _prefilter_words(needle: str) -> list[tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Per search word that the SQL can narrow on: (what a title, agent or id must hold,
+    the spellings a body may hold it in).
+
+    The whole word, in every stored spelling (`text_module.raw_spellings`: `it's` is `it's`,
+    `it&#39;s` or `it&amp;#39;s` in a body; a title, agent or id is raw). A word whose
+    spellings cannot be listed, or do not fit what is left of `_BODY_CLAUSES` once each later
+    word has kept one clause, falls back to its longest run of ASCII letters and digits as a
+    plain substring (whatever the word check accepts holds it in the raw text); a word with no
+    such run, an em dash or a CJK word, is left to `_matches` alone.
+    """
+    words = _search_words(needle)
+    budget = _BODY_CLAUSES
+    out = []
+    for i, word in enumerate(words):
+        spellings = text_module.raw_spellings(word)
+        if spellings is not None and len(spellings) <= budget - (len(words) - i - 1):
+            plain = (word,)
+        else:
+            run = max(_SQL_RUN.findall(word), key=len, default="")
+            if not run:
+                continue
+            spellings = plain = (run,)
+        budget -= len(spellings)
+        out.append((plain, spellings))
+    return out
+
+
+def _like(fragment: str) -> str:
+    """`fragment` as a `like` pattern that finds it anywhere (`escape '!'` on the clause)."""
+    return "%" + re.sub(r"([!%_])", r"!\1", fragment) + "%"
+
+
+def _starts_a_word(word: str, text: str) -> bool:
+    """`word` begins a word of `text` (`icon` finds `icons`, not `silicon` or `favicon`)."""
+    return re.search(r"(?<!\w)" + re.escape(word), text) is not None
+
+
 def _matches(row, needle: str) -> bool:
-    """Does this page match? Title, owning agent, and the page's own words.
+    """Does this page match? EVERY word of the search must begin a word in the title, the
+    owning agent, the page id or the page's own words (any order, not necessarily the same
+    field), compared lower-cased.
 
-    The agent is in there because on a wall with a dozen seats "what has
-    warpgate-arc published" is a question worth being able to ask, and it is
-    the same keystrokes as searching for a title.
-
-    Case-insensitive substring, deliberately: this is a wall of tens of pages,
-    not a corpus. Anything cleverer -- stemming, ranking, fuzzy matching --
-    would mean a page failing to appear for a reason he cannot see, and the
-    honest answer at this size is that everything either contains the string or
-    does not.
+    A word is matched at its start, so `icon` finds `icons` and `iconography` but not
+    `silicon`, `favicon` or `disable_icon_download`. The agent is in there because on a
+    wall with a dozen seats "what has warpgate-arc published" is a question worth asking.
+    The page's words are `text.searchable` (script, style, svg and templates dropped, so a
+    query never matches a class name or a path), not `describe`, which says "" for most pages.
     """
     artifact_id, title, _updated, agent, _v, _w, body, *_rest = row
-    haystacks = (title or "", agent or "", artifact_id or "")
-    if any(needle in h.lower() for h in haystacks):
+    words = _search_words(needle)
+    named = " ".join((title or "", agent or "", artifact_id or "")).lower()
+    left = [w for w in words if not _starts_a_word(w, named)]
+    if not left:
         return True
-    # The page's readable words. NOT `describe`, which answers "what is this
-    # page about?" and returns "" when the page does not say -- which is most
-    # pages, so searching through it silently missed them. `searchable` answers
-    # "what words are on it?", which is what a search is actually asking, and
-    # it drops script, style and inline SVG first so a query can never match a
-    # class name or a path.
-    return needle in text_module.searchable(body or "")
+    prose = text_module.searchable(body or "")
+    return all(_starts_a_word(w, prose) for w in left)
+
+
+def _title_first(rows, needle: str) -> list:
+    """Pages whose title (or agent) hold every search word ahead of those found only in
+    their body, each group in the wall's own order."""
+    words = _search_words(needle)
+
+    def key(row) -> int:
+        named = f"{row[1] or ''} {row[3] or ''}".lower()
+        return 0 if all(_starts_a_word(w, named) for w in words) else 1
+
+    return sorted(rows, key=key)
 
 
 def _search_box(query: str, view: str, base: str = "/") -> str:
@@ -4500,7 +4926,7 @@ def _shell(
     # The product's name, where a reader first meets it: the wall is "Ream",
     # every other page "<what it is> · Ream", and the foot says what it was.
     tab = "Ream" if title == "Ream" else f"{title} · Ream"
-    foot = "" if bleed else '<footer class="foot">Ream (formerly artifacts)</footer>'
+    foot = "" if bleed else '<footer class="foot">Ream</footer>'
     return (
         '<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -5590,17 +6016,87 @@ def gallery_router(db: Database) -> APIRouter:
         folder_id: str | None = None,
         grouped: bool = False,
         older: str = "",
+        needle: str = "",
+        agent: str = "",
+        bodies: bool = True,
     ):
-        """The pages of the live wall, or the archived ones.
+        """`_wall_fetch`, and with a `needle` the newest `_WALL_PAGE` pages that MATCH it.
+
+        The SQL only narrows (`_wall_fetch`); `_matches` decides, on the page's words. So
+        batches are read forward, each from where the last ended, until `_WALL_PAGE` + 1
+        rows match or the wall runs out: a search never loses a match to a false positive of
+        the SQL, and passes over the table once at most (`_SEARCH_BATCHES` batches).
+        """
+        if not needle:
+            return _wall_fetch(
+                conn, person, archived, folder_id, grouped, older, "", agent, bodies
+            )
+        kept: list = []
+        cursor = older
+        more = False
+        # The first batch is one page, so a word most pages hold (`ream`) costs what a plain
+        # wall does; each pass over the table is a full scan of the bodies, so a word that
+        # few pages hold reads wider batches (a rare word is found in a pass or two, not 50).
+        size = _WALL_PAGE
+        for _ in range(_SEARCH_BATCHES):
+            batch = _wall_fetch(
+                conn,
+                person,
+                archived,
+                folder_id,
+                grouped,
+                cursor,
+                needle,
+                agent,
+                bodies,
+                size,
+            )
+            kept.extend(r for r in batch if _matches(r, needle))
+            more = batch.more
+            if len(kept) > _WALL_PAGE or not more:
+                break
+            cursor = batch.cursor
+            size = min(size * _SEARCH_GROWTH, _WALL_PAGE * _SEARCH_GROWTH**2)
+        rows = _WallRows(_title_first(kept[:_WALL_PAGE], needle))
+        if len(kept) > _WALL_PAGE or more:
+            rows.more = True
+            rows.cursor = (
+                _wall_cursor(kept[_WALL_PAGE - 1])
+                if len(kept) > _WALL_PAGE
+                else batch.cursor
+            )
+        return rows
+
+    def _wall_fetch(
+        conn,
+        person: str,
+        archived: bool,
+        folder_id: str | None = None,
+        grouped: bool = False,
+        older: str = "",
+        needle: str = "",
+        agent: str = "",
+        bodies: bool = True,
+        size: int = 0,
+    ):
+        """The pages of the live wall, or the archived ones. `bodies` False leaves the body
+        column null: for a caller that only counts (waiting, pinned, agents).
+
+        `needle` (a lower-cased search) narrows to pages whose title, agent, id or first
+        `text_module.SEARCH_LIMIT` characters of body hold the longest run of ASCII letters and
+        digits of each word (a body stores `R&amp;D` and `it&#39;s`, and SQLite folds only ASCII
+        case, so the whole word cannot be asked). Raw body text, so a superset of what
+        `_matches` confirms. `agent` is exact.
 
         `folder_id` lists only that folder's pages. `grouped` leaves out the pages a folder
         tile stands for: a page in a folder that is not archived (live wall), or in an
         ARCHIVED folder (archived tab). A page archived on its own out of a live folder
         has no tile to hide behind, so it stays in the flat archived list.
 
-        At most `_WALL_PAGE` rows come back; `.more` says there are older ones and `.cursor`
+        At most `size` (default `_WALL_PAGE`) rows come back; `.more` says there are older ones and `.cursor`
         is what the "Older pages" link carries to fetch the next lot (`older`).
         """
+        size = size or _WALL_PAGE
         after, after_params = _after_cursor(older, person) if older else ("", ())
         if folder_id is not None:
             scope, extra = " and a.folder_id = %s", (folder_id,)
@@ -5614,6 +6110,23 @@ def gallery_router(db: Database) -> APIRouter:
             extra = ()
         else:
             scope, extra = "", ()
+        found, found_params = "", ()
+        body_sql = (
+            "lower(substr(coalesce((select v.body from version v"  # noqa: S608
+            "   where v.artifact_id = a.id and v.n = a.current_version), ''),"
+            f"   1, {text_module.SEARCH_LIMIT}))"
+        )
+        for plain, spellings in _prefilter_words(needle):
+            likes = [
+                f"lower(a.{col}) like %s escape '!'" for col in ("title", "agent", "id")
+            ]
+            found_params += tuple(_like(w) for w in plain) * 3
+            likes += [f"{body_sql} like %s escape '!'"] * len(spellings)
+            found_params += tuple(_like(w) for w in spellings)
+            found += " and (" + " or ".join(likes) + ")"
+        if agent:
+            found += " and a.agent = %s"
+            found_params += (agent,)
         fetched = conn.execute(
             # Bounded: an unpaginated list is fine at ten artifacts and a
             # page nobody can load at ten thousand. `, id desc` breaks a tie
@@ -5632,9 +6145,13 @@ def gallery_router(db: Database) -> APIRouter:
             # 2 open questions would report 24 of each. That is the classic
             # shape and it is silent -- the numbers merely look large.
             "select a.id, a.title, a.updated_at, a.agent,"  # noqa: S608
-            "       (select count(*) from version v"
-            "          where v.artifact_id = a.id) as versions,"
-            "       (select count(*) from decision d"
+            + (
+                "       (select count(*) from version v"
+                "          where v.artifact_id = a.id) as versions,"
+                if bodies
+                else "       null as versions,"
+            )
+            + "       (select count(*) from decision d"  # noqa: S608
             "          where d.artifact_id = a.id"
             "            and d.answer is null and d.kind <> 'form'"
             # A question SET ASIDE (its page archived or binned) is not waiting.
@@ -5643,41 +6160,61 @@ def gallery_router(db: Database) -> APIRouter:
             f"            and {decisions.addressed_sql('d.addressed_to', 'me.person', 'a.agent')}"
             "            and d.closed_at is null) as waiting,"
             # The CURRENT version's text: the only one whose `body` is always plain.
-            "       (select v.body from version v"
-            "          where v.artifact_id = a.id and v.n = a.current_version"
-            "       ) as body,"
+            # Only the head: a page can be megabytes, and the tile and the search read
+            # no further than `SEARCH_LIMIT` (the wall pulled up to 200 whole bodies).
+            + (
+                f"       (select substr(v.body, 1, {text_module.SEARCH_LIMIT}) from version v"  # noqa: S608
+                "          where v.artifact_id = a.id and v.n = a.current_version"
+                "       ) as body,"
+                if bodies
+                else "       null as body,"
+            )
             # The boolean only. Selecting the bytes here would pull every
             # thumbnail on the wall into memory to render a list of links.
-            "       exists (select 1 from version v"
-            "          where v.artifact_id = a.id and v.n = a.current_version"
-            "            and v.thumbnail is not null) as has_thumb,"
-            "       pp.pinned_at,"
+            + (
+                "       exists (select 1 from version v"
+                "          where v.artifact_id = a.id and v.n = a.current_version"
+                "            and v.thumbnail is not null) as has_thumb,"
+                if bodies
+                else "       false as has_thumb,"
+            )
+            + "       pp.pinned_at,"
             # WHICH SESSION last changed it, not which first published it: the
             # tile already says "Edited 5h ago" beside this, and the question a
             # reader is asking at that moment is who did THAT. Jeremy, 21 Sep,
             # choosing (b) over my recommendation: on every tile, "so you can
             # see it without opening anything".
-            "       (select v.session from version v"
-            "          where v.artifact_id = a.id"
-            "            and v.n = a.current_version) as session,"
+            + (
+                "       (select v.session from version v"
+                "          where v.artifact_id = a.id"
+                "            and v.n = a.current_version) as session,"
+                if bodies
+                else "       null as session,"
+            )
+            +
             # UNREAD: new, or changed since he last opened it (homelab-ij8.103).
             f"       {_WALL_UNREAD} as unread,"
             # WHICH PART CHANGED, when the live version is a section update
             # (Jeremy, 6 Oct, ruling 1a: "Running now: added"), and whether
             # its publisher asked for his eye. NULL/false for a whole-page
             # version, which says nothing about a part.
-            "       (select v.section from version v"
-            "          where v.artifact_id = a.id"
-            "            and v.n = a.current_version) as part,"
-            "       coalesce((select v.notify from version v"
-            "          where v.artifact_id = a.id"
-            "            and v.n = a.current_version), false) as flagged,"
-            f"       {_WALL_REPLIED_BY} as replied_by"
-            "  from artifact a"
+            + (
+                "       (select v.section from version v"  # noqa: S608
+                "          where v.artifact_id = a.id"
+                "            and v.n = a.current_version) as part,"
+                "       coalesce((select v.notify from version v"
+                "          where v.artifact_id = a.id"
+                "            and v.n = a.current_version), false) as flagged,"
+                f"       {_WALL_REPLIED_BY} as replied_by"
+                if bodies
+                else "       null as part, false as flagged, null as replied_by"
+            )
+            + "  from artifact a"
             + _PERSON_JOINS
             + " where (a.archived_at is null) = %s and a.deleted_at is null"
             + scope
             + after
+            + found
             # THE WALL SORTS ITSELF BY WHAT NEEDS HIM. Pinned first, because
             # that is him saying so explicitly. Then anything with an
             # unanswered question, because this service exists so he can
@@ -5699,11 +6236,19 @@ def gallery_router(db: Database) -> APIRouter:
             # it drops back into the order below (homelab-ij8.103, his ruling).
             f"          {_WALL_UNREAD} desc,"
             # One more than a page, to know whether an older page exists.
-            f"          a.updated_at desc, a.id desc limit {_WALL_PAGE + 1}",
-            (person, person, person, not archived, *extra, *after_params),
+            f"          a.updated_at desc, a.id desc limit {size + 1}",
+            (
+                person,
+                person,
+                person,
+                not archived,
+                *extra,
+                *after_params,
+                *found_params,
+            ),
         ).fetchall()
-        rows = _WallRows(fetched[:_WALL_PAGE])
-        if len(fetched) > _WALL_PAGE:
+        rows = _WallRows(fetched[:size])
+        if len(fetched) > size:
             rows.more = True
             rows.cursor = _wall_cursor(rows[-1])
         return rows
@@ -5809,7 +6354,11 @@ def gallery_router(db: Database) -> APIRouter:
         )
 
     def _row_view(
-        row, archived: bool = False, folder_id: str | None = None, select: bool = False
+        row,
+        archived: bool = False,
+        folder_id: str | None = None,
+        select: bool = False,
+        origin: str = "",
     ) -> str:
         """One page as a line, for the list view.
 
@@ -5878,7 +6427,7 @@ def gallery_router(db: Database) -> APIRouter:
                 ""
                 if select
                 else f"{_pin_button(artifact_id, bool(pinned_at))}"
-                f"{_tile_menu(artifact_id, title, bool(pinned_at), gallery_origin(), archived, folder_id)}"
+                f"{_tile_menu(artifact_id, title, bool(pinned_at), origin, archived, folder_id)}"
             )
             + "</li>"
         )
@@ -5898,7 +6447,12 @@ def gallery_router(db: Database) -> APIRouter:
         request: Request, person: str, folder_id: str | None = None
     ) -> HTMLResponse:
         query = (request.query_params.get("q") or "").strip()
+        needle = query.lower()
+        origin = gallery_origin()  # once, not once per tile
         chosen_agent = (request.query_params.get("agent") or "").strip()
+        if chosen_agent:
+            # A link saved before an agent was renamed still finds its pages.
+            chosen_agent = rename.resolve(db, chosen_agent)
         chosen = request.query_params.get("filter")
         # THE WALL GROUPS, A SEARCH DOES NOT. A page in a folder is hidden behind its folder
         # tile only while he is looking at the plain wall (or the plain Archived tab). Any
@@ -5929,10 +6483,28 @@ def gallery_router(db: Database) -> APIRouter:
                 rows = (
                     []
                     if shelved
-                    else _wall(conn, person, False, folder_id, older=older)
+                    else _wall(
+                        conn,
+                        person,
+                        False,
+                        folder_id,
+                        older=older,
+                        needle=needle,
+                        agent=chosen_agent,
+                    )
                 )
                 archived_rows = (
-                    _wall(conn, person, True, folder_id, older=older) if shelved else []
+                    _wall(
+                        conn,
+                        person,
+                        True,
+                        folder_id,
+                        older=older,
+                        needle=needle,
+                        agent=chosen_agent,
+                    )
+                    if shelved
+                    else []
                 )
                 pages = []
             else:
@@ -5944,25 +6516,41 @@ def gallery_router(db: Database) -> APIRouter:
                     False,
                     grouped=grouped,
                     older="" if on_archived else older,
+                    needle=needle,
+                    agent=chosen_agent,
                 )
+                # Drawn only on its own tab; elsewhere it is a count and "is there one", which
+                # needs no page text unless a search has to read it to decide.
                 archived_rows = _wall(
                     conn,
                     person,
                     True,
                     grouped=grouped,
                     older=older if on_archived else "",
+                    needle=needle,
+                    agent=chosen_agent,
+                    bodies=on_archived or bool(needle),
                 )
                 pages = [] if flat else _folder_pages(conn, person)
             # On a later page the header counts still describe the first page, so they do
-            # not change under the reader as they page.
+            # not change under the reader as they page. The counts and the agent picker take
+            # the whole wall, whatever is searched for or picked; only the Archived total
+            # follows the search (the fold must count the archived hit it offers).
             count_rows, count_archived = rows, archived_rows
-            if older:
-                if on_archived:
-                    count_archived = _wall(
-                        conn, person, True, folder_id, grouped=grouped
-                    )
-                else:
-                    count_rows = _wall(conn, person, False, folder_id, grouped=grouped)
+            if older or needle or chosen_agent:
+                count_rows = _wall(
+                    conn, person, False, folder_id, grouped=grouped, bodies=False
+                )
+            if older and on_archived:
+                count_archived = _wall(
+                    conn,
+                    person,
+                    True,
+                    folder_id,
+                    grouped=grouped,
+                    needle=needle,
+                    agent=chosen_agent,
+                )
         later = bool(older)
         paged = (
             archived_rows if on_archived else rows
@@ -6144,7 +6732,7 @@ def gallery_router(db: Database) -> APIRouter:
                     ""
                     if selecting
                     else f"{pin_button}"
-                    f"{_tile_menu(artifact_id, title, bool(pinned_at), gallery_origin(), archived, folder_id)}"
+                    f"{_tile_menu(artifact_id, title, bool(pinned_at), origin, archived, folder_id)}"
                 )
                 + "</li>"
             )
@@ -6188,22 +6776,10 @@ def gallery_router(db: Database) -> APIRouter:
         # options is a control you cannot get out of without editing the URL.
         # Archived pages do not add names of their own: a seat whose only pages
         # are archived is not somebody you filter the wall by.
-        agents = sorted(
-            {r[3] for r in (count_rows if later else rows)} | set(folder_agents)
-        )
-        if chosen_agent:
-            # A link saved before an agent was renamed still finds its pages.
-            chosen_agent = rename.resolve(db, chosen_agent)
-            rows = [r for r in rows if r[3] == chosen_agent]
-            archived_rows = [r for r in archived_rows if r[3] == chosen_agent]
-
-        needle = query.lower()
-        if needle:
-            # Both walls are filtered. Searching only the live one would hide
-            # the archived hit AND still count it in the fold's total, which
-            # reads as the search having missed something.
-            rows = [r for r in rows if _matches(r, needle)]
-            archived_rows = [r for r in archived_rows if _matches(r, needle)]
+        agents = sorted({r[3] for r in count_rows} | set(folder_agents))
+        # The search and the agent were applied where the rows were read (`_wall`), to both
+        # walls: searching only the live one would hide the archived hit AND still count it
+        # in the fold's total, which reads as the search having missed something.
 
         asked = request.query_params.get("view")
         view = (
@@ -6233,7 +6809,7 @@ def gallery_router(db: Database) -> APIRouter:
                 out.append(
                     _folder_row(row, archived, selecting)
                     if isinstance(row, _FolderItem)
-                    else _row_view(row, archived, folder_id, selecting)
+                    else _row_view(row, archived, folder_id, selecting, origin)
                 )
             if current is not None:
                 out.append("</ul>")
@@ -6697,7 +7273,7 @@ def gallery_router(db: Database) -> APIRouter:
             f'<input type="hidden" name="folder" value="{escape(fid)}">'
             f'<button class="btn{" primary" if fid == current else ""}" type="submit">'
             f"{escape(title)}{' (here)' if fid == current else ''}</button>"
-            f'<span class="who">{"yours" if mine else escape(agent) + "&#39;s"}</span></form>'
+            f'<span class="who">{"yours" if mine else escape(agent + "'s")}</span></form>'
             for fid, title, mine in choices
         )
         out = (
@@ -6865,7 +7441,7 @@ def gallery_router(db: Database) -> APIRouter:
             f'{hidden()}<input type="hidden" name="do" value="move">'
             f'<input type="hidden" name="folder" value="{escape(fid)}">'
             f'<button class="btn" type="submit">{escape(title)}</button>'
-            f'<span class="who">{"yours" if mine else escape(agents[0]) + "&#39;s"}</span></form>'
+            f'<span class="who">{"yours" if mine else escape(agents[0] + "'s")}</span></form>'
             for fid, title, mine in choices
         )
         body = (
@@ -7148,9 +7724,19 @@ def gallery_router(db: Database) -> APIRouter:
             }
             return store.version_bodies(conn, artifact_id, sorted(live))
 
+    @router.head("/a/{artifact_id}", include_in_schema=False)
+    def detail_head(artifact_id: str, request: Request) -> Response:
+        # Only a mangled link is answered: a HEAD of a clean address was a 405 (this route
+        # serves GET) and stays one, so a HEAD tells nothing about whether the id exists.
+        moved = _link_with_junk(artifact_id, request)
+        if moved is None:
+            raise HTTPException(405, "Method Not Allowed", headers={"Allow": "GET"})
+        return moved
+
     @router.get("/a/{artifact_id}", response_class=HTMLResponse)
     def detail(
         artifact_id: str,
+        request: Request,
         # "This page" or "All pages" in the comments drawer (homelab-ij8.18).
         # A query parameter rather than a separate route, because it is a
         # filter on a panel that is already open: the fragment #comments keeps
@@ -7160,7 +7746,11 @@ def gallery_router(db: Database) -> APIRouter:
         # Round 2 and later open on what changed; "0" is his Hide changes.
         changes: str = Query("1", pattern="^(0|1)$"),
         person: people.Person = people.CURRENT,
-    ) -> HTMLResponse:
+    ) -> Response:
+        # A link a chat app glued punctuation onto: on syntax alone, before any lookup.
+        moved = _link_with_junk(artifact_id, request)
+        if moved is not None:
+            return moved
         # Look the artifact up rather than framing whatever the URL said: an
         # unchecked id renders a frame pointing at an invented subdomain, and
         # the title is wanted on the page anyway.
@@ -7790,11 +8380,17 @@ def gallery_router(db: Database) -> APIRouter:
                 if suggested is not None:
                     alias_note = _alias_note(suggested, rename.resolve(db, suggested))
                 taken = connect.existing_agent(db, pending.suggested_name) or ""
+        belongs = _taken_belongs_to(db, taken)
         return HTMLResponse(
             _shell(
                 "Connect a machine",
                 _connect_page(
-                    code, pending, message, alias_note=alias_note, taken=taken
+                    code,
+                    pending,
+                    message,
+                    alias_note=alias_note,
+                    taken=taken,
+                    belongs=belongs,
                 ),
                 scripts='<script src="/connect.js" defer></script>'
                 if pending is None
@@ -7839,6 +8435,7 @@ def gallery_router(db: Database) -> APIRouter:
                 )
         else:
             taken = connect.existing_agent(db, pending.suggested_name) or ""
+            belongs = _taken_belongs_to(db, taken)
             agent = connect.clean_name(name)
             typed_name, alias_note = agent, ""
             if agent is not None:
@@ -7854,6 +8451,7 @@ def gallery_router(db: Database) -> APIRouter:
                     name=name,
                     alias_note=alias_note,
                     taken=taken,
+                    belongs=belongs,
                 )
             elif keys.is_reserved_agent_name(agent):
                 body = _connect_page(
@@ -7863,6 +8461,7 @@ def gallery_router(db: Database) -> APIRouter:
                     name=name,
                     alias_note=alias_note,
                     taken=taken,
+                    belongs=belongs,
                 )
             elif connect.app_agent_name(db, agent):
                 body = _connect_page(
@@ -7872,6 +8471,7 @@ def gallery_router(db: Database) -> APIRouter:
                     name=name,
                     alias_note=alias_note,
                     taken=taken,
+                    belongs=belongs,
                 )
             elif connect.name_in_use(db, agent):
                 body = _connect_page(
@@ -7887,6 +8487,7 @@ def gallery_router(db: Database) -> APIRouter:
                     name=name,
                     alias_note=alias_note,
                     taken=taken,
+                    belongs=belongs,
                 )
             elif connect.approve(db, pending.id, agent):
                 body = _connect_page(
