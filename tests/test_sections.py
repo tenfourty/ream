@@ -739,7 +739,7 @@ def test_every_way_into_html5lib_is_behind_the_cap():
     wide = "\u00e9" * (sections.SECTION_PAGE_MAX // 2 + 1)  # two bytes each
     assert len(wide) < sections.SECTION_PAGE_MAX < len(wide.encode())
     with pytest.raises(sections.TooLargeError, match="whole page"):
-        sections._parse("<p>" + wide + "</p>")
+        sections._parse("<p>" + wide + "</p>", sections._deadline())
     with pytest.raises(sections.TooLargeError, match="whole page"):
         sections.verify(_over_the_cap(), small, "log", "replace")
     with pytest.raises(sections.TooLargeError, match="whole page"):
@@ -753,7 +753,7 @@ def test_a_decimal_reference_over_the_digit_limit_is_too_complex_to_read():
 
     digits = "9" * (sys.get_int_max_str_digits() + 1)
     with pytest.raises(sections.TooComplexError):
-        sections._parse(f"<p>&#{digits};</p>")
+        sections._parse(f"<p>&#{digits};</p>", sections._deadline())
 
 
 def test_another_value_error_from_html5lib_is_not_taken_for_the_digit_limit(
@@ -765,9 +765,9 @@ def test_another_value_error_from_html5lib_is_not_taken_for_the_digit_limit(
     def broken(*_a, **_k):
         raise ValueError("something else entirely")
 
-    monkeypatch.setattr(html5lib, "parse", broken)
+    monkeypatch.setattr(html5lib.html5parser.HTMLParser, "mainLoop", broken)
     with pytest.raises(ValueError, match="something else") as caught:
-        sections._parse("<p>x</p>")
+        sections._parse("<p>x</p>", sections._deadline())
     assert not isinstance(caught.value, sections.TooComplexError)
 
 
@@ -942,3 +942,351 @@ def test_a_section_on_a_page_of_newlines_is_found_in_no_list():
     assert where.start == count
     assert where.inner(body) == "x"
     assert peak < 40 * 1024 * 1024, "no per-line list is made"
+
+
+# --- a section reading gives its slot back within a stated time ----------------
+
+
+def _many_tags() -> str:
+    rows = "".join(f"<li>row {i}</li>" for i in range(400))
+    return f'<!doctype html><html><body><ul id="log">{rows}</ul></body></html>'
+
+
+@pytest.mark.parametrize("limit", ["SCAN_CPU_SECONDS", "SCAN_WALL_SECONDS_PER_SLOT"])
+@pytest.mark.parametrize("call", ["check_target", "verify", "slots"])
+def test_a_section_reading_past_its_time_is_a_busy_refusal_and_gives_its_slot_back(
+    monkeypatch, limit, call
+):
+    """The reading holds a scan slot across html5lib, which has no bound of its own: past
+    the secret scan's limits it raises `scan.ScanTimeout` (a `ScanBusy`: 503 with
+    `Retry-After`, nothing stored), mid-parse, and the slot is free again."""
+    from ream import scan, scanslots
+
+    monkeypatch.setattr(scan, limit, -1.0)
+    page = _many_tags()
+    assert scanslots.in_use() == 0
+    with pytest.raises(scanslots.ScanBusy) as caught:
+        if call == "check_target":
+            sections.check_target(page, "log")
+        elif call == "verify":
+            sections.verify(page, page.replace("row 1<", "row x<"), "log", "replace")
+        else:
+            sections.slots(page)
+    assert isinstance(caught.value, scan.ScanTimeout)
+    assert scanslots.in_use() == 0
+
+
+def test_the_parse_is_stopped_between_tokens_not_only_after_it(monkeypatch):
+    """The check is inside html5lib's tokenizer loop: it raises after a few steps, with the
+    rest of the page unread."""
+    import html5lib
+
+    from ream import scan
+
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", -1.0)
+    seen = []
+    total = []
+    real_iter = html5lib._tokenizer.HTMLTokenizer.__iter__
+
+    def counting(self):
+        for token in real_iter(self):
+            seen.append(token)
+            yield token
+        total.append(len(seen))
+
+    monkeypatch.setattr(html5lib._tokenizer.HTMLTokenizer, "__iter__", counting)
+    with pytest.raises(scan.ScanTimeout):
+        sections.check_target(_many_tags(), "log")
+    assert 0 < len(seen) < 100  # it ran (64 steps), and stopped early
+    assert not total  # the tokenizer never reached its end
+
+
+@pytest.mark.scaling
+@pytest.mark.parametrize("call", ["check_target", "verify", "slots"])
+def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(call):
+    """html5lib compares each new attribute name with every earlier one of the tag, all
+    inside ONE token: on 60,000 attributes (under the page cap) that was 157 s of CPU with
+    no look at the clock. The look is between tokenizer steps, so it is stopped at
+    the limit (`scan.SCAN_CPU_SECONDS`, 10 s), and the slot is free again."""
+    import time
+
+    from ream import scan, scanslots
+
+    attrs = " ".join(f"a{i}" for i in range(60_000))
+    page = f'<div id="t"><p {attrs}>x</p></div>'
+    assert len(page) < sections.SECTION_PAGE_MAX
+    cpu, wall = time.thread_time(), time.monotonic()
+    with pytest.raises(scan.ScanTimeout):
+        if call == "check_target":
+            sections.check_target(page, "t")
+        elif call == "verify":
+            sections.verify(page, page.replace(">x<", ">y<"), "t", "replace")
+        else:
+            sections.slots(page)
+    spent = time.thread_time() - cpu
+    assert scan.SCAN_CPU_SECONDS <= spent < scan.SCAN_CPU_SECONDS + 3
+    # CPU is the bound; wall only has to be sane on a loaded runner.
+    assert time.monotonic() - wall < 3 * scan.SCAN_CPU_SECONDS
+    assert scanslots.in_use() == 0
+
+
+@pytest.mark.scaling
+@pytest.mark.parametrize("char,count", [("\x01", 500_000), ("\x85", 250_000)])
+def test_a_page_of_control_characters_is_read_fast_and_the_slot_is_freed(char, count):
+    """html5lib's input stream queued one parse error per control character, 500,000 of
+    them inside one tokenizer step, and drained them in quadratic time (91 s of CPU on
+    488 KiB, with no look at the clock). The errors are not read here, so they are not
+    queued: the page is read in well under the limit, and a slot is free after."""
+    import time
+
+    from ream import scan, scanslots
+
+    page = f'<div id="t"><p>{char * count}</p></div>'
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    cpu = time.thread_time()
+    try:
+        sections.check_target(page, "t")
+    except scan.ScanTimeout:
+        pass
+    spent = time.thread_time() - cpu
+    assert spent < scan.SCAN_CPU_SECONDS + 3
+    assert spent < 3  # in practice a tenth of a second
+    assert scanslots.in_use() == 0
+
+
+def test_switching_off_the_character_errors_leaves_the_tree_unchanged():
+    import html5lib
+    from html5lib import html5parser
+
+    page = (
+        '<div id="t"><p class="a\x01b">x\x01\x08\x0b\x7f\x85\ufdd0y</p>'
+        "<!-- \x01 --><table>\x02<tr><td>z\x1f</table></div>\x01"
+    )
+
+    def parse(watch: bool):
+        class P(html5parser.HTMLParser):
+            def mainLoop(self):
+                if watch:
+                    sections._watch(self.tokenizer, sections._deadline())
+                super().mainLoop()
+
+        tree = P(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        ).parse(page)
+        return sections._render(tree, sections._deadline())
+
+    assert parse(True) == parse(False)
+
+
+@pytest.mark.scaling
+def test_the_errors_one_step_queues_are_drained_under_the_clock(monkeypatch):
+    """One tokenizer step reads a whole CDATA section (inside `<svg>`, foreign content)
+    and queues one parse error per NUL in it: 500,000 queued items from one step, which
+    only `_WatchedTokenizer.__iter__` counts as it yields them. Without that the clock is
+    not looked at while they drain (one gap of 3.6 s of CPU here); with it, the longest
+    gap between two looks is the step that queued them (0.3 s here, kept under 1 s)."""
+    import time
+
+    from ream import scan
+
+    page = '<div id="t"><svg><![CDATA[' + "\x00" * 500_000 + "]]></svg></div>"
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    real = scan._check_deadline
+    last = [time.thread_time()]
+    gaps: list[float] = []
+
+    def check(deadline):
+        now = time.thread_time()
+        gaps.append(now - last[0])
+        last[0] = now
+        real(deadline)
+
+    monkeypatch.setattr(scan, "_check_deadline", check)
+    sections._parse(page, sections._deadline())
+    assert max(gaps) < 1.0
+    assert len(gaps) > 500_000 // sections._CHECK_EVERY
+
+
+def _formatting_rebuild_page(open_count=60_000, formats=4_000, repeats=30):
+    """Many open elements, then many DISTINCT formatting elements (so none is dropped as a
+    repeat) closed by `</p>`, then characters that each rebuild them."""
+    opened = "<x>" * open_count
+    fmt = "".join(
+        f"<{('b', 'big', 'i', 'small', 'tt', 'u', 's', 'em')[i % 8]} c{i}>"
+        for i in range(formats)
+    )
+    return f'<div id="t">{opened}<p>{fmt}' + "</p><p>x" * repeats
+
+
+@pytest.mark.scaling
+@pytest.mark.parametrize("call", ["check_target", "verify"])
+def test_rebuilding_many_formatting_elements_is_stopped_at_the_time_limit(
+    call, monkeypatch
+):
+    """html5lib's rebuild of the active formatting elements tested each stale entry against
+    the whole list of open elements: on this 218 KiB page (60,000 open, 4,000 formatting,
+    30 rebuilds) the clock was last looked at 15.8 s before it ran out, 22.8 s of CPU past a
+    10 s limit. Bounded by CPU time, not by a tight wall time; the limit is lowered to
+    3 s here, and the page takes over 10 s to read, so it must be what stops it."""
+    import time
+
+    from ream import scan, scanslots
+
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", 3.0)
+    page = _formatting_rebuild_page()
+    assert len(page) < sections.SECTION_PAGE_MAX
+    cpu = time.thread_time()
+    with pytest.raises(scan.ScanTimeout):
+        if call == "check_target":
+            sections.check_target(page, "t")
+        else:
+            sections.verify(
+                page, page.replace("</p><p>x", "</p><p>y", 1), "t", "replace"
+            )
+    spent = time.thread_time() - cpu
+    assert 3.0 <= spent < 3.0 + 1.0
+    assert scanslots.in_use() == 0
+
+
+_TREE_STRESS = {
+    "end_h1": lambda: '<div id="t">' + "<x>" * 140_000 + "</h1>" * 20_000,
+    "end_p": lambda: '<div id="t">' + "<x>" * 60_000 + "<p>" + "</p>" * 4_000,
+    "end_unmatched": lambda: '<div id="t">' + "<x>" * 90_000 + "</y>" * 50_000,
+    "li": lambda: '<div id="t">' + "<x>" * 100_000 + "<li>" * 20_000,
+    "end_body": lambda: '<div id="t">' + "<x>" * 100_000 + "</body>" * 20_000,
+    "foster": lambda: '<div id="t">' + "<x>" * 100_000 + "<table>" + "<b>x" * 5_000,
+    "adoption": lambda: '<div id="t">' + "<x>" * 100_000 + "<a><b>" + "<p></a>" * 3_000,
+    "formatting": _formatting_rebuild_page,
+}
+
+
+@pytest.mark.scaling
+@pytest.mark.parametrize("shape", sorted(_TREE_STRESS))
+def test_the_clock_is_looked_at_often_inside_the_tree_work(shape, monkeypatch):
+    """The longest CPU gap between two looks at the clock stays small on pages of tens of
+    thousands of open elements built so that one token walks the stack many times. Measured
+    0.07-0.21 s for each; `</h1>` alone was 4.7 s (12 scope walks per token, a dozen tokens
+    between looks) before a look was added to every token and every scope walk. Bounded at
+    1 s for a loaded runner. The limit is lowered to 2 s so each page runs briefly."""
+    import time
+
+    from ream import scan
+
+    assert set(_TREE_STRESS) == {
+        "end_h1", "end_p", "end_unmatched", "li", "end_body", "foster",
+        "adoption", "formatting",
+    }  # fmt: skip
+    page = _TREE_STRESS[shape]()
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", 2.0)
+    real = scan._check_deadline
+    last = [time.thread_time()]
+    gaps: list[float] = []
+
+    def check(deadline):
+        now = time.thread_time()
+        gaps.append(now - last[0])
+        last[0] = now
+        real(deadline)
+
+    monkeypatch.setattr(scan, "_check_deadline", check)
+    try:
+        sections.check_target(page, "t")
+    except scan.ScanTimeout:
+        pass
+    assert len(gaps) > 100
+    assert max(gaps) < 1.0, max(gaps)
+
+
+def test_the_set_based_rebuild_makes_the_same_tree_as_html5lib_s():
+    import html5lib
+    from html5lib import html5parser
+
+    pages = [
+        "<p><b><i>a</p><p>b</p><b>c",
+        "<div><b c=1><i>x</div><p>y<u>z</p>q",
+        "<table><tr><td><b>x</td></tr></table><i>y",
+        "<b><b><b><b>a</b></b></b></b>c<a href=x>d<p>e</a>f",
+        "<font size=1><p>a</font>b<font color=r>c",
+        "<marquee><b>x</marquee>y<b>z",
+    ]
+
+    def parse(page, mine):
+        class P(html5parser.HTMLParser):
+            def mainLoop(self):
+                if mine:
+                    import functools
+
+                    d = sections._deadline()
+                    self.tree.reconstructActiveFormattingElements = functools.partial(
+                        sections._reconstruct, self.tree, d
+                    )
+                super().mainLoop()
+
+        tree = P(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        ).parse(page)
+        return sections._render(tree, sections._deadline())
+
+    for page in pages:
+        assert parse(page, True) == parse(page, False), page
+
+
+def _expire_after(monkeypatch, where: str):
+    """Let the parse finish, then have the clock say time is up at `where`: the deadline
+    is checked only from there on."""
+    from ream import scan
+
+    real = scan._check_deadline
+    state = {"parsed": False}
+    real_parse = sections._parse
+
+    def parse(body, deadline):
+        tree = real_parse(body, deadline)
+        state["parsed"] = True
+        return tree
+
+    def check(deadline):
+        if state["parsed"] and where in _caller_names():
+            raise scan.ScanTimeout
+        real(deadline)
+
+    monkeypatch.setattr(sections, "_parse", parse)
+    monkeypatch.setattr(scan, "_check_deadline", check)
+
+
+def _caller_names() -> set[str]:
+    import sys
+
+    names, frame = set(), sys._getframe(2)
+    while frame is not None:
+        names.add(frame.f_code.co_name)
+        frame = frame.f_back
+    return names
+
+
+@pytest.mark.parametrize("where", ["_render", "_with_id", "_slots_in"])
+def test_a_walk_or_the_serialising_that_runs_over_is_refused_after_the_parse(
+    monkeypatch, where
+):
+    from ream import scan, scanslots
+
+    # Plenty outside the target too, so the serialising of the rest has items to check.
+    rows = "".join(f"<li>row {i}</li>" for i in range(400))
+    page = (
+        f'<!doctype html><html><body><ul>{rows}</ul><div id="log">x</div></body></html>'
+    )
+    _expire_after(monkeypatch, where)
+    with pytest.raises(scan.ScanTimeout):
+        sections.verify(page, page.replace(">x</div>", ">y</div>"), "log", "replace")
+    assert scanslots.in_use() == 0
+
+
+def test_a_section_reading_within_its_time_is_unchanged():
+    page = _many_tags()
+    sections.check_target(page, "log")
+    before, after = sections.verify(
+        page, page.replace("row 1<", "row x<"), "log", "replace"
+    )
+    assert before == after == set()
+    assert sections.slots(page) == frozenset()

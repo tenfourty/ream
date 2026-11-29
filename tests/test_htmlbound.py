@@ -62,9 +62,87 @@ def _handlers(name: str) -> bool:
     return name in _HANDLERS or name.startswith("handle_")
 
 
+# Builtins that can bind a module's name with no statement that does.
+_REBINDERS = frozenset(
+    {"globals", "vars", "locals", "exec", "eval", "setattr", "__import__"}
+)
+
+
+def _html5parser_is_html5libs(tree: ast.AST) -> bool:
+    """Whether, in this module, the name `html5parser` is bound only by
+    `from html5lib import html5parser`: no other import, assignment, parameter, loop or
+    `with` target, definition, `except` name or pattern of that name, and at least that one.
+    A module that names `globals`, `vars`, `locals`, `exec`, `eval`, `setattr` or `__import__`
+    is not clean either, since each can rebind the name with no statement that says so
+    (`globals().update(html5parser=...)`). It is a cheap catch, not a proof: the guard
+    claims no more against deliberate obfuscation (`getattr(builtins, ...)`, a computed
+    name), which review is for."""
+    blessed = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in _REBINDERS:
+            return False
+        if isinstance(node, ast.ImportFrom | ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if bound != "html5parser":
+                    continue
+                if (
+                    isinstance(node, ast.ImportFrom)
+                    and node.module == "html5lib"
+                    and node.level == 0
+                    and alias.name == "html5parser"
+                    and not alias.asname
+                ):
+                    blessed += 1
+                else:
+                    return False
+        elif isinstance(node, ast.Name) and node.id == "html5parser":
+            if not isinstance(node.ctx, ast.Load):
+                return False
+        elif (
+            isinstance(node, ast.arg)
+            and node.arg == "html5parser"
+            or (
+                isinstance(
+                    node,
+                    ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+                )
+                and node.name == "html5parser"
+            )
+            or isinstance(node, ast.ExceptHandler)
+            and node.name == "html5parser"
+            or (
+                isinstance(node, ast.MatchAs | ast.MatchStar)
+                and node.name == "html5parser"
+            )
+            or isinstance(node, ast.MatchMapping)
+            and node.rest == "html5parser"
+            or (
+                isinstance(node, ast.Global | ast.Nonlocal)
+                and "html5parser" in node.names
+            )
+        ):
+            return False
+    return blessed >= 1
+
+
+def _is_html5lib_parser(node: ast.Attribute, clean: bool) -> bool:
+    """`html5parser.HTMLParser`: html5lib's own class of that name (what `sections.py`
+    subclasses to look at the clock while a browser-faithful parse runs), not the standard
+    library's. Only that spelling, and only in a module where `html5parser` is bound by
+    nothing but `from html5lib import html5parser` (`clean`); any other is still named."""
+    return (
+        clean
+        and node.attr == "HTMLParser"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "html5parser"
+    )
+
+
 def _spellings(tree: ast.AST) -> list[str]:
     """What in this module names the standard parser, however it is spelled."""
     found: list[str] = []
+    clean = _html5parser_is_html5libs(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -86,7 +164,7 @@ def _spellings(tree: ast.AST) -> list[str]:
         elif isinstance(node, ast.Name) and node.id in _PARSER_NAMES:
             found.append(f"names {node.id}")
         elif isinstance(node, ast.Attribute):
-            if node.attr in _PARSER_NAMES:
+            if node.attr in _PARSER_NAMES and not _is_html5lib_parser(node, clean):
                 found.append(f"names .{node.attr}")
             if node.attr == "parser" and getattr(node.value, "id", "") == "html":
                 found.append("names html.parser")
@@ -187,6 +265,44 @@ def test_no_class_of_src_reads_html_except_through_the_bounded_base():
     sources = _the_source()
     assert str(BASE) in sources and len(sources) > 20, "the walk did not find src"
     assert violations(sources) == []
+
+
+def test_html5libs_own_parser_class_is_not_the_standard_one():
+    assert (
+        _only(
+            "from html5lib import html5parser\nclass P(html5parser.HTMLParser): ...\n"
+        )
+        == []
+    )
+    assert _only("from html import parser\nclass P(parser.HTMLParser): ...\n")
+    imp = "from html5lib import html5parser\n"
+    assert _only(
+        "html5parser = __import__('html').parser\nclass P(html5parser.HTMLParser): ...\n"
+    )
+    assert _only(
+        imp
+        + "html5parser = __import__('html').parser\nclass P(html5parser.HTMLParser): ...\n"
+    )
+    assert _only(
+        imp
+        + "import html.parser as html5parser\nclass P(html5parser.HTMLParser): ...\n"
+    )
+    assert _only(
+        imp
+        + "globals().update(html5parser=__import__('html').parser)\n"
+        + "class P(html5parser.HTMLParser): ...\n"
+    )
+    assert _only(
+        imp
+        + "setattr(__import__('sys').modules[__name__], 'html5parser', 1)\n"
+        + "class P(html5parser.HTMLParser): ...\n"
+    )
+    assert _only(imp + "def f(html5parser):\n    return html5parser.HTMLParser\n")
+    assert _only(
+        "class P(html5parser.HTMLParser): ...\n"
+    )  # never imported from html5lib
+    assert _only("import html5lib\nclass P(html5lib.HTMLParser): ...\n")
+    assert _only("from html.parser import HTMLParser\nclass P(HTMLParser): ...\n")
 
 
 def test_the_base_replaces_what_the_guard_says_it_replaces():

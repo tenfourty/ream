@@ -18,11 +18,12 @@ element is not an element, and a regex cannot tell.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from dataclasses import dataclass
 
-from ream import scanslots
+from ream import scan, scanslots, settings
 from ream.htmlbound import BoundedParser, Budget, TooComplex, is_digit_limit, unescape
 
 OPS = ("replace", "append", "prepend", "remove")
@@ -490,9 +491,146 @@ SECTION_PAGE_MAX = 512 * 1024
 class TooLargeError(SectionError): ...
 
 
-def _parse(body: str):
+def _deadline() -> scan._Deadline:
+    """The limits of one section reading, started when it holds its slot: the same as
+    the secret scan's (`scan.SCAN_CPU_SECONDS` of the thread's CPU time, and the
+    wall-clock backstop of `scan.SCAN_WALL_SECONDS_PER_SLOT` per slot), so a slot is
+    given back within them. Past either, `scan.ScanTimeout`, a `ScanBusy`: the request
+    answers 503 with `Retry-After` and nothing is stored."""
+    wall = scan.SCAN_WALL_SECONDS_PER_SLOT * settings.current().scan_slot_count()
+    return scan._Deadline(scan.SCAN_CPU_SECONDS, wall)
+
+
+# How many of html5lib's tokenizer steps (and tokens and queued errors) go by between
+# two looks at the clock. A step is one call of a tokenizer state (a run of characters,
+# not a token): a start tag of 60,000 attributes is one token but some 180,000 steps, and
+# html5lib compares each new attribute name with every earlier one inside it, so only a
+# check between steps can stop it. Each step's own work is bounded by the page cap (one
+# comparison loop or one string join over at most SECTION_PAGE_MAX). Two things a step
+# could queue without bound: the input stream's per-character error list, switched off
+# (`_watch`); and the tokenizer's own queue (one error per NUL inside CDATA, say),
+# whose items `__iter__` counts toward the same look as it yields them. The tree
+# builder's work for ONE token is the third, and a token can cost much: html5lib's rebuild
+# of the active formatting elements tested every stale entry against the whole stack of
+# open elements, and `elementInScope` walks that stack up to 12 times for one `</h1>`.
+# So the clock is looked at after every token the tokenizer yields, in `_reconstruct`
+# (a set lookup instead of the list scans) and before every `elementInScope`. Work
+# between two looks is then one call of html5lib's own tree code over at most the page
+# cap: the longest gap measured is 0.21 s of CPU, over pages of 60,000 to 140,000 open
+# elements built to stress each path (`</h1>`, `</p>`, `</y>`, `<li>`, `</body>`,
+# foster parenting, adoption agency, formatting rebuild:
+# `tests/test_sections.py::test_the_clock_is_looked_at_often_inside_the_tree_work`). Not every
+# list walk of html5lib's tree builder has a look of its own (the adoption agency's
+# `index` calls, an unmatched end tag's walk): each runs once or a bounded few times per
+# token, over the stack, and the per-token look bounds the rest.
+_CHECK_EVERY = 64
+
+
+@functools.cache
+def _watched_class():
+    from html5lib import _tokenizer
+
+    class _WatchedTokenizer(_tokenizer.HTMLTokenizer):
+        # html5lib's loop reads `self.state` once per step and calls it, so reading it
+        # is the one place every step passes through. Assigning it is unchanged.
+        @property
+        def state(self):
+            self._tick()
+            return self._state
+
+        @state.setter
+        def state(self, value) -> None:
+            self._state = value
+
+        def _tick(self) -> None:
+            self._steps += 1
+            if not self._steps % _CHECK_EVERY:
+                scan._check_deadline(self._deadline)
+
+        def __iter__(self):
+            # Every token and every parse error that comes out counts as a step and is
+            # followed by a look at the clock (the tree work for one token can be long), so a
+            # queue that one step filled is drained under the clock as well.
+            for item in super().__iter__():
+                self._tick()
+                scan._check_deadline(self._deadline)
+                yield item
+
+    return _WatchedTokenizer
+
+
+def _reconstruct(tree, deadline):
+    """html5lib's `reconstructActiveFormattingElements` with the same result, but one pass
+    over the open elements to build a set of them (its own tests every stale entry against
+    the list: entries x open elements per call, minutes on a page under the cap), and a
+    look at the clock on each call and every `_CHECK_EVERY` entries it re-opens."""
+    from html5lib.treebuilders.base import Marker
+
+    active = tree.activeFormattingElements
+    if not active:
+        return
+    scan._check_deadline(deadline)
+    marker = Marker
+    i = len(active) - 1
+    entry = active[i]
+    if entry is marker or entry in tree.openElements:
+        return
+    open_ids = {id(e) for e in tree.openElements}
+    while entry is not marker and id(entry) not in open_ids:
+        if i == 0:
+            i = -1
+            break
+        i -= 1
+        entry = active[i]
+        if not i % _CHECK_EVERY:
+            scan._check_deadline(deadline)
+    while True:
+        i += 1
+        entry = active[i]
+        clone = entry.cloneNode()
+        element = tree.insertElement(
+            {
+                "type": "StartTag",
+                "name": clone.name,
+                "namespace": clone.namespace,
+                "data": clone.attributes,
+            }
+        )
+        active[i] = element
+        if element == active[-1]:
+            break
+        if not i % _CHECK_EVERY:
+            scan._check_deadline(deadline)
+
+
+def _in_scope(tree, deadline, original, *args, **kwargs):
+    """`elementInScope`, after a look at the clock: html5lib calls it several times for one
+    token (12 for each `</h1>`), each walking the whole stack of open elements."""
+    scan._check_deadline(deadline)
+    return original(*args, **kwargs)
+
+
+def _watch(tokenizer, deadline) -> None:
+    """Make `tokenizer` (html5lib's) ask about `deadline` every `_CHECK_EVERY` steps.
+    Done by changing its class, because html5lib makes the tokenizer itself and offers
+    no way to give it another. Also stops the input stream from queueing one parse error
+    per control character (`reportCharacterErrors`): a page of 500,000 of them queued as
+    many errors inside one step, drained in quadratic time. Nothing here reads parse
+    errors, so the tree is the same (`tests/test_sections.py`)."""
+    watched = _watched_class()
+    if not isinstance(tokenizer, watched):
+        tokenizer.__class__ = watched
+        # What was assigned to `state` so far is in the instance; the property reads `_state`.
+        tokenizer._state = tokenizer.__dict__.pop("state")
+    tokenizer._steps = 0
+    tokenizer._deadline = deadline
+    tokenizer.stream.reportCharacterErrors = None
+
+
+def _parse(body: str, deadline: scan._Deadline):
     """The one way into html5lib: a page over SECTION_PAGE_MAX is refused here, so no
-    caller can hand it a page it would take minutes and a gigabyte on."""
+    caller can hand it a page it would take minutes and a gigabyte on. The parse is
+    stopped past `deadline` (there is no parse without one), by `scan.ScanTimeout`."""
     size = len(body.encode("utf-8"))
     if size > SECTION_PAGE_MAX:
         raise TooLargeError(
@@ -501,9 +639,23 @@ def _parse(body: str):
             "whole page instead"
         )
     import html5lib
+    from html5lib import html5parser
+
+    class _Parser(html5parser.HTMLParser):
+        def mainLoop(self):
+            _watch(self.tokenizer, deadline)
+            self.tree.reconstructActiveFormattingElements = functools.partial(
+                _reconstruct, self.tree, deadline
+            )
+            self.tree.elementInScope = functools.partial(
+                _in_scope, self.tree, deadline, self.tree.elementInScope
+            )
+            super().mainLoop()
 
     try:
-        return html5lib.parse(body, treebuilder="etree", namespaceHTMLElements=False)
+        tree = _Parser(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        ).parse(body)
     except ValueError as exc:
         # html5lib reads a decimal reference with `int()`, which refuses over 4300
         # digits (`sys.get_int_max_str_digits()`): a page it cannot read, not a 500.
@@ -511,9 +663,11 @@ def _parse(body: str):
         if not is_digit_limit(exc):
             raise
         raise _too_complex() from None
+    scan._check_deadline(deadline)
+    return tree
 
 
-def _render(root) -> str:
+def _render(root, deadline) -> str:
     from html5lib import serializer, treewalkers
 
     walker = treewalkers.getTreeWalker("etree")
@@ -523,15 +677,25 @@ def _render(root) -> str:
         alphabetical_attributes=True,
         resolve_entities=False,
     )
-    return out.render(walker(root))
+    # `HTMLSerializer.render` is this join over `serialize`; spelled out to look at the clock.
+    parts = []
+    for seen, piece in enumerate(out.serialize(walker(root)), 1):
+        if not seen % _CHECK_EVERY:
+            scan._check_deadline(deadline)
+        parts.append(piece)
+    return "".join(parts)
 
 
-def _with_id(root, element_id: str) -> list[tuple]:
+def _with_id(root, element_id: str, deadline) -> list[tuple]:
     """Every element whose id (the FIRST id attribute, as a browser keeps it)
     is `element_id`, as (element, parent, inside a <template>)."""
     found = []
     stack = [(root, None, False)]
+    seen = 0
     while stack:
+        seen += 1
+        if not seen % _CHECK_EVERY:
+            scan._check_deadline(deadline)
         el, parent, in_template = stack.pop()
         if not isinstance(el.tag, str):
             continue  # a comment
@@ -542,14 +706,16 @@ def _with_id(root, element_id: str) -> list[tuple]:
     return found
 
 
-def _slots_in(root) -> set[str]:
+def _slots_in(root, deadline) -> set[str]:
     """Question slots on real elements, as the page shim's querySelectorAll
     finds them -- never a match in a comment, CDATA or another attribute."""
-    return {
-        el.attrib["data-artifact-decision"]
-        for el in root.iter()
-        if isinstance(el.tag, str) and "data-artifact-decision" in el.attrib
-    }
+    found = set()
+    for seen, el in enumerate(root.iter(), 1):
+        if not seen % _CHECK_EVERY:
+            scan._check_deadline(deadline)
+        if isinstance(el.tag, str) and "data-artifact-decision" in el.attrib:
+            found.add(el.attrib["data-artifact-decision"])
+    return found
 
 
 def slots(body: str) -> frozenset:
@@ -557,11 +723,12 @@ def slots(body: str) -> frozenset:
     update that has no element to name: `store.patch_edits`. Raises TooLargeError for a
     page over SECTION_PAGE_MAX, like every other reading here."""
     with scanslots.slot():
-        return frozenset(_slots_in(_parse(body)))
+        deadline = _deadline()
+        return frozenset(_slots_in(_parse(body, deadline), deadline))
 
 
-def _one_target(root, element_id: str):
-    hits = _with_id(root, element_id)
+def _one_target(root, element_id: str, deadline):
+    hits = _with_id(root, element_id, deadline)
     if not hits:
         raise NotFoundError(
             f"a browser finds no element with id {element_id!r} on the live "
@@ -613,7 +780,8 @@ def check_target(body: str, element_id: str) -> None:
     check_readable(body)
     # A slot whatever the size: this parser's tree of a page is far larger than the page.
     with scanslots.slot():
-        _one_target(_parse(body), element_id)
+        deadline = _deadline()
+        _one_target(_parse(body, deadline), element_id, deadline)
 
 
 def verify(old: str, new: str, element_id: str, op: str) -> tuple[set, set]:
@@ -621,38 +789,43 @@ def verify(old: str, new: str, element_id: str, op: str) -> tuple[set, set]:
     inside the target element. Returns (slots before, slots after)."""
     # One slot for both readings, whatever the size (`check_target`).
     with scanslots.slot():
-        return _verify(old, new, element_id, op)
+        return _verify(old, new, element_id, op, _deadline())
 
 
-def _verify(old: str, new: str, element_id: str, op: str) -> tuple[set, set]:
-    before_tree = _parse(old)
-    target, parent = _one_target(before_tree, element_id)
+def _verify(old: str, new: str, element_id: str, op: str, deadline) -> tuple[set, set]:
+    before_tree = _parse(old, deadline)
+    target, parent = _one_target(before_tree, element_id, deadline)
     tag, attrs = target.tag, dict(target.attrib)
-    slots_before = _slots_in(before_tree)
+    slots_before = _slots_in(before_tree, deadline)
     _excise(target, parent)
-    outside_before = _render(before_tree)
+    outside_before = _render(before_tree, deadline)
+    scan._check_deadline(deadline)
 
-    after_tree = _parse(new)
-    slots_after = _slots_in(after_tree)
+    after_tree = _parse(new, deadline)
+    slots_after = _slots_in(after_tree, deadline)
     outside = OutsideChanged(
         f"this change would alter the page outside #{element_id} as a browser "
         "reads it -- nothing was changed."
     )
     if op == "remove":
-        if _with_id(after_tree, element_id):
+        if _with_id(after_tree, element_id, deadline):
             raise outside
         mark = f"<!--{_PLACEHOLDER}-->"
-        if outside_before.replace(mark, "") != _render(after_tree):
+        rendered = _render(after_tree, deadline)
+        scan._check_deadline(deadline)
+        if outside_before.replace(mark, "") != rendered:
             raise outside
         return slots_before, slots_after
-    hits = _with_id(after_tree, element_id)
+    hits = _with_id(after_tree, element_id, deadline)
     if len(hits) != 1 or hits[0][2]:
         raise outside
     el, el_parent, _ = hits[0]
     if el.tag != tag or dict(el.attrib) != attrs:
         raise outside
     _excise(el, el_parent)
-    if _render(after_tree) != outside_before:
+    rendered = _render(after_tree, deadline)
+    scan._check_deadline(deadline)
+    if rendered != outside_before:
         raise outside
     return slots_before, slots_after
 
