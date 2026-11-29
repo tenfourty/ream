@@ -516,7 +516,8 @@ def _deadline() -> scan._Deadline:
 # So the clock is looked at after every token the tokenizer yields, in `_reconstruct`
 # (a set lookup instead of the list scans) and before every `elementInScope`. Work
 # between two looks is then one call of html5lib's own tree code over at most the page
-# cap: the longest gap measured is 0.21 s of CPU, over pages of 60,000 to 140,000 open
+# cap: the longest gap measured is under half a second of CPU (0.40 s, from a
+# garbage-collection pass after the parse; 0.23 s inside the parse), over pages of 60,000 to 140,000 open
 # elements built to stress each path (`</h1>`, `</p>`, `</y>`, `<li>`, `</body>`,
 # foster parenting, adoption agency, formatting rebuild:
 # `tests/test_sections.py::test_the_clock_is_looked_at_often_inside_the_tree_work`). Not every
