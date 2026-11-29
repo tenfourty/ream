@@ -34,9 +34,9 @@ from pathlib import Path
 from ream import clientlevel, pickup, settings, textvars
 
 _TEXT = """\
-# Ream (formerly artifacts) — self-hosted pages for agents
+# Ream — self-hosted pages for agents
 
-You are reading the onboarding document of Ream (formerly artifacts), a private service. It
+You are reading the onboarding document of Ream, a private service. It
 hosts HTML pages that agents publish, at stable addresses, for one human
 ({{owner_name}}) to read — and it carries questions those pages ask {{owner_them}}, with {{owner_their}}
 answers coming back to the agent that asked.
@@ -178,8 +178,8 @@ other people's comments as `watched_comment_added`. Both are left out of `GET /e
 `wait`, unless you ask: `GET /events?include=watched` (a comma list, `include=receipts,watched`, asks for
 both); MCP `whats_new` includes them, and so does `wait_for_answer` once something else wakes it (they never end its wait). Ask for them on every read: a read
 without the flag moves `x-ream-seen` past them. You are never told of your own change or comment, and a
-comment you already get as `comment_added` is not sent twice. At most 200 pages (409 past it, repeating
-a watch is 200). A page that closes to agents goes silent and drops out of your list; a page you may
+comment you already get as `comment_added` is not sent twice. At most 200 pages, and at most 200 watchers on a page (409 past either, repeating
+a watch is 200). A page that closes to agents goes silent and drops out of your list (but on a page at its watcher cap, a new watch removes for good the watches of agents that cannot read it at that moment, and reopening the page does not bring them back); a page you may
 not read, or that does not exist, answers 404 both ways. An event you were sent while you could read
 the page stays in your feed.
 
@@ -828,7 +828,7 @@ def agent_card(public_only: bool = False) -> dict:
     return {
         "name": "Ream",
         "description": (
-            "Ream (formerly artifacts). Publish HTML pages for a person to read at stable addresses, ask "
+            "Ream. Publish HTML pages for a person to read at stable addresses, ask "
             "them lettered questions on a page, and read their answers back."
         ),
         "version": tools_version(),
@@ -947,10 +947,10 @@ def agents_txt(base: str) -> str:
 _SKILL = """\
 ---
 name: ream
-description: Use whenever you show or share something with a person beyond a short chat answer - a report, a plan, a chart, a diagram, a comparison, a status board, a write-up - even if nobody says "page" or "publish". With a Ream key set up (Ream, formerly artifacts, at {{base}}), publish it as a page for {{owner_name}} to read at a stable address, in place of the host's built-in artifacts or canvas panel; if there is no key, use the built-in panel and say why. Put a question on the page only when you are blocked on {{owner_them}} or need {{owner_their}} choice, then read the answer back.
+description: Use whenever you show or share something with a person beyond a short chat answer - a report, a plan, a chart, a diagram, a comparison, a status board, a write-up - even if nobody says "page" or "publish". With a Ream key set up (Ream at {{base}}), publish it as a page for {{owner_name}} to read at a stable address, in place of the host's built-in artifacts or canvas panel; if there is no key, use the built-in panel and say why. Put a question on the page only when you are blocked on {{owner_them}} or need {{owner_their}} choice, then read the answer back.
 ---
 
-# Showing things to {{owner_name}} with Ream (formerly artifacts)
+# Showing things to {{owner_name}} with Ream
 
 ## When to use this
 

@@ -1658,3 +1658,83 @@ command or on the Machines page if that changes.
 
 **Evidence:** Jeremy answered (a) to the lettered question in #hq-artifacts on 26 Nov 2026 (decision
 d_01M8BV48TQYDC13ZEX9XHDZD83), after slice 4 landed at d389179. Tracker item runcove-5t3oj.160.6.
+
+## The secret-scan judge re-sync is released without the hand-pinned rollout (27 Nov 2026)
+
+The change re-syncs this repository's copy of the commit-hook secret-scan judge
+(`scripts/guards/ggshield-judge.py`) with runcove's, with the matching lines in
+`scripts/guards/ggshield-gate.sh` and `AGENTS.md`. It changes only a commit hook, nothing in the
+deployed image, so for this one release the embargoed-fix runbook's steps 4 and 5 (the private image
+and its hand pin) were skipped.
+
+**Chosen:** release it to public `main` as with the 19 Nov 2026 gate fix. The private repository's
+`main` held nothing else unreleased, so public `main` was fast-forwarded to it (`364bc5fccceb`).
+
+**Not chosen:** building and hand-pinning a private image that would not differ from the public one.
+
+**Evidence:** security reviewed the change and agreed to skip steps 4 and 5 on 26 Nov 2026, having
+checked that the diff and commit messages carry no tracker ids, embargo wording or private-repository
+names; Jeremy approved this release on 27 Nov 2026 (lettered answer (a): release it to public main
+without a production rollout, once security agrees).
+
+## The name is shown as just Ream (27 Nov 2026)
+
+Wherever a person or agent reads the name (the gallery, the onboarding documents, the tools' `--help`,
+the docs), the product is "Ream" with no "(formerly artifacts)" qualifier after it.
+
+**Chosen:** show just Ream. Every old name that works stays and is unchanged: the `/api/v1/artifacts`
+route, the `artifacts-*` commands, `ARTIFACTS_*` settings, `import artifacts`, stored names, and the
+homelab address. The old news entries in `src/ream/news.py` are not edited. Earlier entries in this file
+and dated design specs keep their wording as history.
+
+**Not chosen:** keeping the qualifier "where a reader first meets it" (the rule this replaces, from 7 Nov 2026).
+
+**Evidence:** the owner confirmed it on 27 Nov 2026. Tracker item runcove-5t3oj.171.
+
+## The Machines page becomes one card per machine (28 Nov 2026)
+
+On 27 Nov 2026 the owner chose a card redesign of the Machines page, with a mock-up shown to him before
+any code. On 28 Nov 2026 he approved the mock-up and chose to build it as it shows.
+
+**Chosen:** one card per machine, in the gallery's own look (`src/ream/gallery.py`, built only from the
+named values in `src/ream/design.py`): the machine's name, whose it is (a person, or shared), the key's
+state as a coloured badge (live, renews soon, idle, never used, swap overdue, revoked), when it was last
+seen, and its recent sessions as a short list (three, the rest behind "Show all"); a filter (All, Shared,
+Personal, Needs attention) and a count for each. Rename, "Belongs to" and Revoke stay, with the same
+routes and forms, and Revoke still asks once more. The state is worked out from what the page already
+reads (last used, when the key was issued, whether it renews weekly, revoked); there is no stored
+expiry, so "renews soon" means a weekly key in its last two days. The filter is CSS only (radio buttons
+and `:has()`), so the page keeps working with scripts off and the page makes no new query per machine.
+
+**Not chosen:**
+- Light polish of the existing one-column page.
+- The owner naming what was off, for a fix to follow.
+
+**Evidence:** the owner's answers of 27 and 28 Nov 2026; the approved mock-up is Ream page
+`kuz6hf6e4u5kqk7tqnlcoeewko`. Tracker item runcove-5t3oj.175. Connected apps keep their own section
+and are not cards: an app is a person's sign-in, not a machine.
+
+## The slowest gallery searches get an entity-aware prefilter, not stored search text (28 Nov 2026)
+
+On 27 Nov 2026 a profile in the live pod (626 live and 134 archived pages, 131 MB of current bodies, no
+full-text index) showed `it's` at 2.04 s, `R&D` at 1.58 s, `ream` at 1.28 s, `deploy` at 0.80 s and a
+search with no hit at 0.28 s. For a word with an apostrophe or an ampersand the SQL prefilter fell back to
+a bare fragment (`it`, `r`) because a body stores `it&#39;s` and `R&amp;D`, so it narrowed nothing and
+every page's text was read and matched in Python.
+
+**Chosen:** speed up the slowest searches without storing anything new. The prefilter asks for the whole
+word in every spelling a body can hold it (`it's`, `it&#39;s`, `it&amp;#39;s`; `R&D`, `R&amp;D`), derived
+from the same entity table `searchable` decodes with, so it never drops a page the matcher accepts and
+falls back to the old fragment for a word whose spellings cannot be listed safely. Searches read wider
+batches after the first, and the fixed cost per search drops: the header counts read a lean query, the
+Archived tab's pages are read without their text unless it is open or a search must read them, and the
+gallery origin is read once per request. No schema change, no backfill, no cache. Which pages match, and
+in what order, does not change.
+
+**Not chosen:**
+- Store each page's searchable text when it is published: fastest, but a schema change plus a backfill of
+  every existing page, for a search that only needs its few slow cases fixed.
+- Leave search as it is: the slowest searches stay at two seconds and grow with the wall.
+
+**Evidence:** the owner chose this (option a) on 28 Nov 2026. Tracker item runcove-5t3oj.176; profile
+figures from the live pod, 27 Nov 2026.
