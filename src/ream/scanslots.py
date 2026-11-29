@@ -33,7 +33,8 @@ every scan through `settings.current()`). When all are taken it waits up to
   between two checks (64 tokenizer steps, each bounded by the page cap, or the tree work
   of one token or one scope walk, which cannot be interrupted) is not cut short; the clock
   is also looked at after every token and inside the tree builder's formatting-element
-  rebuild and scope walks, and the longest gap measured is 0.21 s of CPU, so a slot may
+  rebuild and scope walks, and the longest gap measured is under half a second of CPU (0.40 s, from a
+  garbage-collection pass after the parse; 0.23 s inside the parse), so a slot may
   be held a fraction of a second past it;
 * the secret scan (`scan.scan`, through `store._check_secrets`) is one of those: a body it
   could not scan (no slot in time, or the scan itself ran past `scan.SCAN_CPU_SECONDS` of
