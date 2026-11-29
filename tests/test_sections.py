@@ -1120,30 +1120,82 @@ def _formatting_rebuild_page(open_count=60_000, formats=4_000, repeats=30):
 
 @pytest.mark.scaling
 @pytest.mark.parametrize("call", ["check_target", "verify"])
-def test_rebuilding_many_formatting_elements_is_stopped_at_the_time_limit(call):
+def test_rebuilding_many_formatting_elements_is_stopped_at_the_time_limit(
+    call, monkeypatch
+):
     """html5lib's rebuild of the active formatting elements tested each stale entry against
     the whole list of open elements: on this 218 KiB page (60,000 open, 4,000 formatting,
     30 rebuilds) the clock was last looked at 15.8 s before it ran out, 22.8 s of CPU past a
-    10 s limit. Bounded by CPU time, not by a tight wall time."""
+    10 s limit. Bounded by CPU time, not by a tight wall time; the limit is lowered to
+    3 s here, and the page takes over 10 s to read, so it must be what stops it."""
     import time
 
     from ream import scan, scanslots
 
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", 3.0)
     page = _formatting_rebuild_page()
     assert len(page) < sections.SECTION_PAGE_MAX
     cpu = time.thread_time()
-    try:
+    with pytest.raises(scan.ScanTimeout):
         if call == "check_target":
             sections.check_target(page, "t")
         else:
             sections.verify(
                 page, page.replace("</p><p>x", "</p><p>y", 1), "t", "replace"
             )
+    spent = time.thread_time() - cpu
+    assert 3.0 <= spent < 3.0 + 1.0
+    assert scanslots.in_use() == 0
+
+
+_TREE_STRESS = {
+    "end_h1": lambda: '<div id="t">' + "<x>" * 140_000 + "</h1>" * 20_000,
+    "end_p": lambda: '<div id="t">' + "<x>" * 60_000 + "<p>" + "</p>" * 4_000,
+    "end_unmatched": lambda: '<div id="t">' + "<x>" * 90_000 + "</y>" * 50_000,
+    "li": lambda: '<div id="t">' + "<x>" * 100_000 + "<li>" * 20_000,
+    "end_body": lambda: '<div id="t">' + "<x>" * 100_000 + "</body>" * 20_000,
+    "foster": lambda: '<div id="t">' + "<x>" * 100_000 + "<table>" + "<b>x" * 5_000,
+    "adoption": lambda: '<div id="t">' + "<x>" * 100_000 + "<a><b>" + "<p></a>" * 3_000,
+    "formatting": _formatting_rebuild_page,
+}
+
+
+@pytest.mark.scaling
+@pytest.mark.parametrize("shape", sorted(_TREE_STRESS))
+def test_the_clock_is_looked_at_often_inside_the_tree_work(shape, monkeypatch):
+    """The longest CPU gap between two looks at the clock stays small on pages of tens of
+    thousands of open elements built so that one token walks the stack many times. Measured
+    0.07-0.21 s for each; `</h1>` alone was 4.7 s (12 scope walks per token, a dozen tokens
+    between looks) before a look was added to every token and every scope walk. Bounded at
+    1 s for a loaded runner. The limit is lowered to 2 s so each page runs briefly."""
+    import time
+
+    from ream import scan
+
+    assert set(_TREE_STRESS) == {
+        "end_h1", "end_p", "end_unmatched", "li", "end_body", "foster",
+        "adoption", "formatting",
+    }  # fmt: skip
+    page = _TREE_STRESS[shape]()
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", 2.0)
+    real = scan._check_deadline
+    last = [time.thread_time()]
+    gaps: list[float] = []
+
+    def check(deadline):
+        now = time.thread_time()
+        gaps.append(now - last[0])
+        last[0] = now
+        real(deadline)
+
+    monkeypatch.setattr(scan, "_check_deadline", check)
+    try:
+        sections.check_target(page, "t")
     except scan.ScanTimeout:
         pass
-    spent = time.thread_time() - cpu
-    assert spent < scan.SCAN_CPU_SECONDS + 3
-    assert scanslots.in_use() == 0
+    assert len(gaps) > 100
+    assert max(gaps) < 1.0, max(gaps)
 
 
 def test_the_set_based_rebuild_makes_the_same_tree_as_html5lib_s():

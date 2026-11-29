@@ -510,15 +510,19 @@ def _deadline() -> scan._Deadline:
 # could queue without bound: the input stream's per-character error list, switched off
 # (`_watch`); and the tokenizer's own queue (one error per NUL inside CDATA, say),
 # whose items `__iter__` counts toward the same look as it yields them. The tree
-# builder's work for ONE token is the third: its rebuild of the active formatting
-# elements (`_reconstruct`) tested every stale entry against the whole stack of open
-# elements, a list scan each, so a few tokens cost minutes (22.8 s of CPU past a 10 s
-# limit on a 218 KiB page). That rebuild now looks up a set and looks at the clock on
-# each call and every `_CHECK_EVERY` entries. The other tree paths (the adoption agency,
-# foster parenting, clearing the active list, scope tests) were measured at under 0.4 s
-# between looks on pages built to stress each (`tests/test_sections.py`), and each is
-# bounded by the page cap, but they are not cut short: the clock may be late by the work
-# of one such token, a fraction of a second in everything measured.
+# builder's work for ONE token is the third, and a token can cost much: html5lib's rebuild
+# of the active formatting elements tested every stale entry against the whole stack of
+# open elements, and `elementInScope` walks that stack up to 12 times for one `</h1>`.
+# So the clock is looked at after every token the tokenizer yields, in `_reconstruct`
+# (a set lookup instead of the list scans) and before every `elementInScope`. Work
+# between two looks is then one call of html5lib's own tree code over at most the page
+# cap: the longest gap measured is 0.21 s of CPU, over pages of 60,000 to 140,000 open
+# elements built to stress each path (`</h1>`, `</p>`, `</y>`, `<li>`, `</body>`,
+# foster parenting, adoption agency, formatting rebuild:
+# `tests/test_sections.py::test_the_clock_is_looked_at_often_inside_the_tree_work`). Not every
+# list walk of html5lib's tree builder has a look of its own (the adoption agency's
+# `index` calls, an unmatched end tag's walk): each runs once or a bounded few times per
+# token, over the stack, and the per-token look bounds the rest.
 _CHECK_EVERY = 64
 
 
@@ -544,10 +548,12 @@ def _watched_class():
                 scan._check_deadline(self._deadline)
 
         def __iter__(self):
-            # Every token and every parse error that comes out counts as a step, so a
+            # Every token and every parse error that comes out counts as a step and is
+            # followed by a look at the clock (the tree work for one token can be long), so a
             # queue that one step filled is drained under the clock as well.
             for item in super().__iter__():
                 self._tick()
+                scan._check_deadline(self._deadline)
                 yield item
 
     return _WatchedTokenizer
@@ -558,11 +564,13 @@ def _reconstruct(tree, deadline):
     over the open elements to build a set of them (its own tests every stale entry against
     the list: entries x open elements per call, minutes on a page under the cap), and a
     look at the clock on each call and every `_CHECK_EVERY` entries it re-opens."""
+    from html5lib.treebuilders.base import Marker
+
     active = tree.activeFormattingElements
     if not active:
         return
     scan._check_deadline(deadline)
-    marker = None  # html5lib's `Marker`
+    marker = Marker
     i = len(active) - 1
     entry = active[i]
     if entry is marker or entry in tree.openElements:
@@ -593,6 +601,13 @@ def _reconstruct(tree, deadline):
             break
         if not i % _CHECK_EVERY:
             scan._check_deadline(deadline)
+
+
+def _in_scope(tree, deadline, original, *args, **kwargs):
+    """`elementInScope`, after a look at the clock: html5lib calls it several times for one
+    token (12 for each `</h1>`), each walking the whole stack of open elements."""
+    scan._check_deadline(deadline)
+    return original(*args, **kwargs)
 
 
 def _watch(tokenizer, deadline) -> None:
@@ -631,6 +646,9 @@ def _parse(body: str, deadline: scan._Deadline):
             _watch(self.tokenizer, deadline)
             self.tree.reconstructActiveFormattingElements = functools.partial(
                 _reconstruct, self.tree, deadline
+            )
+            self.tree.elementInScope = functools.partial(
+                _in_scope, self.tree, deadline, self.tree.elementInScope
             )
             super().mainLoop()
 
