@@ -509,8 +509,16 @@ def _deadline() -> scan._Deadline:
 # comparison loop or one string join over at most SECTION_PAGE_MAX). Two things a step
 # could queue without bound: the input stream's per-character error list, switched off
 # (`_watch`); and the tokenizer's own queue (one error per NUL inside CDATA, say),
-# whose items `__iter__` counts toward the same look as it yields them. So the clock is
-# never more than a few tens of milliseconds late.
+# whose items `__iter__` counts toward the same look as it yields them. The tree
+# builder's work for ONE token is the third: its rebuild of the active formatting
+# elements (`_reconstruct`) tested every stale entry against the whole stack of open
+# elements, a list scan each, so a few tokens cost minutes (22.8 s of CPU past a 10 s
+# limit on a 218 KiB page). That rebuild now looks up a set and looks at the clock on
+# each call and every `_CHECK_EVERY` entries. The other tree paths (the adoption agency,
+# foster parenting, clearing the active list, scope tests) were measured at under 0.4 s
+# between looks on pages built to stress each (`tests/test_sections.py`), and each is
+# bounded by the page cap, but they are not cut short: the clock may be late by the work
+# of one such token, a fraction of a second in everything measured.
 _CHECK_EVERY = 64
 
 
@@ -543,6 +551,48 @@ def _watched_class():
                 yield item
 
     return _WatchedTokenizer
+
+
+def _reconstruct(tree, deadline):
+    """html5lib's `reconstructActiveFormattingElements` with the same result, but one pass
+    over the open elements to build a set of them (its own tests every stale entry against
+    the list: entries x open elements per call, minutes on a page under the cap), and a
+    look at the clock on each call and every `_CHECK_EVERY` entries it re-opens."""
+    active = tree.activeFormattingElements
+    if not active:
+        return
+    scan._check_deadline(deadline)
+    marker = None  # html5lib's `Marker`
+    i = len(active) - 1
+    entry = active[i]
+    if entry is marker or entry in tree.openElements:
+        return
+    open_ids = {id(e) for e in tree.openElements}
+    while entry is not marker and id(entry) not in open_ids:
+        if i == 0:
+            i = -1
+            break
+        i -= 1
+        entry = active[i]
+        if not i % _CHECK_EVERY:
+            scan._check_deadline(deadline)
+    while True:
+        i += 1
+        entry = active[i]
+        clone = entry.cloneNode()
+        element = tree.insertElement(
+            {
+                "type": "StartTag",
+                "name": clone.name,
+                "namespace": clone.namespace,
+                "data": clone.attributes,
+            }
+        )
+        active[i] = element
+        if element == active[-1]:
+            break
+        if not i % _CHECK_EVERY:
+            scan._check_deadline(deadline)
 
 
 def _watch(tokenizer, deadline) -> None:
@@ -579,6 +629,9 @@ def _parse(body: str, deadline: scan._Deadline):
     class _Parser(html5parser.HTMLParser):
         def mainLoop(self):
             _watch(self.tokenizer, deadline)
+            self.tree.reconstructActiveFormattingElements = functools.partial(
+                _reconstruct, self.tree, deadline
+            )
             super().mainLoop()
 
     try:
@@ -596,7 +649,7 @@ def _parse(body: str, deadline: scan._Deadline):
     return tree
 
 
-def _render(root, deadline=None) -> str:
+def _render(root, deadline) -> str:
     from html5lib import serializer, treewalkers
 
     walker = treewalkers.getTreeWalker("etree")
@@ -609,13 +662,13 @@ def _render(root, deadline=None) -> str:
     # `HTMLSerializer.render` is this join over `serialize`; spelled out to look at the clock.
     parts = []
     for seen, piece in enumerate(out.serialize(walker(root)), 1):
-        if deadline is not None and not seen % _CHECK_EVERY:
+        if not seen % _CHECK_EVERY:
             scan._check_deadline(deadline)
         parts.append(piece)
     return "".join(parts)
 
 
-def _with_id(root, element_id: str, deadline=None) -> list[tuple]:
+def _with_id(root, element_id: str, deadline) -> list[tuple]:
     """Every element whose id (the FIRST id attribute, as a browser keeps it)
     is `element_id`, as (element, parent, inside a <template>)."""
     found = []
@@ -623,7 +676,7 @@ def _with_id(root, element_id: str, deadline=None) -> list[tuple]:
     seen = 0
     while stack:
         seen += 1
-        if deadline is not None and not seen % _CHECK_EVERY:
+        if not seen % _CHECK_EVERY:
             scan._check_deadline(deadline)
         el, parent, in_template = stack.pop()
         if not isinstance(el.tag, str):
@@ -635,12 +688,12 @@ def _with_id(root, element_id: str, deadline=None) -> list[tuple]:
     return found
 
 
-def _slots_in(root, deadline=None) -> set[str]:
+def _slots_in(root, deadline) -> set[str]:
     """Question slots on real elements, as the page shim's querySelectorAll
     finds them -- never a match in a comment, CDATA or another attribute."""
     found = set()
     for seen, el in enumerate(root.iter(), 1):
-        if deadline is not None and not seen % _CHECK_EVERY:
+        if not seen % _CHECK_EVERY:
             scan._check_deadline(deadline)
         if isinstance(el.tag, str) and "data-artifact-decision" in el.attrib:
             found.add(el.attrib["data-artifact-decision"])
@@ -656,7 +709,7 @@ def slots(body: str) -> frozenset:
         return frozenset(_slots_in(_parse(body, deadline), deadline))
 
 
-def _one_target(root, element_id: str, deadline=None):
+def _one_target(root, element_id: str, deadline):
     hits = _with_id(root, element_id, deadline)
     if not hits:
         raise NotFoundError(

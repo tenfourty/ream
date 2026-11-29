@@ -1025,7 +1025,8 @@ def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(c
             sections.slots(page)
     spent = time.thread_time() - cpu
     assert scan.SCAN_CPU_SECONDS <= spent < scan.SCAN_CPU_SECONDS + 3
-    assert time.monotonic() - wall < scan.SCAN_CPU_SECONDS + 5
+    # CPU is the bound; wall only has to be sane on a loaded runner.
+    assert time.monotonic() - wall < 3 * scan.SCAN_CPU_SECONDS
     assert scanslots.in_use() == 0
 
 
@@ -1072,7 +1073,7 @@ def test_switching_off_the_character_errors_leaves_the_tree_unchanged():
         tree = P(
             tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
         ).parse(page)
-        return sections._render(tree)
+        return sections._render(tree, sections._deadline())
 
     assert parse(True) == parse(False)
 
@@ -1104,6 +1105,79 @@ def test_the_errors_one_step_queues_are_drained_under_the_clock(monkeypatch):
     sections._parse(page, sections._deadline())
     assert max(gaps) < 1.0
     assert len(gaps) > 500_000 // sections._CHECK_EVERY
+
+
+def _formatting_rebuild_page(open_count=60_000, formats=4_000, repeats=30):
+    """Many open elements, then many DISTINCT formatting elements (so none is dropped as a
+    repeat) closed by `</p>`, then characters that each rebuild them."""
+    opened = "<x>" * open_count
+    fmt = "".join(
+        f"<{('b', 'big', 'i', 'small', 'tt', 'u', 's', 'em')[i % 8]} c{i}>"
+        for i in range(formats)
+    )
+    return f'<div id="t">{opened}<p>{fmt}' + "</p><p>x" * repeats
+
+
+@pytest.mark.scaling
+@pytest.mark.parametrize("call", ["check_target", "verify"])
+def test_rebuilding_many_formatting_elements_is_stopped_at_the_time_limit(call):
+    """html5lib's rebuild of the active formatting elements tested each stale entry against
+    the whole list of open elements: on this 218 KiB page (60,000 open, 4,000 formatting,
+    30 rebuilds) the clock was last looked at 15.8 s before it ran out, 22.8 s of CPU past a
+    10 s limit. Bounded by CPU time, not by a tight wall time."""
+    import time
+
+    from ream import scan, scanslots
+
+    page = _formatting_rebuild_page()
+    assert len(page) < sections.SECTION_PAGE_MAX
+    cpu = time.thread_time()
+    try:
+        if call == "check_target":
+            sections.check_target(page, "t")
+        else:
+            sections.verify(
+                page, page.replace("</p><p>x", "</p><p>y", 1), "t", "replace"
+            )
+    except scan.ScanTimeout:
+        pass
+    spent = time.thread_time() - cpu
+    assert spent < scan.SCAN_CPU_SECONDS + 3
+    assert scanslots.in_use() == 0
+
+
+def test_the_set_based_rebuild_makes_the_same_tree_as_html5lib_s():
+    import html5lib
+    from html5lib import html5parser
+
+    pages = [
+        "<p><b><i>a</p><p>b</p><b>c",
+        "<div><b c=1><i>x</div><p>y<u>z</p>q",
+        "<table><tr><td><b>x</td></tr></table><i>y",
+        "<b><b><b><b>a</b></b></b></b>c<a href=x>d<p>e</a>f",
+        "<font size=1><p>a</font>b<font color=r>c",
+        "<marquee><b>x</marquee>y<b>z",
+    ]
+
+    def parse(page, mine):
+        class P(html5parser.HTMLParser):
+            def mainLoop(self):
+                if mine:
+                    import functools
+
+                    d = sections._deadline()
+                    self.tree.reconstructActiveFormattingElements = functools.partial(
+                        sections._reconstruct, self.tree, d
+                    )
+                super().mainLoop()
+
+        tree = P(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        ).parse(page)
+        return sections._render(tree, sections._deadline())
+
+    for page in pages:
+        assert parse(page, True) == parse(page, False), page
 
 
 def _expire_after(monkeypatch, where: str):

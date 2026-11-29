@@ -31,9 +31,9 @@ every scan through `settings.current()`). When all are taken it waits up to
   parse and every 64 items of each walk): past either, `scan.ScanTimeout`, answered 503
   as above, nothing stored, the slot given back. The limit is kept to about: the work
   between two checks (64 tokenizer steps, each bounded by the page cap, or one token's
-  tree work, which cannot be interrupted) is not cut short: measured 0.5 s on a 9 KB
-  page and 3.9 s on a 453 KiB page of about 150,000 open elements (one token's tree work),
-  so a slot may be held a few seconds past it;
+  tree work, which cannot be interrupted) is not cut short; the tree builder's rebuild of
+  the formatting elements checks the clock itself, and the longest gap measured is 0.4 s
+  of CPU, so a slot may be held a fraction of a second past it;
 * the secret scan (`scan.scan`, through `store._check_secrets`) is one of those: a body it
   could not scan (no slot in time, or the scan itself ran past `scan.SCAN_CPU_SECONDS` of
   its thread's CPU time or the wall backstop, `scan.ScanTimeout`) is never stored, the request answers 503 as above, and it is not counted
