@@ -560,52 +560,42 @@ def test_the_card_deletes_his_own_comment_and_undo_brings_it_back(browser, serve
         ctx.close()
 
 
-def _settle_from_card(pg, db, ident, root_id, timeout=10000):
-    """Click Mark settled on the card and wait for it to offer Reopen.
+def _settle_from_card(pg, db, ident, root_id, timeout=8000):
+    """Click Mark settled once on the card and wait for it to offer Reopen.
 
     runcove-5t3oj.178: on CI the Reopen button never came in 8 s after the
-    click. The click can be lost with nothing left to send another: the card is
-    redrawn from the panel (a reply's own refresh, the live loop), and a press
-    whose mouse-down lands on the old card and mouse-up on the new one is no
-    click. A person presses again, so after a moment with the thread still
-    open in the store this does too. A thread that IS settled while the card
-    shows no Reopen is a different failure (the card vanished or was not
-    redrawn, a product fault) and is reported as that, with what the page held,
-    never retried into passing."""
-    deadline = time.monotonic() + timeout / 1000
-    reopen = (
-        "() => [...document.querySelectorAll('.hovercard .hcact button')]"
-        ".some(b => b.textContent === 'Reopen')"
+    click. One click, never a second: a press lost because the card was
+    redrawn between mouse-down and mouse-up is a fault a person would meet too,
+    so it must fail. The failure says which case it was, from the store: the
+    thread still open (the click was lost) or settled with no Reopen (the card
+    vanished or was not redrawn), with the card's buttons."""
+    pg.locator(".hovercard").get_by_role("button", name="Mark settled").click()
+    try:
+        pg.wait_for_function(
+            "() => [...document.querySelectorAll('.hovercard .hcact button')]"
+            ".some(b => b.textContent === 'Reopen')",
+            timeout=timeout,
+        )
+        return
+    except sync_api.TimeoutError:
+        pass
+    row = [
+        r
+        for r in comments.list_for_artifact(db, ident, include_resolved=True)
+        if r.id == root_id
+    ]
+    stored = bool(row and row[0].resolved_at is not None)
+    seen = pg.evaluate(
+        "() => { const c = document.querySelector('.hovercard');"
+        " return c ? [...c.querySelectorAll('.hcact button')]"
+        ".map(b => b.textContent + (b.disabled ? ' (disabled)' : '')) : null }"
     )
-    clicks = 0
-    while True:
-        card = pg.locator(".hovercard")
-        if clicks == 0 or card.get_by_role("button", name="Mark settled").count():
-            card.get_by_role("button", name="Mark settled").click()
-            clicks += 1
-        try:
-            pg.wait_for_function(
-                reopen, timeout=max(1, min(2500, (deadline - time.monotonic()) * 1000))
-            )
-            return
-        except sync_api.TimeoutError:
-            pass
-        row = [
-            r
-            for r in comments.list_for_artifact(db, ident, include_resolved=True)
-            if r.id == root_id
-        ]
-        stored = bool(row and row[0].resolved_at is not None)
-        if stored or time.monotonic() >= deadline:
-            seen = pg.evaluate(
-                "() => { const c = document.querySelector('.hovercard');"
-                " return c ? [...c.querySelectorAll('.hcact button')]"
-                ".map(b => b.textContent + (b.disabled ? ' (disabled)' : '')) : null }"
-            )
-            raise AssertionError(
-                f"no Reopen on the card after {clicks} click(s): thread settled in the"
-                f" store={stored}, card buttons now={seen!r}"
-            ) from None
+    case = (
+        "settled in the store, no Reopen on the card (card vanished or not redrawn)"
+        if stored
+        else "thread still open in the store (the click was lost)"
+    )
+    raise AssertionError(f"no Reopen in {timeout} ms: {case}; card buttons={seen!r}")
 
 
 def test_the_card_replies_and_settles_in_place(browser, served, db):
