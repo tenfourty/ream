@@ -1,7 +1,6 @@
 # Named readers of a page (page readers design, 30 Nov 2026)
 
-Tracker: runcove-5t3oj.179. Slices 1 to 3 are built (the predicate, the table, the store, the agent surfaces); slice 4
-(the owner's gallery control) is planned below.
+Tracker: runcove-5t3oj.179. Slices 1 to 4 are built (the predicate, the table, the store, the agent surfaces, the owner's gallery control).
 
 ## Why
 
@@ -102,9 +101,18 @@ page later (`agents_can_read` true, by the owner, the publisher or `closed-to-ag
   `page_readers_changed` to the publisher when someone else (the owner, in slice 4's gallery) changes the list. Both are in
   `events.WATCHED_KINDS`: left out of `GET /events` and every wait unless asked for, in `whats_new` always.
 
-## Planned: slice 4 (the owner's gallery)
+## Slice 4 (the owner's gallery), built
 
-- A checklist of live agents on the owner's page detail beside the open/closed toggle (`store.set_readers(agent=None)`).
+- `GET`/`POST /a/{id}/readers` (owner only, `people.REQUIRE_OWNER`, same-origin guard on the POST): a checklist reached from the page
+  menu's "Choose which agents can read", beside the open/closed toggle. It offers every agent with a live key except the owner id,
+  the page's publisher and an app's agent (`store.reader_candidates`, the three `_apply_readers` refuses) plus any current reader,
+  and saves the whole list through `store.set_readers(agent=None)`: the same code path as `PUT /api/v1/pages/{id}/readers`, so the
+  events (`page_shared` to a new reader, `page_readers_changed` to the publisher) and the 8 cap are the same. A refused name shows
+  "Not saved: ..." and stores nothing. The menu's header line names the readers on a closed page. Twin: `PUT /api/v1/pages/{id}/readers`.
+- Tests: `tests/test_gallery_readers.py`; the route is classified in `tests/test_gate_covers_every_route.py`. The slice-3 nits are in
+  `tests/test_page_readers_api.py` (every publisher-only route, headers included; a personal key; a reader's view; MCP scope).
+- Known asymmetry, left as built: MCP has one tool, `set_page_readers`, which needs `ream:write` even to list (a key holds every
+  permission, so only a read-only signed-in app is affected; `GET /pages/{id}/readers` needs no scope).
 
 ## Risks
 
