@@ -40,6 +40,10 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("admin.py", "cmd_list_apps"): (SEED, 1),
     # `people.owner_person()` calls: "is this person the deployment's owner", by setting.
     ("access.py", "reads_sql"): (SEED, 1),  # the owner reads every live page
+    ("access.py", "agent_reads_sql"): (
+        SEED,
+        1,
+    ),  # `people.owner_person()`: owner's person reads all
     ("mcp_apps.py", "reach_of"): (SEED, 1),  # the owner's app reads as the owner
     ("people.py", "current"): (SEED, 1),  # sign-in off: the request is the owner's
     ("agents.py", "shared_owner"): (
