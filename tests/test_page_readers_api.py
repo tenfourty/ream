@@ -53,7 +53,7 @@ ROUTES = [
     ("GET", "/body", None),
     ("GET", "/versions", None),
     ("GET", "/versions/1", None),
-    ("GET", "/changes", None),
+    ("GET", "/changes?from=1", None),
     ("GET", "/comments", None),
     ("POST", "/comments", {"body": "hello"}),
     ("GET", "/screenshot", None),
@@ -79,7 +79,9 @@ READER_OK = {
     "/body",
     "/versions",
     "/versions/1",
+    "/changes?from=1",
     "/comments",
+    "/screenshot",
     "/watch",
     "/decisions",
 }
