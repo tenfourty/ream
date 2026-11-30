@@ -77,18 +77,22 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
     """Make every held comment of the page visible to the agent; returns the ids.
 
     With `emit`, one `comment_added` event per released ROOT comment, built as
-    `comments.add` builds it. Never sends a nudge. Runs in the caller's
+    `comments.add` builds it, and the same `watched_comment_added` fan-out to the
+    agents that watch the page (`watches.fan_out`, as a live comment gets it). Never
+    sends a nudge: the emissions are journalled and not fired. Runs in the caller's
     transaction."""
-    from ream import comments
+    from ream import comments, watches
 
     released = conn.execute(
         "update comment set held = false where artifact_id = %s and held"
-        " returning id, thread_root, kind, quote, body, author, created_at, resolved_at",
+        " returning id, thread_root, kind, quote, body, author, created_at, resolved_at,"
+        " author_kind, withdrawn_at, deleted_at",
         (artifact_id,),
     ).fetchall()
     if emit and released:
-        agent, page_session = conn.execute(
-            "select agent, session from artifact where id = %s", (artifact_id,)
+        page_id, title, agent, page_session = conn.execute(
+            "select id, title, agent, session from artifact where id = %s",
+            (artifact_id,),
         ).fetchone()
         released_ids = {r[0] for r in released}
         # A reply under a root GitGuardian withdrew is hidden with it: no event.
@@ -101,9 +105,19 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
                 tuple(roots),
             ).fetchall()
         }
-        for cid, root, kind, quote, body, author, _, resolved_at in sorted(
-            released, key=lambda r: (r[6], r[0])
-        ):
+        for (
+            cid,
+            root,
+            kind,
+            quote,
+            body,
+            author,
+            _,
+            resolved_at,
+            author_kind,
+            withdrawn_at,
+            deleted_at,
+        ) in sorted(released, key=lambda r: (r[6], r[0])):
             # A root gets an event unless it is resolved (the agent's list
             # hides resolved threads). A reply gets one only when its root was
             # not released with it -- the root's event covers a whole thread,
@@ -125,6 +139,22 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
                 ref_id=cid,
                 note=comments._event_note(kind, body),
                 session=page_session,
+            )
+            # The page's watchers hear it as they would a live comment (the page's own
+            # agent has the event above), unless it was withdrawn or deleted meanwhile:
+            # nothing a reader can see is left to hear of. Journalled here, fired by no one.
+            if withdrawn_at is not None or deleted_at is not None:
+                continue
+            watches.fan_out(
+                conn,
+                (page_id, title, agent),
+                "watched_comment_added",
+                actor=author,
+                summary=said,
+                ref_id=cid,
+                note=body
+                if author_kind == "human" and not comments.LABEL.get(kind)
+                else "",
             )
     return [r[0] for r in released]
 
