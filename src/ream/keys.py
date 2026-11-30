@@ -314,6 +314,20 @@ def revoke_in(
     the event goes on the agent's latest live page and is skipped when the agent has none, or
     with `event=False` (routine rotation, which would only be noise to sinks)."""
     reason = " ".join(reason.split())[:200] or "revoked"
+    # Every live key of the agent is locked before this one is revoked, so two revocations of a
+    # shared agent's last two keys at once (no `agent_person` row to serialise them) cannot each
+    # see the other's key as live and leave `page_reader` rows behind (Postgres, read committed):
+    # the second waits, then re-reads. `set_readers` locks the same rows before it grants. SQLite's
+    # write lock already serialises both.
+    owner_agent = conn.execute(
+        "select agent from agent_key where id = %s", (key_id,)
+    ).fetchone()
+    if owner_agent is not None:
+        conn.execute(
+            "select 1 from agent_key"  # noqa: S608 -- clause from the db layer, no caller input
+            " where agent = %s and revoked_at is null order by id" + conn.for_update(),
+            (owner_agent[0],),
+        ).fetchall()
     row = conn.execute(
         "update agent_key set revoked_at = %s, revoked_reason = %s, revoked_by = %s"
         " where id = %s and revoked_at is null returning agent",

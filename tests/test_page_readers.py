@@ -360,3 +360,118 @@ def test_destroying_the_page_removes_its_grants(db, page):
     store.set_readers(db, page, ["reader"], agent="owner")
     assert store.destroy(db, page, agent="owner")
     assert _rows(db) == []
+
+
+# --- the races, and reopening ------------------------------------------------------------
+
+
+@pytest.fixture()
+def lock_log(db, monkeypatch):
+    """Record the locks a transaction takes, in order. SQLite needs none (its write lock
+    serialises), so the Postgres race is pinned by what is asked for: the name lock, then a
+    `for update` on each live key row, before the grant is stored or the revocation decided."""
+    log: list[str] = []
+    with db.connect() as conn:
+        cls = type(conn)
+    real_for_update, real_lock = cls.for_update, cls.advisory_lock
+
+    def for_update(self, suffix=""):
+        log.append("for_update")
+        return real_for_update(self, suffix)
+
+    def advisory_lock(self, key):
+        log.append(f"advisory:{key}")
+        return real_lock(self, key)
+
+    monkeypatch.setattr(cls, "for_update", for_update)
+    monkeypatch.setattr(cls, "advisory_lock", advisory_lock)
+    return log
+
+
+def test_set_readers_takes_the_name_lock_then_locks_each_readers_live_keys(
+    db, page, lock_log
+):
+    store.set_readers(db, page, ["reader", "other"], agent="owner")
+    assert lock_log[0] == f"advisory:{keys.NAME_LOCK_KEY}"
+    # the page row, then one lock per named agent's key rows
+    assert lock_log.count("for_update") == 3
+
+
+def test_a_revocation_locks_the_agents_live_keys_before_it_decides(db, page, lock_log):
+    with db.connect() as conn:
+        (key_id,) = conn.execute(
+            "select id from agent_key where agent = 'reader'"
+        ).fetchone()
+    keys.revoke(db, key_id, actor="admin", reason="gone")
+    # the key rows, then the personal mark
+    assert lock_log.count("for_update") >= 2
+
+
+def test_a_grant_after_the_last_key_is_revoked_is_refused(db, page):
+    with db.connect() as conn:
+        (key_id,) = conn.execute(
+            "select id from agent_key where agent = 'reader'"
+        ).fetchone()
+    keys.revoke(db, key_id, actor="admin", reason="gone")
+    with pytest.raises(store.BadReaders):
+        store.set_readers(db, page, ["reader"], agent="owner")
+    assert _rows(db) == []
+
+
+def test_a_revocation_after_a_grant_leaves_no_row(db, page):
+    store.set_readers(db, page, ["reader"], agent="owner")
+    with db.connect() as conn:
+        (key_id,) = conn.execute(
+            "select id from agent_key where agent = 'reader'"
+        ).fetchone()
+    keys.revoke(db, key_id, actor="admin", reason="gone")
+    assert _rows(db) == []
+
+
+def test_revoking_a_shared_agents_two_keys_one_after_the_other_leaves_no_row(db, page):
+    keys.mint(db, agent="reader")  # a second live key
+    store.set_readers(db, page, ["reader"], agent="owner")
+    with db.connect() as conn:
+        ids = [
+            r[0]
+            for r in conn.execute(
+                "select id from agent_key where agent = 'reader' order by id"
+            ).fetchall()
+        ]
+    assert len(ids) == 2
+    keys.revoke(db, ids[0], actor="admin", reason="one")
+    assert [r[1] for r in _rows(db)] == ["reader"]  # still one live key
+    keys.revoke(db, ids[1], actor="admin", reason="two")
+    assert _rows(db) == []
+
+
+def test_opening_a_page_clears_its_readers_so_a_later_close_starts_bare(db, page):
+    store.set_readers(db, page, ["reader", "other"], agent="owner")
+    assert store.set_agents_can_read(db, page, True, agent="owner")
+    assert _rows(db) == []
+    assert store.set_agents_can_read(db, page, False, agent="owner")
+    assert not _can_read(db, "reader", page)
+
+
+def test_closing_a_page_keeps_its_readers(db, page):
+    store.set_readers(db, page, ["reader"], agent="owner")
+    assert store.set_agents_can_read(db, page, False, agent="owner")
+    assert [r[1] for r in _rows(db)] == ["reader"]
+
+
+def test_opening_a_page_that_is_not_yours_clears_nothing(db, page):
+    store.set_readers(db, page, ["reader"], agent="owner")
+    assert not store.set_agents_can_read(db, page, True, agent="other")
+    assert [r[1] for r in _rows(db)] == ["reader"]
+
+
+def test_the_admin_open_all_except_clears_the_readers_it_opens(db, page, monkeypatch):
+    from types import SimpleNamespace
+
+    from ream import admin
+
+    store.set_readers(db, page, ["reader"], agent="owner")
+    monkeypatch.setattr(admin, "_open_db", lambda: db)
+    admin.cmd_closed_to_agents(SimpleNamespace(open_all_except="", dry_run=False))
+    assert _rows(db) == []
+    assert store.get_owned(db, "owner", page).agents_can_read is True

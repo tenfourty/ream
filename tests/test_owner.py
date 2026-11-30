@@ -328,6 +328,7 @@ COLUMNS = [
     ("mcp_agent", "person", ""),
     ("mcp_app", "person", ""),
     ("mcp_signin", "person", ""),
+    ("page_reader", "granted_by", ""),
 ]
 
 
@@ -358,6 +359,9 @@ def _populate(db):
     comments.reopen(db, root.id, agent=None, by="jeremy")
     comments.resolve(db, root.id, by="jeremy", agent=None)
     store.mark_read(db, page.id, "jeremy")
+    # a reader he named from the gallery: `granted_by` is the owner id
+    keys.mint(db, agent="scout")
+    assert store.set_readers(db, page.id, ["scout"], agent=None) == ["scout"]
     store.set_pinned(db, page.id, True, agent=None, person="jeremy")
     frame_pass.mint(db, page.id, person="jeremy")
     with db.connect() as conn:

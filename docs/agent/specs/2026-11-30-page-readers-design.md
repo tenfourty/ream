@@ -60,9 +60,14 @@ Replaces the list. Names resolve through agent aliases and `_live_agent`; each m
 (`store.BadReaders`, nothing stored): more than 8, the owner id, an app agent (`mcp_agent`), the page's own agent. A non-empty list
 forces `agents_can_read` false (the grant is how a closed page is shared). An empty list clears. A name already a reader keeps its
 `granted_at`. Scoped like every write (`_scoped`, `widen=False`): not yours is `None`, as for a missing page. Opening the
-page later (`agents_can_read` true) leaves the rows; they are inert while it is open and apply again if it is closed.
+page later (`agents_can_read` true, by the owner, the publisher or `closed-to-agents --open-all-except`: all go through
+`set_agents_can_read`) clears the rows, so a later close starts with no readers, as the publish answer says.
 
 - `keys.revoke_in`: when an agent's last live key goes, its `page_reader` rows go (a rotation adds the new key first, so rows survive).
+  Races (Postgres): `set_readers` takes `keys.NAME_LOCK_KEY` first, then locks each named agent's live key rows `for update` before
+  it checks and inserts; `revoke_in` locks the agent's live key rows `for update` before it revokes, so a grant and a last-key
+  revoke order one way or the other (grant after revoke is refused, revoke after grant deletes the row), and two revokes of a
+  shared agent's last two keys cannot both see the other as live.
 - `rename`: `page_reader.agent` merges one row per page (`new`'s kept; a row naming a page's own agent after the move is dropped);
   `page_reader.granted_by` moves with `_PLAIN`. `owner.change_owner` moves `page_reader.granted_by` (it can be the owner id).
 - `store.transfer`: the row of the new publisher is deleted; the old publisher is not a reader unless named.

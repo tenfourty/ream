@@ -58,6 +58,7 @@ from ream import (
     folders,
     forms,
     ids,
+    keys,
     packing,
     scan,
     scanners,
@@ -2143,11 +2144,17 @@ def set_agents_can_read(
     publisher (homelab-ij8.105). `agent` None is the gallery (his wall, any
     page); an agent may only change its own. False if nothing matched."""
     where, params = _scoped(artifact_id, agent, widen=False)
-    with db.connect() as conn:
+    with db.connect() as conn, conn.transaction():
         done = conn.execute(
             f"update artifact set agents_can_read = %s {where}",  # noqa: S608 -- _scoped emits a fixed clause with placeholders, never caller text
             (can_read, *params),
         )
+        if done.rowcount > 0 and can_read:
+            # An open page needs no named readers, and rows kept here would come back to life
+            # at the next close, which says "only he and you can read this page".
+            conn.execute(
+                "delete from page_reader where artifact_id = %s", (artifact_id,)
+            )
         return done.rowcount > 0
 
 
@@ -3325,6 +3332,9 @@ def set_readers(
         raise BadReaders(f"a page may name at most {MAX_READERS} readers")
     now = datetime.now(UTC)
     with db.connect() as conn, conn.transaction():
+        # The name lock first, before any row lock, like every step that resolves or releases an
+        # agent's name: a rename that releases a name cannot run between the resolve and the insert.
+        conn.advisory_lock(keys.NAME_LOCK_KEY)
         where, params = _scoped(artifact_id, agent, widen=False)
         row = conn.execute(
             f"select agent from artifact {where}"  # noqa: S608 -- fixed clause from _scoped
@@ -3342,6 +3352,16 @@ def set_readers(
                 found = _live_agent(conn, name)
             except NoSuchAgent:
                 raise BadReaders(f"{name} is not an agent with a working key") from None
+            # Its live keys are locked until this transaction ends, so a revocation of its last
+            # key either finished first (none is live here: refused) or waits and then deletes the
+            # grant inserted below (`keys.revoke_in` locks the same rows before it decides).
+            if not conn.execute(
+                "select 1 from agent_key"  # noqa: S608 -- clause from the db layer, no caller input
+                " where agent = %s and revoked_at is null order by id"
+                + conn.for_update(),
+                (found,),
+            ).fetchall():
+                raise BadReaders(f"{name} is not an agent with a working key")
             if conn.execute(
                 "select 1 from mcp_agent where agent = %s", (found,)
             ).fetchone():

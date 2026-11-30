@@ -41,6 +41,7 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("store.py", "publish"): (COLUMN, 1),
     ("store.py", "?"): (COLUMN, 1),
     ("store.py", "set_agents_can_read"): (COLUMN, 1),
+    ("store.py", "set_readers"): (COLUMN, 1),
     ("store.py", "list_for_agent"): (COLUMN, 1),
     ("store.py", "list_readable"): (COLUMN, 1),
     ("store.py", "duplicate"): (COLUMN, 1),
@@ -116,3 +117,37 @@ def test_the_walk_sees_a_hand_written_condition():
     assert CONDITION.search(" and a.deleted_at is null and a.agents_can_read")
     assert CONDITION.search(f" or {'{table}'}.agents_can_read)")
     assert not CONDITION.search("select a.title, a.agents_can_read from artifact a")
+
+
+def test_reads_sql_is_called_nowhere_outside_access_py():
+    """`access.reads_sql` is the person's form of the read check and knows nothing of
+    `page_reader`: an agent read site that called it directly would bypass a named reader's grant
+    (and a personal key's own pages). Agent sites call `access.agent_reads_sql`, which calls it."""
+    calls = []
+    scanned = 0
+    for path in sorted(SRC.glob("*.py")):
+        if path.name == "access.py":
+            continue
+        scanned += 1
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call):
+                fn = node.func
+                name = (
+                    fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+                )
+                if name == "reads_sql":
+                    calls.append(f"{path.name}:{node.lineno}")
+    assert scanned > 10, "the walk found no files: it is broken, not the code clean"
+    assert not calls, (
+        f"access.reads_sql called outside access.py (use agent_reads_sql): {calls}"
+    )
+
+
+def test_the_reads_sql_walk_sees_a_call():
+    tree = ast.parse("x = access.reads_sql(person)\ny = reads_sql(p)")
+    names = [
+        n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+    ]
+    assert names == ["reads_sql", "reads_sql"]
