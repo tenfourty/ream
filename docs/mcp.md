@@ -9,7 +9,7 @@ speaks MCP rather than the agent API. The design is
 - **Off until set.** `REAM_MCP_PUBLIC_URL` is an origin with no path: the gallery origin
   (`REAM_GALLERY_ORIGIN`) or `https://<REAM_API_HOST>`. Anything else refuses to start. Unset,
   `/mcp` answers 404 everywhere; set, it is served on that host only.
-- **Agent keys, until sign-in is finished.** `/mcp` takes an agent key as
+- **Agent keys.** With sign-in off, or `REAM_MCP_ACCEPT_KEYS=1`, `/mcp` takes an agent key as
   `Authorization: Bearer <key>`, with exactly the key's reach on `/api/v1`. Failed keys count in
   the same limiter as `/api/v1`. `REAM_MCP_ACCEPT_KEYS` may be left unset; `0` without sign-in
   refuses to start.

@@ -2544,6 +2544,9 @@ And one consequence of this part that the deployment part must carry:
 
 ## MCP sign-in for people's agents: the build in slices (planned 8 Nov 2026)
 
+**Status (30 Nov 2026):** slices 1 to 8 are built (ledger lines below); slice 9, the by-hand trial
+from Claude.ai, has no result recorded here.
+
 **Goal:** a person adds Ream to Claude.ai (or any MCP app) as a remote connector, signs in once
 through the deployment's OIDC provider, and their Claude then reads, publishes, comments, asks and
 passes on answers as "Jeremy, via claude.ai", with no key. Keys stay for machines, offices and CI.

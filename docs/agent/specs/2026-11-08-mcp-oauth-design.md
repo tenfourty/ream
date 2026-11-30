@@ -5,7 +5,15 @@ remote connector, signs in once, and from then on their Claude publishes, reads,
 and passes on answers as them, with no key to mint or paste. Keys stay for machines, offices and
 CI. This turns the intent page "Ream in Claude.ai: sign in once, no key"
 (`4zs2zrosdnteydvi3bxrkq2pze`) into a buildable design; the build slices are in
-`docs/agent/implementation-plan.md`, "MCP sign-in for people's agents". Nothing here is built.
+`docs/agent/implementation-plan.md`, "MCP sign-in for people's agents".
+
+**As built (30 Nov 2026):** slices 1 to 8 of that plan are built and on `main`: `/mcp` with keys and
+the tools, the `/.well-known` documents and registration, the signed-in app's agent and reach,
+sign-in with consent, token exchange, refresh, revoke and the nightly lapse (`src/ream/oauth.py`,
+`oidc.py`, `mcp_apps.py`), connected apps on Machines and keys, passing on his answers, and asking
+on any page he can read. Slice 9, the by-hand trial from Claude.ai, has no result recorded here. The 90-day cap is
+confirmed (`docs/decisions.md`, 9 Nov 2026). The text below is the design as written on 8 Nov;
+where a section carries its own status note, that note is newer.
 
 Settled by the owner on 8 Nov 2026 (`docs/decisions.md`, "Ream for GitGuardian…" item 9, and
 "Ream in Claude.ai: the six sign-in choices"). Where this design follows cove's MCP sign-in and
