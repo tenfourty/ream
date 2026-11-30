@@ -64,10 +64,15 @@ page later (`agents_can_read` true, by the owner, the publisher or `closed-to-ag
 `set_agents_can_read`) clears the rows, so a later close starts with no readers, as the publish answer says.
 
 - `keys.revoke_in`: when an agent's last live key goes, its `page_reader` rows go (a rotation adds the new key first, so rows survive).
-  Races (Postgres): `set_readers` takes `keys.NAME_LOCK_KEY` first, then locks each named agent's live key rows `for update` before
-  it checks and inserts; `revoke_in` locks the agent's live key rows `for update` before it revokes, so a grant and a last-key
-  revoke order one way or the other (grant after revoke is refused, revoke after grant deletes the row), and two revokes of a
-  shared agent's last two keys cannot both see the other as live.
+  Races (Postgres; SQLite's write lock serialises these and its lock clause is empty): `set_readers` takes `keys.NAME_LOCK_KEY`
+  first, refuses the owner id, the page's own agent and an app agent, and only then locks each remaining named agent's live key
+  rows `for update ... order by id` before it checks and inserts, so it never locks the publisher's keys. `revoke_in` reads the
+  key's agent, locks that agent's live key rows (`order by id`) before it revokes, then reads the key's agent again: if a
+  concurrent rename moved it and the key is still live, it locks again under the new name, at most 5 tries, then raises
+  `RuntimeError`. `agents.set_person` locks an agent's live keys in the same `order by id`. A grant and a last-key revoke order
+  one way or the other (grant after revoke is refused, revoke after grant deletes the row), and two revokes of a shared agent's
+  last two keys cannot both see the other as live.
+  The re-point and re-lock are tested by simulating the rename between the read and the lock; no test runs two Postgres sessions.
 - `rename`: `page_reader.agent` merges one row per page (`new`'s kept; a row naming a page's own agent after the move is dropped);
   `page_reader.granted_by` moves with `_PLAIN`. `owner.change_owner` moves `page_reader.granted_by` (it can be the owner id).
 - `store.transfer`: the row of the new publisher is deleted; the old publisher is not a reader unless named.

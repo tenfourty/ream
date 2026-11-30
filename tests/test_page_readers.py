@@ -407,6 +407,41 @@ def test_a_revocation_locks_the_agents_live_keys_before_it_decides(db, page, loc
     assert lock_log.count("for_update") >= 2
 
 
+def test_a_revocation_retakes_the_lock_under_the_name_a_rename_moved_the_keys_to(
+    db, page, monkeypatch
+):
+    """A rename can re-point the keys between the read of the key's agent and the lock, so the
+    lock takes nothing: the key's agent is read again and the lock taken under the new name."""
+    with db.connect() as conn:
+        (key_id,) = conn.execute(
+            "select id from agent_key where agent = 'reader'"
+        ).fetchone()
+        cls = type(conn)
+    locked: list[str] = []
+    real_execute, real_for_update = cls.execute, cls.for_update
+    state = {"moved": False}
+
+    def execute(self, query, params=None):
+        if query.startswith("select 1 from agent_key") and " order by id" in query:
+            locked.append(params[0])
+        return real_execute(self, query, params)
+
+    def for_update(self, suffix=""):
+        # Called while the first lock's statement is built: move the keys under it.
+        if not state["moved"]:
+            state["moved"] = True
+            real_execute(
+                self,
+                "update agent_key set agent = 'renamed' where agent = 'reader'",
+            )
+        return real_for_update(self, suffix)
+
+    monkeypatch.setattr(cls, "execute", execute)
+    monkeypatch.setattr(cls, "for_update", for_update)
+    assert keys.revoke(db, key_id, actor="admin", reason="gone")
+    assert locked == ["reader", "renamed"]
+
+
 def test_a_grant_after_the_last_key_is_revoked_is_refused(db, page):
     with db.connect() as conn:
         (key_id,) = conn.execute(

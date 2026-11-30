@@ -3352,6 +3352,15 @@ def set_readers(
                 found = _live_agent(conn, name)
             except NoSuchAgent:
                 raise BadReaders(f"{name} is not an agent with a working key") from None
+            if found == publisher:
+                raise BadReaders(f"{found} publishes this page: it already reads it")
+            if conn.execute(
+                "select 1 from mcp_agent where agent = %s", (found,)
+            ).fetchone():
+                raise BadReaders(
+                    f"{found} is an app's agent: it cannot be named a reader"
+                )
+            # (The publisher and an app's agent are refused above, so their keys are never locked.)
             # Its live keys are locked until this transaction ends, so a revocation of its last
             # key either finished first (none is live here: refused) or waits and then deletes the
             # grant inserted below (`keys.revoke_in` locks the same rows before it decides).
@@ -3362,14 +3371,6 @@ def set_readers(
                 (found,),
             ).fetchall():
                 raise BadReaders(f"{name} is not an agent with a working key")
-            if conn.execute(
-                "select 1 from mcp_agent where agent = %s", (found,)
-            ).fetchone():
-                raise BadReaders(
-                    f"{found} is an app's agent: it cannot be named a reader"
-                )
-            if found == publisher:
-                raise BadReaders(f"{found} publishes this page: it already reads it")
             resolved.add(found)
         if len(resolved) > MAX_READERS:
             raise BadReaders(f"a page may name at most {MAX_READERS} readers")
