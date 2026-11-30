@@ -1,0 +1,93 @@
+# Named readers of a page (page readers design, 30 Nov 2026)
+
+Tracker: runcove-5t3oj.179. Slices 1 and 2 are built (the predicate, the table, the store); slices 3 and 4
+(the surfaces) are planned below.
+
+## Why
+
+A page closed to agents (`agents_can_read` false) is read by its publisher and the owner only. Sharing it with one
+other agent today means opening it to every agent. A closed page can name a few extra agents as **readers**.
+
+A reader reads the page as it reads any open page (the page, its versions, listings, comments, a plain comment of its own,
+the replies on a decision, watching it). It changes nothing: stats, ask, patch, delete, transfer, who-can-read and
+the readers list itself stay the publisher's (and the owner's, in the gallery).
+
+## The data
+
+```
+page_reader(artifact_id references artifact on delete cascade, agent, granted_at, granted_by,
+            primary key (artifact_id, agent))        index on (agent)
+```
+
+End of `schema.sql`; SQLite step 44 in `db.py` (`if not exists`, so the tests that rewind `user_version` and re-run
+steps keep working). No foreign key to an agent (an agent is a name). `granted_by` is the granting agent, or the owner id for the
+gallery. `migrate.py` copies it with no code change (it copies every table; `tests/test_migrate.py` seeds a row).
+An older image ignores the table: a named reader then reads nothing (fails closed).
+
+## The predicate and its sites
+
+`access.agent_reads_sql(agent, person | None, table)` is the one clause for "this agent may read this page":
+
+    (t.agent = %s or t.agents_can_read or exists (select 1 from page_reader r where r.artifact_id = t.id and r.agent = %s))
+
+With a `person` (a personal key or an app agent) it is `t.agent = %s or <reads_sql(person)>` plus the same `exists`; the
+owner's person is `(1 = 1)`. A grant binds the named agent only: it never widens to a personal key's person, and a
+person's other keys do not read through it. It has no `deleted_at` test; each caller has its own.
+
+Every site, found with `grep agents_can_read src/ream` and classified by `tests/test_read_predicate_sites.py`
+(which fails for a hand-written read condition outside `access.py`):
+
+| Site | Before | Now |
+|---|---|---|
+| `store._owned`, reader branch | `agent = %s or agents_can_read` | `agent_reads_sql(agent, None)` |
+| `store._owned`, personal key or other person's app | `access.reads_sql(person)` | `agent_reads_sql(agent, person)` |
+| `store.list_readable` | `agent = .. or agents_can_read or <person clause or bool>` | owner's app `(1 = 1)`, else `agent_reads_sql` |
+| `watches._reads` (watch, fan-out, page-full prune) | person clause, else `agent = .. or agents_can_read` | `agent_reads_sql(agent, person_of(agent))` |
+| `comments.add`, repliers who hear his answer | `a.agents_can_read` in the replier query | each replier asked `agent_reads_sql(replier, None, "a")` |
+| `api.py` decision replies (`POST /decisions/{id}/replies`) | `artifact.agent = %s or artifact.agents_can_read` | `agent_reads_sql(agent, None)` |
+| `api.py` `GET /decisions/{id}/outcomes` | same | same |
+| `access.reads_sql` | a person's signed-in app | unchanged; a grant is for agents, not for a person |
+| `admin.cmd_closed_to_agents`, `store` columns, `gallery.detail`, prose | not read conditions | classified COLUMN, LISTING or PROSE |
+
+Slice 1 changed one behaviour on purpose: a personal key or app agent reading through `_owned` or `list_readable` now also reads
+its own pages through `agent = %s` (it already did through `agent_person`/`mcp_agent`, so nothing is newly visible).
+Found and left: the two decision routes use the shared-key form (`person` None), so a personal key's person is not
+honoured there, as before; fixing it is a separate change.
+
+## Writes: `store.set_readers(db, page, names, *, agent | None, granted_by=None)`
+
+Replaces the list. Names resolve through agent aliases and `_live_agent`; each must be an agent with a live key. Refused
+(`store.BadReaders`, nothing stored): more than 8, the owner id, an app agent (`mcp_agent`), the page's own agent. A non-empty list
+forces `agents_can_read` false (the grant is how a closed page is shared). An empty list clears. A name already a reader keeps its
+`granted_at`. Scoped like every write (`_scoped`, `widen=False`): not yours is `None`, as for a missing page. Opening the
+page later (`agents_can_read` true) leaves the rows; they are inert while it is open and apply again if it is closed.
+
+- `keys.revoke_in`: when an agent's last live key goes, its `page_reader` rows go (a rotation adds the new key first, so rows survive).
+- `rename`: `page_reader.agent` merges one row per page (`new`'s kept; a row naming a page's own agent after the move is dropped);
+  `page_reader.granted_by` moves with `_PLAIN`. `owner.change_owner` moves `page_reader.granted_by` (it can be the owner id).
+- `store.transfer`: the row of the new publisher is deleted; the old publisher is not a reader unless named.
+- Destroying a page cascades its rows; a trashed page keeps them.
+
+## Planned: slice 3 (API, MCP, CLI)
+
+- `GET /api/v1/pages/{id}/readers` and `PUT /api/v1/pages/{id}/readers` (`{"readers": [..]}`, both words, publisher only, a
+  non-publisher gets the missing-page 404); a `readers` field on publish and update; the answer echoes `readers`.
+- MCP `set_page_readers`, and `readers` on `publish_page`; CLI `ream publish --readers a,b`, `ream readers ID [--set a,b | --clear]`.
+- A named reader is **not** shown the reader list (it reads the page, not its sharing): no field on its reads.
+- The client sends `agents_can_read: false` together with `readers`, and fails closed (prints that the page is closed and the
+  readers were not set) if the server's answer does not echo `readers`, as an older server would not.
+- `CLIENT_LEVEL` and `MIN_CLIENT_LEVEL` are bumped by hand in that commit.
+
+## Planned: slice 4 (the owner's gallery, the event)
+
+- A checklist of live agents on the owner's page detail beside the open/closed toggle (`store.set_readers(agent=None)`).
+- A `page_shared` event to a newly named reader, following the watched-kinds opt-in rule (left out of `GET /events` and every
+  wait unless asked for, in `whats_new` always), written in the grant's transaction.
+
+## Risks
+
+- A grant outliving its purpose: bounded by revoke-with-last-key, rename merge and the 8 cap; nothing expires by time.
+- A reader sees comments (including the owner's) and versions: it is read access to the whole page, said so in the onboarding text (slice 3).
+- Name reuse: a new machine connected under a retired name starts with no grants (revoke deletes them).
+- Two writers racing `set_readers`: the page row is locked `for update` for the whole replacement.
+- A hand-written read condition added later would skip the grant: `tests/test_read_predicate_sites.py` fails for it.

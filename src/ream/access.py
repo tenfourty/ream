@@ -4,7 +4,8 @@
 clause every store check and listing shares, so they cannot drift apart: a page
 of one of the person's personal agents (an app's `mcp_agent.person`, a key's `agent_person.person`; a
 personal key also reads its own page through the second, never through its name), or a page open to agents
-(`artifact.agents_can_read`), never one in the trash. The owner reads every live page, as the
+(`artifact.agents_can_read`), never one in the trash. An agent (`agent_reads_sql`) also reads a
+page that names it in `page_reader`. The owner reads every live page, as the
 owner's app always has. A page closed to agents that belongs to another person, or to a shared
 agent, is not readable, and the caller answers it as a page that is not there.
 
@@ -38,10 +39,20 @@ def agent_reads_sql(
 
     `person` is who `agent` reads as: None for a shared key (its own pages and pages open to agents),
     a person for a personal key or an app agent (`reads_sql`, plus its own pages). The owner's
-    person reads everything. No `deleted_at` test: the caller has its own."""
+    person reads everything. No `deleted_at` test: the caller has its own.
+
+    A page's named readers (`page_reader`) read it as the agent they name, whoever that agent
+    belongs to: the grant never widens to a personal key's person (`reads_sql` knows nothing of
+    it), and only `agent` itself matches."""
     if person is None:
-        return f"({table}.agent = %s or {table}.agents_can_read)", (agent,)
-    clause, params = reads_sql(person, table)
-    if person == people.owner_person().id:
-        return clause, params
-    return f"({table}.agent = %s or {clause})", (agent, *params)
+        base, params = f"{table}.agent = %s or {table}.agents_can_read", (agent,)
+    else:
+        clause, person_params = reads_sql(person, table)
+        if person == people.owner_person().id:
+            return clause, person_params
+        base, params = f"{table}.agent = %s or {clause}", (agent, *person_params)
+    named = (
+        f"({base} or exists (select 1 from page_reader r"  # noqa: S608 -- `table` is a fixed name from the caller
+        f" where r.artifact_id = {table}.id and r.agent = %s))"
+    )
+    return named, (*params, agent)

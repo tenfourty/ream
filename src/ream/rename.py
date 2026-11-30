@@ -54,6 +54,7 @@ _PLAIN: tuple[tuple[str, str], ...] = (
     ("event.agent", ""),
     ("event.actor", ""),
     ("connect_request.agent", ""),
+    ("page_reader.granted_by", ""),
 )
 
 
@@ -223,6 +224,7 @@ def rename_agent(
         counts["page_viewer.viewer"] = _merge_viewers(conn, old, new)
         counts["page_watch.agent"] = _merge_watches(conn, old, new)
         counts["agent_person.agent"] = _merge_person(conn, old, new)
+        counts["page_reader.agent"] = _merge_readers(conn, old, new)
 
         moved = sum(counts.values())
         already = conn.execute(
@@ -345,6 +347,27 @@ def _merge_person(conn, old: str, new: str) -> int:
             "update agent_person set agent = %s where agent = %s", (new, old)
         ).rowcount
     return conn.execute("delete from agent_person where agent = %s", (old,)).rowcount
+
+
+def _merge_readers(conn, old: str, new: str) -> int:
+    """The pages `old` was named a reader of (`page_reader`, key `(artifact_id, agent)`): one row
+    per page, `new`'s own kept where it has one. A row that would name a page's own agent (the
+    page is `new`'s after the rename, `artifact.agent` already moved) goes: a publisher is no
+    reader of its own page."""
+    dropped = conn.execute(
+        "delete from page_reader where agent = %s and artifact_id in"
+        " (select n.artifact_id from page_reader n where n.agent = %s)",
+        (old, new),
+    ).rowcount
+    moved = conn.execute(
+        "update page_reader set agent = %s where agent = %s", (new, old)
+    ).rowcount
+    own = conn.execute(
+        "delete from page_reader where agent = %s and artifact_id in"
+        " (select id from artifact where agent = %s)",
+        (new, new),
+    ).rowcount
+    return dropped + moved + own
 
 
 def _merge_watches(conn, old: str, new: str) -> int:

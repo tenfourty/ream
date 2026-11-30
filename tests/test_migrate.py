@@ -443,6 +443,11 @@ def _seed(database: Database) -> None:
             ["beta é", "a1", T0, "beta/ü", T1],
         ),
         (
+            "page_reader",
+            "artifact_id, agent, granted_at, granted_by",
+            ["a1", "beta é", T0, "owner/ü"],
+        ),
+        (
             "agent_person",
             "agent, person, set_at, set_by",
             ["beta é", "ana-é", T0, "owner/ü"],

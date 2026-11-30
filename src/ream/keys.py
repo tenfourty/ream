@@ -342,6 +342,9 @@ def revoke_in(
         (row[0],),
     ).fetchone():
         conn.execute("delete from agent_person where agent = %s", (row[0],))
+        # ... and so are the pages it was named a reader of: a name is no grant once no key holds it,
+        # and a new machine connected under it must not inherit the old one's reading.
+        conn.execute("delete from page_reader where agent = %s", (row[0],))
     if not event:
         return 1
     note_on_latest_page(

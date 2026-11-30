@@ -3292,6 +3292,92 @@ def _live_agent(conn, name: str) -> str:
     raise NoSuchAgent()
 
 
+# How many named readers one page may have.
+MAX_READERS = 8
+
+
+class BadReaders(Exception):
+    """A list of named readers the service will not store; the message says which name and why
+    (it names no key and no page of anyone else's)."""
+
+
+def set_readers(
+    db: Database,
+    artifact_id: str,
+    names: list[str],
+    *,
+    agent: str | None,
+    granted_by: str | None = None,
+) -> list[str] | None:
+    """Replace the agents named as readers of a page (`page_reader`). They READ it, as any agent
+    reads a page open to agents, and change nothing: stats, ask, patch, delete, transfer and the
+    open toggle stay the publisher's. `agent` is the publisher (scoped like every write: a page
+    that is not yours is None, the same as one that is not there), or None for the gallery (his
+    wall, any page); `granted_by` defaults to it, or to the owner id for the gallery.
+
+    Each name is resolved through agent aliases and must be an agent with a live key. Refused
+    with `BadReaders`: more than `MAX_READERS`, the owner id, an app agent (it reads as its
+    person), the page's own agent. A non-empty list also closes the page to agents
+    (`agents_can_read` false): the grant is how a closed page is shared, and an open page needs
+    none. An empty list clears every grant. Returns the stored names, sorted; a name that was
+    already a reader keeps its `granted_at`."""
+    if len(set(names)) > MAX_READERS:
+        raise BadReaders(f"a page may name at most {MAX_READERS} readers")
+    now = datetime.now(UTC)
+    with db.connect() as conn, conn.transaction():
+        where, params = _scoped(artifact_id, agent, widen=False)
+        row = conn.execute(
+            f"select agent from artifact {where}"  # noqa: S608 -- fixed clause from _scoped
+            + conn.for_update(),
+            params,
+        ).fetchone()
+        if row is None:
+            return None
+        publisher = row[0]
+        resolved: set[str] = set()
+        for name in names:
+            if name == folders.his():
+                raise BadReaders(f"{name} is not an agent")
+            try:
+                found = _live_agent(conn, name)
+            except NoSuchAgent:
+                raise BadReaders(f"{name} is not an agent with a working key") from None
+            if conn.execute(
+                "select 1 from mcp_agent where agent = %s", (found,)
+            ).fetchone():
+                raise BadReaders(
+                    f"{found} is an app's agent: it cannot be named a reader"
+                )
+            if found == publisher:
+                raise BadReaders(f"{found} publishes this page: it already reads it")
+            resolved.add(found)
+        if len(resolved) > MAX_READERS:
+            raise BadReaders(f"a page may name at most {MAX_READERS} readers")
+        by = granted_by or agent or folders.his()
+        if resolved:
+            conn.execute(
+                "delete from page_reader where artifact_id = %s"  # noqa: S608 -- placeholders only
+                f" and agent not in {in_list(sorted(resolved))}",
+                (artifact_id, *sorted(resolved)),
+            )
+        else:
+            conn.execute(
+                "delete from page_reader where artifact_id = %s", (artifact_id,)
+            )
+        for name in sorted(resolved):
+            conn.execute(
+                "insert into page_reader (artifact_id, agent, granted_at, granted_by)"
+                " values (%s, %s, %s, %s) on conflict (artifact_id, agent) do nothing",
+                (artifact_id, name, now, by),
+            )
+        if resolved:
+            conn.execute(
+                "update artifact set agents_can_read = %s where id = %s",
+                (False, artifact_id),
+            )
+        return sorted(resolved)
+
+
 def transfer(
     db: Database, artifact_id: str, to_agent: str, *, agent: str | None
 ) -> str | None:
@@ -3321,6 +3407,11 @@ def transfer(
         conn.execute(
             "update event set agent = %s where artifact_id = %s and agent = %s",
             (to_agent, artifact_id, old),
+        )
+        # The new publisher is no reader of its own page; the old one reads it only if named.
+        conn.execute(
+            "delete from page_reader where artifact_id = %s and agent = %s",
+            (artifact_id, to_agent),
         )
         # An agent's folder holds that agent's pages: the new owner sorts it itself. A folder
         # of his (the owner id) may hold anyone's, so the page stays in it.
