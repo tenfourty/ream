@@ -1738,3 +1738,23 @@ in what order, does not change.
 
 **Evidence:** the owner chose this (option a) on 28 Nov 2026. Tracker item runcove-5t3oj.176; profile
 figures from the live pod, 27 Nov 2026.
+
+## The section-check time bound is released after its hand-pinned rollout (30 Nov 2026)
+
+The fix bounds the time the browser-faithful section check (section read, check and edit) may hold
+a scan slot, so one crafted page can no longer keep a slot busy past the scan's limits. It changed the
+deployed image, so it went the whole way through the embargoed-fix runbook: built in the private
+repository, hand-pinned to production on 29 Nov 2026, and retested live by security before release.
+
+**Chosen:** publish it once the last small follow-up (a wording change and holding html5lib at the
+version the formatting rebuild mirrors, approved by security) had passed its private checks; then
+production moves back to the normal public image through the usual core-lock and pin chain. Public
+`main` was fast-forwarded to the private repository's `main` (`f610258f2ea2`, 15 commits over
+`98f111cec441`), and the pin PR off the hand-pinned line was merged by hand by the homelab
+maintainer; production has run the public image since 30 Nov 2026, 08:14 UTC.
+
+**Not chosen:** holding the embargo longer. The fix was live and security's retest held, so nothing
+was gained by keeping the code private.
+
+**Evidence:** Jeremy answered (a) to the lettered question in #hq-artifacts on 30 Nov 2026 (decision
+d_01M8KHSGAZM73CJAPXJTSJ0M6T). Tracker item runcove-5t3oj.157; the follow-up was artifacts-sec #18.
