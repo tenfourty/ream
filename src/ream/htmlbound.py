@@ -37,6 +37,7 @@ never get a 500 from it.
 
 from __future__ import annotations
 
+import _markupbase
 import re
 import time
 from html import parser as html_parser
@@ -145,6 +146,19 @@ def unescape(text: str) -> str:
         raise TooComplex from exc
 
 
+_MARKUPBASE_FILE = _markupbase.__file__
+
+
+def _raised_in(exc: BaseException, filename: str) -> bool:
+    """Whether `exc` was raised by code of the file `filename`: its innermost frame."""
+    tb = exc.__traceback__
+    if tb is None:
+        return False
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb.tb_frame.f_code.co_filename == filename
+
+
 def is_digit_limit(exc: BaseException, under=None) -> bool:
     """Whether `exc` is the ValueError `int()` raises for a decimal reference of more
     digits than `sys.get_int_max_str_digits()` (4300): the one rule for "a page the
@@ -203,7 +217,8 @@ class BoundedParser(HTMLParser):
     """An HTMLParser whose tags are read by `end_of_tag`: it raises `TooComplex` from
     `feed` or `close` for a tag too long or too busy to read, where the standard
     parser would run one match over the rest of the page, and for a decimal character
-    reference of more digits than `int` reads (`&#` and over 4300 of them). `budget`
+    reference of more digits than `int` reads (`&#` and over 4300 of them), and for an
+    `AssertionError` raised inside `_markupbase`. `budget`
     (anything with `check()`, which raises TooComplex when time is up) is asked about
     long tags: for a reader that counts its own tokens. `meter` (a `Budget`) is asked about long
     tags too, and about every token the parser steps over (`updatepos`, which the
@@ -232,6 +247,13 @@ class BoundedParser(HTMLParser):
             super().goahead(end)
         except ValueError as exc:
             if not is_digit_limit(exc, under=_UNESCAPE_CODE):
+                raise
+            raise TooComplex from exc
+        except AssertionError as exc:
+            # Older 3.12 patch builds assert in `_markupbase` on a marked section it
+            # cannot name (`<![foo[x]]>`): a page the parser cannot read, not a 500.
+            # Only an assertion raised by that module's own code is taken.
+            if not _raised_in(exc, _MARKUPBASE_FILE):
                 raise
             raise TooComplex from exc
 
