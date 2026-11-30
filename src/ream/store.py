@@ -2288,7 +2288,7 @@ def _set_aside_open_questions(
         # starts with none held.
         from ream import holds
 
-        holds.release(conn, artifact_id, emit=True)
+        holds.release(conn, artifact_id, emit=True, emissions=emissions)
     for decision_id, question, asked_by_session, kind, asker in rows:
         if kind == "question":
             emissions.append(

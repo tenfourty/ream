@@ -73,15 +73,17 @@ def held_count(conn_or_db, artifact_id: str) -> int:
     return conn_or_db.execute(sql, (artifact_id,)).fetchone()[0]
 
 
-def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
+def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]:
     """Make every held comment of the page visible to the agent; returns the ids.
 
     With `emit`, one `comment_added` event per released ROOT comment, built as
     `comments.add` builds it. Without it (a verdict, whose message carries the marks)
     the page's own agent gets none. Either way the agents that WATCH the page get one
     `watched_comment_added` per such comment (`watches.fan_out`, as a live comment gets
-    it): a verdict is not sent to them. Never sends a nudge: the emissions are
-    journalled and not fired. Runs in the caller's transaction."""
+    it): a verdict is not sent to them. Runs in the caller's transaction. The page
+    owner's `comment_added` is journalled and never fired (no nudge). The watchers'
+    `Emission`s are appended to `emissions`, which the caller must `fire()` once its
+    transaction has committed, as `comments.add` does for a live comment."""
     from ream import comments, watches
 
     released = conn.execute(
@@ -147,7 +149,7 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
             # nothing a reader can see is left to hear of. Journalled here, fired by no one.
             if withdrawn_at is not None or deleted_at is not None:
                 continue
-            watches.fan_out(
+            emissions += watches.fan_out(
                 conn,
                 (page_id, title, agent),
                 "watched_comment_added",
@@ -185,6 +187,7 @@ def set_review_mode(
     verdict serialise."""
     from ream import decisions, store
 
+    emissions: list = []
     if mode not in MODES:
         raise ValueError(mode)
     with db.connect() as conn, conn.transaction():
@@ -204,8 +207,10 @@ def set_review_mode(
         set_mode(conn, mode, person)
         # Another open review on the page may still hold his marks.
         released = (
-            release(conn, artifact_id, emit=True)
+            release(conn, artifact_id, emit=True, emissions=emissions)
             if mode == "live" and page_mode(conn, artifact_id) != "held"
             else []
         )
+    for emission in emissions:
+        emission.fire()
     return artifact_id, len(released)

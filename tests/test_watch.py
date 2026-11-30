@@ -636,6 +636,95 @@ def test_lifting_a_scan_hold_tells_no_watcher_a_second_time(api, db, heads):
     assert [e.kind for e in events.list_for_agent(db, "owner")] == ["comment_added"]
 
 
+def _late_sink(monkeypatch):
+    """An after-commit sink for the watched comment kind: what a plug-in's doorbell is."""
+    from ream import sinks
+
+    seen: list[str] = []
+    sinks.registered()  # core's own sinks first, so the swap below is undone cleanly
+    monkeypatch.setitem(
+        sinks._sinks,
+        "test-watch-late",
+        sinks.Sink(
+            "test-watch-late",
+            ("watched_comment_added",),
+            deliver=lambda event: seen.append(event.ref_id),
+            delivery="after_commit",
+        ),
+    )
+    return seen
+
+
+def _release_by_flip(db, review, page):
+    holds.set_review_mode(db, review, "live")
+
+
+def _release_by_verdict(db, review, page):
+    decisions.answer(db, review, letter="a", by="jeremy")
+
+
+def _release_by_verdict_elsewhere(db, review, page):
+    decisions.record_elsewhere(
+        db, review, letter="a", note="ok", source="telegram", recorded_by="owner"
+    )
+
+
+def _release_by_close(db, review, page):
+    decisions.close(db, "owner", review)
+
+
+def _release_by_archive(db, review, page):
+    assert store.set_archived(db, page, True, agent="owner")
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        _release_by_flip,
+        _release_by_verdict,
+        _release_by_verdict_elsewhere,
+        _release_by_close,
+        _release_by_archive,
+    ],
+)
+def test_a_released_comments_watcher_event_reaches_the_after_commit_sinks(
+    api, db, heads, monkeypatch, release
+):
+    # As a live comment's does (`comments.add` fires its emissions once it has committed).
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    delivered = _late_sink(monkeypatch)
+    release(db, review, page)
+    assert delivered == [mark.id]
+    assert [e.ref_id for e in _feed(db, "reader")] == [mark.id]
+
+
+def test_a_withdrawn_visible_root_hides_its_newly_released_reply_from_watchers(
+    api, db, heads
+):
+    page = store.publish(db, "owner", "Board", MARKED).id
+    assert _put(api, page, heads["reader"]).status_code == 200
+    root = comments.add(
+        db, artifact_id=page, author_kind="human", author="jeremy", body="visible"
+    )
+    assert not root.held
+    review = decisions.ask_review(db, agent="owner", artifact_id=page, mode="held").id
+    reply = _held_mark(db, page, body="more", thread_root=root.id)
+    before = len(_feed(db, "reader"))
+    assert comments.withdraw(db, root.id, kind="ggshield_test")
+    holds.set_review_mode(db, review, "live")
+    assert reply.id not in [e.ref_id for e in _feed(db, "reader")]
+    assert len(_feed(db, "reader")) == before
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                "select 1 from event where ref_id = %s and kind = 'comment_added'",
+                (reply.id,),
+            ).fetchone()
+            is None
+        )
+
+
 # --- apps ------------------------------------------------------------------------------
 
 

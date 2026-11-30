@@ -1019,7 +1019,9 @@ def ask(
                     session=session,
                 )
             if old is not None:
-                closed = _close_row(conn, agent, old, replaced_by=decision_id)
+                closed = _close_row(
+                    conn, agent, old, replaced_by=decision_id, emissions=emissions
+                )
                 if closed is not None:
                     emissions.append(closed)
         for emission in emissions:
@@ -1990,7 +1992,7 @@ def record_elsewhere(
                 _close_round(conn, decision_id, letter)
                 # His verdict carries every mark in its message, so releasing
                 # the held ones writes no events of their own.
-                holds.release(conn, artifact_id, emit=False)
+                holds.release(conn, artifact_id, emit=False, emissions=emissions)
             else:
                 emissions.append(
                     events.emit(
@@ -2242,7 +2244,7 @@ def answer(
                 _close_round(conn, decision_id, letter, version)
                 # His verdict carries every mark in its message, so releasing
                 # the held ones writes no events of their own.
-                holds.release(conn, artifact_id, emit=False)
+                holds.release(conn, artifact_id, emit=False, emissions=emissions)
             else:
                 # A changed answer is a new version: the partner keeps the latest.
                 emissions.append(
@@ -2399,12 +2401,19 @@ def get_owned_with_round(
 
 
 def _close_row(
-    conn, agent: str, row, *, replaced_by: str | None = None
+    conn,
+    agent: str,
+    row,
+    *,
+    replaced_by: str | None = None,
+    emissions: list | None = None,
 ) -> events.Emission | None:
     """Close the decision `row` (raw, from `_COLUMNS`) inside the caller's
     transaction. `replaced_by` records which question took its place. Returns the
     Emission of the `replaced`/`withdrawn` bridge event, if one was made; the caller
-    fires it after its transaction commits."""
+    fires it after its transaction commits. Closing a review releases its held marks,
+    and the watchers' Emissions for them are appended to `emissions` for the caller to
+    fire the same way (None: a caller that cannot fire them, and they are only journalled)."""
     # Closing implies acknowledgement -- an agent that finished the work
     # necessarily heard the answer -- but only when nothing has acknowledged
     # it yet, so an earlier, truer "seen at" is never overwritten by a later
@@ -2456,7 +2465,12 @@ def _close_row(
         # The review is over, so his held marks would never be
         # seen -- unless another open review on the page still
         # holds them.
-        holds.release(conn, row[1], emit=True)
+        holds.release(
+            conn,
+            row[1],
+            emit=True,
+            emissions=emissions if emissions is not None else [],
+        )
     return emission
 
 
@@ -2477,9 +2491,12 @@ def close(db: Database, agent: str, decision_id: str) -> DecisionRow:
             (decision_id,),
         ).fetchone()
         if row[11] is None:  # closed_at
+            late: list[events.Emission] = []
             with conn.transaction():
-                emission = _close_row(conn, agent, row)
+                emission = _close_row(conn, agent, row, emissions=late)
             if emission is not None:
+                late.append(emission)
+            for emission in late:
                 emission.fire()
             row = conn.execute(
                 f"select {_COLUMNS} from decision where decision.id = %s",  # noqa: S608 -- fixed constant, not caller input

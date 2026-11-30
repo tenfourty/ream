@@ -317,7 +317,12 @@ Choices made while building:
 - **Letting go always works.** `DELETE` of a held watch removes it even when the page is no longer readable. With no row:
   404 for a page the caller cannot read (identical to a missing one), 200 `removed: false` for one it can.
 - **Who is not told.** The page's own agent (it has `comment_added` and its own changes) and the actor are skipped;
-  a comment that already reaches the watcher as `comment_added` is not sent twice. A held comment sends nothing.
+  a comment that already reaches the watcher as `comment_added` is not sent twice. A held comment sends nothing while it is
+  held; when `holds.release` lets it through (his flip to live, a verdict, a closed, archived or binned review) the same
+  `watched_comment_added` fan-out runs in that transaction, once per released thread (a reply under a root released with
+  it, a resolved root, and a withdrawn or deleted comment tell no watcher), and its after-commit sinks fire as a live
+  comment's do. The page's own agent gets `comment_added` on a flip, a close or an archive, and none on a verdict (the
+  verdict carries the marks); a watcher is told on all of them.
 - **`PUT` on your own page** answers 200 and inserts a watch row: it counts against the 200 cap and is listed, but it gets no
   events (`fan_out` skips the page's own agent, which already hears everything).
 - **Fence of a watching event.** `agent` is the watcher, so the fence cannot use it: `whats_new` adds `page_agent` (the page's
@@ -327,9 +332,6 @@ Choices made while building:
 
 Known limits:
 
-- A held comment that is later released (`holds.release`) emits `comment_added` to the page's agent only, and no
-  `watched_comment_added`: the design says nothing about release, so a watcher never hears of a comment that was held when
-  written. Not changed here.
 - `page_agent` is read at feed time, so a page transferred since names its new agent on an older event.
 
 ## Slice 4 as built (26 Nov 2026)
