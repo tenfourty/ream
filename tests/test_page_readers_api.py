@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import events, keys, settings, store
+from ream import agents, events, keys, mcp, owner, reach, settings, store
 from ream.app import create_app, create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>t</title></head><body>{}</body></html>"
@@ -71,6 +71,23 @@ ROUTES = [
     ("DELETE", "", None),
     ("POST", "/agents", {"can_read": True}),
     ("POST", "/transfer", {"to": "second"}),
+    ("POST", "/rename", {"title": "renamed"}),
+    ("POST", "/pin", {"pinned": True}),
+    ("POST", "/archive", {"archived": True}),
+    ("POST", "/restore", None),
+    ("POST", "/duplicate", None),
+    ("PATCH", "/sections/s1", {"op": "remove"}),
+    (
+        "POST",
+        "/decisions",
+        {
+            "question": "q?",
+            "options": [
+                {"letter": "a", "label": "A"},
+                {"letter": "b", "label": "B"},
+            ],
+        },
+    ),
 ]
 # The ungranted key must not tell a closed page from a missing one on any of them; the named
 # reader must (on the routes it may use) get through.
@@ -85,6 +102,11 @@ READER_OK = {
     "/watch",
     "/decisions",
 }
+
+
+def _headers(response):
+    """Every response header but the clock: a closed page must differ from a missing one in none."""
+    return {k: v for k, v in response.headers.items() if k not in ("date",)}
 
 
 def _call(api, method, path, headers, body):
@@ -102,6 +124,7 @@ def test_an_ungranted_key_gets_the_answer_of_a_missing_page(
     assert real.status_code == gone.status_code
     assert real.content == gone.content
     assert page.encode() not in real.content
+    assert _headers(real) == _headers(gone)
 
 
 @pytest.mark.parametrize("word", ["pages", "artifacts"])
@@ -114,7 +137,12 @@ def test_a_named_reader_gets_through_only_where_a_reader_may(
         pytest.skip("covered by the 404 below, and the page is needed afterwards")
     real = _call(api, method, f"{base}/{page}{tail}", heads["reader"], body)
     gone = _call(api, method, f"{base}/{MISSING}{tail}", heads["reader"], body)
-    if tail in READER_OK and method != "PATCH":
+    # (a reader may list a page's questions, never ask one: that is the publisher's)
+    if (
+        tail in READER_OK
+        and method != "PATCH"
+        and (method, tail) != ("POST", "/decisions")
+    ):
         # (a screenshot needs a renderer: 501 here, never the missing page's 404)
         assert real.status_code < 400 or (
             tail == "/screenshot" and real.status_code == 501
@@ -394,3 +422,59 @@ def test_the_owner_changing_the_list_tells_the_page_agent(db, heads):
     store.set_readers(db, made.id, ["reader"], agent=None)
     store.set_readers(db, made.id, ["reader", "other"], agent="owner")
     assert _kinds(db, "owner", include_watched=True) == ["page_readers_changed"]
+
+
+# --- the nits the slice-3 review left ---------------------------------------------------
+
+
+def test_a_personal_key_is_no_reader_of_the_readers_routes(db, api, heads, page):
+    """A personal key READS as its person (the owner's reads every page), but the readers routes
+    are the publisher's alone: it answers as a missing page, and changes nothing."""
+    owner.check(db, settings.owner_id())
+    agents.set_person(db, "other", settings.owner_id(), "admin")
+    assert api.get(f"/api/v1/pages/{page}", headers=heads["other"]).status_code == 200
+    for method, body in (("GET", None), ("PUT", {"readers": ["second"]})):
+        real = _call(api, method, f"/api/v1/pages/{page}/readers", heads["other"], body)
+        gone = _call(
+            api, method, f"/api/v1/pages/{MISSING}/readers", heads["other"], body
+        )
+        assert real.status_code == gone.status_code == 404
+        assert real.content == gone.content and _headers(real) == _headers(gone)
+    assert store.list_readers(db, page, agent="owner") == ["reader"]
+
+
+def test_a_reader_is_not_shown_the_readers_list(db, api, heads, page, mcp_on):
+    """Not on GET /pages/{id}, not on MCP read_page: the publisher's field, None to a reader."""
+    store.set_readers(db, page, ["reader", "second"], agent="owner")
+    got = api.get(f"/api/v1/pages/{page}", headers=heads["reader"]).json()
+    assert not got.get("readers") and "second" not in str(got)
+    assert api.get(f"/api/v1/pages/{page}", headers=heads["owner"]).json()[
+        "readers"
+    ] == ["reader", "second"]
+    token, _ = keys.mint(db, agent="reader")
+    failed, out = _mcp(db)(token, "read_page", page_id=page)
+    assert failed is False and "second" not in str(out)
+    assert not (isinstance(out, dict) and out.get("readers"))
+
+
+def test_listing_readers_over_mcp_needs_the_write_permission(db, page):
+    """Current behaviour, flagged: MCP has one tool, `set_page_readers`, and it is a write tool,
+    so a read-only connection cannot LIST the readers although `GET /pages/{id}/readers` needs
+    no scope (a key holds every permission; only a signed-in app can be read-only)."""
+    assert mcp.TOOLS["set_page_readers"].permission == reach.WRITE
+
+    def attempt(permissions):
+        call = mcp.Call(
+            db=db,
+            request=None,
+            key=None,
+            agent="owner",
+            session=None,
+            version="",
+            permissions=frozenset(permissions),
+            reach=reach.Reach(agent="owner", permissions=frozenset(permissions)),
+        )
+        return mcp._call_tool(call, {"name": "set_page_readers", "arguments": {}}, 1)
+
+    refused = attempt({reach.READ})
+    assert refused["isError"] and "ream:write" in refused["content"][0]["text"]
