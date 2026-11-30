@@ -339,7 +339,11 @@ def declare(
             (ids.new_id(), decision_id, note or "done", agent, session, link),
         )
         if DONE_CLOSES:
-            decisions._close_row(conn, agent, decisions.raw_in(conn, decision_id))
+            # The caller owns this transaction's commit, so there is no point here to fire
+            # a released mark's watcher emissions after it: they are journalled only.
+            decisions._close_row(
+                conn, agent, decisions.raw_in(conn, decision_id), emissions=[]
+            )
     summary = f"{agent} {state.replace('_', ' ')}" + (f": {note}" if note else "")
     events.append(
         conn,

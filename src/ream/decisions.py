@@ -2406,14 +2406,14 @@ def _close_row(
     row,
     *,
     replaced_by: str | None = None,
-    emissions: list | None = None,
+    emissions: list,
 ) -> events.Emission | None:
     """Close the decision `row` (raw, from `_COLUMNS`) inside the caller's
     transaction. `replaced_by` records which question took its place. Returns the
     Emission of the `replaced`/`withdrawn` bridge event, if one was made; the caller
     fires it after its transaction commits. Closing a review releases its held marks,
     and the watchers' Emissions for them are appended to `emissions` for the caller to
-    fire the same way (None: a caller that cannot fire them, and they are only journalled)."""
+    fire the same way."""
     # Closing implies acknowledgement -- an agent that finished the work
     # necessarily heard the answer -- but only when nothing has acknowledged
     # it yet, so an earlier, truer "seen at" is never overwritten by a later
@@ -2465,12 +2465,7 @@ def _close_row(
         # The review is over, so his held marks would never be
         # seen -- unless another open review on the page still
         # holds them.
-        holds.release(
-            conn,
-            row[1],
-            emit=True,
-            emissions=emissions if emissions is not None else [],
-        )
+        holds.release(conn, row[1], emit=True, emissions=emissions)
     return emission
 
 

@@ -145,8 +145,9 @@ def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]
                     session=page_session,
                 )
             # The page's watchers hear it as they would a live comment (the page's own
-            # agent has the event above, or its verdict), unless it was withdrawn or deleted meanwhile:
-            # nothing a reader can see is left to hear of. Journalled here, fired by no one.
+            # agent has the event above, or its verdict), unless it was withdrawn or deleted
+            # meanwhile: nothing a reader can see is left to hear of. Written here, in the
+            # caller's transaction; the caller fires the emissions after its commit.
             if withdrawn_at is not None or deleted_at is not None:
                 continue
             emissions += watches.fan_out(
