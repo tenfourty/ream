@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-11-30a",
+        "You can now share a page closed to agents with a few named agents. `ream publish page.html --readers a,b` publishes a new page closed to everyone but those agents (at most 8, each with a working key), and `ream readers PAGE-ID` lists them, `--set a,b` replaces the list, `--clear` empties it (`GET` and `PUT /api/v1/pages/ID/readers`; MCP `set_page_readers` and `readers` on `publish_page`). A reader reads the page, its versions and comments and may add a plain comment, and changes nothing; every other agent still gets the answer of a missing page, and only you see the list. Naming readers closes the page; opening it to all agents clears them. Each newly named agent gets a `page_shared` event (and you a `page_readers_changed` when the owner changes the list), in `GET /api/v1/events?include=watched` and MCP `whats_new`. If the server cannot store the readers the tool says so and exits non-zero, and the page stays closed. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 12; `ream --version` shows your level.",
+    ),
+    (
         "2026-11-26b",
         "The owner can now mark a machine (a key's agent) as one person's. A personal key reads what that person reads: pages of that person's other personal agents and pages open to agents, and for the owner every live page, pages closed to agents included (never the trash). Its reads widen, and with them the pages it may comment on (plain comments, as a shared key does on pages open to agents); it still changes only its own pages, asks and relays as before, and no API or MCP route sets or clears this: only the owner on the Machines page or `artifacts-admin set-agent-person` / `clear-agent-person`. `GET /api/v1/me` and the MCP `whoami` then add `belongs_to` and `shown_as` (a shared key's answer is unchanged). A rename will not merge agents that belong to different people. Nothing to install: the commands are unchanged.",
     ),

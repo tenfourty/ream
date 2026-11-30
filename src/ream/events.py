@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from ream import ids, text
-from ream.db import TRANSIENT, Database
+from ream.db import TRANSIENT, Database, in_list
 
 # The three kinds the design names (schema.sql's own CHECK constraint is the
 # enforced copy of this set) -- defined here even though only
@@ -84,10 +84,24 @@ KINDS = (
     # them (`include_watched`). Stored names: never renamed.
     "watched_page_changed",
     "watched_comment_added",
+    # Named readers (30 Nov 2026; `store.set_readers`). `page_shared`: written for an agent newly
+    # named a reader of a page it does not own (ref_id none; the summary names the title and the
+    # publisher, never the body); a name already granted hears nothing again, a removal tells
+    # nobody. `page_readers_changed`: written for the page's own agent when the owner changed its
+    # readers in the gallery. Like the watching kinds, left out of a feed and never waking a
+    # waiter unless the caller asks (`include_watched`). Stored names: never renamed.
+    "page_shared",
+    "page_readers_changed",
 )
 
-# The kinds a caller sees only by asking (`include_watched`).
-WATCHED_KINDS = ("watched_page_changed", "watched_comment_added")
+# The kinds a caller sees only by asking (`include_watched`): the two watching kinds and the two
+# that name readers.
+WATCHED_KINDS = (
+    "watched_page_changed",
+    "watched_comment_added",
+    "page_shared",
+    "page_readers_changed",
+)
 
 # The other namespace (core-and-plugins design, 4.1): what the partner bridge carries.
 # Not in the journal and never seen by an agent polling /events. Sink `kinds` may name
@@ -359,12 +373,11 @@ def list_for_agent(
     # it: `wait_for_agent` never passes `include_receipts`.
     if not include_receipts:
         sql += " and event.kind <> 'receipt_set'"
-    # The two watching kinds are left out the same way, and for the same reason: no
+    # The watching kinds and the reader kinds are left out the same way, and for the same reason: no
     # existing reader changes and no waiter wakes on them unless it passes the flag.
     if not include_watched:
-        sql += (
-            " and event.kind not in ('watched_page_changed', 'watched_comment_added')"
-        )
+        sql += f" and event.kind not in {in_list(WATCHED_KINDS)}"
+        params += WATCHED_KINDS
     if session is not None:
         sql += " and event.session = %s"
         params += (session,)

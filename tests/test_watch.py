@@ -634,7 +634,12 @@ def test_fan_out_refuses_a_kind_that_is_not_a_watching_kind(db, page):
 
 
 def test_the_new_kinds_are_registered_by_their_stored_names():
-    assert events.WATCHED_KINDS == ("watched_page_changed", "watched_comment_added")
+    assert events.WATCHED_KINDS == (
+        "watched_page_changed",
+        "watched_comment_added",
+        "page_shared",
+        "page_readers_changed",
+    )
     assert set(events.WATCHED_KINDS) <= set(events.KINDS)
 
 

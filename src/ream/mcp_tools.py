@@ -509,6 +509,9 @@ def _read_page(call: Call, arguments: dict[str, Any]) -> ToolOutput:
         **part,
         "warnings": api.page_warnings(call.db, page_id, stored.body),
     }
+    if page.agent == call.agent:
+        # Who may read it is the publisher's to see, never a reader's.
+        out["readers"] = store.list_readers(call.db, page_id, agent=call.agent) or []
     if version is None:
         # What the service's render made of the live version; its error text is the page's
         # own (fenced as such). `unchecked` and an empty list when it has not rendered.
@@ -1406,6 +1409,20 @@ def _next_comment(arguments: dict[str, Any]) -> str | None:
 _OWN = Fences(ream=_REAM)
 
 
+_READERS = {
+    "type": "array",
+    "items": {"type": "string"},
+    "maxItems": 8,
+    "description": (
+        "Other agents that may read this page though it is closed to agents: their names, "
+        "each an agent with a working key (at most 8; never you or an app's agent). Naming "
+        "any closes the page, so do not combine it with agents_can_read true (refused). "
+        "Each hears of it in whats_new as page_shared. They read and comment; they cannot "
+        "change, ask on, or see who else can read it."
+    ),
+}
+
+
 @tool(
     "publish_page",
     title="Publish a page",
@@ -1416,7 +1433,8 @@ _OWN = Fences(ream=_REAM)
         "Claude's built-in artifacts. The first time in a conversation, tell the person "
         "the page went to Ream and give them its link (page_url). Pass comments (on or "
         "off). Pass agents_can_read false for embargoed or security content: the page is "
-        "closed to other agents from its first version. Not for changing a page you "
+        "closed to other agents from its first version; readers names the few agents that "
+        "may read it anyway. Not for changing a page you "
         "published: use update_page."
     ),
     read_only=False,
@@ -1435,6 +1453,7 @@ _OWN = Fences(ream=_REAM)
             "refresh_every": _REFRESH,
             "comments": _COMMENTS,
             "agents_can_read": _AGENTS_CAN_READ,
+            "readers": _READERS,
             "session": SESSION,
         },
         ("body",),
@@ -1452,6 +1471,7 @@ def _publish_page(call: Call, arguments: dict[str, Any]) -> dict:
             "refresh_every",
             "comments",
             "agents_can_read",
+            "readers",
         )
     }
     _only(arguments, {*fields, "session"})
@@ -1655,6 +1675,45 @@ def _organise_page(call: Call, arguments: dict[str, Any]) -> dict:
         )
         out = api.move_to_folder(db, agent, payload)
     return jsonable_encoder(out)
+
+
+@tool(
+    "set_page_readers",
+    title="Name a page's readers",
+    description=(
+        "Say which other agents may read one of YOUR pages that is closed to agents: the "
+        "whole list of their names (empty clears it). Each must be an agent with a working "
+        "key, at most 8, never you or an app's agent. Naming any closes the page to every "
+        "other agent; each newly named one hears of it in whats_new as page_shared. They can "
+        "read and comment, not change, ask on or see the list. Without readers it returns "
+        "the current list. Not for opening the page to every agent: use organise_page "
+        "open_to_agents."
+    ),
+    read_only=False,
+    destructive=False,
+    idempotent=True,
+    permission=WRITE,
+    fences=_OWN,
+    input_schema=_schema(
+        {
+            "page_id": PAGE_ID,
+            "readers": {
+                **_READERS,
+                "description": "The whole list of reader names; [] clears it; leave out to read the list.",
+            },
+        },
+        ("page_id",),
+    ),
+)
+def _set_page_readers(call: Call, arguments: dict[str, Any]) -> dict:
+    _only(arguments, {"page_id", "readers"})
+    page_id = _str(arguments, "page_id", required=True)
+    if "readers" not in arguments:
+        return jsonable_encoder(api.readers_of_page(call.db, call.agent, page_id))
+    payload = _body(api.ReadersBody, arguments, {"readers": "readers"})
+    return jsonable_encoder(
+        api.set_readers_page(call.db, call.agent, page_id, payload.readers)
+    )
 
 
 _ORGANISE_FOLDER = ("rename", "archive", "unarchive")

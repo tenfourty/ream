@@ -1193,6 +1193,7 @@ SPEC_TOOLS = {
     "publish_page": mcp.WRITE,
     "update_page": mcp.WRITE,
     "organise_page": mcp.WRITE,
+    "set_page_readers": mcp.WRITE,
     "organise_folder": mcp.WRITE,
     "delete_page": mcp.WRITE,
     "transfer_page": mcp.WRITE,
@@ -1225,7 +1226,12 @@ def test_the_tools_are_spec_11_3s_table_and_no_more(client, on, token):
             name
         )
         assert hints["openWorldHint"] is False, name
-        idempotent = name in ("delete_page", "close_question", "transfer_page")
+        idempotent = name in (
+            "delete_page",
+            "close_question",
+            "transfer_page",
+            "set_page_readers",
+        )
         assert hints["idempotentHint"] is idempotent, name
 
 
