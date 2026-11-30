@@ -12,8 +12,9 @@ one endpoint:
   and (for `tools/call`, `resources/read`, `prompts/get`) the name, in headers. `server/discover`
   replaces the handshake; every result says `resultType`.
 
-Slice 1 takes agent keys only, with the key's own reach (`api.authenticate`, sharing the
-agent API's failed-key limiter). Tools are registered with `tool(...)`; each calls the module
+A call with an agent key has the key's own reach (`api.authenticate`, sharing the agent API's
+failed-key limiter); a call with a signed-in app's token has the app's
+(`mcp_apps.reach_of`). Tools are registered with `tool(...)`; each calls the module
 functions its `/api/v1` route calls, never the route over HTTP. Text another agent wrote goes
 back through `untrusted(...)` (section 15), applied here and nowhere else: every tool declares
 its `Fences`, and `_call_tool` fences every string of a result that is not one of Ream's own
@@ -883,7 +884,8 @@ def app_call(
     db: Database, request: Request, app: mcp_apps.App, session: str | None, version: str
 ) -> Call:
     """The call a signed-in app makes: its agent, the permissions it was granted and
-    its reach (section 11.2). Slice 5's token check makes it; tests make it directly."""
+    its reach (section 11.2). The server builds the same `Call` inline in
+    the request handler for the app `_credential` finds; tests build one with this."""
     wide = mcp_apps.reach_of(db, app)
     return Call(
         db=db,
@@ -1043,12 +1045,12 @@ def _challenge() -> str:
 def _credential(
     db: Database, limiter: ratelimit.FailedAuthLimiter, request: Request
 ) -> keys.AgentKey | mcp_apps.App:
-    """The agent key `/mcp` acts with, or an HTTPException (401 or 429). Sign-in off: the
-    agent API's own check. Sign-in on (section 7): a key only with
+    """The agent key or signed-in app `/mcp` acts with, or an HTTPException (401 or 429).
+    Sign-in off: the agent API's own check. Sign-in on (section 7): a key only with
     `REAM_MCP_ACCEPT_KEYS=1`; a working key otherwise gets the sign-in challenge and a
-    WARN naming its public id, and is not counted as a failure. Anything else, no
-    credential included, counts in `limiter` and gets the challenge (no sign-in token can
-    be issued by this version, so none is taken yet)."""
+    WARN naming its public id, and is not counted as a failure. A live `rmo_` access token
+    (`oauth.verify_access`) is the signed-in app. Anything else, no credential included,
+    counts in `limiter` and gets the challenge."""
     current = settings.current()
     if not current.mcp_signs_in():
         return api.authenticate(db, limiter, request)

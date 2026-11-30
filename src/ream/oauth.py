@@ -1,13 +1,13 @@
-"""The authorization server up to the first tokens (docs/agent/specs/2026-11-08-mcp-oauth-design.md,
-sections 9 and 10): `/oauth/authorize`, the sign-in round trip, `/oauth/callback`, the consent
-screen, the one-time code and `/oauth/token` for the authorization_code grant, and the
-`rmo_` access token `/mcp` takes.
+"""The authorization server (docs/agent/specs/2026-11-08-mcp-oauth-design.md, sections 9 and
+10): `/oauth/authorize`, the sign-in round trip, `/oauth/callback`, the consent screen, the
+one-time code, `/oauth/token` (authorization_code and refresh_token grants), `/oauth/revoke`,
+the nightly lapse and clean-up (`sweep`), and the `rmo_` access token `/mcp` takes.
 
 Everything in flight lives in `mcp_signin` (database, not memory: more than one process runs).
 Secrets there are hashes; the upstream state is single-use and tied to the browser that began the
 sign-in by a cookie. The redirect address given to the OIDC provider is built from settings,
 never from the request. oidc.begin/finish are blocking, so every handler here is a plain `def`
-(run in the threadpool). Not here (slice 5c): refresh, revoke, lapse, clean-up."""
+(run in the threadpool)."""
 
 from __future__ import annotations
 
