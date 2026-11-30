@@ -196,6 +196,9 @@ def test_read_page_parts_are_the_body_routes_parts(client, on, token, big):
     page, _ = big
     _, part = call_tool(client, token, "read_page", page_id=page, offset=10, limit=99)
     route = api_get(client, token, f"/pages/{page}/body?offset=10&limit=99")
+    # The publisher's own read_page also lists who may read the page (as GET /pages/{id}
+    # does); the body route does not, so that one field is set aside, and pinned.
+    assert part.pop("readers") == []
     assert unfence_all(part) == route
     assert route["next_offset"] == 109 and len(route["body"]) == 99
 
@@ -203,6 +206,7 @@ def test_read_page_parts_are_the_body_routes_parts(client, on, token, big):
         client, token, "read_page", page_id=page, version=1, offset=5, limit=7
     )
     route = api_get(client, token, f"/pages/{page}/versions/1?offset=5&limit=7")
+    assert old.pop("readers") == []
     assert unfence_all(old) == route
     assert route["body"] == big[1][5:12]
 
