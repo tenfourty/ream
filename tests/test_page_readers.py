@@ -171,10 +171,11 @@ def test_the_grant_reaches_only_the_named_key_never_its_persons_other_keys(db, p
 
 def test_revoking_the_grant_stops_the_reading_and_the_watch_fan_out(db, page):
     store.set_readers(db, page, ["reader"], agent="owner")
+    assert [e.kind for e in _feed(db, "reader")] == ["page_shared"]  # the grant itself
     assert watches.watch(db, "reader", page)
     revision = store.get_owned(db, "owner", page).revision
     store.patch(db, "owner", page, PAGE.format("two"), revision)
-    assert len(_feed(db, "reader")) == 1
+    assert len(_feed(db, "reader")) == 2  # page_shared, then the change
     # the named reader goes: reading stops at once, and the next change reaches nobody
     store.set_readers(db, page, [], agent="owner")
     assert not _can_read(db, "reader", page)

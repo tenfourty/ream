@@ -34,14 +34,16 @@ KINDS = {COLUMN, LISTING, PROSE}
 # key, a keyword) are not counted: neither can be a condition.
 SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("admin.py", "cmd_closed_to_agents"): (LISTING, 1),
+    ("api.py", "publish_page"): (PROSE, 1),
     ("gallery.py", "detail"): (COLUMN, 1),
     ("mcp_tools.py", "_publish_page"): (PROSE, 1),
+    ("mcp_tools.py", "?"): (PROSE, 1),
     ("news.py", "?"): (PROSE, 1),
     ("onboarding.py", "?"): (PROSE, 2),
     ("store.py", "publish"): (COLUMN, 1),
     ("store.py", "?"): (COLUMN, 1),
     ("store.py", "set_agents_can_read"): (COLUMN, 1),
-    ("store.py", "set_readers"): (COLUMN, 1),
+    ("store.py", "_apply_readers"): (COLUMN, 1),
     ("store.py", "list_for_agent"): (COLUMN, 1),
     ("store.py", "list_readable"): (COLUMN, 1),
     ("store.py", "duplicate"): (COLUMN, 1),
