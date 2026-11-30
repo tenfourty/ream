@@ -26,3 +26,22 @@ def reads_sql(person: str, table: str = "artifact") -> tuple[str, tuple]:
         f" or {table}.agents_can_read)"
     )
     return clause, (person, person)
+
+
+def agent_reads_sql(
+    agent: str, person: str | None, table: str = "artifact"
+) -> tuple[str, tuple]:
+    """The one predicate for "the agent `agent` (a key, or an app agent) may read this page", as a
+    WHERE clause and its parameters. Every agent-side read check and listing builds it here, so the
+    sites cannot drift apart (`tests/test_read_predicate_sites.py` fails for an
+    `agents_can_read` condition anywhere else).
+
+    `person` is who `agent` reads as: None for a shared key (its own pages and pages open to agents),
+    a person for a personal key or an app agent (`reads_sql`, plus its own pages). The owner's
+    person reads everything. No `deleted_at` test: the caller has its own."""
+    if person is None:
+        return f"({table}.agent = %s or {table}.agents_can_read)", (agent,)
+    clause, params = reads_sql(person, table)
+    if person == people.owner_person().id:
+        return clause, params
+    return f"({table}.agent = %s or {clause})", (agent, *params)

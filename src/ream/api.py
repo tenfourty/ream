@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from ream import (
+    access,
     agents,
     anchors,
     clientlevel,
@@ -3774,14 +3775,15 @@ def agent_router(
             later.clear()
             # Scope by the same join as list_outcomes, read inside the keyed
             # transaction when there is one.
+            read_sql, read_params = access.agent_reads_sql(agent, None)
             with nullcontext(conn) if conn is not None else db.connect() as c:
                 found = c.execute(
-                    "select decision.artifact_id, decision.answer from decision"
+                    "select decision.artifact_id, decision.answer from decision"  # noqa: S608 -- `read_sql` is built from fixed names
                     " join artifact on artifact.id = decision.artifact_id"
                     " where decision.id = %s"
-                    "   and (artifact.agent = %s or artifact.agents_can_read)"
+                    f"   and {read_sql}"
                     "   and artifact.deleted_at is null",
-                    (decision_id, agent),
+                    (decision_id, *read_params),
                 ).fetchone()
                 if found is None:
                     raise HTTPException(404, "no such decision")
@@ -3834,14 +3836,15 @@ def agent_router(
         # trusts its id like every other listing helper in that module. Same
         # join as the write, so "not yours" and "no such decision" answer
         # identically.
+        read_sql, read_params = access.agent_reads_sql(agent, None)
         with db.connect() as conn:
             owned = conn.execute(
-                "select 1 from decision join artifact"
+                "select 1 from decision join artifact"  # noqa: S608 -- `read_sql` is built from fixed names
                 " on artifact.id = decision.artifact_id"
                 " where decision.id = %s"
-                "   and (artifact.agent = %s or artifact.agents_can_read)"
+                f"   and {read_sql}"
                 "   and artifact.deleted_at is null",
-                (decision_id, agent),
+                (decision_id, *read_params),
             ).fetchone()
         if owned is None:
             raise HTTPException(404, "no such decision")

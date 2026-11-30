@@ -77,10 +77,7 @@ def _reads(conn, agent: str, table: str = "artifact") -> tuple[str, tuple]:
     agent, or a key with an `agent_person` row: `agents.person_of`) reads what its person reads, the
     same clause `store._owned` uses for it; a shared key reads its own pages and pages open to
     agents."""
-    person = agents.person_of(conn, agent)
-    if person is not None:
-        return access.reads_sql(person, table)
-    return f"({table}.agent = %s or {table}.agents_can_read)", (agent,)
+    return access.agent_reads_sql(agent, agents.person_of(conn, agent), table)
 
 
 def _can_read(conn, agent: str, artifact_id: str) -> bool:

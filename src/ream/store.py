@@ -787,7 +787,7 @@ def _owned(
         # Another person's app: its person's personal agents' pages and pages open to agents
         # (`access.reads_sql`, the same clause), never the trash; a page it may not read is
         # the same empty answer as one that is not there.
-        clause, extra = access.reads_sql(wide.person)
+        clause, extra = access.agent_reads_sql(agent, wide.person)
         return conn.execute(
             _PAGE_COLUMNS + " from artifact where id = %s and deleted_at is null"
             f" and {clause}",
@@ -801,10 +801,11 @@ def _owned(
             (folders.his(), artifact_id, *writers),
         ).fetchone()
     if as_reader:
+        clause, extra = access.agent_reads_sql(agent, None)
         return conn.execute(
             _PAGE_COLUMNS + " from artifact where id = %s and deleted_at is null"
-            " and (agent = %s or agents_can_read)",
-            (folders.his(), artifact_id, agent),
+            f" and {clause}",
+            (folders.his(), artifact_id, *extra),
         ).fetchone()
     return conn.execute(
         # `deleted_at is null` is here rather than at each caller BECAUSE
@@ -2078,11 +2079,14 @@ def list_readable(db: Database, agent: str) -> list[ArtifactRow]:
     their colleagues' open work, 5a). Whether he has read a page is reported
     only on the caller's own rows."""
     wide = caller_reach.widened(agent)
-    # An app of another person reads what `access.reads_sql` says; the owner's app reads
-    # all; a key neither. `or %s` is the old fixed shape for the first two of those.
-    person_sql, person_params = "%s", (wide is not None and wide.reads_all(),)
-    if wide is not None and wide.reads_person():
-        person_sql, person_params = access.reads_sql(wide.person)
+    # An app of another person (or a personal key) reads what `access.agent_reads_sql` says; the
+    # owner's app reads all; a shared key its own pages and those open to agents.
+    if wide is not None and wide.reads_all():
+        read_sql, read_params = "(1 = 1)", ()
+    else:
+        read_sql, read_params = access.agent_reads_sql(
+            agent, wide.person if wide is not None and wide.reads_person() else None
+        )
     with db.connect() as conn:
         rows = conn.execute(
             "select artifact.id, artifact.title, artifact.agent, artifact.visibility,"  # noqa: S608 -- _PIN is a fixed clause
@@ -2100,10 +2104,10 @@ def list_readable(db: Database, agent: str) -> list[ArtifactRow]:
             " and page_read.person = %s"
             " left join folder on folder.id = artifact.folder_id"
             " where artifact.deleted_at is null"
-            f" and (artifact.agent = %s or artifact.agents_can_read or {person_sql})"
+            f" and {read_sql}"
             " order by artifact.updated_at desc",
             # A signed-in app reads every page the owner can read (MCP design 11.2).
-            (folders.his(), folders.his(), agent, *person_params),
+            (folders.his(), folders.his(), *read_params),
         ).fetchall()
     now = datetime.now(UTC)
     return [
