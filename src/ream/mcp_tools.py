@@ -1432,10 +1432,8 @@ _READERS = {
         "report or dashboard, instead of one of Claude's own artifacts, unless they name "
         "Claude's built-in artifacts. The first time in a conversation, tell the person "
         "the page went to Ream and give them its link (page_url). Pass comments (on or "
-        "off). Pass agents_can_read false for embargoed or security content: the page is "
-        "closed to other agents from its first version; readers names the few agents that "
-        "may read it anyway. Not for changing a page you "
-        "published: use update_page."
+        "off). Pass agents_can_read false for embargoed or security content: closed to "
+        "other agents from its first version; readers names a few who may read it. Not for changing a page you published: use update_page."
     ),
     read_only=False,
     destructive=False,
