@@ -37,7 +37,6 @@ never get a 500 from it.
 
 from __future__ import annotations
 
-import _markupbase
 import re
 import time
 from html import parser as html_parser
@@ -146,13 +145,20 @@ def unescape(text: str) -> str:
         raise TooComplex from exc
 
 
-_MARKUPBASE_FILE = _markupbase.__file__
+# A build without `_markupbase` has no such assertion to take, so the mapping is simply
+# off (`_MARKUPBASE_FILE` None).
+try:
+    import _markupbase
+except ImportError:  # pragma: no cover -- every build this runs on has it
+    _markupbase = None  # type: ignore[assignment]
+_MARKUPBASE_FILE: str | None = getattr(_markupbase, "__file__", None)
 
 
-def _raised_in(exc: BaseException, filename: str) -> bool:
-    """Whether `exc` was raised by code of the file `filename`: its innermost frame."""
+def _raised_in(exc: BaseException, filename: str | None) -> bool:
+    """Whether `exc` was raised by code of the file `filename`: its innermost frame.
+    False when there is no such file (`None`)."""
     tb = exc.__traceback__
-    if tb is None:
+    if filename is None or tb is None:
         return False
     while tb.tb_next is not None:
         tb = tb.tb_next

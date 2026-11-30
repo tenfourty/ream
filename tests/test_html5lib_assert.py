@@ -9,6 +9,7 @@ older 3.12 patch builds raise for a marked section they cannot name.
 """
 
 import _markupbase
+import contextlib
 import logging
 from html import parser as html_parser
 
@@ -30,9 +31,13 @@ SHAPES = {
 }
 # The same shapes, closed, as a fragment an agent would append: balanced to the walker.
 BALANCED = "<svg><select><foreignObject><table></table></foreignObject></select></svg>"
+# Inert padding that takes the page past `scanslots.SMALL_PAGE`, under which
+# `scanslots.slot(len(page))` takes no slot at all, so "no slot left held" would hold
+# even if the refusal path never gave one back.
+PAD = "<!--" + "x" * (scanslots.SMALL_PAGE + 1) + "-->"
 PAGE = (
     "<!doctype html><html><head><title>CI</title></head><body>"
-    '<div id="log">first</div></body></html>'
+    f'{PAD}<div id="log">first</div></body></html>'
 )
 BAD_PAGE = PAGE.replace("first", "first" + BALANCED)
 FIXED = (
@@ -46,6 +51,24 @@ def client(db, monkeypatch):
     monkeypatch.setenv("REAM_CONTENT_DOMAIN", "tenfourty.com")
     monkeypatch.setenv("REAM_DISPLAY_TZ", "Europe/Paris")
     return TestClient(create_gallery_app(db=db))
+
+
+@pytest.fixture()
+def slots_taken(monkeypatch):
+    """What `scanslots.in_use()` read inside each `scanslots.slot` block entered: a
+    slot really was taken (1) before the refusal, so `in_use() == 0` afterwards means
+    it was given back, not that none was ever held."""
+    seen: list[int] = []
+    real = scanslots.slot
+
+    @contextlib.contextmanager
+    def watching(size=None, wait=None):
+        with real(size, wait):
+            seen.append(scanslots.in_use())
+            yield
+
+    monkeypatch.setattr(scanslots, "slot", watching)
+    return seen
 
 
 def auth(token: str) -> dict[str, str]:
@@ -78,7 +101,8 @@ def test_parse_refuses_each_shape_with_a_fixed_message(shape, caplog):
 
 
 @pytest.mark.parametrize("call", ["check_target", "slots", "verify"])
-def test_each_reading_refuses_and_gives_its_slot_back(call):
+def test_each_reading_refuses_and_gives_its_slot_back(call, slots_taken):
+    assert len(PAGE) > scanslots.SMALL_PAGE
     assert scanslots.in_use() == 0
     with pytest.raises(sections.TooComplexError, match="cannot read"):
         if call == "check_target":
@@ -87,6 +111,7 @@ def test_each_reading_refuses_and_gives_its_slot_back(call):
             sections.slots(BAD_PAGE)
         else:
             sections.verify(PAGE, BAD_PAGE, "log", "append")
+    assert slots_taken == [1]
     assert scanslots.in_use() == 0
 
 
@@ -97,7 +122,7 @@ def test_a_live_page_that_holds_the_shape_is_refused_on_the_old_side_too():
 
 
 def test_the_http_append_of_the_balanced_fragment_is_a_422_and_changes_nothing(
-    client, db
+    client, db, slots_taken
 ):
     token, _ = keys.mint(db, agent="ci-seat")
     made = client.post(
@@ -105,6 +130,7 @@ def test_the_http_append_of_the_balanced_fragment_is_a_422_and_changes_nothing(
     ).json()
     aid = made["id"]
     before = store.get_body(db, "ci-seat", aid)
+    slots_taken.clear()  # the publish's own scan may have taken one
     r = client.patch(
         f"/api/v1/artifacts/{aid}/sections/log",
         json={"op": "append", "html": BALANCED},
@@ -115,6 +141,7 @@ def test_the_http_append_of_the_balanced_fragment_is_a_422_and_changes_nothing(
     after = store.get_body(db, "ci-seat", aid)
     assert after.body == before.body == PAGE
     assert after.version == before.version
+    assert 1 in slots_taken
     assert scanslots.in_use() == 0
 
 
@@ -180,13 +207,25 @@ def test_an_assertion_raised_in_markupbase_is_too_complex(monkeypatch):
 
 
 def test_an_assertion_in_markupbase_is_a_section_refusal_with_no_slot_held(
-    monkeypatch,
+    monkeypatch, slots_taken
 ):
     _as_older_builds(monkeypatch)
     page = PAGE.replace("first", "first<![foo[x]]>")
     with pytest.raises(sections.TooComplexError):
         sections.locate(page, "log")
+    assert slots_taken == [1]
     assert scanslots.in_use() == 0
+
+
+def test_with_no_markupbase_the_mapping_is_off(monkeypatch):
+    """No `_markupbase` file to name: an assertion is nothing this module takes, so it
+    goes up as it is, and `_raised_in` says no rather than failing on a missing file."""
+    _as_older_builds(monkeypatch)
+    monkeypatch.setattr(htmlbound, "_MARKUPBASE_FILE", None)
+    with pytest.raises(AssertionError, match="unknown status keyword") as caught:
+        htmlbound.BoundedParser().feed("<p>x</p><![foo[x]]>")
+    assert not isinstance(caught.value, htmlbound.TooComplex)
+    assert htmlbound._raised_in(caught.value, None) is False
 
 
 def test_an_assertion_from_a_handler_is_not_taken_for_markupbase(monkeypatch):
