@@ -3320,6 +3320,10 @@ def _live_agent(conn, name: str) -> str:
 
 # How many named readers one page may have.
 MAX_READERS = 8
+# What a request may carry before `set_readers` sees it: a name's length and the list's length
+# (the API body and the gallery form both cap at these).
+READER_NAME_MAX = 200
+READERS_LIST_MAX = 50
 
 
 class BadReaders(Exception):

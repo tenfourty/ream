@@ -55,8 +55,11 @@ def test_saving_sets_the_readers_closes_the_page_and_tells_both_sides(client, db
     ] == ["page_shared"]
     kinds = [e.kind for e in events.list_for_agent(db, "author", include_watched=True)]
     assert kinds == ["page_readers_changed"]
-    # the page's own menu says who may read it
-    assert "security" in client.get(f"/a/{page}").text
+    # the page's own menu says who may read it, on its header line
+    assert (
+        "<span>Only you, author and security can read it</span>"
+        in client.get(f"/a/{page}").text
+    )
     # ticked again: nothing new is announced; cleared: the list is empty
     _post(client, page, ["security"])
     assert [
@@ -77,3 +80,50 @@ def test_a_cross_site_post_is_refused_and_a_missing_page_is_a_404(client, db, pa
     assert store.list_readers(db, page, agent="author") == []
     assert _post(client, "abcdefghijklmnopqrstuvwxyz", ["ops"]).status_code == 404
     assert client.get("/a/abcdefghijklmnopqrstuvwxyz/readers").status_code == 404
+
+
+def test_an_apps_agent_is_not_offered_and_posting_it_is_refused(client, db, page):
+    keys.mint(db, agent="laptop-app")
+    with db.connect() as conn:
+        conn.execute(
+            "insert into mcp_agent (agent, person, client_id, host)"
+            " values ('laptop-app', %s, 'c', 'h')",
+            (settings.owner_id(),),
+        )
+    assert 'value="laptop-app"' not in client.get(f"/a/{page}/readers").text
+    r = _post(client, page, ["laptop-app"])
+    assert r.status_code == 200 and "Not saved" in r.text
+    assert store.list_readers(db, page, agent="author") == []
+
+
+def test_posting_the_owner_id_is_refused_and_changes_nothing(client, db, page):
+    _post(client, page, ["ops"])
+    r = _post(client, page, [settings.owner_id()])
+    assert r.status_code == 200 and "Not saved" in r.text
+    assert store.list_readers(db, page, agent="author") == ["ops"]
+
+
+def test_more_than_eight_names_is_refused_and_changes_nothing(client, db, page):
+    names = [f"r{i}" for i in range(9)]
+    for name in names:
+        keys.mint(db, agent=name)
+    _post(client, page, ["ops"])
+    r = _post(client, page, names)
+    assert r.status_code == 200 and "Not saved" in r.text
+    assert "at most 8" in r.text
+    assert store.list_readers(db, page, agent="author") == ["ops"]
+    assert [e.kind for e in events.list_for_agent(db, "r0", include_watched=True)] == []
+
+
+def test_a_name_or_a_list_over_the_form_caps_is_refused_and_changes_nothing(
+    client, db, page
+):
+    _post(client, page, ["ops"])
+    long_name = "x" * (store.READER_NAME_MAX + 1)
+    for names in (
+        [long_name],
+        [f"n{i}" for i in range(store.READERS_LIST_MAX + 1)],
+    ):
+        r = _post(client, page, names)
+        assert r.status_code == 200 and "Not saved: at most" in r.text
+        assert store.list_readers(db, page, agent="author") == ["ops"]

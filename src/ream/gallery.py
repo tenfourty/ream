@@ -8215,6 +8215,14 @@ def gallery_router(db: Database) -> APIRouter:
     ) -> HTMLResponse:
         """His wall, any page: the same replace-the-whole-list operation the publisher has."""
         _same_origin_write(request)
+        if len(reader) > store.READERS_LIST_MAX or any(
+            len(n) > store.READER_NAME_MAX for n in reader
+        ):
+            return _readers_choice(
+                artifact_id,
+                note=f"Not saved: at most {store.READERS_LIST_MAX} names, "
+                f"each up to {store.READER_NAME_MAX} characters.",
+            )
         try:
             stored = store.set_readers(db, artifact_id, reader, agent=None)
         except store.BadReaders as exc:

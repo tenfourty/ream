@@ -5,6 +5,9 @@ the predicate are tested in test_page_readers.py; the CLI in test_client.py. Bot
 
 from __future__ import annotations
 
+import struct
+import zlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,6 +16,27 @@ from ream.app import create_app, create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>t</title></head><body>{}</body></html>"
 MISSING = "abcdefghijklmnopqrstuvwxyz"
+
+
+def _tiny_png() -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00"))
+        + chunk(b"IEND", b"")
+    )
+
+
+# The body of a route that takes a picture upload, not JSON.
+UPLOAD = "upload"
 HOST = "artifacts.tenfourty.site"
 LEGACY = {"MCP-Protocol-Version": "2025-11-25"}
 
@@ -35,7 +59,7 @@ def heads(db):
 def page(db, heads):
     """A page of `owner`, closed to agents, naming `reader`."""
     made = store.publish(
-        db, "owner", "Board", PAGE.format("one"), agents_can_read=False
+        db, "owner", "Board", PAGE.format('<p id="s1">one</p>'), agents_can_read=False
     )
     store.set_readers(db, made.id, ["reader"], agent="owner")
     return made.id
@@ -47,9 +71,18 @@ def _kinds(db, agent, **kw):
 
 # --- the same answer as a missing page --------------------------------------------------
 
-# (method, path after /api/v1/<word>/{id}, json body). Every route that takes a page's id.
+# (method, path after /api/v1/<word>/{id}, json body). Every route of api.py under
+# `/artifacts/{artifact_id}`; `test_the_table_lists_every_api_route_under_a_page_id` keeps it so.
 ROUTES = [
     ("GET", "", None),
+    ("GET", "/sections/s1", None),
+    ("GET", "/render", None),
+    ("GET", "/forms", None),
+    ("POST", "/comments-setting", {"comments": "off"}),
+    ("POST", "/touch", {}),
+    ("POST", "/destroy", {"confirm": "destroy"}),
+    ("POST", "/comment-images", UPLOAD),
+    ("POST", "/reviews", {}),
     ("GET", "/body", None),
     ("GET", "/versions", None),
     ("GET", "/versions/1", None),
@@ -93,6 +126,9 @@ ROUTES = [
 # reader must (on the routes it may use) get through.
 READER_OK = {
     "",
+    "/sections/s1",
+    "/render",
+    "/comment-images",
     "/body",
     "/versions",
     "/versions/1",
@@ -104,12 +140,50 @@ READER_OK = {
 }
 
 
+def test_the_table_lists_every_api_route_under_a_page_id(db):
+    """A route added under `/artifacts/{artifact_id}` must join ROUTES, so the closed page cannot
+    be told from a missing one on it (`/pages` is the same handler, so one word is walked)."""
+    from fastapi.routing import APIRoute
+
+    from ream.api import agent_router
+
+    prefix = "/api/v1/artifacts/{artifact_id}"
+    walked = {
+        (method, route.path.removeprefix(prefix))
+        for route in agent_router(db).routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith(prefix)
+        and not route.path.endswith("{unknown:path}")  # the 404 catch-all, no page read
+        for method in route.methods
+    }
+    assert len(walked) > 25, "the walk is broken"
+    listed = {(method, tail.split("?")[0]) for method, tail, _ in ROUTES}
+    # `/sections/s1` stands for `/sections/{element_id}`, `/versions/1` for `/versions/{n}`
+    listed = {
+        (
+            m,
+            t.replace("/sections/s1", "/sections/{element_id}").replace(
+                "/versions/1", "/versions/{n}"
+            ),
+        )
+        for m, t in listed
+    }
+    assert walked - listed == set(), "a route under a page id is not in ROUTES"
+
+
 def _headers(response):
     """Every response header but the clock: a closed page must differ from a missing one in none."""
     return {k: v for k, v in response.headers.items() if k not in ("date",)}
 
 
 def _call(api, method, path, headers, body):
+    if body == UPLOAD:
+        return api.request(
+            method,
+            path,
+            headers=headers,
+            files={"file": ("a.png", _tiny_png(), "image/png")},
+        )
     return api.request(method, path, headers=headers, json=body)
 
 

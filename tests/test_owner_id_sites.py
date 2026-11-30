@@ -159,7 +159,7 @@ def _takes(dependant, call) -> bool:
 # Writes that take no person, one reason each. None today.
 NO_PERSON_WRITES: dict[str, str] = {}
 # Reads that are the owner's alone (they show keys and consent).
-OWNER_ONLY_READS = {"/machines", "/connect"}
+OWNER_ONLY_READS = {"/machines", "/connect", "/a/{artifact_id}/readers"}
 # Reads that write (mark a page read, count a view): they take the request's person.
 READS_THAT_WRITE = {"/a/{artifact_id}", "/a/{artifact_id}/frame"}
 # Reads that are a person's own (read marks, pins, the inbox's unseen replies): they take the

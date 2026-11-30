@@ -106,9 +106,9 @@ class TransferBody(BaseModel):
 class ReadersBody(BaseModel):
     """`readers` is the whole list of agents named as readers of one's closed page; empty clears."""
 
-    readers: list[Annotated[str, StringConstraints(max_length=200)]] = Field(
-        max_length=50
-    )
+    readers: list[
+        Annotated[str, StringConstraints(max_length=store.READER_NAME_MAX)]
+    ] = Field(max_length=store.READERS_LIST_MAX)
 
 
 class AgentsBody(BaseModel):

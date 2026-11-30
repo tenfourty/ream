@@ -107,10 +107,10 @@ page later (`agents_can_read` true, by the owner, the publisher or `closed-to-ag
   menu's "Choose which agents can read", beside the open/closed toggle. It offers every agent with a live key except the owner id,
   the page's publisher and an app's agent (`store.reader_candidates`, the three `_apply_readers` refuses) plus any current reader,
   and saves the whole list through `store.set_readers(agent=None)`: the same code path as `PUT /api/v1/pages/{id}/readers`, so the
-  events (`page_shared` to a new reader, `page_readers_changed` to the publisher) and the 8 cap are the same. A refused name shows
+  events (`page_shared` to a new reader, `page_readers_changed` to the publisher) and the 8 cap are the same. A refused name (or a form with a name over 200 characters, or more than 50 names, the API body's caps) shows
   "Not saved: ..." and stores nothing. The menu's header line names the readers on a closed page. Twin: `PUT /api/v1/pages/{id}/readers`.
 - Tests: `tests/test_gallery_readers.py`; the route is classified in `tests/test_gate_covers_every_route.py`. The slice-3 nits are in
-  `tests/test_page_readers_api.py` (every publisher-only route, headers included; a personal key; a reader's view; MCP scope).
+  `tests/test_page_readers_api.py` (every route of `api.py` under a page id, `/pages` and `/artifacts`, held by a test that walks the router, headers included; a personal key; a reader's view; MCP scope).
 - Known asymmetry, left as built: MCP has one tool, `set_page_readers`, which needs `ream:write` even to list (a key holds every
   permission, so only a read-only signed-in app is affected; `GET /pages/{id}/readers` needs no scope).
 
