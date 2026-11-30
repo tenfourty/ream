@@ -3397,6 +3397,32 @@ def list_readers(db: Database, artifact_id: str, *, agent: str) -> list[str] | N
         )
 
 
+def readers_of(db: Database, artifact_id: str) -> list[str]:
+    """The agents named as readers of a page, sorted, unscoped: for the owner's gallery only (an
+    agent route asks `list_readers`, which answers the publisher alone)."""
+    with db.connect() as conn:
+        return sorted(
+            r[0]
+            for r in conn.execute(
+                "select agent from page_reader where artifact_id = %s", (artifact_id,)
+            ).fetchall()
+        )
+
+
+def reader_candidates(db: Database, publisher: str) -> set[str]:
+    """The agents the gallery offers as readers: those with a live key, less the owner id, the
+    page's publisher and an app's agent (the three `_apply_readers` refuses)."""
+    with db.connect() as conn:
+        live = {
+            r[0]
+            for r in conn.execute(
+                "select distinct agent from agent_key where revoked_at is null"
+            ).fetchall()
+        }
+        apps = {r[0] for r in conn.execute("select agent from mcp_agent").fetchall()}
+    return live - apps - {publisher, folders.his()}
+
+
 def _apply_readers(
     conn,
     artifact_id: str,
