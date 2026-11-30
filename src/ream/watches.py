@@ -215,7 +215,7 @@ def fan_out(
     commit. The watchers it walks are bounded by `PAGE_CAP`, so the transaction stays small.
     `page` is a row whose first three columns are id, title and agent (what
     `store._owned` returns). Never raises for a watcher it cannot place."""
-    if kind not in events.WATCHED_KINDS:
+    if kind not in ("watched_page_changed", "watched_comment_added"):
         raise ValueError(f"not a watching kind: {kind!r}")
     artifact_id, title, owner = page[0], page[1], page[2]
     watchers = conn.execute(

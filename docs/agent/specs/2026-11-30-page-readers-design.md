@@ -1,7 +1,7 @@
 # Named readers of a page (page readers design, 30 Nov 2026)
 
-Tracker: runcove-5t3oj.179. Slices 1 and 2 are built (the predicate, the table, the store); slices 3 and 4
-(the surfaces) are planned below.
+Tracker: runcove-5t3oj.179. Slices 1 to 3 are built (the predicate, the table, the store, the agent surfaces); slice 4
+(the owner's gallery control) is planned below.
 
 ## Why
 
@@ -98,7 +98,7 @@ page later (`agents_can_read` true, by the owner, the publisher or `closed-to-ag
   the page is closed) if the server's answer does not echo `readers` and the readers route cannot store them, as an older server
   would not. `ream readers --set` exits 1 when the answer carries no list.
 - `CLIENT_LEVEL` and `MIN_CLIENT_LEVEL` are 12 from this slice; news entry 2026-11-30a.
-- The event, built here rather than in slice 4: `page_shared` to each newly named reader, written in the grant's transaction, and
+- The event, built here rather than in slice 4: `page_shared` to each newly named reader, fired after the grant commits (none for a refused or rolled-back one), and
   `page_readers_changed` to the publisher when someone else (the owner, in slice 4's gallery) changes the list. Both are in
   `events.WATCHED_KINDS`: left out of `GET /events` and every wait unless asked for, in `whats_new` always.
 

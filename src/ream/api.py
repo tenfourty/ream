@@ -1517,11 +1517,11 @@ def set_readers_page(
         raise HTTPException(422, {"field": "readers", "detail": str(exc)}) from exc
     if stored is None:
         raise HTTPException(404, "no such page")
-    return {
-        "id": artifact_id,
-        "readers": stored,
-        "agents_can_read": store.get_owned(db, agent, artifact_id).agents_can_read,
-    }
+    try:
+        can_read = store.get_owned(db, agent, artifact_id).agents_can_read
+    except store.NotFound as exc:  # deleted since the readers were stored
+        raise HTTPException(404, "no such page") from exc
+    return {"id": artifact_id, "readers": stored, "agents_can_read": can_read}
 
 
 def watch_page(
