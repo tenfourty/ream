@@ -77,10 +77,11 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
     """Make every held comment of the page visible to the agent; returns the ids.
 
     With `emit`, one `comment_added` event per released ROOT comment, built as
-    `comments.add` builds it, and the same `watched_comment_added` fan-out to the
-    agents that watch the page (`watches.fan_out`, as a live comment gets it). Never
-    sends a nudge: the emissions are journalled and not fired. Runs in the caller's
-    transaction."""
+    `comments.add` builds it. Without it (a verdict, whose message carries the marks)
+    the page's own agent gets none. Either way the agents that WATCH the page get one
+    `watched_comment_added` per such comment (`watches.fan_out`, as a live comment gets
+    it): a verdict is not sent to them. Never sends a nudge: the emissions are
+    journalled and not fired. Runs in the caller's transaction."""
     from ream import comments, watches
 
     released = conn.execute(
@@ -89,7 +90,7 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
         " author_kind, withdrawn_at, deleted_at",
         (artifact_id,),
     ).fetchall()
-    if emit and released:
+    if released:
         page_id, title, agent, page_session = conn.execute(
             "select id, title, agent, session from artifact where id = %s",
             (artifact_id,),
@@ -129,19 +130,20 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
             if root in withdrawn_roots:
                 continue
             said = comments._event_summary(kind, quote, body)
-            events.append(
-                conn,
-                artifact_id=artifact_id,
-                agent=agent,
-                actor=author,
-                kind="comment_added",
-                summary=said,
-                ref_id=cid,
-                note=comments._event_note(kind, body),
-                session=page_session,
-            )
+            if emit:
+                events.append(
+                    conn,
+                    artifact_id=artifact_id,
+                    agent=agent,
+                    actor=author,
+                    kind="comment_added",
+                    summary=said,
+                    ref_id=cid,
+                    note=comments._event_note(kind, body),
+                    session=page_session,
+                )
             # The page's watchers hear it as they would a live comment (the page's own
-            # agent has the event above), unless it was withdrawn or deleted meanwhile:
+            # agent has the event above, or its verdict), unless it was withdrawn or deleted meanwhile:
             # nothing a reader can see is left to hear of. Journalled here, fired by no one.
             if withdrawn_at is not None or deleted_at is not None:
                 continue

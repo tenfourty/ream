@@ -584,6 +584,58 @@ def test_every_watcher_is_told_on_release(api, db, heads):
     assert [e.kind for e in _feed(db, "other")] == ["watched_comment_added"]
 
 
+def test_a_verdict_tells_the_watcher_of_the_marks_it_lets_through(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    reply = _held_mark(db, page, body="more", thread_root=mark.id)
+    assert _feed(db, "reader") == []
+    decisions.answer(db, review, letter="a", by="jeremy")
+    # One event for the thread, as a flip to live writes; the page's own agent gets none
+    # of its own (his verdict carries the marks).
+    got = _feed(db, "reader")
+    assert [(e.kind, e.ref_id) for e in got] == [("watched_comment_added", mark.id)]
+    assert reply.id not in [e.ref_id for e in got]
+    assert "comment_added" not in [e.kind for e in events.list_for_agent(db, "owner")]
+
+
+def test_a_verdict_recorded_elsewhere_tells_the_watcher_too(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    decisions.record_elsewhere(
+        db, review, letter="a", note="ok", source="telegram", recorded_by="owner"
+    )
+    assert [(e.kind, e.ref_id) for e in _feed(db, "reader")] == [
+        ("watched_comment_added", mark.id)
+    ]
+
+
+def test_a_verdict_tells_no_watcher_of_a_resolved_or_withdrawn_mark(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    resolved = _held_mark(db, page)
+    withdrawn = _held_mark(db, page, body="secret")
+    with db.connect() as conn:
+        conn.execute(
+            "update comment set resolved_at = %s where id = %s",
+            (datetime.now(UTC), resolved.id),
+        )
+    assert comments.withdraw(db, withdrawn.id, kind="ggshield_test")
+    decisions.answer(db, review, letter="a", by="jeremy")
+    assert _feed(db, "reader") == []
+
+
+def test_lifting_a_scan_hold_tells_no_watcher_a_second_time(api, db, heads):
+    # The comment's watchers were told when it was added; the hold only hides it for a
+    # while, so lifting it adds nothing (the owner's event is not repeated either).
+    page = store.publish(db, "owner", "Board", MARKED).id
+    assert _put(api, page, heads["reader"]).status_code == 200
+    mine = _agent_comment(db, page, "other")
+    assert [e.ref_id for e in _feed(db, "reader")] == [mine.id]
+    comments._hide_pending_scan(db, mine.id)
+    comments._lift_scan_hold(db, mine.id, stamp=True)
+    assert [e.ref_id for e in _feed(db, "reader")] == [mine.id]
+    assert [e.kind for e in events.list_for_agent(db, "owner")] == ["comment_added"]
+
+
 # --- apps ------------------------------------------------------------------------------
 
 
