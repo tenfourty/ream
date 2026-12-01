@@ -1792,3 +1792,24 @@ was gained by keeping the code private.
 
 **Evidence:** Jeremy answered (a) to the lettered question in #hq-artifacts on 30 Nov 2026 (decision
 d_01M8KHSGAZM73CJAPXJTSJ0M6T). Tracker item runcove-5t3oj.157; the follow-up was artifacts-sec #18.
+
+## The section-reading tree ceiling is released after its hand-pinned rollout (1 Dec 2026)
+
+The fix gives a section reading a stated ceiling on the tree it builds, in attribute entries as well
+as nodes, so one crafted page can no longer make a section read grow its memory until the time limit
+stops it. It changed the deployed image, so it went the whole way through the embargoed-fix runbook:
+built in the private repository (`ec6fff9fdc1e`), hand-pinned to production by the homelab maintainer
+on 1 Dec 2026 (pod running digest `c2b0ba30…` from 15:33Z), then released.
+
+**Chosen:** release as soon as production ran the fix and security agreed the commit wording, before
+security's live retest, which runs against production afterwards. Public `main` was fast-forwarded
+from `a6ee01f9a07e` to `ec6fff9fdc1e` (5 commits); production moves back to the public image through
+the usual core-lock and pin chain.
+
+**Not chosen:** holding the release until the retest. Production already ran the fix, the disclosure
+rule allows publication once the fix is out, and every normal deploy (among them the fix for slow
+page loads) was blocked until release.
+
+**Evidence:** Jeremy answered (a), "release it once security agrees", in #hq-artifacts on 1 Dec 2026
+(decision d_01M8S3V43XP5EMV0HV31YJ0PMV); security agreed in its home channel the same afternoon,
+having read all five commits. Tracker item runcove-5t3oj.161.5; the fix was artifacts-sec #19.
