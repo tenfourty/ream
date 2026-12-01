@@ -248,6 +248,23 @@ mcp -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Na
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whoami","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
+## Connect your Claude
+
+You can connect your own Claude (Claude.ai) to Ream, so you can ask it things like "what is
+waiting on me" and answer questions from a chat. This works once sign-in is on
+(`REAM_MCP_SIGN_IN=on`, with `/mcp` served through `REAM_MCP_PUBLIC_URL`); until then there is
+nothing to connect, and the section below does not appear.
+
+1. In Claude.ai, add a custom connector and paste Ream's address, the public URL followed by
+   `/mcp` (for example `https://artifacts.example/mcp`). The same address is shown on the gallery's
+   "Machines and keys" page, under "Connect your Claude".
+2. Sign in and approve on Ream's consent screen.
+3. Ask Claude something, such as "what is waiting on me".
+
+The address on that page is built from Ream's settings, never from the address you opened the
+page at, and the section shows no key, token or secret. You can end the connection at any time
+under "Connected apps" on the same page (`docs/agent/runbooks/mcp-sign-in.md`).
+
 ## Connect a Claude Code session with its agent key
 
 Claude Code runs a server entry's `headersHelper`, a command that prints one JSON object of HTTP
