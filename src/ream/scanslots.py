@@ -29,7 +29,8 @@ every scan through `settings.current()`). When all are taken it waits up to
   limits (`sections._deadline`: `scan.SCAN_CPU_SECONDS` of CPU time and the wall
   backstop, checked every 64 tokenizer steps and after every token or queued parse error of the
   parse and every 64 items of each walk): past either, `scan.ScanTimeout`, answered 503
-  as above, nothing stored, the slot given back. The limit is kept to about: the work
+  as above, nothing stored, the slot given back. A parse also ends the same way past
+  `sections.MAX_TREE_NODES` nodes, a stated ceiling on the memory one slot holds. The limit is kept to about: the work
   between two checks (64 tokenizer steps, each bounded by the page cap, or the tree work
   of one token or one scope walk, which cannot be interrupted) is not cut short; the clock
   is also looked at after every token and inside the tree builder's formatting-element

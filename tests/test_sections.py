@@ -1300,3 +1300,72 @@ def test_a_section_reading_within_its_time_is_unchanged():
     )
     assert before == after == set()
     assert sections.slots(page) == frozenset()
+
+
+def _formatting_amplification_page(formats=400, paragraphs=1400):
+    """A small page whose parse builds many times its own size in nodes: each `<p>` closes the formatting elements the last one left open, and the text after it re-opens
+    every distinct formatting element before it."""
+    fmt = "".join(f"<b x{i}>" for i in range(formats))
+    return f'<div id="t"><p>{fmt}' + "<p>a" * paragraphs
+
+
+def test_a_parse_has_a_stated_ceiling_on_its_tree():
+    """The page is about 9 KB, and html5lib would build some 560,000 nodes for it. It ends
+    as a read past its deadline does (`scan.ScanTimeout`, a `ScanBusy`), quickly, with the
+    slot given back."""
+    import time
+
+    from ream import scan, scanslots
+
+    page = _formatting_amplification_page()
+    assert len(page) < 12 * 1024
+    cpu = time.thread_time()
+    for call in (
+        lambda: sections.check_target(page, "t"),
+        lambda: sections.verify(page, page + "<p>b", "t", "replace"),
+        lambda: sections.slots(page),
+    ):
+        with pytest.raises(scan.ScanTimeout) as caught:
+            call()
+        assert isinstance(caught.value, scanslots.ScanBusy)
+    assert time.thread_time() - cpu < 10
+    assert scanslots.in_use() == 0
+
+
+def test_the_tree_ceiling_is_the_named_constant(monkeypatch):
+    from ream import scan
+
+    assert sections.MAX_TREE_NODES == 150_000
+    page = '<div id="t">' + "<p>a</p>" * 50
+    sections._parse(page, sections._deadline())
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 40)
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse(page, sections._deadline())
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 60)
+    sections._parse(page, sections._deadline())
+
+
+def test_comments_and_copies_count_toward_the_tree_ceiling(monkeypatch):
+    from ream import scan
+
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 100)
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse('<div id="t">' + "<!--c-->" * 200, sections._deadline())
+    # the adoption agency's copies of formatting elements are nodes too
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse('<div id="t"><a><b>' + "<p></a>" * 200, sections._deadline())
+
+
+def test_a_large_ordinary_page_still_reads_in_full():
+    rows = "".join(
+        f'<tr><td class="c">row {i}</td><td><a href="/x/{i}">link <b>{i}</b></a></td></tr>'
+        for i in range(1500)
+    )
+    page = f'<div id="t"><table>{rows}</table></div><p id="u">tail</p>'
+    assert len(page.encode()) > 100 * 1024
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    sections.check_target(page, "t")
+    assert sections.slots(page) == frozenset()
+    sections.check_target(page, "u")
+    new = page.replace("tail", "done")
+    sections.verify(page, new, "u", "replace")

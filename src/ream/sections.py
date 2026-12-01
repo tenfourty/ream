@@ -560,6 +560,20 @@ def _deadline() -> scan._Deadline:
 # token, over the stack, and the per-token look bounds the rest.
 _CHECK_EVERY = 64
 
+# The most nodes (elements and comments) one parse may build, however the page asks for
+# them: html5lib re-opens every stale formatting element at each paragraph, so a few
+# hundred distinct `<b x=i>` tags followed by a thousand `<p>` builds hundreds of
+# thousands of nodes out of a 9 KB page, about 0.9 KB of memory each (measured: 560,000
+# nodes, 496 MB peak), which the page cap and the clock do not bound. A node is an element
+# or a comment, counted where the tree builder makes one (`_counted`, which also covers
+# the adoption agency's and the rebuild's copies). 150,000 holds about 135 MB per slot, so
+# the slots together stay under the pod's memory. No real page is near it: the pages
+# agents update run 40-140 KB with one element to 30 bytes or more (17,000 for a page at
+# the 512 KB cap), and 150,000 would be one to every 3.5 bytes of a page at the cap; the
+# parse stress pages below (up to 140,000 open elements) stay under it too. Past it the
+# reading ends as it does past its deadline: `scan.ScanTimeout`.
+MAX_TREE_NODES = 150_000
+
 
 @functools.cache
 def _watched_class():
@@ -662,10 +676,31 @@ def _watch(tokenizer, deadline) -> None:
     tokenizer.stream.reportCharacterErrors = None
 
 
+def _counted(tree) -> None:
+    """Make `tree`'s element and comment classes count the nodes of this parse and end it
+    with `scan.ScanTimeout` past `MAX_TREE_NODES`. Subclasses, so the copies that
+    `cloneNode` makes (it builds `type(self)`) are counted too; one integer test a node."""
+    count = [0]
+
+    def counting(base):
+        class Counted(base):
+            def __init__(self, *args, **kwargs):
+                count[0] += 1
+                if count[0] > MAX_TREE_NODES:
+                    raise scan.ScanTimeout
+                super().__init__(*args, **kwargs)
+
+        return Counted
+
+    tree.elementClass = counting(tree.elementClass)
+    tree.commentClass = counting(tree.commentClass)
+
+
 def _parse(body: str, deadline: scan._Deadline):
     """The one way into html5lib: a page over SECTION_PAGE_MAX is refused here, so no
     caller can hand it a page it would take minutes and a gigabyte on. The parse is
-    stopped past `deadline` (there is no parse without one), by `scan.ScanTimeout`."""
+    stopped past `deadline` (there is no parse without one), by `scan.ScanTimeout`, and
+    past `MAX_TREE_NODES` nodes, by the same."""
     size = len(body.encode("utf-8"))
     if size > SECTION_PAGE_MAX:
         raise TooLargeError(
@@ -679,6 +714,7 @@ def _parse(body: str, deadline: scan._Deadline):
     class _Parser(html5parser.HTMLParser):
         def mainLoop(self):
             _watch(self.tokenizer, deadline)
+            _counted(self.tree)
             self.tree.reconstructActiveFormattingElements = functools.partial(
                 _reconstruct, self.tree, deadline
             )
