@@ -1813,3 +1813,14 @@ page loads) was blocked until release.
 **Evidence:** Jeremy answered (a), "release it once security agrees", in #hq-artifacts on 1 Dec 2026
 (decision d_01M8S3V43XP5EMV0HV31YJ0PMV); security agreed in its home channel the same afternoon,
 having read all five commits. Tracker item runcove-5t3oj.161.5; the fix was artifacts-sec #19.
+
+## An open gallery tab holds one long read, and none while hidden (1 Dec 2026)
+
+Pages loaded slowly because every open tab held two 25 s reads (`/a/{id}/current` and
+`/a/{id}/comments-live`) and the proxy speaks HTTP/1.1 only: Chrome's six connections per host
+were full at three tabs and each new load queued behind them. `/a/{id}/live` is one held read for
+the version and the comment signature (answers when either moves; `csig=""` means the panel now,
+no `csig` means the version only). The page script asks it alone, aborts the read when the tab is
+hidden and asks once with no wait when shown. `/current` and `/comments-live` stay unchanged for
+cached scripts. No news entry: nothing an agent's tools or API gains. Tracker item runcove-5t3oj.182;
+tests `tests/test_one_long_poll.py`.

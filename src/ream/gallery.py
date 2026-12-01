@@ -3418,12 +3418,15 @@ document.addEventListener("fullscreenchange",paint);paint();
 # reload: the only live fact was the page's version (`/current`, watched in /live.js), and
 # a comment is not a new version. So this holds a read on
 # `/a/{id}/comments-live`, which answers the moment the page's comment signature
-# moves, with the server-rendered panel, the open count and the marks.
+# moves, with the server-rendered panel, the open count and the marks. Since
+# 1 Dec 2026 the tab asks `/a/{id}/live` instead, one held read for the version AND
+# the comments (two held reads per tab filled Chrome's six HTTP/1.1 connections
+# at three tabs); the older two routes stay for cached scripts.
 #
 #  - No timer and no tight loop: the server holds up to 25 s; a hold that came
 #    back with nothing is renewed after a pause, an error backs off (5 s, then
-#    doubling to 60 s), and a tab that is hidden stops asking and asks again,
-#    at once, when it is shown -- which is also how a hidden tab catches up.
+#    doubling to 60 s), and a tab that is hidden aborts its read and asks again,
+#    at once (wait=0, then held), when it is shown -- which is also how a hidden tab catches up.
 #  - The panel is NOT replaced wholesale: its header, the "offer comments" switch,
 #    the scope tabs, the unplaced line and the new-comment form stay (a half-typed
 #    comment, an attached picture, the lit Comment mode are all state in them).
@@ -3436,45 +3439,31 @@ document.addEventListener("fullscreenchange",paint);paint();
 _LIVE_JS = """(function(){
 "use strict";
 // THE VERSION WATCH (moved here from gallery.js, which holds no timer; runtime
-// bug .99). A newer version is OFFERED and never applied. Same schedule as the
-// comments read below: a read that came back with nothing is renewed, a non-200
+// bug .99). A newer version is OFFERED and never applied. It shares the one held read
+// below with the comments: a read that came back with nothing is renewed, a non-200
 // answer and a network error both back off 5 s doubling to 60 s and the watch never
-// stops for good, and a hidden tab asks nothing until it is shown. It runs
+// stops for good, and a hidden tab holds nothing until it is shown. It runs
 // whether or not the comments panel is on the page.
 var sh=document.getElementById("artifact-sheet");
-if(sh&&window.fetch){
-  var told=+sh.getAttribute("data-version")||0,bar=null,vbusy=false,vfails=0,vtimer=0;
-  var offer=function(){
-    if(bar&&bar.parentNode)bar.parentNode.removeChild(bar);
-    bar=document.createElement("div");bar.className="newer";
-    var t=document.createElement("span");
-    t.textContent="A newer version of this page has been published.";
-    var go=document.createElement("button");go.type="button";
-    go.textContent="Show it";
-    go.addEventListener("click",function(){location.reload()});
-    var no=document.createElement("button");no.type="button";
-    no.className="ghost";no.textContent="Not now";
-    no.addEventListener("click",function(){
-      if(bar&&bar.parentNode)bar.parentNode.removeChild(bar);bar=null});
-    bar.appendChild(t);bar.appendChild(go);bar.appendChild(no);
-    document.body.appendChild(bar)};
-  var vagain=function(ms){clearTimeout(vtimer);vtimer=setTimeout(vwatch,ms)};
-  var vwatch=function(){
-    if(vbusy||document.hidden)return;vbusy=true;var t0=Date.now();
-    window.fetch(location.pathname+"/current?since="+told+"&wait=25",{credentials:"same-origin"})
-      .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
-      .then(function(d){
-        vbusy=false;vfails=0;
-        if(d&&typeof d.n==="number"&&d.n>told){told=d.n;offer()}
-        vagain(Date.now()-t0<1000?5000:0)})
-      .catch(function(){vbusy=false;vfails++;vagain(Math.min(60000,5000*Math.pow(2,vfails-1)))})};
-  document.addEventListener("visibilitychange",function(){if(!document.hidden){vfails=0;vagain(0)}});
-  if(window.addEventListener)window.addEventListener("online",function(){vfails=0;vagain(0)});
-  vwatch();
-}
+if(!sh||!window.fetch)return;
+var told=+sh.getAttribute("data-version")||0,bar=null;
+var offer=function(){
+  if(bar&&bar.parentNode)bar.parentNode.removeChild(bar);
+  bar=document.createElement("div");bar.className="newer";
+  var t=document.createElement("span");
+  t.textContent="A newer version of this page has been published.";
+  var go=document.createElement("button");go.type="button";
+  go.textContent="Show it";
+  go.addEventListener("click",function(){location.reload()});
+  var no=document.createElement("button");no.type="button";
+  no.className="ghost";no.textContent="Not now";
+  no.addEventListener("click",function(){
+    if(bar&&bar.parentNode)bar.parentNode.removeChild(bar);bar=null});
+  bar.appendChild(t);bar.appendChild(go);bar.appendChild(no);
+  document.body.appendChild(bar)};
 var P=document.getElementById("comments"),mk=document.getElementById("artifact-marks");
-if(!P||!mk||!window.fetch)return;
-var sig=sh&&sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0;
+var HAS=!!(P&&mk);
+var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
 var KEEP=/(^|\\s)(chead|cunplaced|chow|coffer|cscope|cnew)(\\s|$)/;
 function kept(el){return el.nodeType===1&&(KEEP.test(el.className||"")||el.id==="cwhole")}
 function drafts(){var out=Object.create(null),ae=document.activeElement;
@@ -3504,20 +3493,30 @@ function apply(d){
   mk.textContent=JSON.stringify(d.marks||[]);
   document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}))}
 function again(ms){clearTimeout(timer);timer=setTimeout(ask,ms)}
-function ask(){
+// THE ONE HELD READ (1 Dec 2026): `/a/{id}/live` waits on the page's version and its
+// comments together and answers when either moves, so a tab holds one connection, not
+// two (the proxy is HTTP/1.1; six per host fill at three tabs). A hidden tab holds none:
+// hiding aborts the read in flight, and showing asks once without waiting, then resumes.
+function ask(w){
   if(busy||document.hidden)return;busy=true;var t0=Date.now();
-  window.fetch(location.pathname+"/comments-live?since="+encodeURIComponent(sig)+"&wait=25"+
-      (/(^|[?&])comments=all/.test(location.search)?"&comments=all":""),{credentials:"same-origin"})
+  var wait=w===0?0:25,me=ctl=window.AbortController?new AbortController():null;
+  var scope=/(^|[?&])comments=all/.test(location.search)?"&comments=all":"";
+  window.fetch(location.pathname+"/live?since="+told+"&wait="+wait+
+      (HAS?"&csig="+encodeURIComponent(sig)+scope:""),
+      {credentials:"same-origin",signal:me&&me.signal})
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){
       busy=false;fails=0;
-      if(d&&typeof d.sig==="string"){
+      if(d&&typeof d.n==="number"&&d.n>told){told=d.n;offer()}
+      if(HAS&&d&&typeof d.sig==="string"){
         if(!d.same&&typeof d.panel==="string"){try{apply(d)}catch(e){}}
         sig=d.sig}
       // A hold that came straight back (the server is full of watchers) is not
       // answered with an instant new one.
-      again(d&&d.same&&Date.now()-t0<1000?5000:0)})
-    .catch(function(){busy=false;fails++;again(Math.min(60000,5000*Math.pow(2,fails-1)))})}
+      again(wait&&Date.now()-t0<1000?5000:0)})
+    .catch(function(){
+      if(me&&me.signal.aborted)return;
+      busy=false;fails++;again(Math.min(60000,5000*Math.pow(2,fails-1)))})}
 // The card over a mark asked for the panel now (it settled or reopened a thread): one read
 // that does not wait, applied the same way. `handled` tells it this loop is here to answer.
 document.addEventListener("ream-refresh",function(e){
@@ -3527,7 +3526,9 @@ document.addEventListener("ream-refresh",function(e){
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){if(d&&typeof d.sig==="string"&&typeof d.panel==="string"){try{apply(d)}catch(x){}sig=d.sig}})
     .catch(function(){})});
-document.addEventListener("visibilitychange",function(){if(!document.hidden){fails=0;again(0)}});
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden){clearTimeout(timer);if(ctl)ctl.abort();ctl=null;busy=false}
+  else{fails=0;clearTimeout(timer);ask(0)}});
 if(window.addEventListener)window.addEventListener("online",function(){fails=0;again(0)});
 ask();
 })();
@@ -7698,6 +7699,74 @@ def gallery_router(db: Database) -> APIRouter:
                 _watchers.release()
         if since and sig == since:
             return {"same": True, "sig": sig}
+        return _comments_payload(artifact_id, row[0], comments_scope, sig)
+
+    @router.get("/a/{artifact_id}/live")
+    def page_live(
+        artifact_id: str,
+        since: int = -1,
+        csig: str | None = None,
+        wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
+        comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
+    ) -> dict:
+        """ONE held read for an open tab: the page's version AND its comments.
+
+        1 Dec 2026, Jeremy: pages loaded very slowly. Every open tab held two 25 s
+        reads (`/current` and `/comments-live`) on the gallery host, and the
+        proxy speaks HTTP/1.1 only, so Chrome's six connections per host were all
+        taken by three tabs and a new page waited up to 25 s for a free one. This
+        answers the moment EITHER moves: `n` is always the live version; with
+        `csig` given (the comment signature the tab drew; "" means "send me the
+        panel now") the comment half is watched too and, when it differs, the
+        reply carries what `/comments-live` carries (`sig`, `panel`, `open`,
+        `marks`); `same: true` otherwise. Without `csig` only the version is
+        watched (a page with no comments panel). The two older routes stay as
+        they were, for cached scripts and agents."""
+        row = conn_current(artifact_id)
+        if row is None:
+            raise HTTPException(404, "no such page")
+        n = int(row[0])
+        sig = comments.signature(db, artifact_id) if csig is not None else ""
+
+        def moved() -> bool:
+            # "" is "the panel now", never held
+            return n != since or (csig is not None and (not csig or sig != csig))
+
+        if wait > 0 and not moved() and _watchers.acquire(blocking=False):
+            try:
+                deadline = time.monotonic() + wait
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or events.wait_for_shutdown(min(0.5, remaining)):
+                        break
+                    cur = conn_current(artifact_id)
+                    if cur is None:
+                        break
+                    n = int(cur[0])
+                    if csig is not None:
+                        sig = comments.signature(db, artifact_id)
+                    if moved():
+                        break
+            finally:
+                _watchers.release()
+        out: dict = {"n": n}
+        if csig is None:
+            return out
+        if csig and sig == csig:
+            return {**out, "same": True, "sig": sig}
+        with db.connect() as conn:
+            drow = conn.execute(
+                "select comments_default from artifact"
+                " where id = %s and deleted_at is null",
+                (artifact_id,),
+            ).fetchone()
+        if drow is None:
+            raise HTTPException(404, "no such page")
+        return {**out, **_comments_payload(artifact_id, drow[0], comments_scope, sig)}
+
+    def _comments_payload(
+        artifact_id: str, comments_default, comments_scope: str, sig: str
+    ) -> dict:
         rows = _page_comment_rows(artifact_id)
         everywhere = (
             comments.across_pages(db, include_resolved=True)
@@ -7707,7 +7776,7 @@ def gallery_router(db: Database) -> APIRouter:
         return {
             "sig": sig,
             "panel": _render_comments(
-                rows, artifact_id, everywhere, db=db, comments_default=row[0]
+                rows, artifact_id, everywhere, db=db, comments_default=comments_default
             ),
             "open": sum(
                 1 for c in rows if c.thread_root is None and c.resolved_at is None

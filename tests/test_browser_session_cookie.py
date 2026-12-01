@@ -110,7 +110,7 @@ def _forward(ctx, live, sent, provider):
         req = route.request
         # The page's two long polls would hold this (single) handler thread for their whole
         # wait, and say nothing about cookies: refuse them.
-        if urlsplit(req.url).path.endswith(("/current", "/comments-live")):
+        if urlsplit(req.url).path.endswith(("/current", "/comments-live", "/live")):
             route.abort()
             return
         host = urlsplit(req.url).hostname
