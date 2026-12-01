@@ -1822,5 +1822,9 @@ were full at three tabs and each new load queued behind them. `/a/{id}/live` is 
 the version and the comment signature (answers when either moves; `csig=""` means the panel now,
 no `csig` means the version only). The page script asks it alone, aborts the read when the tab is
 hidden and asks once with no wait when shown. `/current` and `/comments-live` stay unchanged for
-cached scripts. No news entry: nothing an agent's tools or API gains. Tracker item runcove-5t3oj.182;
-tests `tests/test_one_long_poll.py`.
+cached scripts. No news entry: nothing an agent's tools or API gains. Tests
+`tests/test_one_long_poll.py`.
+
+**Evidence:** Jeremy reported "Ream pages are very slow to load" in #hq-artifacts on 1 Dec 2026
+15:27Z; the server log showed the page served in 60 ms and the two 25 s holds; curl's ALPN check showed
+the home proxy accepts only http/1.1. Tracker item runcove-5t3oj.182.
