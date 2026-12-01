@@ -1047,7 +1047,19 @@ itself stands). `protection-watch`, the read-only account of security's main-pro
 added as admin (Forgejo shows branch protection only to admins; it is also a collaborator on the
 other repositories that watch covers). Security read both changes and accepted them (#bot-homelab,
 1 Dec 2026). Any other collaborator, or either of these two at another role, is still refused.
-Runners registered at the repository itself are still refused; that rule is unchanged.
+
+**Runners at repository scope, not organization scope (1 Dec 2026):** on 30 Nov homelab re-registered
+both dedicated runners at repository scope on `runcove-sec/artifacts-sec` (repository id 371), because
+its runner play refuses a privileged runner with no recorded scope; the old organization-level
+registrations were deleted. Repository scope is narrower than organization scope: a runner bound to
+the repository serves only it. Security read this and accepted it on 1 Dec 2026 (#bot-homelab). The
+privacy check now expects the repository's own runners (527, carrying exactly `["runcove-sec"]`,
+and 528, carrying exactly `["runcove-sec-unpriv"]`; the script pins the repository id, not the
+runner ids, so a re-registration needs no code change) and refuses any organization-level runner, even
+one with no sec label, and above all one carrying either label. The other refusals stand: extra
+labels, global runners, any other runner with a sec label, a job on a runner that is not one of the
+repository's. This reverses the earlier rule that runners be organization-level and none bound to the
+repository.
 
 **Evidence:** confirmed (Jeremy, 12 Nov 2026, lettered answer in #hq-artifacts; Jeremy, 15 Nov 2026,
 lettered answer (b) to security's question in #hq-security); the grant was gone again on 16 Nov 2026

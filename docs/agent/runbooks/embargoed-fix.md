@@ -19,11 +19,13 @@ fix touches none of them until release.
    directory (`--pinned-python`). One sec run goes at a time (a fixed concurrency group). Next comes `.forgejo/scripts/sec-private-check.sh repo`: the repo private, not a fork, with no
    forks and no push mirror (a mirror would carry every branch and tag), and the registry owner a
    private org, proved both anonymously (refused) and with a token (settings read). It also proves
-   where the jobs run, from the forge's own list of the runners it would hand them to: every runner
-   of the org `runcove-sec` carries exactly `["runcove-sec"]` or exactly `["runcove-sec-unpriv"]`
-   and at least one carries each, none is registered to the repo itself, no global runner is
-   listed at all, no runner outside the org carries a label starting with `runcove-sec`, and the runner running the check
-   (`SEC_RUNNER_NAME`) is one of the org's and carries the label its job runs on (sec.yml passes
+   where the jobs run, from the forge's own list of the runners it would hand them to: the repo is
+   the one with id 371 (`EXPECTED_REPO_ID`), every runner registered to the repo itself (repo scope)
+   carries exactly `["runcove-sec"]` or exactly `["runcove-sec-unpriv"]` and at least one carries
+   each, no runner registered at org level is listed at all (one with a `runcove-sec` label is refused
+   by name), no global runner is listed at all, no runner outside the repo carries a label starting
+   with `runcove-sec`, and the runner running the check
+   (`SEC_RUNNER_NAME`) is one of the repo's and carries the label its job runs on (sec.yml passes
    it, and the workflow guard requires it to match the job's `runs-on`). Any error or unexpected answer fails the run
    before a test or a build. It runs again on the image runner
    right before pushing, and once more after the last push (see 4).
@@ -194,8 +196,11 @@ Needed before first use: the private org `runcove-sec` (the name is `SEC_REGISTR
 sec.yml), the accounts above, and the runners dedicated to this repo: one carrying the label `runcove-sec` (privileged, for the
 image build only) and one carrying `runcove-sec-unpriv` (unprivileged, every other job), each on a
 machine that runs no other jobs (never a shared label: see the comment above `jobs:` in sec.yml),
-registered to the org `runcove-sec` (not to the repo, not global) with its one label, and with
-`SEC_RUNNER_NAME` in its `runner.envs`.
+registered to the repo `runcove-sec/artifacts-sec` itself (repo scope, not to the org, not global) with
+its one label, and with `SEC_RUNNER_NAME` in its `runner.envs`. Since 1 Dec 2026 these are runners 527
+(`runcove-sec`) and 528 (`runcove-sec-unpriv`) on repo id 371; until 30 Nov they were registered to the org.
+The check refuses an org-level runner carrying either label, and a repo with another id (a repo created
+afresh needs `EXPECTED_REPO_ID` changed, with security's read).
 
 ## The working clone
 
