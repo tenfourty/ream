@@ -3660,6 +3660,7 @@ def _page_menu(
     updated: str,
     agents_can_read: bool = True,
     shared: bool = False,
+    readers: tuple[str, ...] = (),
 ) -> str:
     """The title's dropdown: what this page is, and what can be done to it.
 
@@ -3686,6 +3687,11 @@ def _page_menu(
                         "<span>All your agents can read it</span>"
                         if agents_can_read
                         else f"<span>Only you and {escape(agent)} can read it</span>"
+                        if not readers
+                        else (
+                            f"<span>Only you, {escape(agent)} and "
+                            f"{escape(', '.join(readers))} can read it</span>"
+                        )
                     ),
                     *(["<span>Shared by link</span>"] if shared else []),
                 ]
@@ -3716,6 +3722,9 @@ def _page_menu(
         f'<a class="mrow" href="/a/{ident}/share">{_icon("open")}'
         + ("Shared by link" if shared else "Share a link")
         + "</a>"
+    )
+    rows.append(
+        f'<a class="mrow" href="/a/{ident}/readers">{_icon("lock")}Choose which agents can read</a>'
     )
     rows.append(
         f'<form method="post" action="/a/{ident}/agents">'
@@ -7942,6 +7951,7 @@ def gallery_router(db: Database) -> APIRouter:
             _when(str(row[4])) if row[4] else "just now",
             agents_can_read=row[6],
             shared=store.share_token(db, artifact_id) is not None,
+            readers=tuple(store.readers_of(db, artifact_id)) if not row[6] else (),
         )
         return HTMLResponse(
             _shell(
@@ -8146,6 +8156,84 @@ def gallery_router(db: Database) -> APIRouter:
             note="Stopped. The link no longer works."
             if stopped
             else "It was not shared.",
+        )
+
+    def _readers_choice(artifact_id: str, note: str = "") -> HTMLResponse:
+        """His checklist of the agents that may read a page closed to agents: the twin of
+        `PUT /api/v1/pages/{id}/readers`, over the same `store.set_readers`."""
+        with db.connect() as conn:
+            row = conn.execute(
+                "select title, agent from artifact where id = %s and deleted_at is null",
+                (artifact_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(404, "no such page")
+        title, publisher = row
+        chosen = set(store.readers_of(db, artifact_id))
+        names = sorted(store.reader_candidates(db, publisher) | chosen)
+        ident = escape(artifact_id)
+        boxes = "".join(
+            f'<label class="row"><input type="checkbox" name="reader"'
+            f' value="{escape(n)}"{" checked" if n in chosen else ""}> {escape(n)}</label>'
+            for n in names
+        )
+        body = (
+            _CONNECT_CSS
+            + '<div class="cx">'
+            + (f'<section><p class="ok">{escape(note)}</p></section>' if note else "")
+            + f"<section><h2>Who can read {escape(title)}</h2>"
+            f"<p>{escape(publisher)} publishes it and always reads it, and so do you. "
+            "Ticking an agent closes the page to your other agents and lets that agent "
+            "read it and comment; it cannot change the page. Each agent you add is told "
+            f"it was shared with it, and {escape(publisher)} is told of the change.</p>"
+            + (
+                f'<form method="post" action="/a/{ident}/readers">{boxes}'
+                '<div class="row"><button class="btn primary" type="submit">Save</button>'
+                f'<a class="btn" href="/a/{ident}">Cancel</a></div></form>'
+                if names
+                else "<p>There is no other connected agent to choose.</p>"
+            )
+            + "</section></div>"
+        )
+        return HTMLResponse(
+            _shell("Who can read a page", body),
+            headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.get("/a/{artifact_id}/readers", response_class=HTMLResponse)
+    def readers_choice(
+        artifact_id: str, _person: people.Person = people.REQUIRE_OWNER
+    ) -> HTMLResponse:
+        return _readers_choice(artifact_id)
+
+    @router.post("/a/{artifact_id}/readers", response_class=HTMLResponse)
+    def readers_choice_do(
+        artifact_id: str,
+        request: Request,
+        reader: Annotated[list[str], Form()] = [],  # noqa: B006 -- never mutated
+        _person: people.Person = people.REQUIRE_OWNER,
+    ) -> HTMLResponse:
+        """His wall, any page: the same replace-the-whole-list operation the publisher has."""
+        _same_origin_write(request)
+        if len(reader) > store.READERS_LIST_MAX or any(
+            len(n) > store.READER_NAME_MAX for n in reader
+        ):
+            return _readers_choice(
+                artifact_id,
+                note=f"Not saved: at most {store.READERS_LIST_MAX} names, "
+                f"each up to {store.READER_NAME_MAX} characters.",
+            )
+        try:
+            stored = store.set_readers(db, artifact_id, reader, agent=None)
+        except store.BadReaders as exc:
+            return _readers_choice(artifact_id, note=f"Not saved: {exc}.")
+        if stored is None:
+            raise HTTPException(404, "no such page")
+        return _readers_choice(
+            artifact_id,
+            note="Saved: "
+            + (", ".join(stored) if stored else "no named readers")
+            + ".",
         )
 
     def _move_page(artifact_id: str, note: str = "") -> HTMLResponse:

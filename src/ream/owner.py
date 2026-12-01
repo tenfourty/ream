@@ -67,6 +67,8 @@ _COLUMNS: tuple[tuple[str, str], ...] = (
     # The person a key's agent belongs to (agents design, slice 4): a personal key reads what its
     # person reads, so `change-owner` moves it with the owner id.
     ("agent_person.person", ""),
+    # Who granted a named reader (the owner's id when it was his gallery): a stored actor.
+    ("page_reader.granted_by", ""),
 )
 
 log = logging.getLogger("ream.owner")

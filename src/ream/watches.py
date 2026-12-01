@@ -77,10 +77,7 @@ def _reads(conn, agent: str, table: str = "artifact") -> tuple[str, tuple]:
     agent, or a key with an `agent_person` row: `agents.person_of`) reads what its person reads, the
     same clause `store._owned` uses for it; a shared key reads its own pages and pages open to
     agents."""
-    person = agents.person_of(conn, agent)
-    if person is not None:
-        return access.reads_sql(person, table)
-    return f"({table}.agent = %s or {table}.agents_can_read)", (agent,)
+    return access.agent_reads_sql(agent, agents.person_of(conn, agent), table)
 
 
 def _can_read(conn, agent: str, artifact_id: str) -> bool:
@@ -218,7 +215,7 @@ def fan_out(
     commit. The watchers it walks are bounded by `PAGE_CAP`, so the transaction stays small.
     `page` is a row whose first three columns are id, title and agent (what
     `store._owned` returns). Never raises for a watcher it cannot place."""
-    if kind not in events.WATCHED_KINDS:
+    if kind not in ("watched_page_changed", "watched_comment_added"):
         raise ValueError(f"not a watching kind: {kind!r}")
     artifact_id, title, owner = page[0], page[1], page[2]
     watchers = conn.execute(

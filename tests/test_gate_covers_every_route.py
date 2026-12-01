@@ -51,6 +51,7 @@ GATED = {
     "/a/{artifact_id}/frame",
     "/a/{artifact_id}/move",
     "/a/{artifact_id}/pin",
+    "/a/{artifact_id}/readers",
     "/a/{artifact_id}/rename",
     "/a/{artifact_id}/restore",
     "/a/{artifact_id}/share",

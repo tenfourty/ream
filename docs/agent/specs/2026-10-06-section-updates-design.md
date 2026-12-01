@@ -37,6 +37,14 @@ the server apply a small change to what is **live**, so nothing outside the sect
 - **Question slots are never lost silently**: if the result drops a `data-artifact-decision`
   placeholder for an open question, the update is refused (homelab; cove asked for at least a
   warning).
+- **A page the parser cannot read is refused, never a 500.** html5lib raises `AssertionError`
+  on some pages (a foreign `select`, `colgroup` or `html` element under an HTML integration
+  point such as `<foreignObject>`, then a table: `<svg><select><foreignObject><table></table>`).
+  `sections._parse` and `_render` answer it as `TooComplexError` (422, a fixed message with no
+  page text, nothing stored, the scan slot freed by `scanslots.slot`) and log only the innermost
+  frame. Only `AssertionError` is taken. `htmlbound.BoundedParser` does the same for an
+  `AssertionError` raised inside the standard library's `_markupbase` (older 3.12 patch builds,
+  on a marked section such as `<![foo[x]]>`).
 - **No notification by default**; `--notify` for the updates that need Jeremy's eye (all four).
 - The response echoes the new page revision and the section's revision, so a script can chain
   (warpgate).

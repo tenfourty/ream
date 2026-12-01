@@ -296,6 +296,9 @@ def rotate(db: Database, key: AgentKey) -> tuple[str, str]:
     return token, key_id
 
 
+_REVOKE_LOCK_TRIES = 5
+
+
 def revoke_in(
     conn,
     key_id: str,
@@ -314,6 +317,36 @@ def revoke_in(
     the event goes on the agent's latest live page and is skipped when the agent has none, or
     with `event=False` (routine rotation, which would only be noise to sinks)."""
     reason = " ".join(reason.split())[:200] or "revoked"
+    # Every live key of the agent is locked before this one is revoked, so two revocations of a
+    # shared agent's last two keys at once (no `agent_person` row to serialise them) cannot each
+    # see the other's key as live and leave `page_reader` rows behind (Postgres, read committed):
+    # the second waits, then re-reads. `set_readers` locks the same rows before it grants. SQLite's
+    # write lock already serialises both. A concurrent rename can re-point the keys between the
+    # read of the name and the lock (the lock then takes nothing), so the key's agent is read
+    # again once the lock is held and, if it moved and the key is still live, locked again under
+    # the new name, up to `_REVOKE_LOCK_TRIES` times.
+    owner_agent = conn.execute(
+        "select agent from agent_key where id = %s", (key_id,)
+    ).fetchone()
+    if owner_agent is not None:
+        locked = owner_agent[0]
+        for _ in range(_REVOKE_LOCK_TRIES):
+            conn.execute(
+                "select 1 from agent_key"  # noqa: S608 -- clause from the db layer, no caller input
+                " where agent = %s and revoked_at is null order by id"
+                + conn.for_update(),
+                (locked,),
+            ).fetchall()
+            again = conn.execute(
+                "select agent, revoked_at from agent_key where id = %s", (key_id,)
+            ).fetchone()
+            if again is None or again[1] is not None or again[0] == locked:
+                break
+            locked = again[0]
+        else:
+            raise RuntimeError(
+                f"key {key_id} kept changing agent while its keys were being locked"
+            )
     row = conn.execute(
         "update agent_key set revoked_at = %s, revoked_reason = %s, revoked_by = %s"
         " where id = %s and revoked_at is null returning agent",
@@ -342,6 +375,9 @@ def revoke_in(
         (row[0],),
     ).fetchone():
         conn.execute("delete from agent_person where agent = %s", (row[0],))
+        # ... and so are the pages it was named a reader of: a name is no grant once no key holds it,
+        # and a new machine connected under it must not inherit the old one's reading.
+        conn.execute("delete from page_reader where agent = %s", (row[0],))
     if not event:
         return 1
     note_on_latest_page(

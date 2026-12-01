@@ -1560,3 +1560,18 @@ create index if not exists agent_person_person on agent_person (person);
 -- covering, so it never reads a wide row. SQLite: step 43.
 create index if not exists version_session_idx on version (artifact_id, session, created_at)
     where session is not null;
+
+-- Named readers (page readers design, 30 Nov 2026): a page closed to agents can name extra agents
+-- that read it (never change it: stats, ask, patch, delete, transfer and the open toggle stay the
+-- publisher's). `access.agent_reads_sql` is the one predicate that reads the table. No foreign key
+-- to an agent (an agent is a name): `rename-agent` merges rows, `keys.revoke_in` drops an agent's
+-- rows when its last live key goes. Deleting the page cascades its rows away. An older image ignores
+-- the table, so a named reader is refused again (fails closed). SQLite: step 44.
+create table if not exists page_reader (
+    artifact_id text        not null references artifact(id) on delete cascade,
+    agent       text        not null,
+    granted_at  timestamptz not null default now(),
+    granted_by  text,
+    primary key (artifact_id, agent)
+);
+create index if not exists page_reader_agent on page_reader (agent);

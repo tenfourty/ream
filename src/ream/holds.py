@@ -73,22 +73,29 @@ def held_count(conn_or_db, artifact_id: str) -> int:
     return conn_or_db.execute(sql, (artifact_id,)).fetchone()[0]
 
 
-def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
+def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]:
     """Make every held comment of the page visible to the agent; returns the ids.
 
     With `emit`, one `comment_added` event per released ROOT comment, built as
-    `comments.add` builds it. Never sends a nudge. Runs in the caller's
-    transaction."""
-    from ream import comments
+    `comments.add` builds it. Without it (a verdict, whose message carries the marks)
+    the page's own agent gets none. Either way the agents that WATCH the page get one
+    `watched_comment_added` per such comment (`watches.fan_out`, as a live comment gets
+    it): a verdict is not sent to them. Runs in the caller's transaction. The page
+    owner's `comment_added` is journalled and never fired (no nudge). The watchers'
+    `Emission`s are appended to `emissions`, which the caller must `fire()` once its
+    transaction has committed, as `comments.add` does for a live comment."""
+    from ream import comments, watches
 
     released = conn.execute(
         "update comment set held = false where artifact_id = %s and held"
-        " returning id, thread_root, kind, quote, body, author, created_at, resolved_at",
+        " returning id, thread_root, kind, quote, body, author, created_at, resolved_at,"
+        " author_kind, withdrawn_at, deleted_at",
         (artifact_id,),
     ).fetchall()
-    if emit and released:
-        agent, page_session = conn.execute(
-            "select agent, session from artifact where id = %s", (artifact_id,)
+    if released:
+        page_id, title, agent, page_session = conn.execute(
+            "select id, title, agent, session from artifact where id = %s",
+            (artifact_id,),
         ).fetchone()
         released_ids = {r[0] for r in released}
         # A reply under a root GitGuardian withdrew is hidden with it: no event.
@@ -101,9 +108,19 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
                 tuple(roots),
             ).fetchall()
         }
-        for cid, root, kind, quote, body, author, _, resolved_at in sorted(
-            released, key=lambda r: (r[6], r[0])
-        ):
+        for (
+            cid,
+            root,
+            kind,
+            quote,
+            body,
+            author,
+            _,
+            resolved_at,
+            author_kind,
+            withdrawn_at,
+            deleted_at,
+        ) in sorted(released, key=lambda r: (r[6], r[0])):
             # A root gets an event unless it is resolved (the agent's list
             # hides resolved threads). A reply gets one only when its root was
             # not released with it -- the root's event covers a whole thread,
@@ -115,16 +132,34 @@ def release(conn, artifact_id: str, *, emit: bool) -> list[str]:
             if root in withdrawn_roots:
                 continue
             said = comments._event_summary(kind, quote, body)
-            events.append(
+            if emit:
+                events.append(
+                    conn,
+                    artifact_id=artifact_id,
+                    agent=agent,
+                    actor=author,
+                    kind="comment_added",
+                    summary=said,
+                    ref_id=cid,
+                    note=comments._event_note(kind, body),
+                    session=page_session,
+                )
+            # The page's watchers hear it as they would a live comment (the page's own
+            # agent has the event above, or its verdict), unless it was withdrawn or deleted
+            # meanwhile: nothing a reader can see is left to hear of. Written here, in the
+            # caller's transaction; the caller fires the emissions after its commit.
+            if withdrawn_at is not None or deleted_at is not None:
+                continue
+            emissions += watches.fan_out(
                 conn,
-                artifact_id=artifact_id,
-                agent=agent,
+                (page_id, title, agent),
+                "watched_comment_added",
                 actor=author,
-                kind="comment_added",
                 summary=said,
                 ref_id=cid,
-                note=comments._event_note(kind, body),
-                session=page_session,
+                note=body
+                if author_kind == "human" and not comments.LABEL.get(kind)
+                else "",
             )
     return [r[0] for r in released]
 
@@ -153,6 +188,7 @@ def set_review_mode(
     verdict serialise."""
     from ream import decisions, store
 
+    emissions: list = []
     if mode not in MODES:
         raise ValueError(mode)
     with db.connect() as conn, conn.transaction():
@@ -172,8 +208,10 @@ def set_review_mode(
         set_mode(conn, mode, person)
         # Another open review on the page may still hold his marks.
         released = (
-            release(conn, artifact_id, emit=True)
+            release(conn, artifact_id, emit=True, emissions=emissions)
             if mode == "live" and page_mode(conn, artifact_id) != "held"
             else []
         )
+    for emission in emissions:
+        emission.fire()
     return artifact_id, len(released)

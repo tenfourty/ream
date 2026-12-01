@@ -560,6 +560,44 @@ def test_the_card_deletes_his_own_comment_and_undo_brings_it_back(browser, serve
         ctx.close()
 
 
+def _settle_from_card(pg, db, ident, root_id, timeout=8000):
+    """Click Mark settled once on the card and wait for it to offer Reopen.
+
+    runcove-5t3oj.178: on CI the Reopen button never came in 8 s after the
+    click. One click, never a second: a press lost because the card was
+    redrawn between mouse-down and mouse-up is a fault a person would meet too,
+    so it must fail. The failure says which case it was, from the store: the
+    thread still open (the click was lost) or settled with no Reopen (the card
+    vanished or was not redrawn), with the card's buttons."""
+    pg.locator(".hovercard").get_by_role("button", name="Mark settled").click()
+    try:
+        pg.wait_for_function(
+            "() => [...document.querySelectorAll('.hovercard .hcact button')]"
+            ".some(b => b.textContent === 'Reopen')",
+            timeout=timeout,
+        )
+        return
+    except sync_api.TimeoutError:
+        pass
+    row = [
+        r
+        for r in comments.list_for_artifact(db, ident, include_resolved=True)
+        if r.id == root_id
+    ]
+    stored = bool(row and row[0].resolved_at is not None)
+    seen = pg.evaluate(
+        "() => { const c = document.querySelector('.hovercard');"
+        " return c ? [...c.querySelectorAll('.hcact button')]"
+        ".map(b => b.textContent + (b.disabled ? ' (disabled)' : '')) : null }"
+    )
+    case = (
+        "settled in the store, no Reopen on the card (card vanished or not redrawn)"
+        if stored
+        else "thread still open in the store (the click was lost)"
+    )
+    raise AssertionError(f"no Reopen in {timeout} ms: {case}; card buttons={seen!r}")
+
+
 def test_the_card_replies_and_settles_in_place(browser, served, db):
     """9 Nov 2026: the card over marked words does what the panel does. A reply
     typed in it and sent with Enter lands in the thread and the card shows it;
@@ -588,12 +626,7 @@ def test_the_card_replies_and_settles_in_place(browser, served, db):
         assert any(r.body == "A REPLY FROM THE CARD" for r in rows)
         assert "A REPLY FROM THE CARD" in pg.locator("#comments").inner_text()
 
-        card.get_by_role("button", name="Mark settled").click()
-        pg.wait_for_function(
-            "() => [...document.querySelectorAll('.hovercard .hcact button')]"
-            ".some(b => b.textContent === 'Reopen')",
-            timeout=8000,
-        )
+        _settle_from_card(pg, db, ident, root.id)
         settled = [
             r
             for r in comments.list_for_artifact(db, ident, include_resolved=True)

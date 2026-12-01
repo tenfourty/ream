@@ -1276,6 +1276,19 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " on version (artifact_id, session, created_at) where session is not null"
         ),
     ),
+    # 30 Nov 2026: named readers of a page closed to agents (see schema.sql). An older image
+    # ignores the table, so a named reader is refused again (fails closed).
+    44: (
+        (
+            "create table if not exists page_reader ("
+            " artifact_id text not null references artifact(id) on delete cascade,"
+            " agent text not null,"
+            " granted_at timestamptz not null default (artifacts_now()),"
+            " granted_by text,"
+            " primary key (artifact_id, agent))"
+        ),
+        "create index if not exists page_reader_agent on page_reader (agent)",
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

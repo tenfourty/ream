@@ -18,13 +18,19 @@ element is not an element, and a regex cannot tell.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
+import logging
+import os
 import re
+import traceback
 from dataclasses import dataclass
 
 from ream import scan, scanslots, settings
 from ream.htmlbound import BoundedParser, Budget, TooComplex, is_digit_limit, unescape
+
+_log = logging.getLogger("ream.sections")
 
 OPS = ("replace", "append", "prepend", "remove")
 
@@ -144,8 +150,9 @@ class UnbalancedError(SectionError): ...
 
 class TooComplexError(SectionError, TooComplex):
     """A tag in the markup is too long or too busy for the parser (`htmlbound`), or
-    a decimal character reference has more digits than a number can: where a
-    section is, or whether a fragment is balanced, cannot be told. A refusal like
+    a decimal character reference has more digits than a number can, or html5lib
+    asserts on the page (`_html5lib_refusal`): where a section is, or whether a
+    fragment is balanced, cannot be told. A refusal like
     the rest (the caller's 422), and a `TooComplex` for the readers that already
     stop on one."""
 
@@ -156,6 +163,33 @@ def _too_complex() -> TooComplexError:
         " the markup takes too long to read, so where its elements end cannot"
         " be told -- nothing was changed."
     )
+
+
+def _unreadable() -> TooComplexError:
+    return TooComplexError(
+        "the markup is built in a way the browser-faithful reader cannot read, so"
+        " where its elements end cannot be told -- nothing was changed."
+    )
+
+
+@contextlib.contextmanager
+def _html5lib_refusal():
+    """html5lib asserts (`AssertionError`, from `resetInsertionMode`) on some pages: a
+    foreign `select`, `colgroup` or `html` element under an HTML integration point, then
+    a table. A page it cannot read, like one of too many digits: `TooComplexError` (the
+    caller's 422, a static message with no page text). Only `AssertionError` is taken,
+    and only the innermost frame is logged: no page text, no traceback of one."""
+    try:
+        yield
+    except AssertionError as exc:
+        frames = traceback.extract_tb(exc.__traceback__)
+        if frames:
+            last = frames[-1]
+            where = f"{os.path.basename(last.filename)}:{last.lineno} in {last.name}"
+        else:
+            where = "unknown"
+        _log.warning("html5lib refused a page with an AssertionError at %s", where)
+        raise _unreadable() from None
 
 
 @dataclass(frozen=True)
@@ -654,9 +688,10 @@ def _parse(body: str, deadline: scan._Deadline):
             super().mainLoop()
 
     try:
-        tree = _Parser(
-            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
-        ).parse(body)
+        with _html5lib_refusal():
+            tree = _Parser(
+                tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+            ).parse(body)
     except ValueError as exc:
         # html5lib reads a decimal reference with `int()`, which refuses over 4300
         # digits (`sys.get_int_max_str_digits()`): a page it cannot read, not a 500.
@@ -680,10 +715,11 @@ def _render(root, deadline) -> str:
     )
     # `HTMLSerializer.render` is this join over `serialize`; spelled out to look at the clock.
     parts = []
-    for seen, piece in enumerate(out.serialize(walker(root)), 1):
-        if not seen % _CHECK_EVERY:
-            scan._check_deadline(deadline)
-        parts.append(piece)
+    with _html5lib_refusal():
+        for seen, piece in enumerate(out.serialize(walker(root)), 1):
+            if not seen % _CHECK_EVERY:
+                scan._check_deadline(deadline)
+            parts.append(piece)
     return "".join(parts)
 
 

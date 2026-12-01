@@ -21,6 +21,7 @@ from ream import (
     comments,
     decisions,
     events,
+    holds,
     keys,
     mcp,
     mcp_apps,
@@ -498,6 +499,232 @@ def test_a_held_comment_tells_no_watcher(api, db, heads, page, monkeypatch):
     assert _feed(db, "reader") == []
 
 
+# --- a released held comment (runcove-5t3oj.160.8) ----------------------------------------
+
+RANGE = {"kind": "range", "path": "/p[1]", "start": 0, "end": 3}
+MARKED = "<!doctype html><title>t</title><p>one two three</p>"
+
+
+def _held_review(db, api, heads):
+    """A page under a held review, watched by `reader`; returns (page id, review id)."""
+    page = store.publish(db, "owner", "Board", MARKED).id
+    assert _put(api, page, heads["reader"]).status_code == 200
+    review = decisions.ask_review(db, agent="owner", artifact_id=page, mode="held")
+    return page, review.id
+
+
+def _held_mark(db, page, *, body="tighter", thread_root=None):
+    row = comments.add(
+        db,
+        artifact_id=page,
+        author_kind="human",
+        author="jeremy",
+        kind="comment",
+        anchor=None if thread_root else RANGE,
+        quote="" if thread_root else "one",
+        body=body,
+        thread_root=thread_root,
+    )
+    assert row.held
+    return row
+
+
+def test_a_held_comment_tells_the_watcher_when_it_is_released(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    assert _feed(db, "reader") == []
+    holds.set_review_mode(db, review, "live")
+    got = _feed(db, "reader")
+    assert [(e.kind, e.ref_id, e.actor) for e in got] == [
+        ("watched_comment_added", mark.id, "jeremy")
+    ]
+    # His own words ride bare in the note, as for a comment made live; the page's
+    # owner still gets `comment_added`, never the watched kind.
+    assert got[0].note == "tighter"
+    assert [e.kind for e in events.list_for_agent(db, "owner")] == ["comment_added"]
+
+
+def test_a_comment_stays_silent_to_watchers_while_another_review_holds_it(
+    api, db, heads
+):
+    page, review = _held_review(db, api, heads)
+    decisions.ask_review(db, agent="owner", artifact_id=page, mode="held")
+    _held_mark(db, page)
+    holds.set_review_mode(db, review, "live")
+    assert _feed(db, "reader") == []
+
+
+def test_a_resolved_held_comment_is_released_without_a_watched_event(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    with db.connect() as conn:
+        conn.execute(
+            "update comment set resolved_at = %s where id = %s",
+            (datetime.now(UTC), mark.id),
+        )
+    holds.set_review_mode(db, review, "live")
+    assert _feed(db, "reader") == []
+
+
+def test_a_withdrawn_held_root_and_its_reply_tell_no_watcher(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    root = _held_mark(db, page)
+    _held_mark(db, page, body="more", thread_root=root.id)
+    assert comments.withdraw(db, root.id, kind="ggshield_test")
+    holds.set_review_mode(db, review, "live")
+    assert _feed(db, "reader") == []
+
+
+def test_every_watcher_is_told_on_release(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    assert _put(api, page, heads["other"]).status_code == 200
+    _held_mark(db, page)
+    holds.set_review_mode(db, review, "live")
+    assert [e.kind for e in _feed(db, "reader")] == ["watched_comment_added"]
+    assert [e.kind for e in _feed(db, "other")] == ["watched_comment_added"]
+
+
+def test_a_verdict_tells_the_watcher_of_the_marks_it_lets_through(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    reply = _held_mark(db, page, body="more", thread_root=mark.id)
+    assert _feed(db, "reader") == []
+    decisions.answer(db, review, letter="a", by="jeremy")
+    # One event for the thread, as a flip to live writes; the page's own agent gets none
+    # of its own (his verdict carries the marks).
+    got = _feed(db, "reader")
+    assert [(e.kind, e.ref_id) for e in got] == [("watched_comment_added", mark.id)]
+    assert reply.id not in [e.ref_id for e in got]
+    assert "comment_added" not in [e.kind for e in events.list_for_agent(db, "owner")]
+
+
+def test_a_verdict_recorded_elsewhere_tells_the_watcher_too(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    decisions.record_elsewhere(
+        db, review, letter="a", note="ok", source="telegram", recorded_by="owner"
+    )
+    assert [(e.kind, e.ref_id) for e in _feed(db, "reader")] == [
+        ("watched_comment_added", mark.id)
+    ]
+
+
+def test_a_verdict_tells_no_watcher_of_a_resolved_or_withdrawn_mark(api, db, heads):
+    page, review = _held_review(db, api, heads)
+    resolved = _held_mark(db, page)
+    withdrawn = _held_mark(db, page, body="secret")
+    with db.connect() as conn:
+        conn.execute(
+            "update comment set resolved_at = %s where id = %s",
+            (datetime.now(UTC), resolved.id),
+        )
+    assert comments.withdraw(db, withdrawn.id, kind="ggshield_test")
+    decisions.answer(db, review, letter="a", by="jeremy")
+    assert _feed(db, "reader") == []
+
+
+def test_lifting_a_scan_hold_tells_no_watcher_a_second_time(api, db, heads):
+    # The comment's watchers were told when it was added; the hold only hides it for a
+    # while, so lifting it adds nothing (the owner's event is not repeated either).
+    page = store.publish(db, "owner", "Board", MARKED).id
+    assert _put(api, page, heads["reader"]).status_code == 200
+    mine = _agent_comment(db, page, "other")
+    assert [e.ref_id for e in _feed(db, "reader")] == [mine.id]
+    comments._hide_pending_scan(db, mine.id)
+    comments._lift_scan_hold(db, mine.id, stamp=True)
+    assert [e.ref_id for e in _feed(db, "reader")] == [mine.id]
+    assert [e.kind for e in events.list_for_agent(db, "owner")] == ["comment_added"]
+
+
+def _late_sink(monkeypatch):
+    """An after-commit sink for the watched comment kind: what a plug-in's doorbell is."""
+    from ream import sinks
+
+    seen: list[str] = []
+    sinks.registered()  # core's own sinks first, so the swap below is undone cleanly
+    monkeypatch.setitem(
+        sinks._sinks,
+        "test-watch-late",
+        sinks.Sink(
+            "test-watch-late",
+            ("watched_comment_added",),
+            deliver=lambda event: seen.append(event.ref_id),
+            delivery="after_commit",
+        ),
+    )
+    return seen
+
+
+def _release_by_flip(db, review, page):
+    holds.set_review_mode(db, review, "live")
+
+
+def _release_by_verdict(db, review, page):
+    decisions.answer(db, review, letter="a", by="jeremy")
+
+
+def _release_by_verdict_elsewhere(db, review, page):
+    decisions.record_elsewhere(
+        db, review, letter="a", note="ok", source="telegram", recorded_by="owner"
+    )
+
+
+def _release_by_close(db, review, page):
+    decisions.close(db, "owner", review)
+
+
+def _release_by_archive(db, review, page):
+    assert store.set_archived(db, page, True, agent="owner")
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        _release_by_flip,
+        _release_by_verdict,
+        _release_by_verdict_elsewhere,
+        _release_by_close,
+        _release_by_archive,
+    ],
+)
+def test_a_released_comments_watcher_event_reaches_the_after_commit_sinks(
+    api, db, heads, monkeypatch, release
+):
+    # As a live comment's does (`comments.add` fires its emissions once it has committed).
+    page, review = _held_review(db, api, heads)
+    mark = _held_mark(db, page)
+    delivered = _late_sink(monkeypatch)
+    release(db, review, page)
+    assert delivered == [mark.id]
+    assert [e.ref_id for e in _feed(db, "reader")] == [mark.id]
+
+
+def test_a_withdrawn_visible_root_hides_its_newly_released_reply_from_watchers(
+    api, db, heads
+):
+    page = store.publish(db, "owner", "Board", MARKED).id
+    assert _put(api, page, heads["reader"]).status_code == 200
+    root = comments.add(
+        db, artifact_id=page, author_kind="human", author="jeremy", body="visible"
+    )
+    assert not root.held
+    review = decisions.ask_review(db, agent="owner", artifact_id=page, mode="held").id
+    reply = _held_mark(db, page, body="more", thread_root=root.id)
+    before = len(_feed(db, "reader"))
+    assert comments.withdraw(db, root.id, kind="ggshield_test")
+    holds.set_review_mode(db, review, "live")
+    assert reply.id not in [e.ref_id for e in _feed(db, "reader")]
+    assert len(_feed(db, "reader")) == before
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                "select 1 from event where ref_id = %s and kind = 'comment_added'",
+                (reply.id,),
+            ).fetchone()
+            is None
+        )
+
+
 # --- apps ------------------------------------------------------------------------------
 
 
@@ -634,7 +861,12 @@ def test_fan_out_refuses_a_kind_that_is_not_a_watching_kind(db, page):
 
 
 def test_the_new_kinds_are_registered_by_their_stored_names():
-    assert events.WATCHED_KINDS == ("watched_page_changed", "watched_comment_added")
+    assert events.WATCHED_KINDS == (
+        "watched_page_changed",
+        "watched_comment_added",
+        "page_shared",
+        "page_readers_changed",
+    )
     assert set(events.WATCHED_KINDS) <= set(events.KINDS)
 
 
