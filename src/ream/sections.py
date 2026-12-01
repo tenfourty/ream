@@ -18,13 +18,20 @@ element is not an element, and a regex cannot tell.
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import gc
 import hashlib
+import logging
+import os
 import re
+import traceback
 from dataclasses import dataclass
 
 from ream import scan, scanslots, settings
 from ream.htmlbound import BoundedParser, Budget, TooComplex, is_digit_limit, unescape
+
+_log = logging.getLogger("ream.sections")
 
 OPS = ("replace", "append", "prepend", "remove")
 
@@ -144,8 +151,9 @@ class UnbalancedError(SectionError): ...
 
 class TooComplexError(SectionError, TooComplex):
     """A tag in the markup is too long or too busy for the parser (`htmlbound`), or
-    a decimal character reference has more digits than a number can: where a
-    section is, or whether a fragment is balanced, cannot be told. A refusal like
+    a decimal character reference has more digits than a number can, or html5lib
+    asserts on the page (`_html5lib_refusal`): where a section is, or whether a
+    fragment is balanced, cannot be told. A refusal like
     the rest (the caller's 422), and a `TooComplex` for the readers that already
     stop on one."""
 
@@ -156,6 +164,33 @@ def _too_complex() -> TooComplexError:
         " the markup takes too long to read, so where its elements end cannot"
         " be told -- nothing was changed."
     )
+
+
+def _unreadable() -> TooComplexError:
+    return TooComplexError(
+        "the markup is built in a way the browser-faithful reader cannot read, so"
+        " where its elements end cannot be told -- nothing was changed."
+    )
+
+
+@contextlib.contextmanager
+def _html5lib_refusal():
+    """html5lib asserts (`AssertionError`, from `resetInsertionMode`) on some pages: a
+    foreign `select`, `colgroup` or `html` element under an HTML integration point, then
+    a table. A page it cannot read, like one of too many digits: `TooComplexError` (the
+    caller's 422, a static message with no page text). Only `AssertionError` is taken,
+    and only the innermost frame is logged: no page text, no traceback of one."""
+    try:
+        yield
+    except AssertionError as exc:
+        frames = traceback.extract_tb(exc.__traceback__)
+        if frames:
+            last = frames[-1]
+            where = f"{os.path.basename(last.filename)}:{last.lineno} in {last.name}"
+        else:
+            where = "unknown"
+        _log.warning("html5lib refused a page with an AssertionError at %s", where)
+        raise _unreadable() from None
 
 
 @dataclass(frozen=True)
@@ -526,6 +561,22 @@ def _deadline() -> scan._Deadline:
 # token, over the stack, and the per-token look bounds the rest.
 _CHECK_EVERY = 64
 
+# What one slot's section readings may build, in tree nodes and in attribute entries, counted
+# together over every parse the slot makes (`verify` parses twice and keeps the first tree).
+# Neither the page cap nor the clock bounds it: html5lib re-opens every stale formatting
+# element at each paragraph, so a few hundred distinct `<b x=i>` tags and a thousand `<p>`
+# build hundreds of thousands of nodes from 9 KB (560,000 nodes, 496 MB peak), and each
+# re-opened element copies its whole attribute dictionary, so a few wide tags do the same
+# with entries. A node is an element or a comment; an entry is one attribute of an element,
+# charged where the tree builder sets it and where it copies it (`_counted`: the rebuild's
+# and the adoption agency's copies are counted too). No real page is near either: the
+# pages agents update run 40-140 KB with one element to 30 bytes or more (about 17,000 nodes
+# and 65,000 entries at the 512 KB cap), and the stress pages below (up to 140,000 open
+# elements) stay under them. Past either the reading ends as it does past its deadline:
+# `scan.ScanTimeout`.
+MAX_TREE_NODES = 150_000
+MAX_TREE_ATTRS = 300_000
+
 
 @functools.cache
 def _watched_class():
@@ -628,10 +679,56 @@ def _watch(tokenizer, deadline) -> None:
     tokenizer.stream.reportCharacterErrors = None
 
 
+class _TreeCap(Exception):
+    """The tree passed its node or attribute limit (private: `_parse` turns it into
+    `scan.ScanTimeout` once the half-built tree is out of reach)."""
+
+
+def _counted(tree, deadline) -> None:
+    """Make `tree`'s element and comment classes charge `deadline` (the slot's budget, so
+    both parses of a `verify` share it) for each node, and the element class for each
+    attribute entry set or copied, ending the parse with `_TreeCap` past the limits.
+    Subclasses, so the copies that `cloneNode` makes (it builds `type(self)`) are charged too."""
+
+    def charge(nodes: int, attrs: int) -> None:
+        deadline.nodes += nodes
+        deadline.attrs += attrs
+        if deadline.nodes > MAX_TREE_NODES or deadline.attrs > MAX_TREE_ATTRS:
+            raise _TreeCap
+
+    class Comment(tree.commentClass):
+        def __init__(self, *args, **kwargs):
+            charge(1, 0)
+            super().__init__(*args, **kwargs)
+
+    base = tree.elementClass
+
+    class Element(base):
+        def __init__(self, *args, **kwargs):
+            charge(1, 0)
+            super().__init__(*args, **kwargs)
+
+        def _set_attributes(self, attributes):
+            charge(0, len(attributes) if attributes else 0)
+            base.attributes.fset(self, attributes)
+
+        attributes = property(base.attributes.fget, _set_attributes)
+
+        def cloneNode(self):
+            # copies the dictionary without the setter
+            charge(0, len(self._element.attrib))
+            return super().cloneNode()
+
+    tree.elementClass = Element
+    tree.commentClass = Comment
+
+
 def _parse(body: str, deadline: scan._Deadline):
     """The one way into html5lib: a page over SECTION_PAGE_MAX is refused here, so no
     caller can hand it a page it would take minutes and a gigabyte on. The parse is
-    stopped past `deadline` (there is no parse without one), by `scan.ScanTimeout`."""
+    stopped past `deadline` (there is no parse without one), by `scan.ScanTimeout`, and
+    past `MAX_TREE_NODES` nodes or `MAX_TREE_ATTRS` attribute entries (summed over the
+    slot's parses, `deadline` carrying the count), by the same."""
     size = len(body.encode("utf-8"))
     if size > SECTION_PAGE_MAX:
         raise TooLargeError(
@@ -645,6 +742,7 @@ def _parse(body: str, deadline: scan._Deadline):
     class _Parser(html5parser.HTMLParser):
         def mainLoop(self):
             _watch(self.tokenizer, deadline)
+            _counted(self.tree, deadline)
             self.tree.reconstructActiveFormattingElements = functools.partial(
                 _reconstruct, self.tree, deadline
             )
@@ -653,10 +751,14 @@ def _parse(body: str, deadline: scan._Deadline):
             )
             super().mainLoop()
 
+    capped = False
     try:
-        tree = _Parser(
-            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
-        ).parse(body)
+        with _html5lib_refusal():
+            tree = _Parser(
+                tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+            ).parse(body)
+    except _TreeCap:
+        capped = True
     except ValueError as exc:
         # html5lib reads a decimal reference with `int()`, which refuses over 4300
         # digits (`sys.get_int_max_str_digits()`): a page it cannot read, not a 500.
@@ -664,6 +766,12 @@ def _parse(body: str, deadline: scan._Deadline):
         if not is_digit_limit(exc):
             raise
         raise _too_complex() from None
+    if capped:
+        # Out of the except block the half-built tree is unreferenced, but its nodes point at
+        # each other, so it stays allocated until the cyclic collector runs: run it before
+        # the slot is given back.
+        gc.collect()
+        raise scan.ScanTimeout from None
     scan._check_deadline(deadline)
     return tree
 
@@ -680,10 +788,11 @@ def _render(root, deadline) -> str:
     )
     # `HTMLSerializer.render` is this join over `serialize`; spelled out to look at the clock.
     parts = []
-    for seen, piece in enumerate(out.serialize(walker(root)), 1):
-        if not seen % _CHECK_EVERY:
-            scan._check_deadline(deadline)
-        parts.append(piece)
+    with _html5lib_refusal():
+        for seen, piece in enumerate(out.serialize(walker(root)), 1):
+            if not seen % _CHECK_EVERY:
+                scan._check_deadline(deadline)
+            parts.append(piece)
     return "".join(parts)
 
 

@@ -306,7 +306,7 @@ def test_release_says_nothing_of_replies_under_a_withdrawn_root(db, page):
     )
     comments.withdraw(db, root.id, kind="ggshield_x")
     with db.connect() as conn, conn.transaction():
-        holds.release(conn, page.id, emit=True)
+        holds.release(conn, page.id, emit=True, emissions=[])
     assert _events(db, "comment_added") == []
 
 

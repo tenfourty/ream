@@ -675,7 +675,9 @@ def test_a_close_that_lost_to_an_answer_sends_no_withdrawn(db, page, bridge):
     assert stale[6] is None  # read while still unanswered
     decisions.answer(db, row.id, letter="a", by="jeremy")
     with db.connect() as conn, conn.transaction():
-        decisions._close_row(conn, "owner", stale)  # acts on the stale read
+        decisions._close_row(
+            conn, "owner", stale, emissions=[]
+        )  # acts on the stale read
     assert _kinds(db, row.id) == [(1, "asked"), (2, "answered")]
 
 
@@ -684,7 +686,7 @@ def test_two_closes_send_one_withdrawn(db, page, bridge):
     stale = _stale_read(db, row.id)
     for _ in range(2):  # both hold the same unclosed read
         with db.connect() as conn, conn.transaction():
-            decisions._close_row(conn, "owner", stale)
+            decisions._close_row(conn, "owner", stale, emissions=[])
     assert _kinds(db, row.id) == [(1, "asked"), (2, "withdrawn")]
 
 

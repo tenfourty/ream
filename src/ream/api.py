@@ -16,7 +16,7 @@ import threading
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -35,10 +35,11 @@ from fastapi.responses import (
     JSONResponse,
     PlainTextResponse,
 )
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from ream import (
+    access,
     agents,
     anchors,
     clientlevel,
@@ -100,6 +101,14 @@ PUBLIC_MAX_WAIT = 50.0
 
 class TransferBody(BaseModel):
     to: str
+
+
+class ReadersBody(BaseModel):
+    """`readers` is the whole list of agents named as readers of one's closed page; empty clears."""
+
+    readers: list[
+        Annotated[str, StringConstraints(max_length=store.READER_NAME_MAX)]
+    ] = Field(max_length=store.READERS_LIST_MAX)
 
 
 class AgentsBody(BaseModel):
@@ -198,6 +207,13 @@ class PublishBody(BaseModel):
     # even for the moment before a second call closes it. True, the default, is open to every
     # agent. An update cannot change it (POST /pages/{id}/agents does).
     agents_can_read: bool = True
+    # Agents (names, at most 8 once resolved) that may read the page although it is closed to
+    # agents, from its first version: stored in the same transaction as the page, so a refused
+    # name stores no page. Naming any closes the page (`agents_can_read: true` with them is a
+    # 422); an empty list names none. The answer echoes `readers` when this was sent.
+    readers: list[Annotated[str, StringConstraints(max_length=200)]] | None = Field(
+        default=None, max_length=50
+    )
 
 
 _BAD_SLUG = {
@@ -978,6 +994,18 @@ def publish_page(
         if not named:
             raise HTTPException(422, {"field": "title", "detail": _NO_MARKDOWN_TITLE})
         title = named
+    if payload.readers and (
+        payload.agents_can_read and "agents_can_read" in payload.model_fields_set
+    ):
+        # Said both ways in one request: refused, never guessed (a page named readers is closed).
+        raise HTTPException(
+            422,
+            {
+                "field": "readers",
+                "detail": "readers need a page closed to agents: "
+                "send agents_can_read false, or leave it out",
+            },
+        )
     try:
         published = store.publish(
             db,
@@ -990,6 +1018,7 @@ def publish_page(
             refresh_every=payload.refresh_every,
             comments=payload.comments,
             agents_can_read=payload.agents_can_read,
+            readers=payload.readers,
         )
         # After the write, never inside it: a publish must not wait on a
         # browser, nor fail because of one. See thumbs.render_in_background.
@@ -1000,8 +1029,17 @@ def publish_page(
                 **published.__dict__,
                 "comments": payload.comments,
                 "warnings": page_warnings(db, published.id, body),
+                # Said back only when asked, so a client can tell a server that stored them
+                # from one that never heard of the field.
+                **(
+                    {"readers": store.list_readers(db, published.id, agent=agent) or []}
+                    if payload.readers is not None
+                    else {}
+                ),
             }
         )
+    except store.BadReaders as exc:
+        raise HTTPException(422, {"field": "readers", "detail": str(exc)}) from exc
     except store.BadInterval as exc:
         raise HTTPException(422, _BAD_INTERVAL) from exc
     except store.NotAPage as exc:
@@ -1456,6 +1494,34 @@ def agents_can_read_page(
     if not store.set_agents_can_read(db, artifact_id, can_read, agent=agent):
         raise HTTPException(404, "no such page")
     return store.get_owned(db, agent, artifact_id).__dict__
+
+
+def readers_of_page(db: Database, agent: str, artifact_id: str) -> dict:
+    """GET /pages/{id}/readers, for the route and the MCP `set_page_readers` tool's read. Only the
+    publisher: any other key, a named reader included, gets the answer of a missing page."""
+    names = store.list_readers(db, artifact_id, agent=agent)
+    if names is None:
+        raise HTTPException(404, "no such page")
+    return {"id": artifact_id, "readers": names}
+
+
+def set_readers_page(
+    db: Database, agent: str, artifact_id: str, readers: list[str]
+) -> dict:
+    """PUT /pages/{id}/readers, for the route and the MCP `set_page_readers` tool: the whole list
+    (empty clears). A non-empty list closes the page to other agents. A name the service will not
+    store is a 422 naming it; a page that is not the caller's answers as a missing one."""
+    try:
+        stored = store.set_readers(db, artifact_id, readers, agent=agent)
+    except store.BadReaders as exc:
+        raise HTTPException(422, {"field": "readers", "detail": str(exc)}) from exc
+    if stored is None:
+        raise HTTPException(404, "no such page")
+    try:
+        can_read = store.get_owned(db, agent, artifact_id).agents_can_read
+    except store.NotFound as exc:  # deleted since the readers were stored
+        raise HTTPException(404, "no such page") from exc
+    return {"id": artifact_id, "readers": stored, "agents_can_read": can_read}
 
 
 def watch_page(
@@ -2510,9 +2576,16 @@ def agent_router(
         # Any agent may READ a page open to agents (homelab-ij8.105); a closed
         # page, and one that does not exist, still answer the same 404.
         try:
-            return store.get_owned(db, agent, artifact_id, as_reader=True).__dict__
+            row = store.get_owned(db, agent, artifact_id, as_reader=True)
         except store.NotFound as exc:
             raise HTTPException(404, "no such page") from exc
+        # Who may read it is the publisher's to see, never a reader's.
+        if row.agent == agent:
+            return {
+                **row.__dict__,
+                "readers": store.list_readers(db, row.id, agent=agent),
+            }
+        return row.__dict__
 
     @router.get("/artifacts/{artifact_id}/body")
     def read_body(
@@ -2847,6 +2920,22 @@ def agent_router(
         (homelab-ij8.87). One-way: afterwards this key cannot see it to give it
         back, unless the page is open to agents -- and even then only to read."""
         return transfer_page(db, agent, artifact_id, payload.to)
+
+    @router.get("/artifacts/{artifact_id}/readers")
+    def get_readers(artifact_id: str, agent: str = Depends(caller)):
+        """The agents named as readers of your own page. Publisher only: another key, a named
+        reader too, is answered exactly as for a page that is not there."""
+        return readers_of_page(db, agent, artifact_id)
+
+    @router.put("/artifacts/{artifact_id}/readers")
+    def put_readers(
+        artifact_id: str, payload: ReadersBody, agent: str = Depends(caller)
+    ):
+        """Name the agents that may read your own page though it is closed to agents (the whole
+        list; empty clears). At most 8, each an agent with a working key, never you or an app's
+        agent. A non-empty list closes the page. Each newly named agent gets a `page_shared`
+        event (in `GET /events?include=watched`, and `whats_new`)."""
+        return set_readers_page(db, agent, artifact_id, payload.readers)
 
     @router.post("/artifacts/{artifact_id}/agents")
     def agents_can_read(
@@ -3774,14 +3863,15 @@ def agent_router(
             later.clear()
             # Scope by the same join as list_outcomes, read inside the keyed
             # transaction when there is one.
+            read_sql, read_params = access.agent_reads_sql(agent, None)
             with nullcontext(conn) if conn is not None else db.connect() as c:
                 found = c.execute(
-                    "select decision.artifact_id, decision.answer from decision"
+                    "select decision.artifact_id, decision.answer from decision"  # noqa: S608 -- `read_sql` is built from fixed names
                     " join artifact on artifact.id = decision.artifact_id"
                     " where decision.id = %s"
-                    "   and (artifact.agent = %s or artifact.agents_can_read)"
+                    f"   and {read_sql}"
                     "   and artifact.deleted_at is null",
-                    (decision_id, agent),
+                    (decision_id, *read_params),
                 ).fetchone()
                 if found is None:
                     raise HTTPException(404, "no such decision")
@@ -3834,14 +3924,15 @@ def agent_router(
         # trusts its id like every other listing helper in that module. Same
         # join as the write, so "not yours" and "no such decision" answer
         # identically.
+        read_sql, read_params = access.agent_reads_sql(agent, None)
         with db.connect() as conn:
             owned = conn.execute(
-                "select 1 from decision join artifact"
+                "select 1 from decision join artifact"  # noqa: S608 -- `read_sql` is built from fixed names
                 " on artifact.id = decision.artifact_id"
                 " where decision.id = %s"
-                "   and (artifact.agent = %s or artifact.agents_can_read)"
+                f"   and {read_sql}"
                 "   and artifact.deleted_at is null",
-                (decision_id, agent),
+                (decision_id, *read_params),
             ).fetchone()
         if owned is None:
             raise HTTPException(404, "no such decision")

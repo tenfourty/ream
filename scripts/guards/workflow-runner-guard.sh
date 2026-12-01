@@ -46,7 +46,7 @@
 #      anywhere in the tree but .git), names SEC_RUNNER_NAME outside a comment (an env key at workflow, job
 #      or step level, a step writing it to $GITHUB_ENV, any letter case): sec-private-check.sh reads
 #      it as the name of the runner that took the job, and only the dedicated runner's own config
-#      may set it. sec-private-check.sh also checks the name against the organization's runner list.
+#      may set it. sec-private-check.sh also checks the name against the repository's runner list.
 #   5. sec.yml's first job is `runner-guard`, which runs this guard on the real tree; it needs
 #      nothing and names no secret, every other job waits for it through `needs:`, and a job that
 #      names SEC_CHECK_TOKEN needs it directly (check_sec_order). A refusal must stop the run, so:

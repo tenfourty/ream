@@ -1300,3 +1300,152 @@ def test_a_section_reading_within_its_time_is_unchanged():
     )
     assert before == after == set()
     assert sections.slots(page) == frozenset()
+
+
+def _formatting_amplification_page(formats=400, paragraphs=1400):
+    """A small page whose parse builds many times its own size in nodes: each `<p>` closes the formatting elements the last one left open, and the text after it re-opens
+    every distinct formatting element before it."""
+    fmt = "".join(f"<b x{i}>" for i in range(formats))
+    return f'<div id="t"><p>{fmt}' + "<p>a" * paragraphs
+
+
+def test_a_parse_has_a_stated_ceiling_on_its_tree():
+    """The page is about 9 KB, and html5lib would build some 560,000 nodes for it. It ends
+    as a read past its deadline does (`scan.ScanTimeout`, a `ScanBusy`), quickly, with the
+    slot given back."""
+    import time
+
+    from ream import scan, scanslots
+
+    page = _formatting_amplification_page()
+    assert len(page) < 12 * 1024
+    cpu = time.thread_time()
+    for call in (
+        lambda: sections.check_target(page, "t"),
+        lambda: sections.verify(page, page + "<p>b", "t", "replace"),
+        lambda: sections.slots(page),
+    ):
+        with pytest.raises(scan.ScanTimeout) as caught:
+            call()
+        assert isinstance(caught.value, scanslots.ScanBusy)
+    assert time.thread_time() - cpu < 10
+    assert scanslots.in_use() == 0
+
+
+def test_the_tree_ceiling_is_the_named_constant(monkeypatch):
+    from ream import scan
+
+    assert sections.MAX_TREE_NODES == 150_000
+    page = '<div id="t">' + "<p>a</p>" * 50
+    sections._parse(page, sections._deadline())
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 40)
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse(page, sections._deadline())
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 60)
+    sections._parse(page, sections._deadline())
+
+
+def test_comments_and_copies_count_toward_the_tree_ceiling(monkeypatch):
+    from ream import scan
+
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 100)
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse('<div id="t">' + "<!--c-->" * 200, sections._deadline())
+    # the adoption agency's copies of formatting elements are nodes too
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse('<div id="t"><a><b>' + "<p></a>" * 200, sections._deadline())
+
+
+def test_a_large_ordinary_page_still_reads_in_full():
+    rows = "".join(
+        f'<tr><td class="c">row {i}</td><td><a href="/x/{i}">link <b>{i}</b></a></td></tr>'
+        for i in range(1500)
+    )
+    page = f'<div id="t"><table>{rows}</table></div><p id="u">tail</p>'
+    assert len(page.encode()) > 100 * 1024
+    assert len(page.encode()) < sections.SECTION_PAGE_MAX
+    sections.check_target(page, "t")
+    assert sections.slots(page) == frozenset()
+    sections.check_target(page, "u")
+    new = page.replace("tail", "done")
+    sections.verify(page, new, "u", "replace")
+
+
+def test_wide_formatting_tags_are_charged_by_their_attribute_entries():
+    """Each re-opened formatting element copies its attribute dictionary: 25 tags of 400
+    attributes and a few thousand `<p>a` made some 940 MB from a page at the cap, with
+    few nodes. The reading ends as the deadline does, and in a process of its own the
+    peak stays far under that (measured about 36 MB with the interpreter and imports)."""
+    import subprocess
+    import sys
+
+    code = (
+        "pass\n"
+        "from ream import scan, sections\n"
+        "attrs = ' '.join(f'a{i}=1' for i in range(400))\n"
+        "page = '<div id=\"t\"><p>' + ''.join(f'<b {attrs} z={i}>' for i in range(25))\n"
+        "page += '<p>a' * ((500 * 1024 - len(page)) // 4)\n"
+        "assert len(page.encode()) < sections.SECTION_PAGE_MAX\n"
+        "try:\n"
+        "    sections.check_target(page, 't')\n"
+        "except scan.ScanTimeout:\n"
+        "    print(int(open('/proc/self/status').read().split('VmHWM:')[1].split()[0]) // 1024)\n"
+    )
+    out = subprocess.run(  # noqa: S603 -- our own interpreter, a fixed script
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    ).stdout
+    assert 0 < int(out) < 200
+
+
+def test_the_attribute_ceiling_is_the_named_constant(monkeypatch):
+    from ream import scan
+
+    assert sections.MAX_TREE_ATTRS == 300_000
+    page = '<div id="t"><p a=1 b=2>x</p></div>'
+    deadline = sections._deadline()
+    sections._parse(page, deadline)
+    used = deadline.attrs
+    assert used >= 3
+    monkeypatch.setattr(sections, "MAX_TREE_ATTRS", used - 1)
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse(page, sections._deadline())
+    monkeypatch.setattr(sections, "MAX_TREE_ATTRS", used)
+    sections._parse(page, sections._deadline())
+
+
+def test_verify_gets_one_budget_for_both_of_its_parses(monkeypatch):
+    """`verify` keeps the first tree while it builds the second, so a slot must not get the
+    limit twice: a page one parse fits in is refused when both together do not."""
+    from ream import scan
+
+    page = '<div id="t"><p>a</p></div><p id="u">b</p>' + "<p>x</p>" * 30
+    deadline = sections._deadline()
+    sections._parse(page, deadline)
+    one = deadline.nodes
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", one + 5)
+    sections.check_target(page, "t")
+    with pytest.raises(scan.ScanTimeout):
+        sections.verify(page, page.replace("b</p>", "c</p>", 1), "u", "replace")
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 2 * one + 5)
+    sections.verify(page, page.replace("b</p>", "c</p>", 1), "u", "replace")
+
+
+def test_a_refused_tree_is_collected_before_the_slot_is_given_back(monkeypatch):
+    import gc
+
+    from ream import scan
+
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 100)
+    gc.collect()
+    gc.disable()
+    try:
+        before = len(gc.get_objects())
+        with pytest.raises(scan.ScanTimeout):
+            sections._parse('<div id="t">' + "<p>a</p>" * 5000, sections._deadline())
+        assert len(gc.get_objects()) - before < 2000
+    finally:
+        gc.enable()

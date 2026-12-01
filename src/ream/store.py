@@ -58,6 +58,7 @@ from ream import (
     folders,
     forms,
     ids,
+    keys,
     packing,
     scan,
     scanners,
@@ -638,6 +639,7 @@ def publish(
     refresh_every: int | None = None,
     comments: str | None = None,
     agents_can_read: bool = True,
+    readers: list[str] | None = None,
 ) -> Published:
     """`comments` ("on" or "off"; None: not stated, stored as null) is whether commenting
     starts on or off for a reader of this page (`BadComments` otherwise).
@@ -645,6 +647,10 @@ def publish(
     `agents_can_read` False stores the page closed to other agents from its first version: the
     flag is a column of the same insert, so there is no moment when the page exists and is open
     (an embargoed page cannot be published open and closed a call later).
+
+    `readers`, a non-empty list of agent names, names the page's readers in the same
+    transaction as the page (`_apply_readers`; `BadReaders` stores nothing, not even the
+    page) and forces `agents_can_read` false. `page_shared` goes to each, after the commit.
 
     `refresh_every` declares how often the publisher promises to vouch for the page (seconds,
     60 to a year; `BadInterval` otherwise). The publish itself is the first check.
@@ -678,7 +684,16 @@ def publish(
     # One instant for the whole publish, as Postgres's now() was: a new page's
     # created_at and updated_at are equal.
     now = datetime.now(UTC)
+    readers = list(dict.fromkeys(readers or []))
+    if len(readers) > MAX_READERS:
+        raise BadReaders(f"a page may name at most {MAX_READERS} readers")
+    if readers:
+        agents_can_read = False
+    emissions: list = []
     with db.connect() as conn, conn.transaction():
+        if readers:
+            # Before any row lock, as `set_readers` does.
+            conn.advisory_lock(keys.NAME_LOCK_KEY)
         # Three steps, not two: `version` references `artifact`, and `artifact.current_version`
         # references `version`, so the two tables point at each other. The artifact row is born
         # with no current version, the first version is written, and only then does the artifact
@@ -732,6 +747,11 @@ def publish(
             if folder
             else None
         )
+        if readers:
+            _, emissions = _apply_readers(
+                conn, artifact_id, title, agent, readers, by=agent, now=now
+            )
+    _fire_all(emissions)
     return Published(
         id=artifact_id,
         version=1,
@@ -787,7 +807,7 @@ def _owned(
         # Another person's app: its person's personal agents' pages and pages open to agents
         # (`access.reads_sql`, the same clause), never the trash; a page it may not read is
         # the same empty answer as one that is not there.
-        clause, extra = access.reads_sql(wide.person)
+        clause, extra = access.agent_reads_sql(agent, wide.person)
         return conn.execute(
             _PAGE_COLUMNS + " from artifact where id = %s and deleted_at is null"
             f" and {clause}",
@@ -801,10 +821,11 @@ def _owned(
             (folders.his(), artifact_id, *writers),
         ).fetchone()
     if as_reader:
+        clause, extra = access.agent_reads_sql(agent, None)
         return conn.execute(
             _PAGE_COLUMNS + " from artifact where id = %s and deleted_at is null"
-            " and (agent = %s or agents_can_read)",
-            (folders.his(), artifact_id, agent),
+            f" and {clause}",
+            (folders.his(), artifact_id, *extra),
         ).fetchone()
     return conn.execute(
         # `deleted_at is null` is here rather than at each caller BECAUSE
@@ -2078,11 +2099,14 @@ def list_readable(db: Database, agent: str) -> list[ArtifactRow]:
     their colleagues' open work, 5a). Whether he has read a page is reported
     only on the caller's own rows."""
     wide = caller_reach.widened(agent)
-    # An app of another person reads what `access.reads_sql` says; the owner's app reads
-    # all; a key neither. `or %s` is the old fixed shape for the first two of those.
-    person_sql, person_params = "%s", (wide is not None and wide.reads_all(),)
-    if wide is not None and wide.reads_person():
-        person_sql, person_params = access.reads_sql(wide.person)
+    # An app of another person (or a personal key) reads what `access.agent_reads_sql` says; the
+    # owner's app reads all; a shared key its own pages and those open to agents.
+    if wide is not None and wide.reads_all():
+        read_sql, read_params = "(1 = 1)", ()
+    else:
+        read_sql, read_params = access.agent_reads_sql(
+            agent, wide.person if wide is not None and wide.reads_person() else None
+        )
     with db.connect() as conn:
         rows = conn.execute(
             "select artifact.id, artifact.title, artifact.agent, artifact.visibility,"  # noqa: S608 -- _PIN is a fixed clause
@@ -2100,10 +2124,10 @@ def list_readable(db: Database, agent: str) -> list[ArtifactRow]:
             " and page_read.person = %s"
             " left join folder on folder.id = artifact.folder_id"
             " where artifact.deleted_at is null"
-            f" and (artifact.agent = %s or artifact.agents_can_read or {person_sql})"
+            f" and {read_sql}"
             " order by artifact.updated_at desc",
             # A signed-in app reads every page the owner can read (MCP design 11.2).
-            (folders.his(), folders.his(), agent, *person_params),
+            (folders.his(), folders.his(), *read_params),
         ).fetchall()
     now = datetime.now(UTC)
     return [
@@ -2139,11 +2163,17 @@ def set_agents_can_read(
     publisher (homelab-ij8.105). `agent` None is the gallery (his wall, any
     page); an agent may only change its own. False if nothing matched."""
     where, params = _scoped(artifact_id, agent, widen=False)
-    with db.connect() as conn:
+    with db.connect() as conn, conn.transaction():
         done = conn.execute(
             f"update artifact set agents_can_read = %s {where}",  # noqa: S608 -- _scoped emits a fixed clause with placeholders, never caller text
             (can_read, *params),
         )
+        if done.rowcount > 0 and can_read:
+            # An open page needs no named readers, and rows kept here would come back to life
+            # at the next close, which says "only he and you can read this page".
+            conn.execute(
+                "delete from page_reader where artifact_id = %s", (artifact_id,)
+            )
         return done.rowcount > 0
 
 
@@ -2258,7 +2288,7 @@ def _set_aside_open_questions(
         # starts with none held.
         from ream import holds
 
-        holds.release(conn, artifact_id, emit=True)
+        holds.release(conn, artifact_id, emit=True, emissions=emissions)
     for decision_id, question, asked_by_session, kind, asker in rows:
         if kind == "question":
             emissions.append(
@@ -3288,6 +3318,215 @@ def _live_agent(conn, name: str) -> str:
     raise NoSuchAgent()
 
 
+# How many named readers one page may have.
+MAX_READERS = 8
+# What a request may carry before `set_readers` sees it: a name's length and the list's length
+# (the API body and the gallery form both cap at these).
+READER_NAME_MAX = 200
+READERS_LIST_MAX = 50
+
+
+class BadReaders(Exception):
+    """A list of named readers the service will not store; the message says which name and why
+    (it names no key and no page of anyone else's)."""
+
+
+def set_readers(
+    db: Database,
+    artifact_id: str,
+    names: list[str],
+    *,
+    agent: str | None,
+    granted_by: str | None = None,
+) -> list[str] | None:
+    """Replace the agents named as readers of a page (`page_reader`). They READ it, as any agent
+    reads a page open to agents, and change nothing: stats, ask, patch, delete, transfer and the
+    open toggle stay the publisher's. `agent` is the publisher (scoped like every write: a page
+    that is not yours is None, the same as one that is not there), or None for the gallery (his
+    wall, any page); `granted_by` defaults to it, or to the owner id for the gallery.
+
+    Each name is resolved through agent aliases and must be an agent with a live key. Refused
+    with `BadReaders`: more than `MAX_READERS`, the owner id, an app agent (it reads as its
+    person), the page's own agent. A non-empty list also closes the page to agents
+    (`agents_can_read` false): the grant is how a closed page is shared, and an open page needs
+    none. An empty list clears every grant. Returns the stored names, sorted; a name that was
+    already a reader keeps its `granted_at`."""
+    if len(set(names)) > MAX_READERS:
+        raise BadReaders(f"a page may name at most {MAX_READERS} readers")
+    now = datetime.now(UTC)
+    with db.connect() as conn, conn.transaction():
+        # The name lock first, before any row lock, like every step that resolves or releases an
+        # agent's name: a rename that releases a name cannot run between the resolve and the insert.
+        conn.advisory_lock(keys.NAME_LOCK_KEY)
+        where, params = _scoped(artifact_id, agent, widen=False)
+        row = conn.execute(
+            f"select agent, title from artifact {where}"  # noqa: S608 -- fixed clause from _scoped
+            + conn.for_update(),
+            params,
+        ).fetchone()
+        if row is None:
+            return None
+        stored, emissions = _apply_readers(
+            conn,
+            artifact_id,
+            row[1],
+            row[0],
+            names,
+            by=granted_by or agent or folders.his(),
+            now=now,
+        )
+    _fire_all(emissions)
+    return stored
+
+
+def list_readers(db: Database, artifact_id: str, *, agent: str) -> list[str] | None:
+    """The agents named as readers of `artifact_id`, sorted, for its publisher `agent` only: any
+    other caller (a reader included), and a page that is not there or is in the trash, gets None,
+    the same as each other."""
+    where, params = _scoped(artifact_id, agent, widen=False)
+    with db.connect() as conn:
+        if (
+            conn.execute(
+                f"select 1 from artifact {where}",  # noqa: S608 -- fixed clause from _scoped
+                params,
+            ).fetchone()
+            is None
+        ):
+            return None
+        return sorted(
+            r[0]
+            for r in conn.execute(
+                "select agent from page_reader where artifact_id = %s", (artifact_id,)
+            ).fetchall()
+        )
+
+
+def readers_of(db: Database, artifact_id: str) -> list[str]:
+    """The agents named as readers of a page, sorted, unscoped: for the owner's gallery only (an
+    agent route asks `list_readers`, which answers the publisher alone)."""
+    with db.connect() as conn:
+        return sorted(
+            r[0]
+            for r in conn.execute(
+                "select agent from page_reader where artifact_id = %s", (artifact_id,)
+            ).fetchall()
+        )
+
+
+def reader_candidates(db: Database, publisher: str) -> set[str]:
+    """The agents the gallery offers as readers: those with a live key, less the owner id, the
+    page's publisher and an app's agent (the three `_apply_readers` refuses)."""
+    with db.connect() as conn:
+        live = {
+            r[0]
+            for r in conn.execute(
+                "select distinct agent from agent_key where revoked_at is null"
+            ).fetchall()
+        }
+        apps = {r[0] for r in conn.execute("select agent from mcp_agent").fetchall()}
+    return live - apps - {publisher, folders.his()}
+
+
+def _apply_readers(
+    conn,
+    artifact_id: str,
+    title: str,
+    publisher: str,
+    names: list[str],
+    *,
+    by: str,
+    now: datetime,
+) -> tuple[list[str], list]:
+    """Replace the page's readers on `conn`, inside the caller's transaction (`set_readers`, and
+    `publish` for a page born with readers). The caller holds `keys.NAME_LOCK_KEY` and, for an
+    existing page, its row `for update`. Returns the stored names and the emissions to `fire()`
+    after the commit: `page_shared` to each NEWLY named reader (a name already granted hears
+    nothing again, and a removal tells nobody), and `page_readers_changed` to the publisher when
+    someone other than the publisher (the owner, in the gallery) changed the list."""
+    resolved: set[str] = set()
+    for name in names:
+        if name == folders.his():
+            raise BadReaders(f"{name} is not an agent")
+        try:
+            found = _live_agent(conn, name)
+        except NoSuchAgent:
+            raise BadReaders(f"{name} is not an agent with a working key") from None
+        if found == publisher:
+            raise BadReaders(f"{found} publishes this page: it already reads it")
+        if conn.execute(
+            "select 1 from mcp_agent where agent = %s", (found,)
+        ).fetchone():
+            raise BadReaders(f"{found} is an app's agent: it cannot be named a reader")
+        # (The publisher and an app's agent are refused above, so their keys are never locked.)
+        # Its live keys are locked until this transaction ends, so a revocation of its last
+        # key either finished first (none is live here: refused) or waits and then deletes the
+        # grant inserted below (`keys.revoke_in` locks the same rows before it decides).
+        if not conn.execute(
+            "select 1 from agent_key"  # noqa: S608 -- clause from the db layer, no caller input
+            " where agent = %s and revoked_at is null order by id" + conn.for_update(),
+            (found,),
+        ).fetchall():
+            raise BadReaders(f"{name} is not an agent with a working key")
+        resolved.add(found)
+    if len(resolved) > MAX_READERS:
+        raise BadReaders(f"a page may name at most {MAX_READERS} readers")
+    before = {
+        r[0]
+        for r in conn.execute(
+            "select agent from page_reader where artifact_id = %s", (artifact_id,)
+        ).fetchall()
+    }
+    if resolved:
+        conn.execute(
+            "delete from page_reader where artifact_id = %s"  # noqa: S608 -- placeholders only
+            f" and agent not in {in_list(sorted(resolved))}",
+            (artifact_id, *sorted(resolved)),
+        )
+    else:
+        conn.execute("delete from page_reader where artifact_id = %s", (artifact_id,))
+    for name in sorted(resolved):
+        conn.execute(
+            "insert into page_reader (artifact_id, agent, granted_at, granted_by)"
+            " values (%s, %s, %s, %s) on conflict (artifact_id, agent) do nothing",
+            (artifact_id, name, now, by),
+        )
+    if resolved:
+        conn.execute(
+            "update artifact set agents_can_read = %s where id = %s",
+            (False, artifact_id),
+        )
+    emissions = [
+        events.emit(
+            conn,
+            events.Event(
+                kind="page_shared",
+                artifact_id=artifact_id,
+                agent=name,
+                actor=by,
+                summary=f"{title}: a page of {publisher}, shared with you to read",
+                data={"title": title, "publisher": publisher},
+            ),
+        )
+        for name in sorted(resolved - before)
+    ]
+    if by != publisher and resolved != before:
+        now_named = ", ".join(sorted(resolved)) or "no one"
+        emissions.append(
+            events.emit(
+                conn,
+                events.Event(
+                    kind="page_readers_changed",
+                    artifact_id=artifact_id,
+                    agent=publisher,
+                    actor=by,
+                    summary=f"{title}: its readers are now {now_named}",
+                    data={"title": title, "readers": sorted(resolved)},
+                ),
+            )
+        )
+    return sorted(resolved), emissions
+
+
 def transfer(
     db: Database, artifact_id: str, to_agent: str, *, agent: str | None
 ) -> str | None:
@@ -3317,6 +3556,11 @@ def transfer(
         conn.execute(
             "update event set agent = %s where artifact_id = %s and agent = %s",
             (to_agent, artifact_id, old),
+        )
+        # The new publisher is no reader of its own page; the old one reads it only if named.
+        conn.execute(
+            "delete from page_reader where artifact_id = %s and agent = %s",
+            (artifact_id, to_agent),
         )
         # An agent's folder holds that agent's pages: the new owner sorts it itself. A folder
         # of his (the owner id) may hold anyone's, so the page stays in it.

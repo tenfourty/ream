@@ -328,6 +328,7 @@ COLUMNS = [
     ("mcp_agent", "person", ""),
     ("mcp_app", "person", ""),
     ("mcp_signin", "person", ""),
+    ("page_reader", "granted_by", ""),
 ]
 
 
@@ -358,6 +359,9 @@ def _populate(db):
     comments.reopen(db, root.id, agent=None, by="jeremy")
     comments.resolve(db, root.id, by="jeremy", agent=None)
     store.mark_read(db, page.id, "jeremy")
+    # a reader he named from the gallery: `granted_by` is the owner id
+    keys.mint(db, agent="scout")
+    assert store.set_readers(db, page.id, ["scout"], agent=None) == ["scout"]
     store.set_pinned(db, page.id, True, agent=None, person="jeremy")
     frame_pass.mint(db, page.id, person="jeremy")
     with db.connect() as conn:
@@ -624,9 +628,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 26 Nov 2026 for watching a page (agents slice 3: a section in agents.txt, the MCP tool list names watch_page, unwatch_page and watches, and a short paragraph in skill.md); agent.json did not move.
 # agents.txt re-taken on 26 Nov 2026 for review of watching (wait_for_answer includes watched events once woken; watch_page and unwatch_page need only ream:read and are listed apart from the read tools); skill.md and agent.json did not move.
 # agents.txt, skill.md and agent.json re-taken on 27 Nov 2026: the name is shown as just Ream (the "(formerly artifacts)" qualifier dropped); nothing else moved.
+# agents.txt, skill.md and the artifacts-publish help re-taken on 30 Nov 2026 for named readers (page readers slice 3: `--readers` on publish, `ream readers`, the readers routes and MCP tool named in the onboarding text); agent.json and the news tail did not move (the entry 2026-11-30a is added in front).
 GOLDEN = {
-    "agents.txt": "07392dfeb8dc76500240a835bb75da740f6179d4ece9e95dd13a4f628d6dde77",
-    "skill.md": "687791be734039d9b890dcb98407e2b469f8f0d2261c5965e9880c6333df6398",
+    "agents.txt": "01c2cc77ac16ef0ea060f419f54117302c39fb5adaf8a801296c27e2ac9f45d5",
+    "skill.md": "76d513492feda7299bdd5536679adeb889d3b929ae6a3aab2cf238ff6aba23a5",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -670,7 +675,7 @@ FOOTER = "<footer>Published from BABA through the homelab artifacts service.</fo
 NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these never move
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
-    "artifacts-publish": "c525586234cf72ce9112a68e2d9f74f3a3342b7df7873bcd6b5f73486bc6bb0f",
+    "artifacts-publish": "f7f78c98416d108be369ad23d32a5c90d40d979148bc0263b3c700869f1360e6",
     "artifacts-decide": "94c073b6cb697516f5453c076435d0ff98cf75fe1d13f8a672b6f085f4b3b524",
 }
 

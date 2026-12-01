@@ -1778,3 +1778,139 @@ def test_old_server_close_failure_exits_1_and_warns(
     )
     assert rc == 1
     assert "is OPEN to other agents" in capsys.readouterr().err
+
+
+# --- named readers: `publish --readers` and `ream readers` (page readers design, slice 3) ----
+
+
+def _readers_argv(path, page, *extra):
+    return [
+        "--key-file",
+        str(path),
+        str(page),
+        "--title",
+        "B",
+        "--comments",
+        "off",
+        *extra,
+    ]
+
+
+def test_publish_with_readers_closes_the_page_and_names_them(
+    live, key_file, tmp_path, capsys, db
+):
+    path, _token = key_file
+    keys.mint(db, agent="reader-a")
+    keys.mint(db, agent="reader-b")
+    page = _page_file(tmp_path)
+    assert (
+        client.main(_readers_argv(path, page, "--readers", "reader-a, reader-b")) == 0
+    )
+    captured = capsys.readouterr()
+    page_id = json.loads(captured.out.strip().splitlines()[0])["id"]
+    assert "readers: reader-a, reader-b" in captured.err
+    assert store.get_owned(db, "ops-seat", page_id).agents_can_read is False
+    assert store.list_readers(db, page_id, agent="ops-seat") == ["reader-a", "reader-b"]
+
+
+def test_publish_readers_not_stored_by_the_server_exits_1_and_says_so(
+    live, key_file, tmp_path, capsys, db, monkeypatch
+):
+    path, _token = key_file
+    keys.mint(db, agent="reader-a")
+    real = client._request
+
+    def old_server(method, url, key, payload=None, *a, **k):
+        if method == "PUT" and url.endswith("/readers"):
+            raise client.HTTPFailure(404, "no such route")
+        out = real(method, url, key, payload, *a, **k)
+        if method == "POST" and url.endswith("/pages"):
+            out = {k2: v for k2, v in out.items() if k2 != "readers"}
+        return out
+
+    monkeypatch.setattr(client, "_request", old_server)
+    page = _page_file(tmp_path)
+    assert client.main(_readers_argv(path, page, "--readers", "reader-a")) == 1
+    err = capsys.readouterr().err
+    assert "readers NOT set" in err
+    assert "closed to other agents" in err
+
+
+@pytest.mark.parametrize("args", [["--update", "someid"], []])
+def test_readers_needs_a_new_publish(live, key_file, tmp_path, capsys, args):
+    path, _token = key_file
+    page = _page_file(tmp_path)
+    argv = ["--key-file", str(path), "--readers", "reader-a", *args]
+    if args:
+        argv.insert(2, str(page))
+    assert client.main(argv) == 2
+    assert "--readers goes with FILE" in capsys.readouterr().err
+
+
+def test_readers_with_no_names_exits_2(live, key_file, tmp_path, capsys):
+    path, _token = key_file
+    page = _page_file(tmp_path)
+    assert client.main(_readers_argv(path, page, "--readers", " , ")) == 2
+    assert "--readers needs at least one agent name" in capsys.readouterr().err
+
+
+def test_ream_readers_lists_sets_and_clears(live, key_file, tmp_path, capsys, db):
+    path, _token = key_file
+    keys.mint(db, agent="reader-a")
+    keys.mint(db, agent="reader-b")
+    page_id = store.publish(
+        db,
+        "ops-seat",
+        "B",
+        "<!doctype html><body>x</body></html>",
+        agents_can_read=False,
+    ).id
+    base = ["--key-file", str(path)]
+
+    assert client.readers_main([page_id, *base]) == 0
+    assert capsys.readouterr().out.strip() == f"readers of {page_id}: none"
+
+    assert client.readers_main([page_id, "--set", "reader-a,reader-b", *base]) == 0
+    captured = capsys.readouterr()
+    assert f"readers of {page_id}: reader-a, reader-b" in captured.out
+    assert "closed to every other agent" in captured.err
+    assert store.list_readers(db, page_id, agent="ops-seat") == ["reader-a", "reader-b"]
+
+    assert client.readers_main([page_id, *base, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["readers"] == ["reader-a", "reader-b"]
+
+    assert client.readers_main([page_id, "--clear", *base]) == 0
+    assert f"readers of {page_id}: none" in capsys.readouterr().out
+    assert store.list_readers(db, page_id, agent="ops-seat") == []
+
+
+def test_ream_readers_set_needs_a_name_and_a_page_you_own(
+    live, key_file, tmp_path, capsys, db
+):
+    path, _token = key_file
+    base = ["--key-file", str(path)]
+    assert client.readers_main(["someid", "--set", ",", *base]) == 2
+    assert "--set needs at least one agent name" in capsys.readouterr().err
+    assert client.readers_main(["abcdefghijklmnopqrstuvwxyz", "--set", "x", *base]) == 1
+    assert "404" in capsys.readouterr().err
+
+
+def test_ream_readers_set_without_a_list_in_the_answer_exits_1(
+    live, key_file, capsys, db, monkeypatch
+):
+    path, _token = key_file
+    page_id = store.publish(
+        db,
+        "ops-seat",
+        "B",
+        "<!doctype html><body>x</body></html>",
+        agents_can_read=False,
+    ).id
+    monkeypatch.setattr(client, "_request", lambda *a, **k: {"ok": True})
+    assert (
+        client.readers_main([page_id, "--set", "reader-a", "--key-file", str(path)])
+        == 1
+    )
+    assert "did not confirm the readers" in capsys.readouterr().err
+    assert client.readers_main([page_id, "--key-file", str(path)]) == 1
+    assert "did not answer a list of readers" in capsys.readouterr().err

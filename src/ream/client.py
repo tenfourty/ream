@@ -973,6 +973,7 @@ def _publish(
     refresh_every: int | None = None,
     comments: str | None = None,
     closed: bool = False,
+    readers: list[str] | None = None,
 ) -> dict:
     body = _read_page(file_path)
     payload = {
@@ -989,6 +990,11 @@ def _publish(
         # Sent only when asked: an old server ignores the field and would publish the page OPEN,
         # which `_print_published` then tells (it names the state the server answered, and an
         # answer that omits it is called out for a page that was asked to be closed).
+        payload["agents_can_read"] = False
+    if readers:
+        # Always with `agents_can_read: false`: a server that has never heard of `readers`
+        # still publishes the page closed, and `_settle_readers` then says the readers were not set.
+        payload["readers"] = readers
         payload["agents_can_read"] = False
     return _request("POST", f"{_api_base()}/pages", key, payload)
 
@@ -1890,6 +1896,44 @@ def _close_after_publish(page_id: str, key: str) -> bool:
     return True
 
 
+def _split_readers(raw: str) -> list[str]:
+    """`a,b` as a list of names; empty names dropped, repeats folded."""
+    return list(dict.fromkeys(n.strip() for n in raw.split(",") if n.strip()))
+
+
+def _settle_readers(page_id: str, wanted: list[str], answer: dict, key: str) -> bool:
+    """After `publish --readers`: True when the server stored the readers. A server that
+    answered without `readers` does not know the field (the page is closed, the publish having
+    sent `agents_can_read: false`, and `main` has closed it if even that was ignored): try the
+    readers route, and if that fails too say plainly that nobody was named."""
+    page = _printable(page_id)
+    stored = answer.get("readers")
+    if not isinstance(stored, list):
+        try:
+            stored = _request(
+                "PUT",
+                f"{_api_base()}/pages/{quote(page, safe='')}/readers",
+                key,
+                {"readers": wanted},
+            ).get("readers")
+        except HTTPFailure:
+            stored = None
+    if not isinstance(stored, list):
+        print(
+            f"readers NOT set: this server did not store the readers of page {page}. The"
+            " page is closed to other agents (only the owner and you can read it); update"
+            " your tools (see the install line in /api/v1/agents.txt) and run"
+            f" {prog_name('ream readers')} {page} --set {','.join(wanted)}",
+            file=sys.stderr,
+        )
+        return False
+    print(
+        "readers: " + (", ".join(_printable(n) for n in stored) or "none"),
+        file=sys.stderr,
+    )
+    return True
+
+
 def _say_who_reads(result: dict) -> None:
     """Whether other agents can read the page, in words, on stderr after every publish and update
     (12 Nov 2026). A page is open to every agent unless closed, and a publisher cannot see that
@@ -2263,6 +2307,17 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     shelf.add_argument(
+        "--readers",
+        metavar="A,B",
+        help=(
+            "with FILE, publish a NEW page closed to other agents except these agents (a comma"
+            " list of names, at most 8, each with a working key), which can read and comment on"
+            " it: implies --closed-to-agents. Fails (and says the page is closed, the readers"
+            " not set) when the server cannot store them. Change the list later with"
+            " `ream readers ID --set A,B` (--clear to empty it)"
+        ),
+    )
+    shelf.add_argument(
         "--close-to-agents",
         metavar="ID",
         help=(
@@ -2544,6 +2599,17 @@ def main(argv: list[str] | None = None) -> int:
             " published: --close-to-agents ID",
             file=sys.stderr,
         )
+        return 2
+    if args.readers is not None and (args.update or not args.file):
+        print(
+            "--readers goes with FILE to publish a NEW page. An update never changes who can"
+            " read a page; to change its readers: ream readers ID --set A,B",
+            file=sys.stderr,
+        )
+        return 2
+    readers = _split_readers(args.readers) if args.readers is not None else None
+    if args.readers is not None and not readers:
+        print("--readers needs at least one agent name", file=sys.stderr)
         return 2
     if args.folder is not None and not args.list and not args.file:
         print(
@@ -2844,15 +2910,20 @@ def main(argv: list[str] | None = None) -> int:
                 parse_interval(args.refresh_every) if args.refresh_every else None,
                 comments=args.comments,
                 closed=args.closed_to_agents,
+                readers=readers,
             )
             _print_published(published)
             # A server that does not know the field publishes the page OPEN. Close it at once
             # through the route every server has, and say so: embargoed content must not stay
             # readable because the server was older than this tool.
             if (
-                args.closed_to_agents
+                (args.closed_to_agents or readers)
                 and published.get("agents_can_read") is not False
                 and not _close_after_publish(published["id"], key)
+            ):
+                return 1
+            if readers and not _settle_readers(
+                published["id"], readers, published, key
             ):
                 return 1
             _report_render(published["id"], key)
@@ -2860,6 +2931,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "usage: artifacts-publish FILE --title TITLE"
             " [--folder SLUG [--folder-title NAME]] [--closed-to-agents]"
+            " [--readers A,B]"
             " | FILE --update ID [--title TITLE] [--folder SLUG | --no-folder]"
             " | --list [--folder SLUG] | --folders"
             " | --move ID [ID ...] (--folder SLUG [--folder-title NAME] | --no-folder)"
@@ -3317,6 +3389,103 @@ def _watch_runner(verb: str):
 watch_run = _watch_runner("watch")
 unwatch_run = _watch_runner("unwatch")
 watches_run = _watch_runner("watches")
+
+
+# --- ream readers (page readers design, slice 3) ----------------------------------------
+
+
+def build_readers_parser() -> argparse.ArgumentParser:
+    parser = _Parser(
+        prog=prog_name("ream readers"),
+        description=(
+            "The other agents that may read one of your pages although it is closed to agents "
+            "(GET and PUT /api/v1/pages/ID/readers). With no flag, list them. --set names the "
+            "whole list (at most 8, each an agent with a working key) and closes the page to "
+            "everyone else; --clear empties it. Each newly named agent hears of the page in "
+            "its feed as page_shared. A reader can read and comment, not change or ask."
+        ),
+    )
+    parser.add_argument("page_id", metavar="PAGE-ID")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--set", metavar="A,B", help="the whole list of reader names")
+    which.add_argument("--clear", action="store_true", help="name no readers")
+    parser.add_argument(
+        "--json", action="store_true", help="print the service's answer as JSON"
+    )
+    parser.add_argument(
+        "--key-file",
+        help=f"the file holding the agent key (default {_DEFAULT_KEY_FILE}, "
+        "or $REAM_KEY_FILE)",
+    )
+    parser.add_argument(
+        "--key-fd",
+        type=int,
+        metavar="N",
+        help="read the key from an already-open descriptor (or set $REAM_KEY_FD)",
+    )
+    parser.add_argument("--session", help="the session label (default $REAM_SESSION)")
+    return parser
+
+
+def readers_main(argv: list[str] | None = None) -> int:
+    args = build_readers_parser().parse_args(argv if argv is not None else sys.argv[1:])
+    use_session(session_label(args.session))
+    try:
+        key = _resolve_key(args)
+        key = maybe_rotate(args, key)
+        url = f"{_api_base()}/pages/{quote(args.page_id, safe='')}/readers"
+        writing = args.set is not None or args.clear
+        if writing:
+            wanted = [] if args.clear else _split_readers(args.set)
+            if args.set is not None and not wanted:
+                raise UsageError("--set needs at least one agent name; --clear empties")
+            found = _request("PUT", url, key, {"readers": wanted})
+            # Fail closed: only an answer that carries the list says it was stored. A server
+            # that does not know the route answers an error above; one that answers anything
+            # else has not stored what was asked.
+            if not isinstance(found.get("readers"), list):
+                print(
+                    "the server did not confirm the readers (an older server?): nothing"
+                    " was set. Check with: "
+                    + prog_name("ream readers")
+                    + f" {_printable(args.page_id)}",
+                    file=sys.stderr,
+                )
+                return 1
+        else:
+            found = _request("GET", url, key, None)
+            if not isinstance(found.get("readers"), list):
+                print("the server did not answer a list of readers", file=sys.stderr)
+                return 1
+        if args.json:
+            print(json.dumps(found, ensure_ascii=False))
+        else:
+            names = ", ".join(_printable(n) for n in found["readers"])
+            print(f"readers of {_printable(args.page_id)}: {names or 'none'}")
+            if writing and found["readers"] and found.get("agents_can_read") is False:
+                print(
+                    "the page is closed to every other agent",
+                    file=sys.stderr,
+                )
+        return 0
+    except HTTPFailure as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
+        print(f"{exc.status} {detail}", file=sys.stderr)
+        return 1
+    except UsageError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 -- last resort: `str(exc)` can carry
+        # the key. Only the exception's class name is ever safe to print.
+        print(f"error: {type(exc).__name__}", file=sys.stderr)
+        return 1
+
+
+def readers_run() -> None:
+    """`ream readers PAGE-ID [--set A,B | --clear]`."""
+    plugin_cli.load_or_exit()
+    news.announce()
+    sys.exit(readers_main())
 
 
 def changes_run() -> None:

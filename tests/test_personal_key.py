@@ -212,7 +212,8 @@ def test_watching_uses_the_widened_predicate(db, api, world):
     agents.clear_person(db, "owner-box")
     with db.connect() as conn:
         clause, params = watches._reads(conn, "owner-box")
-    assert "agents_can_read" in clause and params == ("owner-box",)
+    assert "agents_can_read" in clause and "page_reader" in clause
+    assert params == ("owner-box", "owner-box")
     # window: a second change inside it is folded anyway, so check the clause, not the count
     assert watches.listing(db, "owner-box") == []
 

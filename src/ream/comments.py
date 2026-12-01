@@ -33,6 +33,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from ream import (
+    access,
     anchors,
     events,
     holds,
@@ -983,11 +984,22 @@ def add(
                     " where c.artifact_id = %s and c.author_kind = 'agent'"
                     " and (c.id = %s or c.thread_root = %s)"
                     " and c.withdrawn_at is null and c.author <> %s"
-                    " and a.deleted_at is null and a.agents_can_read"
+                    " and a.deleted_at is null"
                     " group by c.author order by c.author",
                     (artifact_id, thread_root, thread_root, owning_agent),
                 ).fetchall()
                 for replier, replier_session in repliers:
+                    # Still able to read it (`access.agent_reads_sql`, as a shared key).
+                    read_sql, read_params = access.agent_reads_sql(replier, None, "a")
+                    if (
+                        conn.execute(
+                            "select 1 from artifact a where a.id = %s"  # noqa: S608 -- `read_sql` is built from fixed names
+                            f" and {read_sql}",
+                            (artifact_id, *read_params),
+                        ).fetchone()
+                        is None
+                    ):
+                        continue
                     replier_emissions.append(
                         events.emit(
                             conn,

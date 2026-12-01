@@ -962,11 +962,14 @@ class _Deadline:
     """The two limits of one scan: the scanning thread's CPU clock and, as a backstop, the
     wall clock. Made when the scan holds its slot (or has none, for a small page)."""
 
-    __slots__ = ("cpu_until", "wall_until")
+    __slots__ = ("attrs", "cpu_until", "nodes", "wall_until")
 
     def __init__(self, cpu_seconds: float, wall_seconds: float) -> None:
         self.cpu_until = time.thread_time() + cpu_seconds
         self.wall_until = time.monotonic() + wall_seconds
+        # what the section readings have built under this deadline (`sections._counted`)
+        self.nodes = 0
+        self.attrs = 0
 
 
 def _check_deadline(deadline: _Deadline | None) -> None:

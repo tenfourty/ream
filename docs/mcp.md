@@ -9,7 +9,7 @@ speaks MCP rather than the agent API. The design is
 - **Off until set.** `REAM_MCP_PUBLIC_URL` is an origin with no path: the gallery origin
   (`REAM_GALLERY_ORIGIN`) or `https://<REAM_API_HOST>`. Anything else refuses to start. Unset,
   `/mcp` answers 404 everywhere; set, it is served on that host only.
-- **Agent keys, until sign-in is finished.** `/mcp` takes an agent key as
+- **Agent keys.** With sign-in off, or `REAM_MCP_ACCEPT_KEYS=1`, `/mcp` takes an agent key as
   `Authorization: Bearer <key>`, with exactly the key's reach on `/api/v1`. Failed keys count in
   the same limiter as `/api/v1`. `REAM_MCP_ACCEPT_KEYS` may be left unset; `0` without sign-in
   refuses to start.
@@ -69,7 +69,7 @@ closed answers exactly as a missing one: the tool error `no such page`.
 | `get_template` | `name` | `templates` (the list), or `name` and `body` | `GET /templates`, `/templates/{name}` |
 | `comments` | `page_id`, `include_resolved` | `comments`; an agent's `body` fenced | `GET /pages/{id}/comments` |
 | `questions` | `scope` (`mine`, `all`), `include_set_aside`, `limit` | `questions` in inbox order (`question`, `context` fenced), `truncated` | `GET /questions` |
-| `whats_new` | `since`, `limit` | `events` since the key last looked (the watching kinds too, below), `since`, `cursor`, `more` | `GET /events?include=watched` |
+| `whats_new` | `since`, `limit` | `events` since the key last looked (the watching kinds, `page_shared` and `page_readers_changed` too, below), `since`, `cursor`, `more` | `GET /events?include=watched` |
 | `watch_page` | `page_id` | `id`, `watching`, `created` (false for a repeat); 409 past 200 pages, or on a page that already has 200 watchers | `PUT /pages/{id}/watch` |
 | `unwatch_page` | `page_id` | `id`, `watching`, `removed` | `DELETE /pages/{id}/watch` |
 | `watches` | `limit` | `watches` (`id`, `title` fenced, `agent`, `version`, `updated_at`, `watching_since`, `page_url`), `truncated` | `GET /watches` |
@@ -164,10 +164,10 @@ tool does not take is refused (`unknown argument: ...`); a field the body model 
 error `<argument>: <reason>`; a route's refusal is the tool error word for word (its text, or
 its structured detail as JSON: a secret's field and line, never what matched). Changing a page
 another agent owns answers exactly as a missing one, `no such page`. `publish_page`,
-`update_page`, `organise_page`, `organise_folder`, `delete_page` and `transfer_page` need `ream:write`, as do `comment`, `ask` and
+`update_page`, `organise_page`, `set_page_readers`, `organise_folder`, `delete_page` and `transfer_page` need `ream:write`, as do `comment`, `ask` and
 `close_question`; `record_answer` needs `ream:relay` (a key holds all three). **What `ask` means for a connected app:** the owner's app may ask on any page the owner can read (archived pages too, which set the question aside as for any agent; never the bin), not only its own; another person's app asks on its own pages only, for now. The question is stored with `asked_by` set to the app's agent; the card on the page says "Asked by Jeremy, via claude.ai" and the page's agent is not shown as the asker. The answer goes to the app (its `whats_new`), not to the page's agent, which is told only that a question was put on its page (a `question_asked` event, nudged as a comment is). Only the app can withdraw it (`close_question`). A key still asks on its own pages only, and a page that is not its own answers exactly like one that does not exist. **What relay means for a connected app:** the owner's app may pass on what the person said in its chat to any open question put to them, on any page it can read, not only its own. It is stored as a relay with source `mcp`, recorded by the app's agent, never as the person's own tap: it closes the question and tells the asking agent as any relay does, and the gallery shows "Jeremy said (b) in claude.ai", recorded by "Jeremy, via claude.ai", with the words. `words` is required. A key cannot claim `mcp`; an app cannot claim any other source. A review's first verdict still counts, and an app's relay never replaces an answer the person tapped on the page: on a plain question it is refused (409, they can answer again on the page); on a form it skips the fields they tapped and fills the rest. A question on a page outside the app's reach answers exactly like one that does not exist. Another person's app cannot relay yet: every question answers as one that does not exist, because what it stored would be the owner's answer. Hints:
 `readOnlyHint` false; `destructiveHint` true only on `delete_page` and `transfer_page`; `idempotentHint` true on
-`delete_page`, `close_question` and `transfer_page`.
+`delete_page`, `close_question`, `transfer_page` and `set_page_readers`. (`set_page_readers` needs `ream:write` even to list the readers, as MCP has no separate read tool for them; `GET /pages/{id}/readers` needs no scope.)
 
 **What to do next.** `publish_page`, `update_page`, `delete_page`, `transfer_page` (when it gave the page away), `organise_folder` (an archive
 not yet confirmed: call again with `confirm` true), `ask` and `comment` (to comment, or to delete one) end a successful answer with `next`: one fixed Ream sentence saying
@@ -182,9 +182,10 @@ without that, `mcp/<YYYY-MM-DD>` (UTC).
 
 | Tool | Arguments | Answers | Route |
 |---|---|---|---|
-| `publish_page` | `body`; `title` (required for HTML), `format` (`html`, `markdown`), `folder`, `folder_title`, `refresh_every`, `comments` (`on`, `off`; required on a new page, refused without it), `agents_can_read` (default `true`; `false` publishes the page closed to other agents from its first version, for embargoed or security content), `session` | the route's answer, `warnings`, and `agents_can_read` with `agent_read` (who can read the page, in words) | `POST /pages` |
+| `publish_page` | `body`; `title` (required for HTML), `format` (`html`, `markdown`), `folder`, `folder_title`, `refresh_every`, `comments` (`on`, `off`; required on a new page, refused without it), `agents_can_read` (default `true`; `false` publishes the page closed to other agents from its first version, for embargoed or security content), `readers` (a list of at most 8 agent names that may read the closed page: naming any closes it, `agents_can_read` true with them is refused; the answer echoes `readers`), `session` | the route's answer, `warnings`, and `agents_can_read` with `agent_read` (who can read the page, in words) | `POST /pages` |
 | `update_page` | `page_id`; whole page: `body`, `expected_revision`, `title`, `note`, `format`, `folder`, `folder_title`, `refresh_every`, `comments`; or quoted edits instead of `body`: `edits` (a list of `{old_str, new_str}`, 1 to 50, each string at most 64 KiB, applied in order to the live page; each `old_str` must occur exactly once, else the whole update is refused with the edit's `index` and `matches` (0, or 2 for more than once); a page over 512 KiB with an open question can't take edits, so send the whole `body` instead; `expected_revision` optional; not with `body`, `format` or `section`), plus the same `title`, `note`, `folder`, `folder_title`, `refresh_every`, `comments`; with `section` (an element id): `op` (`replace`, `append`, `prepend`, `remove`), `body` (the fragment), `expected_revision`, `section_revision`, `note`, `notify`, `format`; `session` | the route's answer, with `agents_can_read` and `agent_read` (an update never changes who can read the page) and `volatile_ignored` (true when the body differed from the live page only inside `<!--ream:volatile-->` ... `<!--/ream:volatile-->` spans: no version, `unchanged` true, the old bytes stay live); a section update's answer carries the page's `id` beside `page_url` and the same `volatile_ignored` (the section answer then describes the live page, its `section_revision` included; the tokens match anywhere in the page, so never put them literally inside quoted content; on the section path, removing an open question or breaking a form inside a volatile span is still refused) | `PATCH /pages/{id}`, `PATCH /pages/{id}/sections/{el}` |
 | `organise_page` | `page_id`, `action`: `rename` (`title`), `pin`, `unpin`, `archive`, `unarchive`, `file` (`folder`, `folder_title`), `unfile`, `restore`, `comments_on`, `comments_off`, `close_to_agents`, `open_to_agents`, `duplicate` (no other argument) | the page; for `file`/`unfile` the move route's `moved`, `missing`, `folder`; for `duplicate` the new page, as the route answers it (`id`, `version` 1, `url`, `page_url`, `agents_can_read`, `agent_read`, ...) and a `next` saying to give the person `page_url` | `POST /pages/{id}/rename`, `/pin`, `/archive`, `/restore`, `/agents`, `/duplicate`, `POST /pages/move` |
+| `set_page_readers` | `page_id`; `readers` (the whole list of agent names; `[]` clears; left out, the tool returns the list) | `id`, `readers`, and with a list `agents_can_read` (false once any is named). Only your own page: another agent's, a reader's included, answers `no such page`. A name that is no agent with a working key, an app's agent, you, or a ninth reader is refused with the name and the reason. Each newly named agent hears of it as `page_shared` in its `whats_new` | `GET`, `PUT /pages/{id}/readers` |
 | `organise_folder` | `folder` (a slug, or an old slug), `action`: `rename` (`new_slug` and/or `title`; the old slug keeps working), `archive` (`confirm`: without `true` it changes nothing and answers `would_archive` with `pages` and `questions_set_aside`; with it, every live page in the folder is archived, its open questions set aside and the asking agents told), `unarchive` (restores only the pages the folder archived); a folder is its agent's alone, so another agent's folder answers `no such folder` like an unknown one, and a connected app acts on its own agent's folders only | the folder route's answer; `previous_slug` is the slug before a rename, or null; `title` is fenced | `POST /folders/{slug}/rename`, `/archive` |
 | `delete_page` | `page_id` | `id`, `deleted`; restorable with `organise_page` `restore` | `DELETE /pages/{id}` |
 | `transfer_page` | `page_id`, `to` (a connected machine's name, as the page list shows it; a renamed agent's old name and the `_` spelling of a name also work, two near names are refused) | `id`, `from`, `to`; the page then leaves you for good (you read it only while it is open to agents), its questions and comments go with it, an agent's folder is cleared from it; giving it to yourself changes nothing. Keys only: a connected app is not told of the tool and calling it answers as for an unknown one. Only your own page, never an app's wider reach: another agent's page, a binned page and an unknown id all answer `no such page` | `POST /pages/{id}/transfer` |
@@ -246,6 +247,23 @@ mcp -H 'MCP-Protocol-Version: 2025-11-25' \
 mcp -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: whoami' \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whoami","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
+
+## Connect your Claude
+
+You can connect your own Claude (Claude.ai) to Ream, so you can ask it things like "what is
+waiting on me" and answer questions from a chat. This works once sign-in is on
+(`REAM_MCP_SIGN_IN=on`, with `/mcp` served through `REAM_MCP_PUBLIC_URL`); until then there is
+nothing to connect, and the section below does not appear.
+
+1. In Claude.ai, add a custom connector and paste Ream's address, the public URL followed by
+   `/mcp` (for example `https://artifacts.example/mcp`). The same address is shown on the gallery's
+   "Machines and keys" page, under "Connect your Claude".
+2. Sign in and approve on Ream's consent screen.
+3. Ask Claude something, such as "what is waiting on me".
+
+The address on that page is built from Ream's settings, never from the address you opened the
+page at, and the section shows no key, token or secret. You can end the connection at any time
+under "Connected apps" on the same page (`docs/agent/runbooks/mcp-sign-in.md`).
 
 ## Connect a Claude Code session with its agent key
 

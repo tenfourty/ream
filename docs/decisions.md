@@ -1044,6 +1044,40 @@ waiting on a fresh grant each time.
 lettered answer (b) to security's question in #hq-security); the grant was gone again on 16 Nov 2026
 and the operator re-added it (lettered answer (a) in #hq-artifacts)
 
+## The privacy check expects protection-watch as admin and homelab-maintainer as owner (1 Dec 2026)
+
+The collaborators of `runcove-sec/artifacts-sec` that `sec-private-check.sh` expects change in two
+ways. `protection-watch`, the read-only account of security's main-protection watch, is added as
+admin (Forgejo shows branch protection only to admins; the account is also a collaborator on
+`runcove/runcove` and `runcove/cove`). `homelab-maintainer` is expected as owner instead of admin: since
+30 Nov it is a forge site admin and owner of every organization, so the forge reports its role as
+owner. It is not in `runcove-sec`'s Owners team, so `EXPECTED_OWNERS` is unchanged (the privacy run of
+1 Dec 07:30Z passed the Owners-team check with it unchanged). The 12 and 15 Nov grant itself stands,
+and any other collaborator, or either of these two at another role, is still refused.
+
+**Evidence:** security read both changes and accepted them (1 Dec 2026, #bot-homelab)
+
+## The privacy check pins artifacts-sec's runners at repository scope, by id (1 Dec 2026)
+
+On 30 Nov homelab re-registered both dedicated runners at repository scope on
+`runcove-sec/artifacts-sec` (repository id 371), and deleted the organization-level registrations,
+because its runner play refuses a privileged runner with no recorded scope. Repository scope is
+narrower than organization scope: a runner bound to the repository serves only it. The check now
+expects exactly runner 527 carrying `["runcove-sec"]` and runner 528 carrying `["runcove-sec-unpriv"]`
+(`EXPECTED_RUNNERS`, with `EXPECTED_REPO_ID` 371), refuses any other runner bound to the repository
+whatever its labels, and refuses any organization-level runner, above all one carrying either label.
+The other refusals stand: extra labels, global runners, any other runner with a sec label, a job
+on a runner that is not one of the two. This reverses the earlier rule that runners be
+organization-level and none bound to the repository.
+
+**Not chosen:** accepting any runner bound to the repository that carries the right label. A repository
+admin can register a runner of the repository in its own settings (`protection-watch` is one), so the
+scope alone would not bound who runs the jobs and its secrets; the ids do. A re-registration gives new
+ids and so changes `EXPECTED_RUNNERS`, with security's read.
+
+**Evidence:** security read the change and accepted it (1 Dec 2026, #bot-homelab); homelab's reason is
+that its runner play refuses a privileged runner with no recorded scope
+
 ## The renderer can run as its own process or pod, beside the in-process one (13 Nov 2026)
 
 A deployment may run the browser that draws page pictures as its own process or pod, for resource
@@ -1738,3 +1772,23 @@ in what order, does not change.
 
 **Evidence:** the owner chose this (option a) on 28 Nov 2026. Tracker item runcove-5t3oj.176; profile
 figures from the live pod, 27 Nov 2026.
+
+## The section-check time bound is released after its hand-pinned rollout (30 Nov 2026)
+
+The fix bounds the time the browser-faithful section check (section read, check and edit) may hold
+a scan slot, so one crafted page can no longer keep a slot busy past the scan's limits. It changed the
+deployed image, so it went the whole way through the embargoed-fix runbook: built in the private
+repository, hand-pinned to production on 29 Nov 2026, and retested live by security before release.
+
+**Chosen:** publish it once the last small follow-up (a wording change and holding html5lib at the
+version the formatting rebuild mirrors, approved by security) had passed its private checks; then
+production moves back to the normal public image through the usual core-lock and pin chain. Public
+`main` was fast-forwarded to the private repository's `main` (`f610258f2ea2`, 15 commits over
+`98f111cec441`), and the pin PR off the hand-pinned line was merged by hand by the homelab
+maintainer; production has run the public image since 30 Nov 2026, 08:14 UTC.
+
+**Not chosen:** holding the embargo longer. The fix was live and security's retest held, so nothing
+was gained by keeping the code private.
+
+**Evidence:** Jeremy answered (a) to the lettered question in #hq-artifacts on 30 Nov 2026 (decision
+d_01M8KHSGAZM73CJAPXJTSJ0M6T). Tracker item runcove-5t3oj.157; the follow-up was artifacts-sec #18.
