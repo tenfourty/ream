@@ -1369,3 +1369,83 @@ def test_a_large_ordinary_page_still_reads_in_full():
     sections.check_target(page, "u")
     new = page.replace("tail", "done")
     sections.verify(page, new, "u", "replace")
+
+
+def test_wide_formatting_tags_are_charged_by_their_attribute_entries():
+    """Each re-opened formatting element copies its attribute dictionary: 25 tags of 400
+    attributes and a few thousand `<p>a` made some 940 MB from a page at the cap, with
+    few nodes. The reading ends as the deadline does, and in a process of its own the
+    peak stays far under that (measured about 36 MB with the interpreter and imports)."""
+    import subprocess
+    import sys
+
+    code = (
+        "pass\n"
+        "from ream import scan, sections\n"
+        "attrs = ' '.join(f'a{i}=1' for i in range(400))\n"
+        "page = '<div id=\"t\"><p>' + ''.join(f'<b {attrs} z={i}>' for i in range(25))\n"
+        "page += '<p>a' * ((500 * 1024 - len(page)) // 4)\n"
+        "assert len(page.encode()) < sections.SECTION_PAGE_MAX\n"
+        "try:\n"
+        "    sections.check_target(page, 't')\n"
+        "except scan.ScanTimeout:\n"
+        "    print(int(open('/proc/self/status').read().split('VmHWM:')[1].split()[0]) // 1024)\n"
+    )
+    out = subprocess.run(  # noqa: S603 -- our own interpreter, a fixed script
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    ).stdout
+    assert 0 < int(out) < 200
+
+
+def test_the_attribute_ceiling_is_the_named_constant(monkeypatch):
+    from ream import scan
+
+    assert sections.MAX_TREE_ATTRS == 300_000
+    page = '<div id="t"><p a=1 b=2>x</p></div>'
+    deadline = sections._deadline()
+    sections._parse(page, deadline)
+    used = deadline.attrs
+    assert used >= 3
+    monkeypatch.setattr(sections, "MAX_TREE_ATTRS", used - 1)
+    with pytest.raises(scan.ScanTimeout):
+        sections._parse(page, sections._deadline())
+    monkeypatch.setattr(sections, "MAX_TREE_ATTRS", used)
+    sections._parse(page, sections._deadline())
+
+
+def test_verify_gets_one_budget_for_both_of_its_parses(monkeypatch):
+    """`verify` keeps the first tree while it builds the second, so a slot must not get the
+    limit twice: a page one parse fits in is refused when both together do not."""
+    from ream import scan
+
+    page = '<div id="t"><p>a</p></div><p id="u">b</p>' + "<p>x</p>" * 30
+    deadline = sections._deadline()
+    sections._parse(page, deadline)
+    one = deadline.nodes
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", one + 5)
+    sections.check_target(page, "t")
+    with pytest.raises(scan.ScanTimeout):
+        sections.verify(page, page.replace("b</p>", "c</p>", 1), "u", "replace")
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 2 * one + 5)
+    sections.verify(page, page.replace("b</p>", "c</p>", 1), "u", "replace")
+
+
+def test_a_refused_tree_is_collected_before_the_slot_is_given_back(monkeypatch):
+    import gc
+
+    from ream import scan
+
+    monkeypatch.setattr(sections, "MAX_TREE_NODES", 100)
+    gc.collect()
+    gc.disable()
+    try:
+        before = len(gc.get_objects())
+        with pytest.raises(scan.ScanTimeout):
+            sections._parse('<div id="t">' + "<p>a</p>" * 5000, sections._deadline())
+        assert len(gc.get_objects()) - before < 2000
+    finally:
+        gc.enable()
