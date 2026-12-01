@@ -41,8 +41,8 @@ All of these are server settings; a missing or bad one refuses to start and name
 4. Which apps may ask: `REAM_MCP_ALLOWED_CLIENT_HOSTS`, `REAM_MCP_TRUSTED_CLIENT_HOSTS` (labelled
    Verified on the consent page), `REAM_MCP_SELF_REGISTRATION_REDIRECTS`. See `docs/mcp.md`.
 5. Lifetimes, all positive whole numbers: `REAM_MCP_ACCESS_TOKEN_TTL_SECS` (3600),
-   `REAM_MCP_REFRESH_TOKEN_TTL_DAYS` (30), `REAM_MCP_APP_MAX_LIFETIME_DAYS` (90; the owner has not
-   decided the cap, 90 stands until he does).
+   `REAM_MCP_REFRESH_TOKEN_TTL_DAYS` (30), `REAM_MCP_APP_MAX_LIFETIME_DAYS` (90; the owner confirmed
+   the 90-day cap on 9 Nov 2026, `docs/decisions.md`).
 
 Check: `curl -s <public url>/.well-known/oauth-authorization-server` lists `token_endpoint` and
 `revocation_endpoint`; connect from the app and watch the consent page appear.

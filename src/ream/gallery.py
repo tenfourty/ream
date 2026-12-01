@@ -2345,6 +2345,29 @@ def _machine_card(
     )
 
 
+def _connect_claude_section() -> str:
+    """The "Connect your Claude" section (runcove-5t3oj.92 piece 3): the one address to paste into Claude.ai
+    and three plain steps. Shown only while the sign-in door is open (`REAM_MCP_SIGN_IN` on and
+    `/mcp` served through `REAM_MCP_PUBLIC_URL`); otherwise nothing, so the page is as it was.
+    The address is `oauth.resource()`, built from settings and never from the request's Host or
+    headers, and the section holds no token, key, client secret or cookie: read-only help text,
+    so it has no `/api/v1` twin."""
+    if not settings.current().mcp_signs_in():
+        return ""
+    address = escape(oauth.resource())
+    return (
+        '<div class="cx mx-connect"><section><h2>Connect your Claude</h2>'
+        "<p>Add Ream to Claude.ai, so you can ask Claude about your pages and answer "
+        "questions from a chat. Paste this address:</p>"
+        f"<pre>{address}</pre>"
+        "<ol>"
+        "<li>In Claude.ai, add a custom connector and paste the address above.</li>"
+        "<li>Sign in and approve on Ream's consent screen.</li>"
+        '<li>Ask Claude something, such as "what is waiting on me".</li>'
+        "</ol></section></div>"
+    )
+
+
 def _machines_page(
     machines,
     confirm: str = "",
@@ -2434,6 +2457,7 @@ def _machines_page(
             f'<div class="mx-grid">{cards}</div></details>'
         )
     parts.append("</div>")
+    parts.append(_connect_claude_section())
     if apps:
         parts.append(
             f'<div class="cx mx-apps">{_apps_section(apps, confirm_app)}</div>'
