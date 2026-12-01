@@ -1040,30 +1040,43 @@ removal or any other role is refused like any other change. Not chosen: granting
 each named job and noting that the 12 Nov grant ended, which would leave the branch-rule proof
 waiting on a fresh grant each time.
 
-**Two changes to the expected collaborators (1 Dec 2026):** since 30 Nov `homelab-maintainer` is site
-admin and owner of every organization, so the forge now reports its role on artifacts-sec as owner,
-and the privacy check expects `homelab-maintainer` as owner instead of admin (the 12/15 Nov grant
-itself stands). `protection-watch`, the read-only account of security's main-protection watch, is
-added as admin (Forgejo shows branch protection only to admins; it is also a collaborator on the
-other repositories that watch covers). Security read both changes and accepted them (#bot-homelab,
-1 Dec 2026). Any other collaborator, or either of these two at another role, is still refused.
-
-**Runners at repository scope, not organization scope (1 Dec 2026):** on 30 Nov homelab re-registered
-both dedicated runners at repository scope on `runcove-sec/artifacts-sec` (repository id 371), because
-its runner play refuses a privileged runner with no recorded scope; the old organization-level
-registrations were deleted. Repository scope is narrower than organization scope: a runner bound to
-the repository serves only it. Security read this and accepted it on 1 Dec 2026 (#bot-homelab). The
-privacy check now expects the repository's own runners (527, carrying exactly `["runcove-sec"]`,
-and 528, carrying exactly `["runcove-sec-unpriv"]`; the script pins the repository id, not the
-runner ids, so a re-registration needs no code change) and refuses any organization-level runner, even
-one with no sec label, and above all one carrying either label. The other refusals stand: extra
-labels, global runners, any other runner with a sec label, a job on a runner that is not one of the
-repository's. This reverses the earlier rule that runners be organization-level and none bound to the
-repository.
-
 **Evidence:** confirmed (Jeremy, 12 Nov 2026, lettered answer in #hq-artifacts; Jeremy, 15 Nov 2026,
 lettered answer (b) to security's question in #hq-security); the grant was gone again on 16 Nov 2026
 and the operator re-added it (lettered answer (a) in #hq-artifacts)
+
+## The privacy check expects protection-watch as admin and homelab-maintainer as owner (1 Dec 2026)
+
+The collaborators of `runcove-sec/artifacts-sec` that `sec-private-check.sh` expects change in two
+ways. `protection-watch`, the read-only account of security's main-protection watch, is added as
+admin (Forgejo shows branch protection only to admins; the account is also a collaborator on
+`runcove/runcove` and `runcove/cove`). `homelab-maintainer` is expected as owner instead of admin: since
+30 Nov it is a forge site admin and owner of every organization, so the forge reports its role as
+owner. It is not in `runcove-sec`'s Owners team, so `EXPECTED_OWNERS` is unchanged (the privacy run of
+1 Dec 07:30Z passed the Owners-team check with it unchanged). The 12 and 15 Nov grant itself stands,
+and any other collaborator, or either of these two at another role, is still refused.
+
+**Evidence:** security read both changes and accepted them (1 Dec 2026, #bot-homelab)
+
+## The privacy check pins artifacts-sec's runners at repository scope, by id (1 Dec 2026)
+
+On 30 Nov homelab re-registered both dedicated runners at repository scope on
+`runcove-sec/artifacts-sec` (repository id 371), and deleted the organization-level registrations,
+because its runner play refuses a privileged runner with no recorded scope. Repository scope is
+narrower than organization scope: a runner bound to the repository serves only it. The check now
+expects exactly runner 527 carrying `["runcove-sec"]` and runner 528 carrying `["runcove-sec-unpriv"]`
+(`EXPECTED_RUNNERS`, with `EXPECTED_REPO_ID` 371), refuses any other runner bound to the repository
+whatever its labels, and refuses any organization-level runner, above all one carrying either label.
+The other refusals stand: extra labels, global runners, any other runner with a sec label, a job
+on a runner that is not one of the two. This reverses the earlier rule that runners be
+organization-level and none bound to the repository.
+
+**Not chosen:** accepting any runner bound to the repository that carries the right label. A repository
+admin can register a runner of the repository in its own settings (`protection-watch` is one), so the
+scope alone would not bound who runs the jobs and its secrets; the ids do. A re-registration gives new
+ids and so changes `EXPECTED_RUNNERS`, with security's read.
+
+**Evidence:** security read the change and accepted it (1 Dec 2026, #bot-homelab); homelab's reason is
+that its runner play refuses a privileged runner with no recorded scope
 
 ## The renderer can run as its own process or pod, beside the in-process one (13 Nov 2026)
 

@@ -26,8 +26,8 @@
 #
 # `repo` also proves where the repository's jobs can run (judge_runners, below): of the runners the
 # forge would hand its jobs to (GET /repos/{repo}/actions/runners?visible=true), the repository is
-# the one with id EXPECTED_REPO_ID, every runner bound to it (registered at repository scope)
-# carries exactly ["runcove-sec"] or exactly ["runcove-sec-unpriv"], and at least one carries each;
+# the one with id EXPECTED_REPO_ID, the runners bound to it (registered at repository scope) are
+# exactly EXPECTED_RUNNERS, each id with exactly its one label, and no other runner is bound to it;
 # no runner registered at organization level is listed at all (one carrying a sec label is named as
 # such), and no runner outside the repository carries a sec label (any label starting with
 # runcove-sec); and the runner that took THIS job,
@@ -295,6 +295,12 @@ SEC_UNPRIV_LABEL="runcove-sec-unpriv"
 # repository scope) are the only ones that may carry the labels above. A repository with another id
 # (artifacts-sec created afresh, say) is refused until this changes with security's read.
 EXPECTED_REPO_ID=371
+# The runners bound to that repository, exactly, as "id:label" (security's read, 1 Dec 2026): the ids,
+# not only the scope, bound who runs the jobs, because a repository admin (protection-watch is one) can
+# register a runner of the repository in its own settings. A runner bound to the repository with
+# another id, whatever its labels, fails; a re-registration changes the ids, so it changes this list,
+# with security's read.
+EXPECTED_RUNNERS="527:runcove-sec 528:runcove-sec-unpriv"
 
 # One authenticated GET that also keeps the response headers; prints the HTTP code.
 call_headers() { # <url> <outfile> <headers file>
@@ -312,8 +318,9 @@ call_headers() { # <url> <outfile> <headers file>
 # ones (both 0). Runners of other owners never get its jobs, so they are not in it. Proven when:
 #   - the repository's own id is EXPECTED_REPO_ID;
 #   - the answer is one whole page (X-Total-Count equals the number listed) of well-formed runners;
-#   - every runner bound to the repository (repo_id the repository's) carries exactly
-#     ["runcove-sec"] or exactly ["runcove-sec-unpriv"], and at least one carries each;
+#   - the runners bound to the repository (repo_id the repository's) are exactly EXPECTED_RUNNERS:
+#     each listed id is present with exactly its one label, and any other bound runner (a third,
+#     whatever its labels) is named by id and refused;
 #   - no runner of the repository's owner (registered at organization level, owner_id the
 #     organization's, repo_id 0) is listed at all, whatever its labels (one with a sec label is named
 #     as such: repository scope is narrower, so an org-level registration is never accepted), no
@@ -322,7 +329,8 @@ call_headers() { # <url> <outfile> <headers file>
 #     letter case, with or without a ":<anything>" suffix (labels match a job's runs-on exactly,
 #     models/actions/run_job.go ItRunsOn, but a lookalike is refused too);
 #   - <runner name> (the runner that took this job, SEC_RUNNER_NAME) names exactly one of the
-#     repository's runners, and that runner carries <job label>, the label this job runs on.
+#     expected runners (matched by name in the same list), and that runner carries <job label>, the
+#     label this job runs on.
 # A 403 is never "no runners": a scope refusal names the scope the token lacks, and the forge's
 # reqOwner refusal names the role the token's account lacks.
 judge_runners() { # <repo> <code> <list json> <headers file> <repo json> <runner name> <job label>
@@ -339,10 +347,11 @@ judge_runners() { # <repo> <code> <list json> <headers file> <repo json> <runner
     fi
     return 0
   fi
-  python3 -I - "$repo" "$3" "$4" "$5" "$6" "${7:-}" "$SEC_LABEL" "$SEC_UNPRIV_LABEL" "$EXPECTED_REPO_ID" <<'PY' 2>/dev/null || echo "could not list the runners of $repo: its answer could not be read"
+  python3 -I - "$repo" "$3" "$4" "$5" "$6" "${7:-}" "$SEC_LABEL" "$SEC_UNPRIV_LABEL" "$EXPECTED_REPO_ID" "$EXPECTED_RUNNERS" <<'PY' 2>/dev/null || echo "could not list the runners of $repo: its answer could not be read"
 import json, re, sys
-repo, listf, headf, repof, name, job_label, priv, unpriv, want_id = sys.argv[1:10]
+repo, listf, headf, repof, name, job_label, priv, unpriv, want_id, expected = sys.argv[1:11]
 want_id = int(want_id)
+want = dict(e.split(":", 1) for e in expected.split())
 LABELS = (priv, unpriv)
 def is_int(x):
     return isinstance(x, int) and not isinstance(x, bool)
@@ -384,11 +393,13 @@ def shown(x):
     return "%s (id %d)" % (x["name"] if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", x["name"]) else "a runner with an unprintable name", x["id"])
 def carries(x):
     return any(l.lower().startswith(priv) for l in x["labels"])
-own = [x for x in d if x["repo_id"] == repo_id]
+own = [x for x in d if x["repo_id"] == repo_id and str(x["id"]) in want]
 for x in d:
     if x["repo_id"] == repo_id:
-        if x["labels"] not in ([priv], [unpriv]):
-            print("runner %s bound to %s carries %s, not exactly [\"%s\"] or exactly [\"%s\"]" % (shown(x), repo, json.dumps(x["labels"][:10]), priv, unpriv))
+        if str(x["id"]) not in want:
+            print("runner %s bound to %s is not one of the expected runners (%s), whatever its labels; it carries %s" % (shown(x), repo, expected, json.dumps(x["labels"][:10])))
+        elif x["labels"] != [want[str(x["id"])]]:
+            print("runner %s bound to %s carries %s, expected exactly [\"%s\"]" % (shown(x), repo, json.dumps(x["labels"][:10]), want[str(x["id"])]))
     elif x["repo_id"] != 0:
         print("runner %s is bound to another repository (id %d) yet is listed for %s" % (shown(x), x["repo_id"], repo))
     elif x["owner_id"] == owner_id:
@@ -402,9 +413,9 @@ for x in d:
         print("runner %s is a global runner of the instance, whatever its labels; only runners bound to %s itself may serve it" % (shown(x), repo))
     else:
         print("runner %s belongs to another owner yet is listed for %s" % (shown(x), repo))
-for lab in LABELS:
-    if not any(x["labels"] == [lab] for x in own):
-        print("no runner bound to %s carries %s: nothing proves which runner takes its jobs on it" % (repo, lab))
+for rid, lab in want.items():
+    if not any(str(x["id"]) == rid and x["repo_id"] == repo_id for x in d):
+        print("%s is missing the expected runner %s (%s): nothing proves which runner takes its jobs on it" % (repo, rid, lab))
 if job_label not in LABELS:
     print("the label this job runs on is %s, not one of %s" % (json.dumps(job_label[:64]), ", ".join(LABELS)))
 if not name:
@@ -414,7 +425,7 @@ elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
 else:
     mine = [x for x in own if x["name"] == name]
     if not mine:
-        print("this job's runner %s is not one of the runners bound to %s" % (name, repo))
+        print("this job's runner %s is not one of the expected runners of %s" % (name, repo))
     elif len(mine) > 1:
         print("%s has %d runners named %s: cannot tell which one took this job" % (repo, len(mine), name))
     elif job_label in LABELS and mine[0]["labels"] != [job_label]:
@@ -943,17 +954,21 @@ selftest() {
     if [ "$total" = - ]; then printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n' > "$d/$name.rh"
     else printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Total-Count: %s\r\n\r\n' "$total" > "$d/$name.rh"; fi
   }
-  local SEC='{"id":11,"uuid":"u1","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec"],"status":"active"}'
+  local SEC='{"id":527,"uuid":"u1","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec"],"status":"active"}'
   local SEC2='{"id":12,"uuid":"u2","name":"dedicated-priv-2","owner_id":0,"repo_id":371,"labels":["runcove-sec"],"status":"idle"}'
-  local UNP='{"id":21,"uuid":"u21","name":"dedicated-unpriv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec-unpriv"],"status":"active"}'
+  local UNP='{"id":528,"uuid":"u21","name":"dedicated-unpriv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec-unpriv"],"status":"active"}'
   local GLOBAL='{"id":1,"uuid":"g1","name":"shared-1","owner_id":0,"repo_id":0,"labels":["docker-light"],"status":"idle"}'
   runner_fixture rok 2 "$SEC" "$UNP"
   runner_fixture rglobal 3 "$SEC" "$UNP" "$GLOBAL"
   runner_fixture rtwo 3 "$SEC" "$SEC2" "$UNP"
+  runner_fixture rswap 2 '{"id":527,"uuid":"u1","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec-unpriv"],"status":"active"}' '{"id":528,"uuid":"u21","name":"dedicated-unpriv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec"],"status":"active"}'
+  runner_fixture rthirdunp 3 "$SEC" "$UNP" '{"id":29,"uuid":"u29","name":"dedicated-unpriv-2","owner_id":0,"repo_id":371,"labels":["runcove-sec-unpriv"],"status":"idle"}'
+  runner_fixture rid529 3 "$SEC" "$UNP" '{"id":529,"uuid":"u529","name":"admin-made","owner_id":0,"repo_id":371,"labels":["runcove-sec"],"status":"idle"}'
+  runner_fixture rdupname 2 "$SEC" '{"id":528,"uuid":"u21","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec-unpriv"],"status":"active"}'
   runner_fixture rnone 0
   runner_fixture rnounp 1 "$SEC"
   runner_fixture rnopriv 1 "$UNP"
-  runner_fixture rextra 2 "$UNP" '{"id":11,"uuid":"u1","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec","docker-light"],"status":"active"}'
+  runner_fixture rextra 2 "$UNP" '{"id":527,"uuid":"u1","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec","docker-light"],"status":"active"}'
   runner_fixture rboth 3 "$SEC" "$UNP" '{"id":22,"uuid":"u22","name":"dedicated-both","owner_id":0,"repo_id":371,"labels":["runcove-sec","runcove-sec-unpriv"],"status":"idle"}'
   runner_fixture rother 3 "$SEC" "$UNP" '{"id":13,"uuid":"u3","name":"repo-other","owner_id":0,"repo_id":371,"labels":["docker-light"],"status":"idle"}'
   runner_fixture rglobsec 3 "$SEC" "$UNP" '{"id":2,"uuid":"g2","name":"shared-2","owner_id":0,"repo_id":0,"labels":["docker-light","runcove-sec"],"status":"idle"}'
@@ -965,9 +980,9 @@ selftest() {
   runner_fixture rdup 3 "$SEC" "$UNP" '{"id":15,"uuid":"u5","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":["runcove-sec"],"status":"idle"}'
   runner_fixture rnocount - "$SEC" "$UNP"
   runner_fixture rmore 3 "$SEC" "$UNP"
-  runner_fixture rnolabels 1 '{"id":11,"uuid":"u1","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":null,"status":"active"}'
-  runner_fixture rnoowner 1 '{"id":11,"uuid":"u1","name":"dedicated-priv-1","repo_id":0,"labels":["runcove-sec"],"status":"active"}'
-  runner_fixture rboolid 1 '{"id":11,"uuid":"u1","name":"dedicated-priv-1","owner_id":true,"repo_id":0,"labels":["runcove-sec"],"status":"active"}'
+  runner_fixture rnolabels 1 '{"id":527,"uuid":"u1","name":"dedicated-priv-1","owner_id":0,"repo_id":371,"labels":null,"status":"active"}'
+  runner_fixture rnoowner 1 '{"id":527,"uuid":"u1","name":"dedicated-priv-1","repo_id":0,"labels":["runcove-sec"],"status":"active"}'
+  runner_fixture rboolid 1 '{"id":527,"uuid":"u1","name":"dedicated-priv-1","owner_id":true,"repo_id":0,"labels":["runcove-sec"],"status":"active"}'
   printf '{"message":"user should be the owner of the repo","url":"u"}' > "$d/rnotowner.json"
   local ORGSEC='{"id":31,"uuid":"u31","name":"org-priv","owner_id":3,"repo_id":0,"labels":["runcove-sec"],"status":"active"}'
   local ORGUNP='{"id":32,"uuid":"u32","name":"org-unpriv","owner_id":3,"repo_id":0,"labels":["runcove-sec-unpriv"],"status":"active"}'
@@ -983,14 +998,20 @@ selftest() {
   expect "runners: the real shape, the image job on the privileged runner" empty "$(jr 200 rok)"
   expect "runners: the real shape, a job on the unprivileged runner"       empty "$(jr 200 rok dedicated-unpriv-1 "" runcove-sec-unpriv)"
   expect_has "runners: a global runner fails whatever its labels" "shared-1 (id 1) is a global runner of the instance" "$(jr 200 rglobal)"
-  expect "runners: two privileged runners pass"              empty "$(jr 200 rtwo)"
-  expect_has "runners: none at all fails"                    "no runner bound to o/r carries runcove-sec:" "$(jr 200 rnone)"
-  expect_has "runners: no unprivileged runner fails"         "no runner bound to o/r carries runcove-sec-unpriv" "$(jr 200 rnounp)"
-  expect_has "runners: no privileged runner fails"           "no runner bound to o/r carries runcove-sec:" "$(jr 200 rnopriv dedicated-unpriv-1 "" runcove-sec-unpriv)"
-  expect_has "runners: an extra label fails"                 "dedicated-priv-1 (id 11) bound to o/r carries [\"runcove-sec\", \"docker-light\"]" "$(jr 200 rextra)"
-  expect_has "runners: a repo runner with both labels fails" "dedicated-both (id 22) bound to o/r carries [\"runcove-sec\", \"runcove-sec-unpriv\"]" "$(jr 200 rboth)"
-  expect_has "runners: a repo runner without one fails"      "repo-other (id 13) bound to o/r carries [\"docker-light\"]" "$(jr 200 rother)"
-  expect_has "runners: a repo runner on a lookalike fails"   "dedicated-look (id 23) bound to o/r carries [\"runcove-sec-x\"]" "$(jr 200 rorglook)"
+  expect_has "runners: a third repo runner with runcove-sec fails" "dedicated-priv-2 (id 12) bound to o/r is not one of the expected runners" "$(jr 200 rtwo)"
+  expect_has "runners: none at all fails (527)"              "o/r is missing the expected runner 527 (runcove-sec)" "$(jr 200 rnone)"
+  expect_has "runners: none at all fails (528)"              "o/r is missing the expected runner 528 (runcove-sec-unpriv)" "$(jr 200 rnone)"
+  expect_has "runners: 528 missing fails"                    "o/r is missing the expected runner 528 (runcove-sec-unpriv)" "$(jr 200 rnounp)"
+  expect_has "runners: 527 missing fails"                    "o/r is missing the expected runner 527 (runcove-sec)" "$(jr 200 rnopriv dedicated-unpriv-1 "" runcove-sec-unpriv)"
+  expect_has "runners: 527 and 528 swapped fails (527)"      "(id 527) bound to o/r carries [\"runcove-sec-unpriv\"], expected exactly [\"runcove-sec\"]" "$(jr 200 rswap)"
+  expect_has "runners: 527 and 528 swapped fails (528)"      "(id 528) bound to o/r carries [\"runcove-sec\"], expected exactly [\"runcove-sec-unpriv\"]" "$(jr 200 rswap)"
+  expect_has "runners: a third repo runner with another label fails" "repo-other (id 13) bound to o/r is not one of the expected runners" "$(jr 200 rother)"
+  expect_has "runners: a third repo runner with the unprivileged label fails" "dedicated-unpriv-2 (id 29) bound to o/r is not one of the expected runners" "$(jr 200 rthirdunp)"
+  expect_has "runners: a runner id not on the list fails, naming the id" "(id 529) bound to o/r is not one of the expected runners" "$(jr 200 rid529)"
+  expect_has "runners: an extra label fails"                 "dedicated-priv-1 (id 527) bound to o/r carries [\"runcove-sec\", \"docker-light\"]" "$(jr 200 rextra)"
+  expect_has "runners: a repo runner with both labels fails" "dedicated-both (id 22) bound to o/r is not one of the expected runners (527:runcove-sec 528:runcove-sec-unpriv), whatever its labels; it carries [\"runcove-sec\", \"runcove-sec-unpriv\"]" "$(jr 200 rboth)"
+  expect_has "runners: a repo runner without one fails"      "repo-other (id 13) bound to o/r is not one of the expected runners" "$(jr 200 rother)"
+  expect_has "runners: a repo runner on a lookalike fails"   "dedicated-look (id 23) bound to o/r is not one of the expected runners" "$(jr 200 rorglook)"
   expect_has "runners: a global runner with it fails"        "shared-2 (id 2) is not the repository's own runner but carries a sec label" "$(jr 200 rglobsec)"
   expect_has "runners: a lookalike label on a global fails"  "shared-2 (id 2) is not the repository's own runner but carries a sec label" "$(jr 200 rglobsecv)"
   expect_has "runners: a global runner with the unprivileged label fails" "shared-2 (id 2) is not the repository's own runner but carries a sec label" "$(jr 200 rglobunp dedicated-unpriv-1 "" runcove-sec-unpriv)"
@@ -1000,14 +1021,15 @@ selftest() {
   expect_has "runners: an org runner with runcove-sec-unpriv fails" "org-unpriv (id 32) is registered at organization level and carries a sec label" "$(jr 200 rorgunp)"
   expect_has "runners: an org runner with another label fails" "org-other (id 33) is registered at organization level; only runners bound to o/r itself" "$(jr 200 rorgplain)"
   expect_has "runners: an org runner on a lookalike fails"   "org-look (id 34) is registered at organization level and carries a sec label" "$(jr 200 rorglooks)"
-  expect_has "runners: org runners alone fail, repo runners missing" "no runner bound to o/r carries runcove-sec:" "$(jr 200 rorgonly)"
-  expect_has "runners: an org runner cannot stand in for a missing repo one" "no runner bound to o/r carries runcove-sec-unpriv" "$(jr 200 rorgnounp)"
+  expect_has "runners: org runners alone fail, repo runners missing" "o/r is missing the expected runner 527 (runcove-sec)" "$(jr 200 rorgonly)"
+  expect_has "runners: an org runner cannot stand in for a missing repo one" "o/r is missing the expected runner 528 (runcove-sec-unpriv)" "$(jr 200 rorgnounp)"
   expect_has "runners: another repository id fails"          "has id 372, not the expected 371" "$(jr 200 rok dedicated-priv-1 "$d/rrepo-otherid.json")"
-  expect_has "runners: this job's runner not listed fails"   "this job's runner nobody-sec is not one of the runners bound to o/r" "$(jr 200 rok nobody-sec)"
+  expect_has "runners: this job's runner not listed fails"   "this job's runner nobody-sec is not one of the expected runners of o/r" "$(jr 200 rok nobody-sec)"
   expect_has "runners: a job on unpriv that ran on the privileged runner fails" "this job's runner dedicated-priv-1 carries [\"runcove-sec\"], not the label this job runs on (runcove-sec-unpriv)" "$(jr 200 rok dedicated-priv-1 "" runcove-sec-unpriv)"
   expect_has "runners: the image job that ran on the unprivileged runner fails" "this job's runner dedicated-unpriv-1 carries [\"runcove-sec-unpriv\"], not the label this job runs on (runcove-sec)" "$(jr 200 rok dedicated-unpriv-1)"
   expect_has "runners: a job label that is no sec label fails" "the label this job runs on is \"docker-light\"" "$(jr 200 rok dedicated-priv-1 "" docker-light)"
-  expect_has "runners: this job's runner named twice fails"  "has 2 runners named dedicated-priv-1" "$(jr 200 rdup)"
+  expect_has "runners: a third runner of this job's name fails" "dedicated-priv-1 (id 15) bound to o/r is not one of the expected runners" "$(jr 200 rdup)"
+  expect_has "runners: the two expected runners of one name fail" "has 2 runners named dedicated-priv-1" "$(jr 200 rdupname)"
   expect_has "runners: no runner name fails"                 "SEC_RUNNER_NAME is not set" "$(jr 200 rok "")"
   expect_has "runners: an unsafe runner name fails"          "SEC_RUNNER_NAME is not a runner name" "$(jr 200 rok 'a b')"
   expect_has "runners: no total count fails"                 "no X-Total-Count" "$(jr 200 rnocount)"
@@ -1144,8 +1166,8 @@ COLLABS = {
     "collabchanged": {"artifacts-maintainer": "write", "security": "write", "artifacts-sec-checker": "owner", "homelab-maintainer": "owner", "protection-watch": "admin"},
 }
 # token kind -> the runners GET /repos/o/r/actions/runners?visible=true lists (repo 371, owned by org 3)
-SEC_RUNNER = {"id": 11, "uuid": "u1", "name": "dedicated-priv-1", "owner_id": 0, "repo_id": 371, "labels": ["runcove-sec"], "status": "active"}
-UNPRIV_RUNNER = {"id": 21, "uuid": "u21", "name": "dedicated-unpriv-1", "owner_id": 0, "repo_id": 371, "labels": ["runcove-sec-unpriv"], "status": "active"}
+SEC_RUNNER = {"id": 527, "uuid": "u1", "name": "dedicated-priv-1", "owner_id": 0, "repo_id": 371, "labels": ["runcove-sec"], "status": "active"}
+UNPRIV_RUNNER = {"id": 528, "uuid": "u21", "name": "dedicated-unpriv-1", "owner_id": 0, "repo_id": 371, "labels": ["runcove-sec-unpriv"], "status": "active"}
 SHARED = {"id": 1, "uuid": "g1", "name": "shared-1", "owner_id": 0, "repo_id": 0, "labels": ["docker-light"], "status": "idle"}
 RUNNERS = {
     "exact":          [SEC_RUNNER, UNPRIV_RUNNER],
@@ -1155,6 +1177,7 @@ RUNNERS = {
     "runnersglobunp": [SEC_RUNNER, UNPRIV_RUNNER, dict(SHARED, labels=["runcove-sec-unpriv"])],
     "runnersextra":   [UNPRIV_RUNNER, dict(SEC_RUNNER, labels=["runcove-sec", "docker-light"])],
     "runnersorg":     [SEC_RUNNER, UNPRIV_RUNNER, dict(SEC_RUNNER, id=31, name="org-priv", owner_id=3, repo_id=0)],
+    "runnersthird":   [SEC_RUNNER, UNPRIV_RUNNER, dict(SEC_RUNNER, id=529, name="admin-made")],
     "runnersorgonly": [dict(SEC_RUNNER, owner_id=3, repo_id=0), dict(UNPRIV_RUNNER, owner_id=3, repo_id=0)],
 }
 # token kind -> the members of org o's Owners team (team 5)
@@ -1163,7 +1186,7 @@ OWNERS = {
     "ownersextra":   ["jeremy", "artifacts-sec-checker", "someone"],
     "ownersmissing": ["artifacts-sec-checker"],
 }
-for k in ("collabextra", "collabmissing", "collabchanged", "runnersnone", "runnersplain", "runnersglobal", "runnersglobunp", "runnersextra", "runnersorg", "runnersorgonly", "runnersnotowner",
+for k in ("collabextra", "collabmissing", "collabchanged", "runnersnone", "runnersplain", "runnersglobal", "runnersglobunp", "runnersextra", "runnersorg", "runnersorgonly", "runnersthird", "runnersnotowner",
           "ownersextra", "ownersmissing", "ownersnotmember"):
     TOKENS[k] = (EXACT, False)
 # (method, path) -> (scope it needs, the answer when the token has it)
@@ -1383,12 +1406,13 @@ PY
     collab_case "e2e collaborators: a changed role fails" collabchanged "collaborator security is write, expected read"
     # The runner proof, end to end: the list is asked for with visible=true, and each way it can
     # fail stops the check.
-    collab_case "e2e runners: no runner carries the label fails"    runnersnone     "no runner bound to o/r carries runcove-sec"
+    collab_case "e2e runners: no runner carries the label fails"    runnersnone     "o/r is missing the expected runner 527 (runcove-sec)"
     collab_case "e2e runners: a global runner with no sec label fails" runnersplain "shared-1 (id 1) is a global runner of the instance"
     collab_case "e2e runners: a shared runner with the label fails" runnersglobal   "shared-1 (id 1) is not the repository's own runner but carries a sec label"
     collab_case "e2e runners: a shared runner with the unprivileged label fails" runnersglobunp "shared-1 (id 1) is not the repository's own runner but carries a sec label"
     collab_case "e2e runners: an org-level runner with the label fails" runnersorg "org-priv (id 31) is registered at organization level and carries a sec label"
-    collab_case "e2e runners: only org-level runners fails"         runnersorgonly "no runner bound to o/r carries runcove-sec:"
+    collab_case "e2e runners: only org-level runners fails"         runnersorgonly "o/r is missing the expected runner 527 (runcove-sec)"
+    collab_case "e2e runners: a third repo runner with the label fails" runnersthird "admin-made (id 529) bound to o/r is not one of the expected runners"
     collab_case "e2e runners: an extra label fails"                 runnersextra    "carries [\"runcove-sec\", \"docker-light\"]"
     collab_case "e2e runners: the account is not an owner fails"    runnersnotowner "is not an owner of o/r"
     collab_case "e2e owners: an extra owner fails"                  ownersextra     "o has an owner not on the expected list: someone"

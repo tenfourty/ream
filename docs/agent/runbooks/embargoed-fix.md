@@ -20,12 +20,13 @@ fix touches none of them until release.
    forks and no push mirror (a mirror would carry every branch and tag), and the registry owner a
    private org, proved both anonymously (refused) and with a token (settings read). It also proves
    where the jobs run, from the forge's own list of the runners it would hand them to: the repo is
-   the one with id 371 (`EXPECTED_REPO_ID`), every runner registered to the repo itself (repo scope)
-   carries exactly `["runcove-sec"]` or exactly `["runcove-sec-unpriv"]` and at least one carries
-   each, no runner registered at org level is listed at all (one with a `runcove-sec` label is refused
-   by name), no global runner is listed at all, no runner outside the repo carries a label starting
-   with `runcove-sec`, and the runner running the check
-   (`SEC_RUNNER_NAME`) is one of the repo's and carries the label its job runs on (sec.yml passes
+   the one with id 371 (`EXPECTED_REPO_ID`), the runners bound to it (repo scope) are exactly
+   `EXPECTED_RUNNERS`, `527:runcove-sec` and `528:runcove-sec-unpriv`, each id present with exactly
+   its one label and no other runner bound to the repo (a third is refused by id, whatever its
+   labels), no runner registered at org level is listed at all (one with a `runcove-sec` label is
+   refused by name), no global runner is listed at all, no runner outside the repo carries a label
+   starting with `runcove-sec`, and the runner running the check
+   (`SEC_RUNNER_NAME`) is one of those two and carries the label its job runs on (sec.yml passes
    it, and the workflow guard requires it to match the job's `runs-on`). Any error or unexpected answer fails the run
    before a test or a build. It runs again on the image runner
    right before pushing, and once more after the last push (see 4).
@@ -128,8 +129,9 @@ Secrets on `runcove-sec/artifacts-sec` (homelab sets them; never in a file or on
 `sec-private-check.sh repo` also requires artifacts-sec's collaborators to be exactly
 `artifacts-maintainer` (write), `security` (read), `artifacts-sec-checker` (owner: the forge
 reports a collaborator's effective role, and the checker owns `runcove-sec`) and
-`homelab-maintainer` (admin, standing: docs/decisions.md, 12 Nov 2026; owner from 1 Dec 2026, because
-it is site admin and owner of every organization since 30 Nov) and `protection-watch` (admin, from
+`homelab-maintainer` (admin, standing: docs/decisions.md, 12 Nov 2026; owner from 1 Dec 2026: the
+forge reports it as owner because it is a forge site admin, since 30 Nov; it is not in `runcove-sec`'s
+Owners team, and `EXPECTED_OWNERS` is unchanged) and `protection-watch` (admin, from
 1 Dec 2026: security's read-only watch of main's protection, which Forgejo shows only to admins);
 that list (`EXPECTED_COLLABORATORS` in the script) changes only with security's read, and both
 1 Dec changes have it (#bot-homelab, 1 Dec 2026).
@@ -173,8 +175,8 @@ turns red, and the build stops, when:
 
 Not a secret, set by homelab in the dedicated runner's own config (`runner.envs`), never in a
 workflow or a local action (`workflow-runner-guard.sh` refuses a workflow, or an `action.yml` or
-`action.yaml`, that names it). The runner-list check accepts only a name that is one of the organization's
-own runners carrying the job's label:
+`action.yaml`, that names it). The runner-list check accepts only a name that is one of the two pinned
+runners of the repo (`EXPECTED_RUNNERS`) carrying the job's label:
 
 | Name | What it is |
 |---|---|
@@ -199,8 +201,12 @@ machine that runs no other jobs (never a shared label: see the comment above `jo
 registered to the repo `runcove-sec/artifacts-sec` itself (repo scope, not to the org, not global) with
 its one label, and with `SEC_RUNNER_NAME` in its `runner.envs`. Since 1 Dec 2026 these are runners 527
 (`runcove-sec`) and 528 (`runcove-sec-unpriv`) on repo id 371; until 30 Nov they were registered to the org.
-The check refuses an org-level runner carrying either label, and a repo with another id (a repo created
-afresh needs `EXPECTED_REPO_ID` changed, with security's read).
+The check refuses an org-level runner carrying either label, a repo with another id (a repo created
+afresh needs `EXPECTED_REPO_ID` changed, with security's read), and any runner bound to the repo
+that is not on the pinned list. The ids are pinned, not only the scope, because a repo admin
+(`protection-watch` is one) can register a runner of the repo in its Settings, Actions, Runners:
+the ids are what bound who runs the jobs. A re-registration gives new ids, so it needs
+`EXPECTED_RUNNERS` changed in `sec-private-check.sh`, with security's read.
 
 ## The working clone
 
