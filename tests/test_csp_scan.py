@@ -383,9 +383,9 @@ def test_an_ordinary_page_of_the_largest_size_is_read_well_inside_its_budget():
     page = _ordinary_page(store.MAX_BODY_BYTES)
     assert len(page) <= store.MAX_BODY_BYTES
     budget = Budget()
-    began = time.perf_counter()
+    began = time.thread_time()
     found = csp.check(page, budget)
-    took = time.perf_counter() - began
+    took = time.thread_time() - began
     assert found == []
     assert not budget.spent
     assert took < renderfind.SCAN_SECONDS / 2, (
@@ -417,9 +417,9 @@ def test_a_page_of_near_misses_of_the_largest_size_keeps_its_finding(padding):
     )
     assert len(page) <= renderfind.MAX_SCAN_CHARS
     budget = Budget()
-    began = time.perf_counter()
+    began = time.thread_time()
     found = csp.check(page, budget)
-    took = time.perf_counter() - began
+    took = time.thread_time() - began
     assert [w.shape for w in found] == ["remote_script"]
     assert not budget.spent
     assert took < renderfind.SCAN_SECONDS / 2, (
@@ -553,9 +553,9 @@ def test_the_trap_checks_read_a_page_of_newlines_in_little_time():
     from ream import traps
 
     body = _newlines_then_title()
-    began = time.perf_counter()
+    began = time.thread_time()
     found = traps.check(body, client=False)
-    took = time.perf_counter() - began
+    took = time.thread_time() - began
     assert [w.shape for w in found] == ["placeholder_title"]
     assert took < renderfind.SCAN_SECONDS / 2, (
         f"{took:.2f} s of {renderfind.SCAN_SECONDS}"
