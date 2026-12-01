@@ -1040,6 +1040,15 @@ removal or any other role is refused like any other change. Not chosen: granting
 each named job and noting that the 12 Nov grant ended, which would leave the branch-rule proof
 waiting on a fresh grant each time.
 
+**Two changes to the expected collaborators (1 Dec 2026):** since 30 Nov `homelab-maintainer` is site
+admin and owner of every organization, so the forge now reports its role on artifacts-sec as owner,
+and the privacy check expects `homelab-maintainer` as owner instead of admin (the 12/15 Nov grant
+itself stands). `protection-watch`, the read-only account of security's main-protection watch, is
+added as admin (Forgejo shows branch protection only to admins; it is also a collaborator on the
+other repositories that watch covers). Security read both changes and accepted them (#bot-homelab,
+1 Dec 2026). Any other collaborator, or either of these two at another role, is still refused.
+Runners registered at the repository itself are still refused; that rule is unchanged.
+
 **Evidence:** confirmed (Jeremy, 12 Nov 2026, lettered answer in #hq-artifacts; Jeremy, 15 Nov 2026,
 lettered answer (b) to security's question in #hq-security); the grant was gone again on 16 Nov 2026
 and the operator re-added it (lettered answer (a) in #hq-artifacts)

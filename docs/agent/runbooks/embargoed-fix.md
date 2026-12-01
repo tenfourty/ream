@@ -126,8 +126,11 @@ Secrets on `runcove-sec/artifacts-sec` (homelab sets them; never in a file or on
 `sec-private-check.sh repo` also requires artifacts-sec's collaborators to be exactly
 `artifacts-maintainer` (write), `security` (read), `artifacts-sec-checker` (owner: the forge
 reports a collaborator's effective role, and the checker owns `runcove-sec`) and
-`homelab-maintainer` (admin, standing: docs/decisions.md, 12 Nov 2026); that list
-(`EXPECTED_COLLABORATORS` in the script) changes only with security's read.
+`homelab-maintainer` (admin, standing: docs/decisions.md, 12 Nov 2026; owner from 1 Dec 2026, because
+it is site admin and owner of every organization since 30 Nov) and `protection-watch` (admin, from
+1 Dec 2026: security's read-only watch of main's protection, which Forgejo shows only to admins);
+that list (`EXPECTED_COLLABORATORS` in the script) changes only with security's read, and both
+1 Dec changes have it (#bot-homelab, 1 Dec 2026).
 
 ### The checker account and the Owners-team check
 

@@ -196,7 +196,7 @@ check_scopes() { # <repo> <org>
 # The repository's collaborators and each one's role, exactly: any extra, missing or changed one
 # fails. This list changes only with security's read. "login:role", role as the forge's
 # /collaborators/{login}/permission answers it (read, write, admin, owner).
-EXPECTED_COLLABORATORS="artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:admin"
+EXPECTED_COLLABORATORS="artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:owner protection-watch:admin"
 
 # The logins in a collaborator list, one per line (pure). Prints "BAD <reason>" instead when the
 # list cannot be read or names an account the check cannot ask about safely.
@@ -883,21 +883,27 @@ selftest() {
     done
     printf ']' >> "$d/$name.json"
   }
-  collab_fixture cx artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:admin
-  collab_fixture cextra artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:admin someone:read
-  collab_fixture cmiss artifacts-maintainer:write artifacts-sec-checker:owner homelab-maintainer:admin
-  collab_fixture cchg artifacts-maintainer:admin security:read artifacts-sec-checker:owner homelab-maintainer:admin
-  collab_fixture cunread artifacts-maintainer:write security:read:403 artifacts-sec-checker:owner homelab-maintainer:admin
-  collab_fixture cckadmin artifacts-maintainer:write security:read artifacts-sec-checker:admin homelab-maintainer:admin
-  collab_fixture chlmiss artifacts-maintainer:write security:read artifacts-sec-checker:owner
-  collab_fixture chlwrite artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:write
-  expect "collaborators: exactly the expected four"    empty "$(judge_collaborators o/r 200 "$d/cx.json" "$d/cx.tsv")"
+  collab_fixture cx artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:owner protection-watch:admin
+  collab_fixture cextra artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:owner protection-watch:admin someone:read
+  collab_fixture cmiss artifacts-maintainer:write artifacts-sec-checker:owner homelab-maintainer:owner protection-watch:admin
+  collab_fixture cchg artifacts-maintainer:admin security:read artifacts-sec-checker:owner homelab-maintainer:owner protection-watch:admin
+  collab_fixture cunread artifacts-maintainer:write security:read:403 artifacts-sec-checker:owner homelab-maintainer:owner protection-watch:admin
+  collab_fixture cckadmin artifacts-maintainer:write security:read artifacts-sec-checker:admin homelab-maintainer:owner protection-watch:admin
+  collab_fixture chlmiss artifacts-maintainer:write security:read artifacts-sec-checker:owner protection-watch:admin
+  collab_fixture chlwrite artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:write protection-watch:admin
+  collab_fixture chladmin artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:admin protection-watch:admin
+  collab_fixture cpwmiss artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:owner
+  collab_fixture cpwchg artifacts-maintainer:write security:read artifacts-sec-checker:owner homelab-maintainer:owner protection-watch:write
+  expect "collaborators: exactly the expected five"    empty "$(judge_collaborators o/r 200 "$d/cx.json" "$d/cx.tsv")"
   expect_has "collaborators: the checker only admin fails" "artifacts-sec-checker is admin, expected owner" "$(judge_collaborators o/r 200 "$d/cckadmin.json" "$d/cckadmin.tsv")"
   expect_has "collaborators: an extra one fails"       "not on the expected list: someone (read)" "$(judge_collaborators o/r 200 "$d/cextra.json" "$d/cextra.tsv")"
   expect_has "collaborators: a missing one fails"      "missing the expected collaborator security (read)" "$(judge_collaborators o/r 200 "$d/cmiss.json" "$d/cmiss.tsv")"
   expect_has "collaborators: a changed role fails"     "artifacts-maintainer is admin, expected write" "$(judge_collaborators o/r 200 "$d/cchg.json" "$d/cchg.tsv")"
-  expect_has "collaborators: homelab missing fails"   "missing the expected collaborator homelab-maintainer (admin)" "$(judge_collaborators o/r 200 "$d/chlmiss.json" "$d/chlmiss.tsv")"
-  expect_has "collaborators: homelab at write fails"  "homelab-maintainer is write, expected admin" "$(judge_collaborators o/r 200 "$d/chlwrite.json" "$d/chlwrite.tsv")"
+  expect_has "collaborators: homelab missing fails"   "missing the expected collaborator homelab-maintainer (owner)" "$(judge_collaborators o/r 200 "$d/chlmiss.json" "$d/chlmiss.tsv")"
+  expect_has "collaborators: homelab at write fails"  "homelab-maintainer is write, expected owner" "$(judge_collaborators o/r 200 "$d/chlwrite.json" "$d/chlwrite.tsv")"
+  expect_has "collaborators: homelab at admin fails"  "homelab-maintainer is admin, expected owner" "$(judge_collaborators o/r 200 "$d/chladmin.json" "$d/chladmin.tsv")"
+  expect_has "collaborators: protection-watch missing fails" "missing the expected collaborator protection-watch (admin)" "$(judge_collaborators o/r 200 "$d/cpwmiss.json" "$d/cpwmiss.tsv")"
+  expect_has "collaborators: protection-watch at write fails" "protection-watch is write, expected admin" "$(judge_collaborators o/r 200 "$d/cpwchg.json" "$d/cpwchg.tsv")"
   expect_has "collaborators: an unreadable role fails" "could not read the role of collaborator security" "$(judge_collaborators o/r 200 "$d/cunread.json" "$d/cunread.tsv")"
   expect_has "collaborators: list refused (403) fails" "could not read the collaborators" "$(judge_collaborators o/r 403 "$d/cx.json" "$d/cx.tsv")"
   expect_has "collaborators: list is junk"             "could not read the collaborators" "$(judge_collaborators o/r 200 "$d/junk.json" "$d/cx.tsv")"
@@ -1097,10 +1103,10 @@ TOKENS = {
 }
 # token kind -> the collaborators of o/r and their roles
 COLLABS = {
-    "exact":         {"artifacts-maintainer": "write", "security": "read", "artifacts-sec-checker": "owner", "homelab-maintainer": "admin"},
-    "collabextra":   {"artifacts-maintainer": "write", "security": "read", "artifacts-sec-checker": "owner", "homelab-maintainer": "admin", "someone": "write"},
-    "collabmissing": {"artifacts-maintainer": "write", "artifacts-sec-checker": "owner", "homelab-maintainer": "admin"},
-    "collabchanged": {"artifacts-maintainer": "write", "security": "write", "artifacts-sec-checker": "owner", "homelab-maintainer": "admin"},
+    "exact":         {"artifacts-maintainer": "write", "security": "read", "artifacts-sec-checker": "owner", "homelab-maintainer": "owner", "protection-watch": "admin"},
+    "collabextra":   {"artifacts-maintainer": "write", "security": "read", "artifacts-sec-checker": "owner", "homelab-maintainer": "owner", "protection-watch": "admin", "someone": "write"},
+    "collabmissing": {"artifacts-maintainer": "write", "artifacts-sec-checker": "owner", "homelab-maintainer": "owner", "protection-watch": "admin"},
+    "collabchanged": {"artifacts-maintainer": "write", "security": "write", "artifacts-sec-checker": "owner", "homelab-maintainer": "owner", "protection-watch": "admin"},
 }
 # token kind -> the runners GET /repos/o/r/actions/runners?visible=true lists (repo 7, owned by org 3)
 SEC_RUNNER = {"id": 11, "uuid": "u1", "name": "dedicated-priv-1", "owner_id": 3, "repo_id": 0, "labels": ["runcove-sec"], "status": "active"}
