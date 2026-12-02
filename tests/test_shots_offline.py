@@ -25,7 +25,12 @@ class _Listener:
     it can be, so a `localhost` that resolves to either is caught; counts every
     connection and datagram."""
 
-    def __init__(self):
+    def __init__(self, hold: bool = False):
+        # With `hold`, a GET of /hold is kept open (and not counted) until a
+        # datagram arrives: a control page's load then waits for it. For the
+        # WebRTC control only; a listener without it counts every request.
+        self.hold = hold
+        self.parked: list[socket.socket] = []
         self.tcp = socket.create_server(("127.0.0.1", 0))
         self.port = self.tcp.getsockname()[1]
         self.tcp6 = []
@@ -49,6 +54,7 @@ class _Listener:
                 if sock is self.udp:
                     self.udp.recvfrom(4096)
                     self.seen.append("<udp>")
+                    self._release()
                     continue
                 conn, _ = sock.accept()
                 conn.settimeout(0.5)
@@ -56,12 +62,20 @@ class _Listener:
                     first = conn.recv(512).split(b"\r\n", 1)[0]
                 except OSError:
                     first = b""
+                if self.hold and first.startswith(b"GET /hold "):
+                    self.parked.append(conn)
+                    continue
                 self.seen.append(first.decode("latin-1") or "<no bytes>")
                 conn.close()
+
+    def _release(self):
+        while self.parked:
+            self.parked.pop().close()
 
     def close(self):
         self._stop.set()
         self._thread.join(timeout=2)
+        self._release()
         for sock in [self.tcp, *self.tcp6, self.udp]:
             sock.close()
 
@@ -147,14 +161,25 @@ def _picture(path: str, page: str, element: str | None = None) -> bytes | None:
     return thumbs.render_report(page, RENDER_W, RENDER_H)[0]
 
 
-def _try(path: str, way: str, tries: int) -> list[str]:
-    listener = _Listener()
+# WebRTC sends its STUN request only once the browser has found its networks and
+# started gathering, a second or more after the page's load; a picture taken at
+# load ends the browser first (measured with Chrome for Testing 147: no datagram in
+# 12 of 12 pictures, one in each of 3 of 3 with the load held open). The control
+# page therefore holds its own load open on the listener until the datagram
+# arrives (or the shot's settle bound, 6 s, passes): the real signal, not a sleep.
+HOLD = '<script src="{b}/hold"></script>'
+
+
+def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
+    listener = _Listener(hold=hold)
     try:
         # Each way twice: to the listener by address, and by the name `localhost`.
         page = "<!doctype html><p>out</p>" + "".join(
             WAYS[way].format(b=f"http://{h}:{listener.port}", h=h, p=listener.port)
             for h in ("127.0.0.1", "localhost")
         )
+        if hold:
+            page += HOLD.format(b=f"http://127.0.0.1:{listener.port}")
         for _ in range(tries):
             png = _picture(path, page)
             # A page that navigates itself away may leave nothing to shoot.
@@ -172,12 +197,13 @@ def _try(path: str, way: str, tries: int) -> list[str]:
 @pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize("way", sorted(WAYS))
 def test_the_probe_fires_with_the_block_off(path, way, block_off):
-    # WebRTC's STUN goes out in most runs without the flags, not all, and on some
-    # browser builds less often: its control passes if any of 8 tries fires. The
-    # as-shipped side below is not loosened by this: every try there must reach
-    # nothing.
-    tries = 8 if way == "webrtc" else 3
-    assert _try(path, way, tries), f"{path} {way}: the probe never reached the listener"
+    # WebRTC's STUN leaves after the load, so its control holds the load open until
+    # the listener hears it (HOLD). The as-shipped side below does not: it runs a
+    # plain listener and every try there must reach nothing.
+    hold = way == "webrtc"
+    assert _try(path, way, 3, hold), (
+        f"{path} {way}: the probe never reached the listener"
+    )
 
 
 @needs_browser
