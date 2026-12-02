@@ -247,7 +247,8 @@ def _speaker(person: str | None, source: str | None, relayer: str | None) -> str
     who = person or "?"
     if source in (None, "page") or not relayer:
         return who
-    return f"{who} (relayed by {relayer})"
+    # The relayer is a key's or an app's name, so it is printed as data, like the asker.
+    return f"{who} (relayed by {fence.label_of(relayer)!r})"
 
 
 def _fmt_form(row: dict) -> list[str]:
@@ -299,8 +300,18 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
         else:
             shown = str(value)
         src = sources.get(name) or {}
-        if src.get("source") not in (None, "page"):
-            shown += f"   [{_relay_how(src['source'])} by {src.get('by', '?')}]"
+        relayed = src.get("source") not in (None, "page")
+        if (
+            relayed
+            and name not in (rec.get("blank") or [])
+            and not isinstance(value, bool)
+        ):
+            # A value someone wrote down for him, not one he tapped: it is that writer's
+            # text, so it is fenced under the name that recorded it.
+            shown = fence.fence(shown, src.get("by") or recorder, "a form field value")
+        if relayed:
+            by_whom = fence.label_of(src.get("by") or recorder)
+            shown += f"   [{_relay_how(src['source'])} by {by_whom!r}]"
         lines.append(f"  {name}: {shown}")
     if rec.get("blank"):
         lines.append(f"  blank: {', '.join(rec['blank'])}")
@@ -312,6 +323,10 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
             continue
         why = "removed" if item.get("reason") == "removed" else "changed"
         text = item.get("text") or item.get("value")
+        if item.get("source") not in (None, "page") and text is not None:
+            text = fence.fence(
+                str(text), item.get("by") or recorder, "a form field value"
+            )
         lines.append(
             f"  stale (answered on version {item.get('version', '?')}, question {why}"
             f" since): {item.get('name', '?')} = {text}"
@@ -405,9 +420,12 @@ def _fmt(row: dict) -> str:
             f"({chosen}) {letters.get(chosen, '')}"
         )
         if row.get("answer_note"):
-            if asker and source != "page":
-                # An app that asked can record an answer on its own question, so this note
-                # is the app's text, not his: fenced under whoever wrote it down.
+            if source != "page" and (asker or row.get("answer_source")):
+                # Not his tap: an app that asked can record an answer on its own question,
+                # and an app or a key can relay one on a question an office asked. Either
+                # way this note is the recorder's text, not his: fenced under whoever wrote
+                # it down. (A row with no source at all, an answer older than the column, is
+                # a tap and prints as one unless an app asked it.)
                 writer = row.get("recorded_by") or asker
                 lines.append(
                     f"  THE RECORDED ANSWER'S NOTE (written down by "

@@ -1884,3 +1884,11 @@ differently for "not yours" and "no such question" would add an id-probing surfa
 already carries the row under the page's own read check (a page closed to agents answers another key as it
 answers a random id). Tests `tests/test_ask_anywhere.py`, `tests/test_fence.py`,
 `tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.15.
+
+**Chosen, a relay on a question the office asked (2 Dec 2026):** a recorded answer is another writer's words
+whoever asked the question. `ream answers` and the other readers of `decide._fmt` now fence the note of any
+answer whose source is not a page tap, and every relayed form field value (and a stale one), under the name
+that recorded it, with "written down by <name>, not a tap"; the name that relayed it is printed as quoted
+data. A relay by a key is fenced as well as one by a signed-in app: both are another agent's text, and the
+office reading it cannot tell its own earlier `record` from another's. His own tap prints as `HE SAID`, as
+before. Tracker item runcove-5t3oj.184; tests `tests/test_wait_question_asked.py`.

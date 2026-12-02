@@ -737,13 +737,13 @@ def _relay_row(**over):
 
 def test_an_answer_row_without_an_answered_by_names_nobody_in_particular():
     out = decide._fmt(_relay_row(answered_by=None))
-    assert "by ? (relayed by ops-seat)" in out
+    assert "by ? (relayed by 'ops-seat')" in out
     assert "jeremy" not in out
 
 
 def test_a_relayed_single_answer_names_the_person_and_the_relaying_seat():
     out = decide._fmt(_relay_row())
-    assert "ANSWER (relayed from telegram, by jeremy (relayed by ops-seat))" in out
+    assert "ANSWER (relayed from telegram, by jeremy (relayed by 'ops-seat'))" in out
 
 
 def test_a_relayed_form_answer_names_the_person_and_the_relaying_seat():
@@ -759,7 +759,7 @@ def test_a_relayed_form_answer_names_the_person_and_the_relaying_seat():
     out = decide._fmt(_relay_row(kind="form", answer=None, answer_record=record))
     assert (
         "FORM rollout (version 3, relayed from telegram, "
-        "by jeremy (relayed by ops-seat), 2026-11-02" in out
+        "by jeremy (relayed by 'ops-seat'), 2026-11-02" in out
     )
 
 
