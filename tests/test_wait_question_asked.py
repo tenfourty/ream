@@ -808,3 +808,53 @@ def test_a_question_reported_by_the_event_is_not_re_woken_by_the_next_first_look
     assert _wait(path, monkeypatch, "--timeout", "40s") == 10
     capsys.readouterr()
     assert _wait(path, monkeypatch, "--timeout", "3s") == 3
+
+
+def test_a_wait_with_no_office_does_not_look_for_open_questions(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    _app_asks(db, page.id)
+    for _ in range(2):  # nothing remembers a shown one, so it must never wake on one
+        assert _wait(path, monkeypatch, "--all-teams", "--timeout", "3s") == 3
+    assert "QUESTION ASKED" not in capsys.readouterr().out
+
+
+def test_an_older_servers_rows_without_asked_by_give_no_first_look_wake(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    _app_asks(db, page.id)
+    real = decide._request
+
+    def older(method, url, *args, **kwargs):
+        out = real(method, url, *args, **kwargs)
+        if "/decisions" in url and isinstance(out, list):
+            for row in out:
+                row.pop("asked_by", None)
+        return out
+
+    monkeypatch.setattr(decide, "_request", older)
+    assert _wait(path, monkeypatch, "--timeout", "3s") == 3
+    assert "QUESTION ASKED" not in capsys.readouterr().out
+
+
+def test_the_first_look_reports_an_answer_and_an_open_question_together(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    mine = decisions.ask(
+        db,
+        agent="ops-seat",
+        artifact_id=page.id,
+        question="mine?",
+        options=OPTIONS,
+        session="cove/1",
+    )
+    decisions.answer(db, mine.id, letter="a", by=settings.owner_id())
+    _, qid = _app_asks(db, page.id)
+    assert _wait(path, monkeypatch, "--timeout", "5s") == 10
+    out = capsys.readouterr().out
+    assert mine.id in out and f"#q-{qid}" in out
+    assert out.index(mine.id) < out.index("QUESTION ASKED")
+    _no_app_words(out)

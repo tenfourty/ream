@@ -1308,6 +1308,10 @@ def _wait(args, key: str, base: str) -> int:
 
     STARTS BY LOOKING, not by listening: an answer that landed before this ran
     is printed at once, so starting the waiter late never loses one.
+    The first look also re-finds a question an app asked that is still open and unanswered on
+    this office's pages (one that landed between two waits is behind the cursor), and wakes on
+    it as above; one already shown is not shown again for an hour. A waiter with no office
+    (--all-teams, no label) does not look for these.
 
     HEARS ONLY ITS OWN OFFICE (feedback, 6 Oct 2026). A key is shared by every
     office on a machine, and a waiter that woke for any unacknowledged answer
@@ -1387,7 +1391,12 @@ def _wait(args, key: str, base: str) -> int:
     def open_app_questions() -> list[dict]:
         """Open, unanswered, not-set-aside questions an app asked on this office's pages, as
         the `question_asked` rows a wake prints, less any shown within the hour. Best effort:
-        an older server (no `asked_by` on a row) or a failed read gives none, as before."""
+        an older server (no `asked_by` on a row) or a failed read gives none, as before. With no
+        office (`--all-teams`, or no label) there are no "own pages" to scope to and nothing
+        remembers what was shown, so it would wake on the same question at every start: it
+        looks at none, as before."""
+        if surfaced is None:
+            return []
         try:
             if page:
                 thread_session({"artifact_id": page})  # fills page_sessions

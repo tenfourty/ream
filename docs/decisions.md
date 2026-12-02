@@ -1897,3 +1897,16 @@ its own earlier `record` from another's. What is not fenced, and prints as `HE S
 column (no source). They are the one constant `decide._HIS_OWN_SOURCES`. Known limit: the CLI cannot see the
 plug-in registry, so a plug-in source registered with `relay=False` (a verified press like slack) is still
 fenced; that errs on the safe side. Tracker item runcove-5t3oj.184; tests `tests/test_wait_question_asked.py`.
+
+### `ream wait` looks for open app-asked questions when it starts (2 Dec 2026)
+
+**Chosen:** the first look of a wait also lists each of this office's pages' open questions and wakes
+(exit 10, the usual fixed line) on one an app asked (`asked_by`) that is unanswered, not closed and not set
+aside. The event cursor starts at "now", so a `question_asked` that landed while the office handled an
+earlier wake was never seen; comments avoid this by a state-based first look and this does the same. It uses
+the existing `GET /pages/{id}/decisions?open_only=true`, no server change; an older server, whose rows lack
+`asked_by`, gives none and the wait behaves as before. A question shown is marked in the office's own
+`_Surfaced` file and comes back at most hourly while it stays open (the office cannot answer it, so it would
+otherwise wake every wait). A waiter with no office (`--all-teams`, no label) keeps no such file and has no
+"own pages" to scope to, so it does not look. Tools go to client level 15. Tests
+`tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.16.
