@@ -285,7 +285,7 @@ def test_the_webrtc_flags_alone_stop_stun(path, monkeypatch):
     monkeypatch.setattr(
         rendercore, "_NO_REACH_FLAGS", [*rendercore._NO_REACH_FLAGS, NO_POPUP_BLOCKER]
     )
-    assert _try_spin(path, 1) == [], f"{path}: STUN left with the WebRTC flags on"
+    assert _try_spin(path, 3) == [], f"{path}: STUN left with the WebRTC flags on"
 
 
 @needs_browser
@@ -303,7 +303,7 @@ def test_the_offline_emulation_alone_stops_stun(path, monkeypatch):
     # The shipped request filter and offline emulation, no WebRTC flags. Its control
     # is the one above with the block off (`block_off`), which sends STUN.
     monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
-    assert _try_spin(path, 1) == [], f"{path}: STUN left with the emulation on"
+    assert _try_spin(path, 3) == [], f"{path}: STUN left with the emulation on"
 
 
 def _local_file_page(tmp_path) -> str:
