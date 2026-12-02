@@ -232,6 +232,22 @@ def _answered(row: dict) -> bool:
     return bool(row.get("answer") or row.get("answer_record"))
 
 
+# Sources whose words are his own, so the office prints them unfenced: no source at all (an
+# answer older than the column), 'page' (his tap) and 'slack' (his verified press in Slack:
+# only core's partner_in writes it, with the owner as `by` and the note from the verified
+# event, and `decisions.register_source` refuses relay=True for it, `_NEVER_RELAYED`).
+# Every other source is a relay, another agent's text about what he said, and is fenced:
+# terminal, telegram, in-person, other, mcp and any plug-in source registered with relay=True.
+# Known limit: the CLI cannot see the plug-in registry, so a plug-in source registered with
+# relay=False (a verified press, like slack) is still fenced here, which errs on the safe side.
+_HIS_OWN_SOURCES = (None, "page", "slack")
+
+
+def _is_relay(source: str | None) -> bool:
+    """The answer (or form field) came by a relay, so its words are fenced."""
+    return source not in _HIS_OWN_SOURCES
+
+
 def _relay_how(source: str) -> str:
     """How a relayed answer reached the record. A signed-in app's `mcp` is said as what it
     is (the owner spoke in the app's chat; the app wrote it down), never as a tap."""
@@ -245,7 +261,7 @@ def _speaker(person: str | None, source: str | None, relayer: str | None) -> str
     ops-seat)`. The person is the speaker in a form and in a single answer alike; the
     relaying seat is only ever the relayer."""
     who = person or "?"
-    if source in (None, "page") or not relayer:
+    if not _is_relay(source) or not relayer:
         return who
     # The relayer is a key's or an app's name, so it is printed as data, like the asker.
     return f"{who} (relayed by {fence.label_of(relayer)!r})"
@@ -282,7 +298,7 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
     by = _speaker(rec.get("answered_by") or row.get("answered_by"), source, recorder)
     how = (
         _w("{{owner_they}} submitted it")
-        if source in (None, "page")
+        if not _is_relay(source)
         else _relay_how(source)
     )
     head = f"  FORM {rec.get('form', row.get('form_name', '?'))} "
@@ -300,7 +316,7 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
         else:
             shown = str(value)
         src = sources.get(name) or {}
-        relayed = src.get("source") not in (None, "page")
+        relayed = _is_relay(src.get("source"))
         if (
             relayed
             and name not in (rec.get("blank") or [])
@@ -323,7 +339,7 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
             continue
         why = "removed" if item.get("reason") == "removed" else "changed"
         text = item.get("text") or item.get("value")
-        if item.get("source") not in (None, "page") and text is not None:
+        if _is_relay(item.get("source")) and text is not None:
             text = fence.fence(
                 str(text), item.get("by") or recorder, "a form field value"
             )
@@ -420,12 +436,14 @@ def _fmt(row: dict) -> str:
             f"({chosen}) {letters.get(chosen, '')}"
         )
         if row.get("answer_note"):
-            if source != "page" and (asker or row.get("answer_source")):
+            raw = row.get("answer_source")
+            if _is_relay(raw) or (asker and raw is None):
                 # Not his tap: an app that asked can record an answer on its own question,
                 # and an app or a key can relay one on a question an office asked. Either
                 # way this note is the recorder's text, not his: fenced under whoever wrote
-                # it down. (A row with no source at all, an answer older than the column, is
-                # a tap and prints as one unless an app asked it.)
+                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID; a row with
+                # no source at all, an answer older than the column, does too unless an app
+                # asked it.)
                 writer = row.get("recorded_by") or asker
                 lines.append(
                     f"  THE RECORDED ANSWER'S NOTE (written down by "

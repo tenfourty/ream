@@ -642,3 +642,82 @@ def test_a_form_field_he_tapped_stays_plain_beside_a_relayed_one():
     assert "\x1b" not in out
     assert "by evil[2J-app (relayed" not in out
     assert "(relayed by 'evil-app')" in out
+
+
+def test_his_verified_slack_press_prints_he_said_unfenced():
+    # 'slack' is his own press (partner_in writes it with the owner as `by`, recorded_by
+    # 'quarterdeck'); it is never a relay, so it is not fenced and not "relayed by".
+    out = decide._fmt(
+        {
+            "id": "d1",
+            "question": "q",
+            "options": [{"letter": "a", "label": "yes"}],
+            "answer": "a",
+            "answer_note": NOTE,
+            "answer_source": "slack",
+            "answered_by": "jeremy",
+            "recorded_by": "quarterdeck",
+        }
+    )
+    assert f"HE SAID: {NOTE}" in out
+    assert "<<<" not in out and "THE RECORDED ANSWER" not in out
+    assert "relayed by" not in out
+
+
+def test_an_answer_older_than_the_source_column_prints_he_said_unfenced():
+    out = decide._fmt(
+        {
+            "id": "d1",
+            "question": "q",
+            "options": [{"letter": "a", "label": "yes"}],
+            "answer": "a",
+            "answer_note": NOTE,
+            "answer_source": None,
+            "answered_by": "jeremy",
+        }
+    )
+    assert f"HE SAID: {NOTE}" in out
+    assert "<<<" not in out and "THE RECORDED ANSWER" not in out
+
+
+def test_a_stale_form_entry_from_a_relay_is_fenced_and_a_tapped_one_is_not():
+    record = {
+        "form": "f",
+        "version": 2,
+        "answered_by": "jeremy",
+        "answered_at": "2026-12-02T10:00:00+00:00",
+        "answers": {},
+        "blank": [],
+        "stale": [
+            {
+                "name": "why",
+                "version": 1,
+                "reason": "changed",
+                "text": f"{NOTE} relayed",
+                "source": "terminal",
+                "by": "bosun",
+            },
+            {
+                "name": "size",
+                "version": 1,
+                "reason": "removed",
+                "text": "TAPPED-STALE",
+                "source": "page",
+            },
+        ],
+        "sources": {},
+    }
+    out = decide._fmt(
+        {
+            "id": "d1",
+            "question": "f",
+            "kind": "form",
+            "answer_record": record,
+            "answer_source": "page",
+            "acknowledged_at": "2026-12-02T11:00:00+00:00",
+        }
+    )
+    inside, outside = _outside_fences(out)
+    assert f"{NOTE} relayed" in inside and NOTE not in outside
+    assert "written by agent 'bosun'" in out
+    assert "size = TAPPED-STALE" in outside

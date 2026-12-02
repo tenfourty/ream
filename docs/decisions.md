@@ -1886,9 +1886,14 @@ answers a random id). Tests `tests/test_ask_anywhere.py`, `tests/test_fence.py`,
 `tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.15.
 
 **Chosen, a relay on a question the office asked (2 Dec 2026):** a recorded answer is another writer's words
-whoever asked the question. `ream answers` and the other readers of `decide._fmt` now fence the note of any
-answer whose source is not a page tap, and every relayed form field value (and a stale one), under the name
-that recorded it, with "written down by <name>, not a tap"; the name that relayed it is printed as quoted
-data. A relay by a key is fenced as well as one by a signed-in app: both are another agent's text, and the
-office reading it cannot tell its own earlier `record` from another's. His own tap prints as `HE SAID`, as
-before. Tracker item runcove-5t3oj.184; tests `tests/test_wait_question_asked.py`.
+whoever asked the question. `ream answers` and the other readers of `decide._fmt` fence, under the name that
+recorded it ("written down by <name>, not a tap"), the note of a relayed answer and every relayed form field
+value (a stale one too); the name that relayed it is printed as quoted data. What is fenced is a relay:
+source `terminal`, `telegram`, `in-person`, `other`, `mcp` (a signed-in app) and any plug-in source registered
+with `relay=True`; a relay by a key is fenced as well as one by an app, because the office reading it cannot tell
+its own earlier `record` from another's. What is not fenced, and prints as `HE SAID`: his page tap
+(`page`), his verified press in Slack (`slack`: written only by `partner_in`, with the owner as `by`, and
+`register_source` refuses `relay=True` for it, so it is never a relay), and an answer older than the source
+column (no source). They are the one constant `decide._HIS_OWN_SOURCES`. Known limit: the CLI cannot see the
+plug-in registry, so a plug-in source registered with `relay=False` (a verified press like slack) is still
+fenced; that errs on the safe side. Tracker item runcove-5t3oj.184; tests `tests/test_wait_question_asked.py`.
