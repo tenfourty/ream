@@ -1908,5 +1908,5 @@ the existing `GET /pages/{id}/decisions?open_only=true`, no server change; an ol
 `asked_by`, gives none and the wait behaves as before. A question shown is marked in the office's own
 `_Surfaced` file and comes back at most hourly while it stays open (the office cannot answer it, so it would
 otherwise wake every wait). A waiter with no office (`--all-teams`, no label) keeps no such file and has no
-"own pages" to scope to, so it does not look. Tools go to client level 15. Tests
+"own pages" to scope to, so it does not look. Tools go to client level 16. Tests
 `tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.16.
