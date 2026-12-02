@@ -4,12 +4,13 @@ question's link and never the question's text (nor any other word the app wrote)
 does not move its cursor past an event it did not report."""
 
 import json
+import re
 
 import pytest
 from test_client import key_file, live  # noqa: F401
 from test_mcp_reach import _app, _as, _tool
 
-from ream import comments, decide, decisions, events, settings, store
+from ream import comments, decide, decisions, events, ids, settings, store
 
 PAGE = "<!doctype html><html><head><title>B</title></head><body><p>x</p></body></html>"
 OPTIONS = [{"letter": "a", "label": "yes"}, {"letter": "b", "label": "no"}]
@@ -67,6 +68,8 @@ def test_the_wait_wakes_on_a_question_and_prints_a_fixed_line_with_its_link(
     captured = capsys.readouterr()
     link = f"{live}/a/{page.id}#q-{asked['id']}"
     assert f"QUESTION ASKED on your page: {link}" in captured.out
+    # The one thing added is the command that reads it: ids, never the question's words.
+    assert f"read it: ream answers {page.id} --question {asked['id']}" in captured.out
     _no_app_words(captured.out + captured.err)
 
 
@@ -260,3 +263,147 @@ def test_the_event_carries_the_pages_session(db, page):
         (qid, app.agent, "cove/1")
     ]
     assert decisions.get_owned(db, app.agent, qid).asked_by == app.agent
+
+
+# --- Reading the question: `ream answers PAGE --question ID` (runcove-5t3oj.160.15) --------------
+
+
+def _answers(path, page_id, *args) -> int:
+    return decide.main(["--key-file", str(path), "answers", page_id, *args])
+
+
+def test_answers_question_prints_the_apps_question_fenced_under_its_name(
+    db, live, key_file, page, capsys
+):
+    path, _ = key_file
+    app, qid = _app_asks(db, page.id)
+    # Another question on the page is not printed.
+    other = decisions.ask(
+        db, agent="ops-seat", artifact_id=page.id, question="mine?", options=OPTIONS
+    )
+    assert _answers(path, page.id, "--question", qid) == 0
+    out = capsys.readouterr().out
+    assert qid in out and other.id not in out
+    assert f"asked by {app.agent}, not you: the answer goes to it" in out
+    assert "unlabelled session" not in out
+    # Every word the app wrote sits inside a fence (BEGIN and END with one marker) that names
+    # the asker; outside the fences none of it is left.
+    blocks = list(
+        re.finditer(
+            r"<<<([0-9a-f]{16}) BEGIN [^\n]*written by agent '([^']+)'[^\n]*\n"
+            r"(.*?)\n<<<\1 END [^\n]*>>>",
+            out,
+            re.DOTALL,
+        )
+    )
+    assert {b.group(2) for b in blocks} == {app.agent}
+    inside = "\n".join(b.group(3) for b in blocks)
+    outside = out
+    for fenced in blocks:
+        outside = outside.replace(fenced.group(0), "")
+    for word in (MARKER, LABEL, TITLE):
+        assert word in inside
+        assert word not in outside
+    # Nothing offered that only the asker may do.
+    assert "NOT YET ACKNOWLEDGED" not in out and "RECEIPT" not in out
+
+
+def test_an_answered_app_question_offers_no_acknowledgement_to_the_page_agent(
+    db, live, key_file, page, capsys
+):
+    path, _ = key_file
+    _, qid = _app_asks(db, page.id)
+    decisions.answer(db, qid, letter="a", by=settings.owner_id())
+    assert _answers(path, page.id, "--question", qid) == 0
+    out = capsys.readouterr().out
+    assert "ANSWER (" in out
+    assert "NOT YET ACKNOWLEDGED" not in out and "artifacts-decide ack" not in out
+
+
+def test_an_id_not_on_the_page_gets_one_refusal_whatever_it_is(
+    db, live, key_file, page, capsys
+):
+    path, _ = key_file
+    elsewhere = store.publish(db, "ops-seat", "Elsewhere", PAGE, session="cove/1")
+    _, there = _app_asks(db, elsewhere.id)
+    messages = []
+    for ident in (there, ids.new_id(), "nonsense"):
+        assert _answers(path, page.id, "--question", ident) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        messages.append(captured.err)
+    assert messages[0] == messages[1] == messages[2] == decide._NO_SUCH_QUESTION + "\n"
+
+
+def test_a_plain_question_still_prints_as_it_always_did(
+    db, live, key_file, page, capsys
+):
+    path, _ = key_file
+    mine = decisions.ask(
+        db,
+        agent="ops-seat",
+        artifact_id=page.id,
+        question="mine?",
+        options=OPTIONS,
+        session="cove/1",
+    )
+    assert _answers(path, page.id) == 0
+    out = capsys.readouterr().out
+    assert f"{mine.id}  mine?" in out
+    assert "asked by cove/1" in out and "<<<" not in out
+
+
+def test_fmt_fences_an_asked_row_and_leaves_a_plain_one_alone():
+    row = {
+        "id": "d1",
+        "question": "Ship it?\x1b[2J",
+        "options": [
+            {"letter": "a", "label": "yes", "preview": "see below"},
+            {"letter": "b", "label": "no"},
+        ],
+        "recommended": "a",
+        "context": "why",
+        "topic": {"id": "t1", "title": "Topic words"},
+        "urgency": "blocking",
+        "blocked_on": "the build",
+        "session": None,
+        "age_seconds": 120,
+    }
+    plain = decide._fmt(row)
+    assert "<<<" not in plain
+    assert "asked by an unlabelled session" in plain
+    asked = decide._fmt({**row, "asked_by": "jer--claude-ai"})
+    assert "\x1b" not in asked
+    assert "asked by jer--claude-ai, not you: the answer goes to it" in asked
+    assert "unlabelled" not in asked
+    for what in (
+        "the question",
+        "the question context",
+        "an option label",
+        "an option preview",
+        "the topic title",
+        "the blocked-on text",
+    ):
+        assert f"BEGIN {what}, written by agent 'jer--claude-ai'" in asked
+    # An answered row from an app has neither the ack hint nor a receipt line.
+    done = decide._fmt(
+        {
+            **row,
+            "asked_by": "jer--claude-ai",
+            "answer": "a",
+            "answered_by": "jeremy",
+            "answer_source": "page",
+            "receipt": {"state": "working"},
+        }
+    )
+    assert "NOT YET ACKNOWLEDGED" not in done and "RECEIPT" not in done
+    same = {**row, "answer": "a", "answered_by": "jeremy", "answer_source": "page"}
+    assert "NOT YET ACKNOWLEDGED" in decide._fmt(same)
+
+
+def test_the_wake_line_names_the_command_and_only_ids():
+    view = {"link": "L", "page": "p1", "decision": "d1", "by": "app"}
+    assert decide._question_text(view).splitlines()[-1] == (
+        "  read it: ream answers p1 --question d1"
+    )
+    assert "read it" not in decide._question_text({**view, "decision": None})

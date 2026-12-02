@@ -1862,3 +1862,25 @@ relay replace his tap.
 **Evidence:** Jeremy answered (a) to each of the three lettered questions in #hq-artifacts on 1 Dec 2026
 (decisions d_01M8R86HWN7DW44QEK3277J199, d_01M8R86M6VQK3NK7BZG8NE88Q2 and d_01M8R8751CR71E13XGB5X7AP29).
 Tracker items runcove-5t3oj.92 and runcove-5t3oj.181.
+
+## The page's agent reads a question his Claude asked through the page's list, fenced in the tools (2 Dec 2026)
+
+**Chosen:** the agent that owns a page reads a question his signed-in Claude asked there through the route it
+already has, `GET /api/v1/pages/{id}/decisions`, which returns the row with `asked_by` set. It is absent from
+the agent's `GET /decisions` (that list stays the agent's own questions). The command-line tools read it:
+`ream wait`'s `QUESTION ASKED` line ends with `read it: ream answers <page> --question <id>` (ids only, never
+the question's words), and `ream answers --question` prints that one question with its text, options,
+previews, topic title, blocked-on text and context inside a fence (`src/ream/fence.py`, the one the MCP
+tools use) labelled with the asker's name, and says "asked by <name>, not you: the answer goes to it". Control
+characters other than newline and tab are stripped inside the fence. The acknowledge and receipt hints are not
+printed for such a row. An id not on the page gets one fixed refusal that does not say whether it exists
+elsewhere. Tools go to client level 14.
+
+**Chosen, what stays the asker's:** answering, closing, acknowledging and declaring a receipt on that
+question (`decisions._ASKER`) are unchanged: still the app's alone.
+
+**Not chosen:** a new route or a second scope rule for reading a question by id. A route that answered
+differently for "not yours" and "no such question" would add an id-probing surface, and the page list
+already carries the row under the page's own read check (a page closed to agents answers another key as it
+answers a random id). Tests `tests/test_ask_anywhere.py`, `tests/test_fence.py`,
+`tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.15.
