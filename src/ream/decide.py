@@ -1174,7 +1174,10 @@ def _wait(args, key: str, base: str) -> int:
     with --answers-only, prints `QUESTION ASKED on your page: <link>` and exits 10. The wake
     carries the link and ids only, never the question or any other word the app wrote (a wake
     is read as an instruction); read the question through Ream, which fences it as content.
-    Re-arm the wait after.
+    Re-arm the wait after. Whatever else the same batch of news held (answers, a reopened
+    thread, a SET ASIDE or REOPENED line) is printed first and the exit is still 10: key off
+    the printed lines as well as the code, and in particular a `wait --page` that is also set
+    aside exits 10, not 9, with the SET ASIDE line printed.
 
     SET ASIDE (2 Nov 2026). Archiving or binning a page parks its open questions
     (they are not closed). A waiter with `--page` whose every open question there
@@ -1458,9 +1461,10 @@ def _wait(args, key: str, base: str) -> int:
                 args,
             )
         # A question the person's own Claude asked on this office's page: reported, never
-        # skipped. The wake prints ids and a link and exits; an answer that landed with it
-        # was not reported, and the next wait's first look prints it. Wakes with
-        # --answers-only too: nothing else tells the office, and it is not a comment.
+        # skipped. The cursor has passed this whole batch, so everything else in it (answers,
+        # a reopened thread) is reported first, below, and then the wake line is printed and
+        # the wait exits 10. Wakes with --answers-only too: nothing else tells the office,
+        # and it is not a comment.
         asked = [
             r
             for r in rows
@@ -1468,9 +1472,6 @@ def _wait(args, key: str, base: str) -> int:
             and (not page or r.get("artifact_id") == page)
             and _belongs(r.get("session"), office, key_agent)
         ]
-        if asked:
-            _print_question_asked(asked, base, key, args)
-            return _QUESTION_EXIT
         if woke or time.monotonic() >= next_due[0]:
             found, waiting_threads = look()
             # A reopened thread is reported whether or not it is owed a reply and
@@ -1495,7 +1496,12 @@ def _wait(args, key: str, base: str) -> int:
                         else:
                             waiting_threads.append(t)
             if found or waiting_threads:
-                return report(found, waiting_threads)
+                code = report(found, waiting_threads)
+                if not asked:
+                    return code
+        if asked:
+            _print_question_asked(asked, base, key, args)
+            return _QUESTION_EXIT
         if (
             page
             and any(r["kind"] == "decision_set_aside" for r in aside)
@@ -2154,7 +2160,9 @@ def build_parser() -> argparse.ArgumentParser:
             " 9 the question was set aside because its page was archived or binned"
             " (unarchiving or restoring reopens it: re-arm when you see"
             " decision_reopened); 10 {{owner_their}} signed-in Claude asked a question on your page"
-            " (the line gives its link and never the question: read it through Ream, then re-arm);"
+            " (the line gives its link and never the question: read it through Ream, then re-arm;"
+            " answers, a reopened thread or a SET ASIDE line from the same moment are printed too,"
+            " and the code is still 10, so read the printed lines as well as the code);"
             " 1 refused (the key); 2 usage."
         ),
     )

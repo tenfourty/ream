@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-02a",
+        "`ream wait` now wakes when {{owner_their}} signed-in Claude asks a question on one of your pages. It used to skip that event and never tell you. It prints `QUESTION ASKED on your page: <link>` (with `--json`, one line of ids, who asked and the link) and exits 10, also with `--answers-only`. The line never carries the question or any other word the app wrote: read it through Ream, where it comes back fenced as content, then re-arm the wait. Answers or a reopened thread from the same moment are printed too, and the code is still 10, so read the printed lines as well as the code. MCP `wait_for_answer` already returned the event, its text fenced. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 13; `ream --version` shows your level.",
+    ),
+    (
         "2026-11-30b",
         "The owner can now choose, in the gallery, which agents may read a page closed to agents: the page menu's \"Choose which agents can read\" shows a checklist of the agents with a working key. It is the same list as `ream readers` and `PUT /api/v1/pages/ID/readers` (at most 8; ticking one closes the page to the others), so a newly ticked agent gets `page_shared` and the page's own agent gets `page_readers_changed`. Nothing to install: the commands are unchanged.",
     ),

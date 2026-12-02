@@ -9,7 +9,7 @@ import pytest
 from test_client import key_file, live  # noqa: F401
 from test_mcp_reach import _app, _as, _tool
 
-from ream import decide, decisions, events, settings, store
+from ream import comments, decide, decisions, events, settings, store
 
 PAGE = "<!doctype html><html><head><title>B</title></head><body><p>x</p></body></html>"
 OPTIONS = [{"letter": "a", "label": "yes"}, {"letter": "b", "label": "no"}]
@@ -123,11 +123,26 @@ def test_a_question_on_another_offices_page_does_not_wake_this_office(
     assert "QUESTION ASKED" not in capsys.readouterr().out
 
 
-def test_an_answer_that_lands_with_the_question_is_not_lost(
+def _land_in_one_batch(monkeypatch, *actions):
+    """Run `actions` in order the moment the waiter first asks to hold, so every event they
+    write is in the first batch the hold answers."""
+    real = decide._request
+    done = []
+
+    def together(method, url, *args, **kwargs):
+        if "&wait=" in url and not done:
+            done.append(True)
+            for action in actions:
+                action()
+        return real(method, url, *args, **kwargs)
+
+    monkeypatch.setattr(decide, "_request", together)
+    return real
+
+
+def test_an_answer_that_lands_with_the_question_is_reported_with_it(
     db, live, key_file, page, capsys, monkeypatch
 ):
-    # Both reach the first hold together. The wake reports the question and exits; the answer
-    # was not reported, so it is still unacknowledged and the next wait prints it first.
     path, _ = key_file
     mine = decisions.ask(
         db,
@@ -137,22 +152,101 @@ def test_an_answer_that_lands_with_the_question_is_not_lost(
         options=OPTIONS,
         session="cove/1",
     )
-    real = decide._request
-    done = []
-
-    def both_land_first(method, url, *args, **kwargs):
-        if "&wait=" in url and not done:
-            done.append(_app_asks(db, page.id))
-            decisions.answer(db, mine.id, letter="a", by=settings.owner_id())
-        return real(method, url, *args, **kwargs)
-
-    monkeypatch.setattr(decide, "_request", both_land_first)
+    _land_in_one_batch(
+        monkeypatch,
+        lambda: _app_asks(db, page.id),
+        lambda: decisions.answer(db, mine.id, letter="a", by=settings.owner_id()),
+    )
     assert _wait(path, monkeypatch, "--page", page.id, "--timeout", "40s") == 10
-    assert "QUESTION ASKED on your page" in capsys.readouterr().out
-    monkeypatch.setattr(decide, "_request", real)
-    assert _wait(path, monkeypatch, "--page", page.id, "--timeout", "40s") == 0
     out = capsys.readouterr().out
-    assert mine.id in out and "QUESTION ASKED" not in out
+    assert mine.id in out and "QUESTION ASKED on your page" in out
+    _no_app_words(out)
+
+
+def _reopened(db, page):
+    root = comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="human",
+        author="jeremy",
+        body="Can the chart go first?",
+        anchor={"kind": "range", "path": "/p[1]", "start": 0, "end": 5},
+        quote="the velocity chart",
+    )
+    comments.add(  # the agent has the last word, so nothing is owed a reply
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="ops-seat",
+        body="moved it",
+        thread_root=root.id,
+        agent="ops-seat",
+        session="cove/1",
+    )
+    comments.resolve(db, root.id, by="jeremy")
+    return root
+
+
+@pytest.mark.parametrize("question_first", [True, False])
+def test_a_reopened_thread_in_the_same_batch_is_reported_too(
+    db, live, key_file, page, capsys, monkeypatch, question_first
+):
+    # The cursor passes the whole batch, so a reopen riding with the question must be shown
+    # by this wake: the next wait rebuilds reopens only from event rows and would never see it.
+    path, _ = key_file
+    root = _reopened(db, page)
+    ask = lambda: _app_asks(db, page.id)
+    reopen = lambda: comments.reopen(db, root.id, agent=None, by="jeremy")
+    _land_in_one_batch(
+        monkeypatch, *((ask, reopen) if question_first else (reopen, ask))
+    )
+    code = _wait(path, monkeypatch, "--page", page.id, "--timeout", "40s")
+    assert code == 10
+    out = capsys.readouterr().out
+    assert "QUESTION ASKED on your page" in out
+    assert "REOPENED by jeremy" in out and root.id in out
+    _no_app_words(out)
+
+
+def test_an_answers_only_wait_shows_no_reopen_but_still_the_question(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    root = _reopened(db, page)
+    _land_in_one_batch(
+        monkeypatch,
+        lambda: comments.reopen(db, root.id, agent=None, by="jeremy"),
+        lambda: _app_asks(db, page.id),
+    )
+    code = _wait(
+        path, monkeypatch, "--page", page.id, "--answers-only", "--timeout", "40s"
+    )
+    assert code == 10
+    out = capsys.readouterr().out
+    assert "QUESTION ASKED on your page" in out and "REOPENED" not in out
+
+
+def test_a_set_aside_with_a_question_exits_10_and_prints_both(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    asked = decisions.ask(
+        db,
+        agent="ops-seat",
+        artifact_id=page.id,
+        question="mine?",
+        options=OPTIONS,
+        session="cove/1",
+    )
+    _land_in_one_batch(
+        monkeypatch,
+        lambda: _app_asks(db, page.id),
+        lambda: store.set_archived(db, page.id, True, agent=None),
+    )
+    assert _wait(path, monkeypatch, "--page", page.id, "--timeout", "40s") == 10
+    out = capsys.readouterr().out
+    assert "SET ASIDE" in out and asked.id in out
+    assert "QUESTION ASKED on your page" in out
 
 
 def test_the_event_carries_the_pages_session(db, page):

@@ -630,6 +630,7 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt, skill.md and agent.json re-taken on 27 Nov 2026: the name is shown as just Ream (the "(formerly artifacts)" qualifier dropped); nothing else moved.
 # agents.txt, skill.md and the artifacts-publish help re-taken on 30 Nov 2026 for named readers (page readers slice 3: `--readers` on publish, `ream readers`, the readers routes and MCP tool named in the onboarding text); agent.json and the news tail did not move (the entry 2026-11-30a is added in front).
 # skill.md and the artifacts-decide help re-taken on 2 Dec 2026 for the question wake (`ream wait` exits 10 on a question his Claude asked: the exit code and the --answers-only note are named in the wait help and the onboarding text); agents.txt, agent.json, the artifacts-publish help and the news tail did not move.
+# the artifacts-decide help re-taken again on 2 Dec 2026 (review of the question wake: the wait help says answers, a reopened thread or a SET ASIDE line from the same moment are printed with it and the code is still 10); nothing else moved.
 GOLDEN = {
     "agents.txt": "01c2cc77ac16ef0ea060f419f54117302c39fb5adaf8a801296c27e2ac9f45d5",
     "skill.md": "51ea90e1fa1fe9ae1d0e4b480ac0a99d55dd645cb285c28ca83e5e96b221ac3b",
@@ -677,7 +678,7 @@ NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these ne
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
     "artifacts-publish": "f7f78c98416d108be369ad23d32a5c90d40d979148bc0263b3c700869f1360e6",
-    "artifacts-decide": "b73c8fbeed256ed5ac6aa29a3823ac6ab14006eab6d754e6a9bf57578a2903c2",
+    "artifacts-decide": "a2a668537c235fe0a987cd29a9388219b34e9e9b2acd16e31f34ee97ce574dea",
 }
 
 

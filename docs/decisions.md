@@ -1848,7 +1848,8 @@ options, context or topic). `ream wait` wakes on the `question_asked` event, als
 (timed out) and 9 (set aside). The event carries the page's session so the office that owns the page on a
 shared key is the one woken. The office reads the question through Ream, where text from an app comes back
 fenced as content. Tools go to client level 13 so installed tools update and stop skipping the event.
-Tests `tests/test_wait_question_asked.py`, `tests/test_mcp_wait.py`.
+The wake names the asker by its agent name (`<person>--<app host slug>`, built by the server and bounded to the
+agent-name characters, never a word the app chose), and that is kept deliberately. Tests `tests/test_wait_question_asked.py`, `tests/test_mcp_wait.py`.
 
 **Chosen, who may connect first:** until one full round trip (connect, ask, answer) has worked, only
 Claude.ai may connect with his sign-in: the deployment sets `REAM_MCP_ALLOWED_CLIENT_HOSTS=claude.ai`.
