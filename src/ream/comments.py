@@ -674,14 +674,7 @@ def _event_note(kind: str, body: str) -> str:
 def _app_marker(conn, author_kind: str, author: str) -> dict:
     """`{events.APP_WORDS: True}` when the comment's author is a signed-in app (an agent with an
     `mcp_agent` row), else `{}`: merged into the `data` of every event that carries its words."""
-    if (
-        author_kind == "agent"
-        and conn.execute(
-            "select 1 from mcp_agent where agent = %s", (author,)
-        ).fetchone()
-    ):
-        return {events.APP_WORDS: True}
-    return {}
+    return events.app_marker(conn, author) if author_kind == "agent" else {}
 
 
 def _root_app_marker(conn, root_id: str) -> dict:

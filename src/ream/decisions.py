@@ -975,7 +975,8 @@ def ask(
                         actor=agent,
                         ref_id=decision_id,
                         session=session,
-                        data={"body": asked_body},
+                        # An app's question, options and context are its words.
+                        data={"body": asked_body, **events.app_marker(conn, agent)},
                     ),
                 )
             )
@@ -2023,6 +2024,9 @@ def record_elsewhere(
                                     said_at=said_at,
                                 ),
                                 "at": answered_at.isoformat(),
+                                # The note is the recorder's words, the question the asker's.
+                                **events.app_marker(conn, owning_agent),
+                                **events.app_marker(conn, recorded_by),
                             },
                         ),
                     )
@@ -2274,6 +2278,8 @@ def answer(
                                     answer_source=source,
                                 ),
                                 "at": answered_at.isoformat(),
+                                # An app's question is its words (the label); the tap is his.
+                                **events.app_marker(conn, owning_agent),
                             },
                         ),
                     )
@@ -2332,6 +2338,7 @@ def answer(
                             "title": title,
                             "letter": answered.answer,
                             "recommended": answered.recommended,
+                            **events.app_marker(conn, owning_agent),
                         },
                     ),
                 )

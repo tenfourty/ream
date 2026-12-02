@@ -36,6 +36,20 @@ from ream.db import TRANSIENT, Database, in_list
 # (a comment an app wrote): a webhook sends it without them, a plug-in is told to do the same.
 APP_WORDS = "app_words"
 
+
+def app_marker(conn, agent: str | None) -> dict:
+    """`{APP_WORDS: True}` when `agent` is a signed-in app (an agent with an `mcp_agent` row),
+    else `{}`: the one app check, merged into the `data` of every event that carries its words."""
+    if (
+        agent
+        and conn.execute(
+            "select 1 from mcp_agent where agent = %s", (agent,)
+        ).fetchone()
+    ):
+        return {APP_WORDS: True}
+    return {}
+
+
 KINDS = (
     "decision_answered",
     "comment_added",
