@@ -172,6 +172,38 @@ def _picture(path: str, page: str, element: str | None = None) -> bytes | None:
 # with the block on it must not arrive either.
 HOLD = '<script src="{b}/hold"></script>'
 
+# The as-shipped run cannot use HOLD: with the block on that request is refused at
+# once, so the load is not held and STUN has no time to leave. This page holds the
+# load open with no network at all: a script that spins on the real clock for SPIN_MS
+# before the load event (the settle's virtual time only starts after the load, and a
+# timer would then fire at once, so only a script that runs before the load holds
+# real time). setLocalDescription() with no argument starts ICE gathering from the
+# page's call, on the browser's own threads, so the datagram leaves while the page
+# spins. The control below runs the same page with the block off and needs the
+# datagram, which shows the spin leaves STUN time to go.
+SPIN_MS = 3000
+SPIN_WEBRTC = (
+    "<!doctype html><p>out</p><script>try{{var pc=new RTCPeerConnection("
+    "{{iceServers:[{{urls:'stun:127.0.0.1:{p}'}},{{urls:'stun:localhost:{p}'}}]}});"
+    "pc.createDataChannel('x');pc.setLocalDescription().catch(()=>0)}}"
+    "catch(e){{}}</script><script>var t=Date.now();"
+    "while(Date.now()-t<" + str(SPIN_MS) + ");</script>"
+)
+
+
+def _try_spin(path: str, tries: int) -> list[str]:
+    listener = _Listener()
+    try:
+        page = SPIN_WEBRTC.format(p=listener.port)
+        for _ in range(tries):
+            assert _picture(path, page) is not None, f"{path}: no picture"
+            time.sleep(0.5)
+            if listener.seen:
+                break
+    finally:
+        listener.close()
+    return listener.seen
+
 
 def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
     listener = _Listener(hold=hold)
@@ -218,8 +250,18 @@ def test_a_page_reaches_nothing(path, way, monkeypatch):
     if way == "popup":
         shipped = [*rendercore._NO_REACH_FLAGS, NO_POPUP_BLOCKER]
         monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", shipped)
-    seen = _try(path, way, 3, way == "webrtc")
+    if way == "webrtc":
+        # The spin page, not HOLD (see SPIN_WEBRTC); once is enough, it is not luck.
+        seen = _try_spin(path, 1)
+    else:
+        seen = _try(path, way, 3)
     assert seen == [], f"{path} {way} reached the listener"
+
+
+@needs_browser
+@pytest.mark.parametrize("path", PATHS)
+def test_the_spin_page_sends_stun_with_the_block_off(path, block_off):
+    assert "<udp>" in _try_spin(path, 3), f"{path}: no STUN from the spin page"
 
 
 def _local_file_page(tmp_path) -> str:
