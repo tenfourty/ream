@@ -168,8 +168,8 @@ def _picture(path: str, page: str, element: str | None = None) -> bytes | None:
 # 12 of 12 pictures, one in each of 3 of 3 with the load held open). The control
 # page therefore holds its own load open on the listener until the datagram
 # arrives (or the shot's settle bound, 6 s, passes): the real signal, not a sleep.
-# The as-shipped run uses the same page: the /hold request is itself a way out, so
-# with the block on it must not arrive either.
+# The as-shipped runs use SPIN_WEBRTC below instead: with the block on, /hold is
+# refused at once and would not hold the load.
 HOLD = '<script src="{b}/hold"></script>'
 
 # The as-shipped run cannot use HOLD: with the block on that request is refused at
@@ -268,7 +268,8 @@ def test_the_spin_page_sends_stun_with_the_block_off(path, block_off):
 # CI, 2 Dec 2026, Debian's Chromium 156, the spin page, 3 tries each, shot and render):
 #   - the WebRTC policy flags (the two in `_NO_REACH_FLAGS` that name webrtc), and
 #   - the offline emulation `_Offline` puts on every page target
-#     (`Network.emulateNetworkConditions`), which also stops WebRTC;
+#     (`Network.emulateNetworkConditions`), which also stops WebRTC (the tests swap
+#     out the whole of `_Offline`; CI proof runs showed the emulation is what stops it);
 # the proxy flags alone do not (STUN seen with them on and the other two off). With
 # both of the first two off STUN leaves; with either on it does not. So the run of
 # the whole block above cannot fail for one of them being removed. These two run
@@ -300,8 +301,10 @@ def test_stun_leaves_without_the_webrtc_flags(path, monkeypatch):
 @needs_browser
 @pytest.mark.parametrize("path", PATHS)
 def test_the_offline_emulation_alone_stops_stun(path, monkeypatch):
-    # The shipped request filter and offline emulation, no WebRTC flags. Its control
-    # is the one above with the block off (`block_off`), which sends STUN.
+    # The shipped `_Offline` (target hold, request filter, offline emulation), no
+    # WebRTC flags. Its control is test_stun_leaves_without_the_webrtc_flags: the
+    # same with `_Offline` swapped for `_Open`, which sends STUN. CI proof runs put
+    # the stop on the emulation command: with only `offline` set False, this fails.
     monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
     assert _try_spin(path, 3) == [], f"{path}: STUN left with the emulation on"
 
