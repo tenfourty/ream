@@ -662,6 +662,25 @@ def test_his_verified_slack_press_prints_he_said_unfenced():
     assert f"HE SAID: {NOTE}" in out
     assert "<<<" not in out and "THE RECORDED ANSWER" not in out
     assert "relayed by" not in out
+    assert "relayed from" not in out
+    assert "ANSWER (pressed in Slack): (a) yes" in out
+
+
+def test_a_relayed_answer_header_says_relayed_from_and_by_whom():
+    out = decide._fmt(
+        {
+            "id": "d1",
+            "question": "q",
+            "options": [{"letter": "a", "label": "yes"}],
+            "answer": "a",
+            "answer_source": "terminal",
+            "answered_by": "jeremy",
+            "recorded_by": "bosun",
+        }
+    )
+    assert (
+        "ANSWER (relayed from terminal, by jeremy (relayed by 'bosun')): (a) yes" in out
+    )
 
 
 def test_an_answer_older_than_the_source_column_prints_he_said_unfenced():
@@ -678,6 +697,10 @@ def test_an_answer_older_than_the_source_column_prints_he_said_unfenced():
     )
     assert f"HE SAID: {NOTE}" in out
     assert "<<<" not in out and "THE RECORDED ANSWER" not in out
+    assert "relayed from" not in out
+    assert "relayed by" not in out
+    assert "ANSWER (" in out and "tapped it): (a) yes" in out
+    assert ", by " not in out.split("ANSWER (")[1].split("\n")[0]
 
 
 def test_a_stale_form_entry_from_a_relay_is_fenced_and_a_tapped_one_is_not():

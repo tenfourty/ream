@@ -423,21 +423,26 @@ def _fmt(row: dict) -> str:
         lines.extend(_fmt_form(row))
     elif row.get("answer"):
         chosen = row["answer"]
-        source = row.get("answer_source") or "?"
-        # Said plainly, because it is the difference between him and us. A tap
-        # is 'page'; anything else was relayed by a seat, and the reader has to
-        # be able to tell without knowing the vocabulary.
-        how = _w("{{owner_they}} tapped it") if source == "page" else _relay_how(source)
+        raw = row.get("answer_source")
+        relay = _is_relay(raw)
+        # Said plainly, because it is the difference between him and us. A relay says
+        # how it came and who spoke; his own press in Slack says so; a tap, and an answer
+        # older than the source column (no source), print as a tap.
+        if relay:
+            how = _relay_how(raw)
+        elif raw == "slack":
+            how = "pressed in Slack"
+        else:
+            how = _w("{{owner_they}} tapped it")
         # The server stamps every answer with the owner's id; a row without one prints
         # "?" like a form's does, rather than a name this client invented.
-        by = _speaker(row.get("answered_by"), source, row.get("recorded_by"))
+        by = _speaker(row.get("answered_by"), raw, row.get("recorded_by"))
         lines.append(
-            f"  ANSWER ({how}{f', by {by}' if source != 'page' else ''}): "
+            f"  ANSWER ({how}{f', by {by}' if relay else ''}): "
             f"({chosen}) {letters.get(chosen, '')}"
         )
         if row.get("answer_note"):
-            raw = row.get("answer_source")
-            if _is_relay(raw) or (asker and raw is None):
+            if relay or (asker and raw is None):
                 # Not his tap: an app that asked can record an answer on its own question,
                 # and an app or a key can relay one on a question an office asked. Either
                 # way this note is the recorder's text, not his: fenced under whoever wrote
