@@ -26,9 +26,9 @@ class _Listener:
     connection and datagram."""
 
     def __init__(self, hold: bool = False):
-        # With `hold`, a GET of /hold is kept open (and not counted) until a
-        # datagram arrives: a control page's load then waits for it. For the
-        # WebRTC control only; a listener without it counts every request.
+        # With `hold`, a GET of /hold is counted (as "GET /hold") and kept open
+        # until a datagram arrives: the page's load then waits for it. For the
+        # WebRTC probe only, on both sides.
         self.hold = hold
         self.parked: list[socket.socket] = []
         self.tcp = socket.create_server(("127.0.0.1", 0))
@@ -63,6 +63,7 @@ class _Listener:
                 except OSError:
                     first = b""
                 if self.hold and first.startswith(b"GET /hold "):
+                    self.seen.append("GET /hold")
                     self.parked.append(conn)
                     continue
                 self.seen.append(first.decode("latin-1") or "<no bytes>")
@@ -167,6 +168,8 @@ def _picture(path: str, page: str, element: str | None = None) -> bytes | None:
 # 12 of 12 pictures, one in each of 3 of 3 with the load held open). The control
 # page therefore holds its own load open on the listener until the datagram
 # arrives (or the shot's settle bound, 6 s, passes): the real signal, not a sleep.
+# The as-shipped run uses the same page: the /hold request is itself a way out, so
+# with the block on it must not arrive either.
 HOLD = '<script src="{b}/hold"></script>'
 
 
@@ -186,7 +189,7 @@ def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
             if way != "meta_refresh":
                 assert png is not None, f"{path}: no picture"
             time.sleep(0.5)  # a connection still in flight as the browser exits
-            if listener.seen:
+            if ("<udp>" in listener.seen) if hold else listener.seen:
                 break
     finally:
         listener.close()
@@ -197,11 +200,13 @@ def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
 @pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize("way", sorted(WAYS))
 def test_the_probe_fires_with_the_block_off(path, way, block_off):
-    # WebRTC's STUN leaves after the load, so its control holds the load open until
-    # the listener hears it (HOLD). The as-shipped side below does not: it runs a
-    # plain listener and every try there must reach nothing.
+    # WebRTC's STUN leaves after the load, so its page holds the load open until
+    # the listener hears it (HOLD), and the control needs that datagram itself: the
+    # /hold request alone does not pass it.
     hold = way == "webrtc"
-    assert _try(path, way, 3, hold), (
+    seen = _try(path, way, 3, hold)
+    needed = "<udp>" if hold else None
+    assert (needed in seen) if needed else seen, (
         f"{path} {way}: the probe never reached the listener"
     )
 
@@ -213,7 +218,8 @@ def test_a_page_reaches_nothing(path, way, monkeypatch):
     if way == "popup":
         shipped = [*rendercore._NO_REACH_FLAGS, NO_POPUP_BLOCKER]
         monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", shipped)
-    assert _try(path, way, 3) == [], f"{path} {way} reached the listener"
+    seen = _try(path, way, 3, way == "webrtc")
+    assert seen == [], f"{path} {way} reached the listener"
 
 
 def _local_file_page(tmp_path) -> str:
