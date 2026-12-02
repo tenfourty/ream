@@ -2024,8 +2024,7 @@ def record_elsewhere(
                                     said_at=said_at,
                                 ),
                                 "at": answered_at.isoformat(),
-                                # The note is the recorder's words, the question the asker's.
-                                **events.app_marker(conn, owning_agent),
+                                # The note is the recorder's words; the body holds no question text.
                                 **events.app_marker(conn, recorded_by),
                             },
                         ),
@@ -2278,8 +2277,6 @@ def answer(
                                     answer_source=source,
                                 ),
                                 "at": answered_at.isoformat(),
-                                # An app's question is its words (the label); the tap is his.
-                                **events.app_marker(conn, owning_agent),
                             },
                         ),
                     )

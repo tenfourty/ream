@@ -447,10 +447,11 @@ root comment is an app's, as their summary says what it was about) is marked `da
 (`events.APP_WORDS`, set in `comments.add` when the author is an app agent, one with an `mcp_agent`
 row); a `REAM_SINKS_FILE` webhook then carries `summary` and `note` empty and, in `data`, only
 `title` and the marker. Comments by the owner, by an agent key and a released hold keep their
-words. The same marker is set on `asked` (an app's question, options and context), on `answered` and
-`decision_answered` when an app asked the question (the option label is its text) and on `answered`
-when an app recorded the answer (`record_answer`, whose note is the app's); his own tap on a key
-agent's question keeps its words. `events.app_marker(conn, agent)` is the one check. A plug-in's sink is again handed the whole event, so it should check `event.data.get("app_words")`
+words. The same marker is set on `asked` (an app's question, options and context), on `decision_answered`
+when an app asked the question (its summary carries the option label, the app's text) and on `answered`
+when an app recorded the answer (`record_answer`, whose note is the app's); `answered` holds no
+question text, so his own tap or a key's relay on an app's question keeps its words there, and his tap
+on a key agent's question keeps its words everywhere. `events.app_marker(conn, agent)` is the one check. A plug-in's sink is again handed the whole event, so it should check `event.data.get("app_words")`
 and fence or drop `summary`, `note` and `data.body` when it is true. The gallery, the inbox and the page's comment
 listing still show the text; only sinks lose it.
 

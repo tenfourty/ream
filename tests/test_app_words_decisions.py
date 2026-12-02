@@ -107,8 +107,11 @@ def test_a_tap_on_an_apps_question_sends_decision_answered_without_the_label(db,
     sent = _delivered(db, act)
     _blank(_only(sent, "decision_answered"))
     answered = _only(sent, "answered")
-    _blank(answered)
-    assert LABEL not in json.dumps(sent) and "HIS-WORDS" not in json.dumps(sent)
+    assert events.APP_WORDS not in answered["data"]
+    assert "HIS-WORDS" in json.dumps(answered["data"])
+    assert LABEL not in json.dumps(sent) and "HIS-WORDS" not in json.dumps(
+        _only(sent, "decision_answered")
+    )
 
 
 def test_an_apps_relay_on_a_key_agents_question_sends_answered_without_its_words(
@@ -155,3 +158,39 @@ def test_a_key_agents_relay_on_its_own_question_keeps_its_words(db, page):
     )
     doc = _only(sent, "answered")
     assert events.APP_WORDS not in doc["data"] and NOTE in json.dumps(doc["data"])
+
+
+def test_a_key_agents_relay_on_an_apps_question_keeps_its_words_on_answered(db, page):
+    call = _app_call(db)
+    holder: dict = {}
+
+    def act():
+        holder["id"] = _ask_as_app(call, page)
+        decisions.record_elsewhere(
+            db,
+            holder["id"],
+            letter="b",
+            note=NOTE,
+            source="terminal",
+            recorded_by="ops",
+        )
+
+    doc = _only(_delivered(db, act), "answered")
+    assert events.APP_WORDS not in doc["data"] and NOTE in json.dumps(doc["data"])
+
+
+def test_an_app_relaying_on_its_own_question_is_blanked(db, page):
+    call = _app_call(db)
+    holder: dict = {}
+
+    def act():
+        holder["id"] = _ask_as_app(call, page)
+        _tool(
+            call,
+            "record_answer",
+            {"decision_id": holder["id"], "letter": "b", "words": NOTE},
+        )
+
+    sent = _delivered(db, act)
+    _blank(_only(sent, "answered"))
+    assert NOTE not in json.dumps(sent)
