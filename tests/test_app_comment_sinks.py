@@ -7,8 +7,9 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from starlette.requests import Request
 
-from ream import comments, events, mcp_apps, store, webhook
+from ream import comments, events, mcp, mcp_apps, sinks, store, webhook
 
 PAGE = "<!doctype html><html><head><title>t</title></head><body>x</body></html>"
 CLAUDE_AI = "https://claude.ai/oauth/claude-ai/client.json"
@@ -103,3 +104,98 @@ def test_an_unmarked_event_is_sent_whole():
         note="n",
     )
     assert webhook.wire_event(ev)["summary"] == "s"
+
+
+def _app_call(db):
+    agent = mcp_apps.agent_for(db, "jeremy", CLAUDE_AI, "claude.ai")
+    app = mcp_apps.create_app(
+        db,
+        person="jeremy",
+        client_id=CLAUDE_AI,
+        agent=agent.agent,
+        permissions=["read", "write", "relay"],
+        redirect_uri="https://claude.ai/api/mcp/auth_callback",
+    )
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/mcp",
+            "query_string": b"",
+            "headers": [(b"host", b"artifacts.tenfourty.site")],
+        }
+    )
+    return mcp.app_call(db, request, app, "test/app", mcp.LATEST_LEGACY)
+
+
+def _mcp_comment(call, page_id, body):
+    status, out = mcp._dispatch(
+        call,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "comment",
+                "arguments": {"action": "comment", "page_id": page_id, "body": body},
+            },
+        },
+    )
+    assert status == 200, out
+    assert "isError" not in out["result"] or not out["result"]["isError"], out
+    for later in call.after:
+        later()
+    return out["result"]
+
+
+KINDS = ("comment_added", "thread_resolved", "thread_reopened")
+
+
+def _through_the_outbox(db, act) -> list[dict]:
+    """Run `act`, then deliver the outbox rows it wrote the way a sender does (stored JSON ->
+    `Event.from_json` -> the sink's `deliver`), where this sink does `webhook.wire_event`."""
+    sent: list[dict] = []
+    sink = sinks.Sink(
+        "capture", KINDS, deliver=lambda ev: sent.append(webhook.wire_event(ev))
+    )
+    with sinks.isolated(sink):
+        act()
+        assert sinks.deliver_due(db)[0] >= 1
+    return sent
+
+
+def test_the_mcp_comment_tool_reaches_a_sink_without_the_words(db, page):
+    call = _app_call(db)
+    sent = _through_the_outbox(db, lambda: _mcp_comment(call, page, WORDS))
+    assert [d["kind"] for d in sent] == ["comment_added"]
+    assert WORDS not in json.dumps(sent)
+    assert sent[0]["summary"] == "" and sent[0]["note"] == ""
+    assert sent[0]["data"] == {"title": "Board", events.APP_WORDS: True}
+
+
+def test_resolving_and_reopening_an_apps_thread_send_no_words(db, page):
+    app = mcp_apps.agent_for(db, "jeremy", CLAUDE_AI, "claude.ai").agent
+    root = _add(db, page, "agent", app)
+
+    def act():
+        comments.resolve(db, root.id, by="jeremy")
+        comments.reopen(db, root.id, by="jeremy")
+
+    sent = _through_the_outbox(db, act)
+    assert [d["kind"] for d in sent] == ["thread_resolved", "thread_reopened"]
+    assert WORDS not in json.dumps(sent)
+    for d in sent:
+        assert d["summary"] == "" and d["note"] == ""
+        assert d["data"] == {"title": "Board", events.APP_WORDS: True}
+
+
+def test_resolving_and_reopening_an_agent_keys_thread_keep_the_words(db, page):
+    root = _add(db, page, "agent", "someone")
+
+    def act():
+        comments.resolve(db, root.id, by="jeremy")
+        comments.reopen(db, root.id, by="jeremy")
+
+    sent = _through_the_outbox(db, act)
+    assert [d["kind"] for d in sent] == ["thread_resolved", "thread_reopened"]
+    assert all(WORDS in d["summary"] for d in sent)

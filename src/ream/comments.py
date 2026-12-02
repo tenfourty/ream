@@ -671,6 +671,26 @@ def _event_note(kind: str, body: str) -> str:
     return _mark_note(kind, body) if LABEL.get(kind) else body
 
 
+def _app_marker(conn, author_kind: str, author: str) -> dict:
+    """`{events.APP_WORDS: True}` when the comment's author is a signed-in app (an agent with an
+    `mcp_agent` row), else `{}`: merged into the `data` of every event that carries its words."""
+    if (
+        author_kind == "agent"
+        and conn.execute(
+            "select 1 from mcp_agent where agent = %s", (author,)
+        ).fetchone()
+    ):
+        return {events.APP_WORDS: True}
+    return {}
+
+
+def _root_app_marker(conn, root_id: str) -> dict:
+    kind, author = conn.execute(
+        "select author_kind, author from comment where id = %s", (root_id,)
+    ).fetchone()
+    return _app_marker(conn, kind, author)
+
+
 def add(
     db: Database,
     *,
@@ -942,14 +962,7 @@ def add(
             owner_emission = None
             # A signed-in app's words are untrusted text: its events say so (`data`
             # `app_words`), and a webhook sends them without the body (`webhook.wire_event`).
-            app_marker: dict = (
-                {events.APP_WORDS: True}
-                if author_kind == "agent"
-                and conn.execute(
-                    "select 1 from mcp_agent where agent = %s", (author,)
-                ).fetchone()
-                else {}
-            )
+            app_marker = _app_marker(conn, author_kind, author)
             replier_emissions: list[events.Emission] = []
             watcher_emissions: list[events.Emission] = []
             if not held and (
@@ -1761,7 +1774,7 @@ def resolve(
                             summary=_settled_summary(root_quote, root_body),
                             ref_id=root_id,
                             session=page_session,
-                            data={"title": title},
+                            data={"title": title, **_root_app_marker(conn, root_id)},
                         ),
                     )
             row = conn.execute(
@@ -1858,7 +1871,7 @@ def reopen(
                         summary=summary,
                         ref_id=root_id,
                         session=page_session,
-                        data={"title": title},
+                        data={"title": title, **_root_app_marker(conn, root_id)},
                     ),
                 )
         row = conn.execute(

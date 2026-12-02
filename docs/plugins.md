@@ -442,7 +442,8 @@ content with `ream answers PAGE --question ID`. The rule is one table, `WORDLESS
 and fence or drop them.
 
 A comment a signed-in app wrote is sent the same way. The event (`comment_added`, or
-`watched_comment_added` to a watcher) is marked `data.app_words: true` where it is emitted
+`watched_comment_added` to a watcher; `thread_resolved` and `thread_reopened` too when the thread's
+root comment is an app's, as their summary says what it was about) is marked `data.app_words: true` where it is emitted
 (`events.APP_WORDS`, set in `comments.add` when the author is an app agent, one with an `mcp_agent`
 row); a `REAM_SINKS_FILE` webhook then carries `summary` and `note` empty and, in `data`, only
 `title` and the marker. Comments by the owner, by an agent key and a released hold keep their
