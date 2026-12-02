@@ -242,6 +242,51 @@ def test_the_envelope_is_signed_over_its_exact_bytes(tmp_path, key):
     assert doc["event"]["data"] == {"letter": "b"}
 
 
+def test_a_question_an_app_asked_goes_out_without_the_apps_words(tmp_path, key):
+    hook = webhook.load_file(_sinks_file(tmp_path, _entry(kinds='["question_asked"]')))[
+        0
+    ]
+    ev = _event(
+        kind="question_asked",
+        actor="an-app",
+        ref_id="dec_9",
+        summary="SECRET-QUESTION-TEXT",
+        note="SECRET-QUESTION-TEXT",
+        session="seat-a/1",
+        data={
+            "title": "A page",
+            "nudge_note": "",
+            "options": ["SECRET-OPTION"],
+            "context": "SECRET-CONTEXT",
+        },
+    )
+    body, headers = webhook.build_request(hook, ev, AT)
+    key.public_key().verify(base64.b64decode(headers[webhook.SIGNATURE_HEADER]), body)
+    assert b"SECRET" not in body
+    assert json.loads(body)["event"] == {
+        "kind": "question_asked",
+        "artifact_id": "a1",
+        "agent": "seat-a",
+        "actor": "an-app",
+        "ref_id": "dec_9",
+        "summary": "",
+        "note": "",
+        "session": "seat-a/1",
+        "data": {"title": "A page"},
+        "id": "ev_1",
+    }
+    assert ev.summary == "SECRET-QUESTION-TEXT" and "options" in ev.data  # untouched
+
+
+def test_only_a_listed_kind_is_stripped(tmp_path, key):
+    hook = webhook.load_file(_sinks_file(tmp_path, _entry()))[0]
+    ev = _event(note="kept", data={"letter": "b", "x": 1})
+    doc = json.loads(webhook.build_request(hook, ev, AT)[0])["event"]
+    assert doc["summary"] == "answered" and doc["note"] == "kept"
+    assert doc["data"] == {"letter": "b", "x": 1}
+    assert set(webhook.WORDLESS_KINDS) == {"question_asked"}
+
+
 def test_a_retry_is_re_signed_with_a_fresh_sent_at(tmp_path, key):
     hook = webhook.load_file(_sinks_file(tmp_path, _entry()))[0]
     a, _ = webhook.build_request(hook, _event(), AT)

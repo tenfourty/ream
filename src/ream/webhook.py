@@ -18,6 +18,8 @@ generic envelope, with an Ed25519 signature over its exact bytes:
 
     {"key_id": "k1", "sent_at": "<ISO 8601 UTC>", "event": <Event.as_json()>}
 
+`question_asked` is the exception (`WORDLESS_KINDS`): no summary, no note, only the page title in `data`.
+
     Content-Type: application/json
     X-Ream-Signature: <base64 of the signature>
     X-Ream-Key-Id: k1
@@ -268,6 +270,28 @@ def register_all() -> list[str]:
 
 # --- the request ------------------------------------------------------------------
 
+# Kinds whose free text is another party's words, never sent by a webhook: kind -> the `data`
+# keys that stay. `summary` and `note` go out empty (the envelope keeps its shape) and any other
+# `data` key is dropped. A kind not listed is sent whole. `question_asked` (2 Dec 2026): the
+# question, options and context are the signed-in app's words, and what a webhook wakes must
+# read them fenced through `ream answers PAGE --question ID`. The page title is the page's own.
+WORDLESS_KINDS: dict[str, tuple[str, ...]] = {
+    "question_asked": ("title",),
+}
+
+
+def wire_event(event: events.Event) -> dict:
+    """`event.as_json()` as a webhook sends it: for a kind in `WORDLESS_KINDS`, with no
+    summary, no note and only the `data` keys listed there. The one place a webhook's
+    event document is built."""
+    doc = event.as_json()
+    keep = WORDLESS_KINDS.get(event.kind)
+    if keep is not None:
+        doc["summary"] = ""
+        doc["note"] = ""
+        doc["data"] = {k: v for k, v in (event.data or {}).items() if k in keep}
+    return doc
+
 
 # An IPv6 address is allowed only inside global unicast, so any range not listed below
 # (IPv4-translated ::ffff:0:0:0/96, unique-local, link-local, reserved) fails closed.
@@ -329,7 +353,7 @@ def build_request(
     doc = {
         "key_id": hook.key_id,
         "sent_at": sent_at.astimezone(UTC).isoformat(),
-        "event": event.as_json(),
+        "event": wire_event(event),
     }
     body = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()
     if len(body) > MAX_BODY_BYTES:

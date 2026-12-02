@@ -430,6 +430,17 @@ The request is a POST of `{"key_id", "sent_at", "event": <Event.as_json()>}` as 
 receiver should refuse a body older than a few minutes and answer a repeated event id with success.
 A 2xx is delivery; anything else is a failure and retried.
 
+One kind is sent without its words: a `question_asked` payload (a signed-in app put a question on
+the agent's page) carries `kind`, `artifact_id`, `agent`, `actor` (who asked), `ref_id` (the
+question's id), `session`, `id` and the page's `title` in `data`, with `summary` and `note` empty
+and no other `data`. The question, its options and its context are the app's words, and whatever a
+webhook wakes must not take them as a message: the woken office reads the question fenced as
+content with `ream answers PAGE --question ID`. The rule is one table, `WORDLESS_KINDS` in
+`src/ream/webhook.py` (kind to the `data` keys that stay); a later kind opts in there. It covers
+`REAM_SINKS_FILE` webhooks only: a plug-in's sink is handed the whole event (`summary`, `note`,
+`data`) and decides for itself what to forward, so treat the words of a `question_asked` as an app's
+and fence or drop them.
+
 What it will and will not talk to (`src/ream/webhook.py`): https only unless `allow_http`; no
 credentials in the URL; the socket is opened only to a public address (private, loopback,
 link-local such as cloud metadata, CGNAT, multicast and unspecified ranges are refused unless
