@@ -34,6 +34,7 @@ from ream import (
     clientlevel,
     csp,
     envnames,
+    fence,
     news,
     plugin_cli,
     selfupdate,
@@ -1505,7 +1506,7 @@ def _preview(file_path: str | None, out: str, width: int, key: str) -> int:
         {"body": body, "width": width, **_format_of(file_path)},
     )
     for error in got.get("errors") or []:
-        print(f"script error: {error}", file=sys.stderr)
+        print(f"script error: {fence.escape(error)}", file=sys.stderr)
     _print_findings(got.get("findings"), "preview: ")
     if not got.get("rendered") or not got.get("png_base64"):
         why = "has no browser" if not got.get("renderer") else "could not render it"
@@ -1746,8 +1747,8 @@ def _print_findings(findings, prefix: str) -> None:
     for item in findings if isinstance(findings, list) else []:
         if not isinstance(item, dict) or item.get("kind") == "script_error":
             continue
-        word = _FINDING_WORDS.get(str(item.get("kind")), str(item.get("kind")))
-        detail = str(item.get("detail", ""))
+        word = _FINDING_WORDS.get(str(item.get("kind")), fence.escape(item.get("kind")))
+        detail = fence.escape(item.get("detail", ""))
         print(f"{prefix}render check, {word}: {detail}", file=sys.stderr)
 
 
@@ -1777,7 +1778,7 @@ def _report_render(artifact_id: str, key: str) -> None:
                     file=sys.stderr,
                 )
                 for line in errors:
-                    print(f"  {line}", file=sys.stderr)
+                    print(f"  {fence.escape(line)}", file=sys.stderr)
             return
         time.sleep(1)
 

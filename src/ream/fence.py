@@ -29,6 +29,26 @@ _BODY_CONTROL = re.compile(
     r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
 )
 
+# `escape` shows that same set, plus a newline (its text is printed as one line) and the
+# direction marks U+061C, U+200E and U+200F. The fence keeps those marks, so right-to-left
+# text in a body still reads; an error message has no use for one, so they are made visible.
+_ESCAPED = re.compile(_BODY_CONTROL.pattern + "|[\n\u061c\u200e\u200f]")
+
+
+def _visible(found: re.Match[str]) -> str:
+    char = found.group()
+    if char == "\n":
+        return "\\n"
+    code = ord(char)
+    return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
+
+
+def escape(text: object) -> str:
+    """`text` for one line of a terminal, with every character `fence` would strip, a
+    newline and the direction marks written out instead (`\\x1b`, `\\u2028`, `\\u202e`,
+    `\\n`) so it is seen and never dropped silently. A tab stays; a backslash is left."""
+    return _ESCAPED.sub(_visible, "" if text is None else str(text))
+
 
 def label_of(written_by: str | None) -> str:
     """The writer's name as it goes in the fence's label: one line, no control character, at

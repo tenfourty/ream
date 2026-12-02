@@ -1910,3 +1910,13 @@ the existing `GET /pages/{id}/decisions?open_only=true`, no server change; an ol
 otherwise wake every wait). A waiter with no office (`--all-teams`, no label) keeps no such file and has no
 "own pages" to scope to, so it does not look. Tools go to client level 16. Tests
 `tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.16.
+
+### The client prints render text with control and format characters escaped (2 Dec 2026)
+
+**Chosen:** the findings of the render check and a page's script errors (`ream publish`, `ream update`,
+`ream publish --preview`) are written to stderr through `fence.escape`: the control characters, line and
+paragraph separators and bidi overrides and isolates `fence` strips from a body, plus a newline and the
+direction marks U+061C, U+200E and U+200F, come out as `\xNN` / `\uNNNN` / `\n`. One set, in `fence.py`: the
+fence keeps the direction marks so right-to-left text in a body still reads, and `escape` shows them, since an
+error message has no use for one. Escaping rather than stripping so the text stays visible. Tools go to client
+level 17. Tests `tests/test_fence.py`, `tests/test_client.py`. Tracker item runcove-5t3oj.140.

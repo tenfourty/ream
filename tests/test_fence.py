@@ -103,3 +103,21 @@ def test_fence_imports_only_the_standard_library():
     source = Path(fence.__file__).read_text(encoding="utf-8")
     imports = set(re.findall(r"^(?:import|from) (\w+)", source, re.MULTILINE))
     assert imports <= {"__future__", "re", "secrets"}
+
+
+def test_escape_writes_out_what_the_fence_would_strip():
+    hostile = (
+        "a\x1b[2Jb\u2028c\u2029d\u202ee\u2066f\u200eg\u200fh\u061ci\x07j\x7fk\x85l"
+    )
+    shown = fence.escape(hostile)
+    assert shown == (
+        "a\\x1b[2Jb\\u2028c\\u2029d\\u202ee\\u2066f\\u200eg\\u200fh\\u061ci\\x07j\\x7fk\\x85l"
+    )
+    # a superset of the fence's set: nothing the fence strips comes out of escape raw
+    for char in "\x1b\x07\x7f\x85\u2028\u2029\u202e\u2066\u2069":
+        assert fence._BODY_CONTROL.search(char)
+        assert char not in fence.escape(f"a{char}b")
+    assert fence.escape("one\ntwo\r\nthree") == "one\\ntwo\\x0d\\nthree"
+    assert fence.escape("tab\there, café, 日本") == "tab\there, café, 日本"
+    assert fence.escape(None) == ""
+    assert fence.escape(7) == "7"

@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-02e",
+        "`ream` now prints the render check's findings and a page's script errors, in `ream publish`, `ream update` and `--preview`, with control, line-separator and direction characters written out visibly (`\\x1b`, `\\u2028`, `\\u202e`, a newline as `\\n`) instead of raw, so each stays on its own line and reads as it was sent. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 17; `ream --version` shows your level.",
+    ),
+    (
         "2026-12-02d",
         "`ream wait` now also looks, when it starts, for questions {{owner_their}} signed-in Claude asked on your pages that are still open and unanswered, and wakes on them (exit 10, the same fixed `QUESTION ASKED` line, the question itself still read through `ream answers PAGE --question ID`). Before, a question asked while you were handling an earlier wake was behind the wait's starting point and was never reported. A question already shown is not shown again for an hour while it stays open. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 16; `ream --version` shows your level.",
     ),

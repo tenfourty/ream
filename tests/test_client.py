@@ -1914,3 +1914,59 @@ def test_ream_readers_set_without_a_list_in_the_answer_exits_1(
     assert "did not confirm the readers" in capsys.readouterr().err
     assert client.readers_main([page_id, "--key-file", str(path)]) == 1
     assert "did not answer a list of readers" in capsys.readouterr().err
+
+
+_HOSTILE = "boom\u2028fake line\u202e\u200f\x1b[2J\u2029\x07end"
+_SHOWN = "boom\\u2028fake line\\u202e\\u200f\\x1b[2J\\u2029\\x07end"
+
+
+def _assert_only_escaped(err: str, *where: str) -> None:
+    assert _SHOWN in err
+    for char in "\u2028\u2029\u202e\u200f\x1b\x07":
+        assert char not in err
+    for line in err.splitlines():
+        assert line.startswith(where), line
+
+
+def test_findings_print_with_control_and_format_characters_escaped(capsys):
+    client._print_findings(
+        [
+            {"kind": "script_error", "detail": "left to its own lines"},
+            {"kind": "blank", "detail": _HOSTILE},
+            {"kind": "odd\u2028kind", "detail": "x\ny"},
+        ],
+        "preview: ",
+    )
+    err = capsys.readouterr().err
+    _assert_only_escaped(err, "preview: render check, ")
+    assert "odd\\u2028kind: x\\ny" in err
+    assert "left to its own lines" not in err
+
+
+def test_the_publish_report_escapes_script_errors_and_findings(monkeypatch, capsys):
+    report = {
+        "rendered": True,
+        "errors": [_HOSTILE],
+        "findings": [{"kind": "blank", "detail": _HOSTILE}],
+    }
+    monkeypatch.setattr(client, "_request", lambda *a, **k: report)
+    client._report_render("abc", "key")
+    err = capsys.readouterr().err
+    assert err.count(_SHOWN) == 2
+    _assert_only_escaped(err, "render check, ", "WARNING: ", "  boom")
+
+
+def test_preview_escapes_script_errors_and_findings(tmp_path, monkeypatch, capsys):
+    page = tmp_path / "page.html"
+    page.write_text("<!doctype html><title>t</title><p>x</p>")
+    got = {
+        "rendered": False,
+        "renderer": True,
+        "errors": [_HOSTILE],
+        "findings": [{"kind": "blank", "detail": _HOSTILE}],
+    }
+    monkeypatch.setattr(client, "_request", lambda *a, **k: got)
+    assert client._preview(str(page), str(tmp_path / "s.png"), 390, "key") == 3
+    err = capsys.readouterr().err
+    assert err.count(_SHOWN) == 2
+    _assert_only_escaped(err, "script error: ", "preview: render check, ", "no preview")
