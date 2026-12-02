@@ -1828,3 +1828,36 @@ cached scripts. No news entry: nothing an agent's tools or API gains. Tests
 **Evidence:** Jeremy reported "Ream pages are very slow to load" in #hq-artifacts on 1 Dec 2026
 15:27Z; the server log showed the page served in 60 ms and the two 25 s holds; curl's ALPN check showed
 the home proxy accepts only http/1.1. Tracker item runcove-5t3oj.182.
+
+## MCP sign-in: how a Claude's relayed answer counts, how a Claude's question wakes an office, and who may connect first (1 Dec 2026)
+
+Three choices on the owner's signed-in Claude (MCP sign-in, piece 4 of the connect-your-Claude work),
+each taken as the first option.
+
+**Chosen, a relayed answer:** an answer his signed-in Claude passes on from its chat counts like any
+relayed answer. It closes the question and tells the asking agent; the card says "via claude.ai", with
+the words he said; and his own tap on the page still wins (on a plain question the relay is refused once
+he has tapped, on a form it fills only the fields he left). This is how `record_answer` already behaved
+(`docs/mcp.md`, "What relay means for a connected app"; `tests/test_mcp_relay.py`), so nothing was built.
+
+**Chosen, the wake:** when his Claude asks a question on an office's page, the office is woken by a
+fixed line and the question's link, never the question's text and never any other word the app wrote (its
+options, context or topic). `ream wait` wakes on the `question_asked` event, also with `--answers-only`
+(a question is not a comment, and nothing else tells the office), prints `QUESTION ASKED on your page:
+<link>` (or one JSON line of ids, who asked and the link) and exits 10, a code of its own beside 3
+(timed out) and 9 (set aside). The event carries the page's session so the office that owns the page on a
+shared key is the one woken. The office reads the question through Ream, where text from an app comes back
+fenced as content. Tools go to client level 13 so installed tools update and stop skipping the event.
+Tests `tests/test_wait_question_asked.py`, `tests/test_mcp_wait.py`.
+
+**Chosen, who may connect first:** until one full round trip (connect, ask, answer) has worked, only
+Claude.ai may connect with his sign-in: the deployment sets `REAM_MCP_ALLOWED_CLIENT_HOSTS=claude.ai`.
+Widening it to another client takes a new decision.
+
+**Not chosen:** printing the question in the wake (an app's words would sit in the office's
+instructions); an answers-only wait that stays silent (the question would be lost to it); letting a
+relay replace his tap.
+
+**Evidence:** Jeremy answered (a) to each of the three lettered questions in #hq-artifacts on 1 Dec 2026
+(decisions d_01M8R86HWN7DW44QEK3277J199, d_01M8R86M6VQK3NK7BZG8NE88Q2 and d_01M8R8751CR71E13XGB5X7AP29).
+Tracker items runcove-5t3oj.92 and runcove-5t3oj.181.

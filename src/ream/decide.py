@@ -505,6 +505,11 @@ _ASIDE_EVENTS = {"decision_set_aside": "set_aside", "decision_reopened": "reopen
 # question it was waiting on is set aside. Distinct from 3 (timeout) and 4-8 (review).
 _SET_ASIDE_EXIT = 9
 
+# Exit code of a wait that was woken by a question the owner's signed-in Claude asked on
+# one of this office's pages (`question_asked`, 1 Dec 2026). Distinct from 0 (answers), 3
+# (timeout), 4-8 (review) and 9 (set aside): the caller branches on it.
+_QUESTION_EXIT = 10
+
 
 def _aside_view(row: dict) -> dict:
     """An event row as the `--json` shape a waiter prints for it."""
@@ -535,6 +540,57 @@ def _aside_text(view: dict, question: str) -> str:
         f"{label} {view['decision']}  {question}\n"
         f"  page {view['page']} {view['why']}{by}{at}; asked by {asked}; {tail}"
     )
+
+
+def _question_link(base: str, key: str, page: str, decision: str | None) -> str | None:
+    """The gallery link to a question on `page` (its `page_url`, which the server builds from
+    its settings, and the question's anchor), or None when the page cannot be read now."""
+    try:
+        found = _request("GET", f"{base}/pages/{page}", key, None) or {}
+    except HTTPFailure:
+        return None
+    url = found.get("page_url")
+    if not url:
+        return None
+    return f"{url}#q-{decision}" if decision else str(url)
+
+
+def _question_view(row: dict, link: str | None) -> dict:
+    """A `question_asked` event as the `--json` shape a waiter prints: ids, who asked, when and
+    where. Never the question, its options, its context or its topic: those are the app's own
+    words, and a wake is read as an instruction (decision of 1 Dec 2026). The office reads the
+    question through Ream, which fences it as content."""
+    return {
+        "event": "question_asked",
+        "decision": row.get("ref_id"),
+        "page": row.get("artifact_id"),
+        "by": row.get("actor"),
+        "at": row.get("created_at"),
+        "session": row.get("session"),
+        "link": link,
+    }
+
+
+def _question_text(view: dict) -> str:
+    """The fixed line for a terminal, and a second line of ids."""
+    where = view["link"] or f"page {view['page']}"
+    return (
+        f"QUESTION ASKED on your page: {where}\n"
+        f"  decision {view['decision']} on page {view['page']}; asked by {view['by']}"
+    )
+
+
+def _print_question_asked(rows: list[dict], base: str, key: str, args) -> None:
+    links: dict[tuple[str, str | None], str | None] = {}
+    for row in rows:
+        ident = (row.get("artifact_id") or "", row.get("ref_id"))
+        if ident not in links:
+            links[ident] = _question_link(base, key, *ident)
+        view = _question_view(row, links[ident])
+        if args.json:
+            print(json.dumps(view, separators=(",", ":")), flush=True)
+        else:
+            print(_question_text(view), flush=True)
 
 
 def _print_aside(views: list[tuple[dict, str]], args) -> None:
@@ -1110,8 +1166,15 @@ def _wait(args, key: str, base: str) -> int:
     read them -- and every agent was left to hand-write its own listener.
 
     Exit codes a caller can branch on: 0 answers printed; 3 nothing by the
-    timeout (ask again); 9 set aside (below); 1 refused (the key); 2 usage. Built
-    to run as a background task that wakes its agent when it exits.
+    timeout (ask again); 9 set aside (below); 10 a question was asked (below); 1 refused
+    (the key); 2 usage. Built to run as a background task that wakes its agent when it exits.
+
+    QUESTION ASKED (1 Dec 2026). When the owner's signed-in Claude asks a question on
+    this office's page, the journal gets a `question_asked` event and this wakes on it, even
+    with --answers-only, prints `QUESTION ASKED on your page: <link>` and exits 10. The wake
+    carries the link and ids only, never the question or any other word the app wrote (a wake
+    is read as an instruction); read the question through Ream, which fences it as content.
+    Re-arm the wait after.
 
     SET ASIDE (2 Nov 2026). Archiving or binning a page parks its open questions
     (they are not closed). A waiter with `--page` whose every open question there
@@ -1394,6 +1457,20 @@ def _wait(args, key: str, base: str) -> int:
                 ],
                 args,
             )
+        # A question the person's own Claude asked on this office's page: reported, never
+        # skipped. The wake prints ids and a link and exits; an answer that landed with it
+        # was not reported, and the next wait's first look prints it. Wakes with
+        # --answers-only too: nothing else tells the office, and it is not a comment.
+        asked = [
+            r
+            for r in rows
+            if r.get("kind") == "question_asked"
+            and (not page or r.get("artifact_id") == page)
+            and _belongs(r.get("session"), office, key_agent)
+        ]
+        if asked:
+            _print_question_asked(asked, base, key, args)
+            return _QUESTION_EXIT
         if woke or time.monotonic() >= next_due[0]:
             found, waiting_threads = look()
             # A reopened thread is reported whether or not it is owed a reply and
@@ -2069,13 +2146,16 @@ def build_parser() -> argparse.ArgumentParser:
     waiting = subs.add_parser(
         "wait",
         help="block until {{owner_they}} answer{{owner_s}}, print the answer, exit 0 (3 if nothing by --timeout;"
-        " 9 if --page's questions are all set aside because the page was archived or binned)",
+        " 9 if --page's questions are all set aside because the page was archived or binned;"
+        " 10 if a question was asked on your page by {{owner_their}} signed-in Claude)",
         description=(
             "Block until {{owner_they}} answer{{owner_s}}, print the answer. Exit codes: 0 an answer was"
             " printed; 3 nothing by --timeout (a time limit, not a failure: re-arm it);"
             " 9 the question was set aside because its page was archived or binned"
             " (unarchiving or restoring reopens it: re-arm when you see"
-            " decision_reopened); 1 refused (the key); 2 usage."
+            " decision_reopened); 10 {{owner_their}} signed-in Claude asked a question on your page"
+            " (the line gives its link and never the question: read it through Ream, then re-arm);"
+            " 1 refused (the key); 2 usage."
         ),
     )
     waiting.add_argument(
@@ -2110,7 +2190,7 @@ def build_parser() -> argparse.ArgumentParser:
     waiting.add_argument(
         "--answers-only",
         action="store_true",
-        help="do not wake for {{owner_their}} comments",
+        help="do not wake for {{owner_their}} comments (a question {{owner_their}} Claude asked still wakes it)",
     )
     waiting.add_argument(
         "--review", metavar="REVIEW-ID", help="wait for the verdict on this review"

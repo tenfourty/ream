@@ -921,6 +921,13 @@ def ask(
                 # The page's agent is told a question was put on its page, as a comment
                 # would tell it: a journal event it can wait on, and the same nudge. The
                 # question itself is the asker's, so it is not offered the answer.
+                # The session is the page's latest version's, as a comment's event
+                # carries it: on a key shared by several offices, it is what tells the
+                # office that owns the page (`ream wait` hears only its own office).
+                page_session = conn.execute(
+                    "select session from version where artifact_id = %s and n = %s",
+                    (artifact_id, version_n),
+                ).fetchone()[0]
                 emissions.append(
                     events.emit(
                         conn,
@@ -932,6 +939,7 @@ def ask(
                             ref_id=decision_id,
                             summary=question,
                             note=question,
+                            session=page_session,
                             data={"title": owned[1], "nudge_note": ""},
                         ),
                     )
