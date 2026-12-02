@@ -32,6 +32,10 @@ from ream.db import TRANSIENT, Database, in_list
 # "decision_answered" has a live producer this slice, so wiring up the other
 # two later is a line of code at a new call site, never a migration to widen
 # what this journal accepts.
+# `data` key set to True on an event whose summary and note are a signed-in app's words
+# (a comment an app wrote): a webhook sends it without them, a plug-in is told to do the same.
+APP_WORDS = "app_words"
+
 KINDS = (
     "decision_answered",
     "comment_added",

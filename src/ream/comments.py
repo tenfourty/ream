@@ -940,6 +940,16 @@ def add(
             # "something happened on your page that you did not do", and a
             # seat woken by its own reply is a watcher crying wolf.
             owner_emission = None
+            # A signed-in app's words are untrusted text: its events say so (`data`
+            # `app_words`), and a webhook sends them without the body (`webhook.wire_event`).
+            app_marker: dict = (
+                {events.APP_WORDS: True}
+                if author_kind == "agent"
+                and conn.execute(
+                    "select 1 from mcp_agent where agent = %s", (author,)
+                ).fetchone()
+                else {}
+            )
             replier_emissions: list[events.Emission] = []
             watcher_emissions: list[events.Emission] = []
             if not held and (
@@ -968,7 +978,7 @@ def add(
                         note=_event_note(kind, body),
                         session=page_session,
                         # The journal carries his words; the nudge never did.
-                        data={"title": title, "nudge_note": ""},
+                        data={"title": title, "nudge_note": "", **app_marker},
                     ),
                 )
             # Under his note, every AGENT already in the thread hears his
@@ -1012,7 +1022,7 @@ def add(
                                 ref_id=comment_id,
                                 note=_event_note(kind, body),
                                 session=replier_session,
-                                data={"title": title, "nudge_note": ""},
+                                data={"title": title, "nudge_note": "", **app_marker},
                             ),
                         )
                     )
@@ -1035,6 +1045,7 @@ def add(
                     # The owner's own plain words ride in `note`, which the MCP fence returns
                     # bare; the summary (a mark's quote is the page's text) never is.
                     note=body if author_kind == "human" and not LABEL.get(kind) else "",
+                    data=app_marker,
                 )
                 if watcher_emissions and callers_txn and after_commit is None:
                     raise ValueError(

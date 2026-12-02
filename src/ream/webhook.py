@@ -18,7 +18,8 @@ generic envelope, with an Ed25519 signature over its exact bytes:
 
     {"key_id": "k1", "sent_at": "<ISO 8601 UTC>", "event": <Event.as_json()>}
 
-`question_asked` is the exception (`WORDLESS_KINDS`): no summary, no note, only the page title in `data`.
+`question_asked` is the exception (`WORDLESS_KINDS`), and so is any event marked `app_words` (a
+signed-in app's comment): no summary, no note, only the page title in `data`.
 
     Content-Type: application/json
     X-Ream-Signature: <base64 of the signature>
@@ -286,6 +287,9 @@ def wire_event(event: events.Event) -> dict:
     event document is built."""
     doc = event.as_json()
     keep = WORDLESS_KINDS.get(event.kind)
+    if keep is None and (event.data or {}).get(events.APP_WORDS):
+        # A comment a signed-in app wrote (`events.APP_WORDS`, set where it is emitted).
+        keep = ("title", events.APP_WORDS)
     if keep is not None:
         doc["summary"] = ""
         doc["note"] = ""

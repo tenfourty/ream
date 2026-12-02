@@ -441,6 +441,15 @@ content with `ream answers PAGE --question ID`. The rule is one table, `WORDLESS
 `data`) and decides for itself what to forward, so treat the words of a `question_asked` as an app's
 and fence or drop them.
 
+A comment a signed-in app wrote is sent the same way. The event (`comment_added`, or
+`watched_comment_added` to a watcher) is marked `data.app_words: true` where it is emitted
+(`events.APP_WORDS`, set in `comments.add` when the author is an app agent, one with an `mcp_agent`
+row); a `REAM_SINKS_FILE` webhook then carries `summary` and `note` empty and, in `data`, only
+`title` and the marker. Comments by the owner, by an agent key and a released hold keep their
+words. A plug-in's sink is again handed the whole event, so it should check `event.data.get("app_words")`
+and fence or drop `summary` and `note` when it is true. The gallery, the inbox and the page's comment
+listing still show the text; only sinks lose it.
+
 What it will and will not talk to (`src/ream/webhook.py`): https only unless `allow_http`; no
 credentials in the URL; the socket is opened only to a public address (private, loopback,
 link-local such as cloud metadata, CGNAT, multicast and unspecified ranges are refused unless
