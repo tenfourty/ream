@@ -191,6 +191,11 @@ SPIN_WEBRTC = (
 )
 
 
+# A control (STUN must leave) stops at its first datagram, so more tries cost only
+# when it is failing; 3 missed every time once (run 109439, the shot path).
+CONTROL_TRIES = 8
+
+
 def _try_spin(path: str, tries: int) -> list[str]:
     listener = _Listener()
     try:
@@ -261,7 +266,7 @@ def test_a_page_reaches_nothing(path, way, monkeypatch):
 @needs_browser
 @pytest.mark.parametrize("path", PATHS)
 def test_the_spin_page_sends_stun_with_the_block_off(path, block_off):
-    assert "<udp>" in _try_spin(path, 3), f"{path}: no STUN from the spin page"
+    assert "<udp>" in _try_spin(path, CONTROL_TRIES), f"{path}: no STUN from the spin page"
 
 
 # TWO things stop the as-shipped WebRTC page's STUN, each enough alone (measured in
@@ -295,7 +300,7 @@ def test_stun_leaves_without_the_webrtc_flags(path, monkeypatch):
     # The control for the one above: the same, minus the two WebRTC flags.
     monkeypatch.setattr(rendercore, "_Offline", _Open)
     monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
-    assert "<udp>" in _try_spin(path, 3), f"{path}: no STUN without the WebRTC flags"
+    assert "<udp>" in _try_spin(path, CONTROL_TRIES), f"{path}: no STUN without the WebRTC flags"
 
 
 @needs_browser
