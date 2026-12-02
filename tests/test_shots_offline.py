@@ -266,7 +266,9 @@ def test_a_page_reaches_nothing(path, way, monkeypatch):
 @needs_browser
 @pytest.mark.parametrize("path", PATHS)
 def test_the_spin_page_sends_stun_with_the_block_off(path, block_off):
-    assert "<udp>" in _try_spin(path, CONTROL_TRIES), f"{path}: no STUN from the spin page"
+    assert "<udp>" in _try_spin(path, CONTROL_TRIES), (
+        f"{path}: no STUN from the spin page"
+    )
 
 
 # TWO things stop the as-shipped WebRTC page's STUN, each enough alone (measured in
@@ -300,7 +302,9 @@ def test_stun_leaves_without_the_webrtc_flags(path, monkeypatch):
     # The control for the one above: the same, minus the two WebRTC flags.
     monkeypatch.setattr(rendercore, "_Offline", _Open)
     monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
-    assert "<udp>" in _try_spin(path, CONTROL_TRIES), f"{path}: no STUN without the WebRTC flags"
+    assert "<udp>" in _try_spin(path, CONTROL_TRIES), (
+        f"{path}: no STUN without the WebRTC flags"
+    )
 
 
 @needs_browser
