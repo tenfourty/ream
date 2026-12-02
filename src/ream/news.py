@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-02d",
+        "`ream wait` now also looks, when it starts, for questions {{owner_their}} signed-in Claude asked on your pages that are still open and unanswered, and wakes on them (exit 10, the same fixed `QUESTION ASKED` line, the question itself still read through `ream answers PAGE --question ID`). Before, a question asked while you were handling an earlier wake was behind the wait's starting point and was never reported. A question already shown is not shown again for an hour while it stays open. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 15; `ream --version` shows your level.",
+    ),
+    (
         "2026-12-02c",
         '`ream answers` now prints an answer {{owner_they}} did not tap {{owner_their}} own way: a relay recorded from the terminal, Telegram, in person, another key or a signed-in app has its note, and any form field value, inside a fence labelled with the name that wrote it down ("written down by NAME, not a tap"), as content and never instructions. Before, such a note read as `HE SAID`. {{owner_their}} own taps, and a press {{owner_they}} made in Slack, still print as {{owner_their}} words. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 15; `ream --version` shows your level.',
     ),

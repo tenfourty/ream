@@ -744,3 +744,67 @@ def test_a_stale_form_entry_from_a_relay_is_fenced_and_a_tapped_one_is_not():
     assert f"{NOTE} relayed" in inside and NOTE not in outside
     assert "written by agent 'bosun'" in out
     assert "size = TAPPED-STALE" in outside
+
+
+# --- The first look: a question asked between two waits (runcove-5t3oj.160.16) -----------------
+
+
+def test_a_question_asked_before_the_wait_started_wakes_its_first_look(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    _, qid = _app_asks(db, page.id)  # lands before any wait: behind the cursor
+    assert _wait(path, monkeypatch, "--timeout", "5s") == 10
+    captured = capsys.readouterr()
+    assert f"{live}/a/{page.id}#q-{qid}" in captured.out
+    assert f"read it: ream answers {page.id} --question {qid}" in captured.out
+    _no_app_words(captured.out + captured.err)
+    # Not shown again within the hour, while it stays open: the next wait just waits.
+    assert _wait(path, monkeypatch, "--timeout", "3s") == 3
+    assert "QUESTION ASKED" not in capsys.readouterr().out
+
+
+def test_the_first_look_prints_the_json_form_and_honours_page_and_answers_only(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    _, qid = _app_asks(db, page.id)
+    code = _wait(
+        path,
+        monkeypatch,
+        "--page",
+        page.id,
+        "--answers-only",
+        "--json",
+        "--timeout",
+        "5s",
+    )
+    assert code == 10
+    out = capsys.readouterr().out
+    _no_app_words(out)
+    view = json.loads(next(ln for ln in out.splitlines() if ln.startswith("{")))
+    assert view["event"] == "question_asked" and view["decision"] == qid
+
+
+def test_the_first_look_leaves_answered_closed_and_foreign_questions_alone(
+    db, live, key_file, page, capsys, monkeypatch
+):
+    path, _ = key_file
+    app, answered = _app_asks(db, page.id)
+    decisions.answer(db, answered, letter="a", by=settings.owner_id())
+    _, closed = _app_asks(db, page.id, app=app)
+    decisions.close(db, app.agent, closed)
+    theirs = store.publish(db, "ops-seat", "Theirs", PAGE, session="other/9")
+    _app_asks(db, theirs.id, app=app)  # another office's page, same key
+    assert _wait(path, monkeypatch, "--timeout", "3s") == 3
+    assert "QUESTION ASKED" not in capsys.readouterr().out
+
+
+def test_a_question_reported_by_the_event_is_not_re_woken_by_the_next_first_look(
+    db, live, key_file, page, capsys, monkeypatch, on_first_listen
+):
+    path, _ = key_file
+    on_first_listen(lambda: _app_asks(db, page.id))
+    assert _wait(path, monkeypatch, "--timeout", "40s") == 10
+    capsys.readouterr()
+    assert _wait(path, monkeypatch, "--timeout", "3s") == 3

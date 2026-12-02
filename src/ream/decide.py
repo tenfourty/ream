@@ -1158,6 +1158,11 @@ def _answer_mark(row: dict) -> str:
     return f"d:{row['id']}@{row.get('answered_at') or ''}"
 
 
+def _question_mark(decision: str) -> str:
+    # Per question: shown once, then again at most hourly while it stays open and unanswered.
+    return f"q:{decision}"
+
+
 def _thread_mark(thread: dict) -> str:
     # Per last message: his new reply in an old thread is news.
     return f"t:{thread['id']}@{thread['messages'][-1].get('id', '')}"
@@ -1374,6 +1379,67 @@ def _wait(args, key: str, base: str) -> int:
             )
         ]
 
+    def _note_asked(rows: list[dict]) -> None:
+        # Shown now: the next wait's first look leaves it alone for the hour.
+        if surfaced is not None:
+            surfaced.record([_question_mark(r["ref_id"]) for r in rows], time.time())
+
+    def open_app_questions() -> list[dict]:
+        """Open, unanswered, not-set-aside questions an app asked on this office's pages, as
+        the `question_asked` rows a wake prints, less any shown within the hour. Best effort:
+        an older server (no `asked_by` on a row) or a failed read gives none, as before."""
+        try:
+            if page:
+                thread_session({"artifact_id": page})  # fills page_sessions
+                ids = [page]
+            else:
+                thread_session({"artifact_id": None})
+                ids = list(page_sessions or {})
+            out = []
+            for pid in ids:
+                if not _belongs((page_sessions or {}).get(pid), office, key_agent):
+                    continue
+                try:
+                    rows = (
+                        _request(
+                            "GET",
+                            f"{base}/pages/{pid}/decisions?open_only=true",
+                            key,
+                            None,
+                        )
+                        or []
+                    )
+                except HTTPFailure as exc:
+                    if exc.status in (401, 403):
+                        raise
+                    continue
+                for r in rows:
+                    if (
+                        r.get("asked_by")
+                        and r.get("kind", "question") == "question"
+                        and not _answered(r)
+                        and not r.get("closed_at")
+                        and not r.get("set_aside")
+                    ):
+                        out.append(
+                            {
+                                "kind": "question_asked",
+                                "artifact_id": pid,
+                                "ref_id": r.get("id"),
+                                "actor": r["asked_by"],
+                                "created_at": r.get("created_at"),
+                                "session": (page_sessions or {}).get(pid),
+                            }
+                        )
+        except HTTPFailure as exc:
+            if exc.status in (401, 403):
+                raise
+            return []
+        if surfaced is None:
+            return out
+        now = time.time()
+        return [r for r in out if surfaced.due_at(_question_mark(r["ref_id"])) <= now]
+
     next_due = [float("inf")]
     page_gone = False
 
@@ -1443,8 +1509,17 @@ def _wait(args, key: str, base: str) -> int:
     _request("GET", f"{base}/events?since=999999999999", key, None, headers_out=headers)
     cursor = int(_header(headers, "cursor") or "0")
     found, waiting_threads = look()
-    if found or waiting_threads:
-        return report(found, waiting_threads)
+    # The first look also re-finds questions an app asked that are still open and unanswered
+    # on this office's pages: a `question_asked` event that landed between two waits (while
+    # the office handled an earlier wake) is behind the cursor and would never be seen.
+    asked_open = open_app_questions()
+    if found or waiting_threads or asked_open:
+        code = report(found, waiting_threads) if found or waiting_threads else 0
+        if asked_open:
+            _note_asked(asked_open)
+            _print_question_asked(asked_open, base, key, args)
+            return _QUESTION_EXIT
+        return code
 
     def page_questions() -> list[dict]:
         """This office's questions and reviews on the waited page."""
@@ -1609,6 +1684,7 @@ def _wait(args, key: str, base: str) -> int:
                 if not asked:
                     return code
         if asked:
+            _note_asked(asked)
             _print_question_asked(asked, base, key, args)
             return _QUESTION_EXIT
         if (
