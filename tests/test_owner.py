@@ -632,9 +632,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # skill.md and the artifacts-decide help re-taken on 2 Dec 2026 for the question wake (`ream wait` exits 10 on a question his Claude asked: the exit code and the --answers-only note are named in the wait help and the onboarding text); agents.txt, agent.json, the artifacts-publish help and the news tail did not move.
 # the artifacts-decide help re-taken again on 2 Dec 2026 (review of the question wake: the wait help says answers, a reopened thread or a SET ASIDE line from the same moment are printed with it and the code is still 10); nothing else moved.
 # the artifacts-decide help re-taken on 2 Dec 2026 (`answers --question ID` and the wait help naming it, so an office can read a question his Claude asked); nothing else moved (the news entry 2026-12-02b is added in front of the tail).
+# skill.md re-taken on 2 Dec 2026: the question-wake sentence names `ream answers <page> --question <id>` instead of "read it through Ream"; agents.txt, agent.json and the help digests did not move.
 GOLDEN = {
     "agents.txt": "01c2cc77ac16ef0ea060f419f54117302c39fb5adaf8a801296c27e2ac9f45d5",
-    "skill.md": "51ea90e1fa1fe9ae1d0e4b480ac0a99d55dd645cb285c28ca83e5e96b221ac3b",
+    "skill.md": "728f1649a1b83b7674b95bf66c76602301bc5065bf162ab4e92cfdc55825cc86",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"

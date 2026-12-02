@@ -371,7 +371,7 @@ def _fmt(row: dict) -> str:
         where.append(f'on "{title}"' + (f" [{seat}]" if seat else ""))
     if asker:
         where.append(
-            f"asked by {fence.label_of(asker)}, not you: the answer goes to it"
+            f"asked by {fence.label_of(asker)!r}, not you: the answer goes to it"
         )
     else:
         asked_by = row.get("session")
@@ -405,7 +405,19 @@ def _fmt(row: dict) -> str:
             f"({chosen}) {letters.get(chosen, '')}"
         )
         if row.get("answer_note"):
-            lines.append(f"  HE SAID: {row['answer_note']}")
+            if asker and source != "page":
+                # An app that asked can record an answer on its own question, so this note
+                # is the app's text, not his: fenced under whoever wrote it down.
+                writer = row.get("recorded_by") or asker
+                lines.append(
+                    f"  THE RECORDED ANSWER'S NOTE (written down by "
+                    f"{fence.label_of(writer)!r}, not a tap): "
+                    + fence.fence(
+                        str(row["answer_note"]), writer, "the recorded answer"
+                    )
+                )
+            else:
+                lines.append(f"  HE SAID: {row['answer_note']}")
         when = row.get("said_at") or row.get("answered_at")
         if when:
             lines.append(f"  when: {when}")
@@ -463,15 +475,18 @@ def _fmt(row: dict) -> str:
     # The thread under his note, so `answers` shows the conversation and not
     # only the letter and the note.
     for reply in row.get("replies") or []:
-        who = (
-            "HE REPLIED"
-            if reply.get("author_kind") == "human"
-            else f"{reply.get('author')} replied"
-        )
-        lines.append(
-            f"  REPLY ({(reply.get('created_at') or '')[:16]}, {who}): "
-            f"{reply.get('body') or ''}"
-        )
+        body = reply.get("body") or ""
+        author = reply.get("author")
+        if reply.get("author_kind") == "human":
+            who = "HE REPLIED"
+        elif asker:
+            # On a question an app asked, a thread's other voices are agents or apps too:
+            # the name is shown as data and the words fenced under it.
+            who = f"{fence.label_of(author)!r} replied"
+            body = fence.fence(body, author, "a reply")
+        else:
+            who = f"{author} replied"
+        lines.append(f"  REPLY ({(reply.get('created_at') or '')[:16]}, {who}): {body}")
     return "\n".join(lines)
 
 

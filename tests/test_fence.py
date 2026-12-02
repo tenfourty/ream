@@ -46,6 +46,15 @@ def test_control_characters_but_newline_and_tab_are_stripped_from_the_body():
     assert inner == "a[31mred\nb\tcd"
 
 
+def test_line_separators_and_bidi_overrides_are_stripped_for_a_terminal_only():
+    bidi = "\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    body = f"a{bidi}b\u200fc\u00e9"  # the right-to-left MARK and an accent stay
+    inner = fence.fence(body, "app").split("\n", 1)[1].rsplit("\n", 1)[0]
+    assert inner == "ab\u200fc\u00e9"
+    kept = fence.fence(body, "app", strip_controls=False)
+    assert kept.split("\n", 1)[1].rsplit("\n", 1)[0] == body
+
+
 def test_the_marker_is_checked_after_the_stripping(monkeypatch):
     # The body only holds the marker once its control characters are gone.
     tokens = iter(["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"])

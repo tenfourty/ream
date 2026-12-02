@@ -22,8 +22,12 @@ _LABEL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _LABEL_LIMIT = 120
 
 # What a terminal must not be handed from inside a fence: every control character but
-# newline and tab (an escape sequence could rewrite what is shown above the fence).
-_BODY_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# newline and tab (an escape sequence could rewrite what is shown above the fence), and the
+# Unicode line and paragraph separators and the bidirectional overrides and isolates
+# (U+2028, U+2029, U+202A-202E, U+2066-2069), which reorder or break what a terminal shows.
+_BODY_CONTROL = re.compile(
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
 
 
 def label_of(written_by: str | None) -> str:
@@ -46,8 +50,8 @@ def fence(
     """`body`, written by the agent `written_by`, fenced for a reader to take as content.
 
     With `strip_controls` (the default, for a terminal) every control character but newline
-    and tab is removed from the body first; the MCP path passes False and keeps the body
-    byte for byte. The marker is chosen after that, so it never appears in what is inside."""
+    and tab, the line and paragraph separators and the bidi overrides is removed from the
+    body first; the MCP path passes False and keeps the body byte for byte. The marker is chosen after that, so it never appears in what is inside."""
     if strip_controls:
         body = _BODY_CONTROL.sub("", body)
     label = label_of(written_by)
