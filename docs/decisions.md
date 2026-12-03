@@ -1927,6 +1927,8 @@ level 17. Tests `tests/test_fence.py`, `tests/test_client.py`. Tracker item runc
 **Chosen:** `EXPECTED_OWNERS` in `sec-private-check.sh` is exactly `jeremy`, `artifacts-sec-checker` and
 `homelab-maintainer`: the homelab maintainer office is an owner of `runcove-sec` (a member of its Owners team)
 by Jeremy's decision of 30 Nov 2026. Every other refusal of the Owners-team check is unchanged; the old two
-members, a fourth member and a substituted name all still turn the check red. The change must merge in the
-same window as homelab #1310, which adds the account to the Owners team, and not before: until then the team
-lacks the account and the check refuses. Tests: the Owners rows of `sec-private-check.sh --selftest`.
+members, a fourth member and a substituted name all still turn the check red. The change merges after
+homelab's `--grant-homelab-owner --confirm` run, read back (the account actually shown as an owner of
+`runcove-sec`), and not before: until then the team lacks the account and the check refuses. Merging homelab
+#1310 alone does not add the account. Tests: the Owners rows of `sec-private-check.sh --selftest`, including a
+case look-alike (`Jeremy`) and a prefix look-alike (`homelab-maintainer2`), both refused.

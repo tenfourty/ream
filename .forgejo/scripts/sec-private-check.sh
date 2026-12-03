@@ -444,9 +444,10 @@ check_runners() { # <repo> <job label>
 
 # The owners of the repository's organization, exactly: an owner can read and change every
 # repository, team, runner and secret of it, so any extra or missing one fails. A fixed list, never
-# read from the forge: the operator's own forge account and the checker account, which owns the
-# organization so that it may list the runners (judge_runners). This list changes only with
-# security's read.
+# read from the forge: the operator's own forge account, the checker account, which owns the
+# organization so that it may list the runners (judge_runners), and the homelab maintainer office
+# (Jeremy's decision of 30 Nov 2026). Names match exactly: case and prefixes are not folded. This
+# list changes only with security's read.
 EXPECTED_OWNERS="jeremy artifacts-sec-checker homelab-maintainer"
 
 # The total a list answer's X-Total-Count header gives, or nothing (pure).
@@ -1066,6 +1067,8 @@ selftest() {
   page_fixture mextra 4 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"},{"id":4,"login":"someone"}]'
   page_fixture mmissing 1 '[{"id":1,"login":"jeremy"}]'
   page_fixture mswapped 3 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":5,"login":"artifacts-maintainer"}]'
+  page_fixture mcase 3 '[{"id":1,"login":"Jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"}]'
+  page_fixture mprefix 3 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer2"}]'
   page_fixture mdup 3 '[{"id":1,"login":"jeremy"},{"id":1,"login":"jeremy"},{"id":3,"login":"homelab-maintainer"}]'
   page_fixture mmore 4 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"}]'
   page_fixture mnocount - '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"}]'
@@ -1092,6 +1095,10 @@ selftest() {
   expect_has "owners: only jeremy misses homelab too"     "o is missing the expected owner homelab-maintainer" "$(om 200 mmissing)"
   expect_has "owners: a swapped owner fails (extra)"      "not on the expected list: artifacts-maintainer" "$(om 200 mswapped)"
   expect_has "owners: a swapped owner fails (missing)"    "missing the expected owner homelab-maintainer" "$(om 200 mswapped)"
+  expect_has "owners: a case look-alike fails (extra)"    "not on the expected list: Jeremy" "$(om 200 mcase)"
+  expect_has "owners: a case look-alike fails (missing)"  "missing the expected owner jeremy" "$(om 200 mcase)"
+  expect_has "owners: a prefix look-alike fails (extra)"  "not on the expected list: homelab-maintainer2" "$(om 200 mprefix)"
+  expect_has "owners: a prefix look-alike fails (missing)" "missing the expected owner homelab-maintainer" "$(om 200 mprefix)"
   expect_has "owners: a login twice fails"                "names an account twice" "$(om 200 mdup)"
   expect_has "owners: members over one page fails"        "X-Total-Count says 4" "$(om 200 mmore)"
   expect_has "owners: members without a count fails"      "no X-Total-Count" "$(om 200 mnocount)"

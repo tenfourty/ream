@@ -164,7 +164,9 @@ Every `repo` run checks the ownership itself: it lists `runcove-sec`'s teams
 itself (org membership is not enough for the members list), which the checker has as an owner. The members must
 be exactly the operator's forge account `jeremy`, `artifacts-sec-checker` and `homelab-maintainer`
 (`EXPECTED_OWNERS` in
-the script, a fixed list never read from the forge; it changes only with security's read). The check
+the script, a fixed list never read from the forge, compared exactly: case and prefixes are not folded; it
+changes only with security's read, and the change that added `homelab-maintainer` merges only after homelab's
+`--grant-homelab-owner --confirm` run, read back as the account shown as an owner of `runcove-sec`). The check
 turns red, and the build stops, when:
 
 - an owner is added, or an expected one is removed;
