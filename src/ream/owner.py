@@ -98,13 +98,18 @@ class Refused(Exception):
 # Where an id already in use would collide with the rows `change_owner` moves onto it:
 # `person.id` is the primary key, and `mcp_agent` and `mcp_app` are unique per (person, client).
 # `agent_person` has no unique key on `person`, but a new owner id a person's machine already carries
-# would silently join that person's keys to the owner's.
+# would silently join that person's keys to the owner's. `folder` is unique per (owner, slug) and
+# `folder_alias` per (owner, old_slug): the owner's folders moving onto an id that has any would
+# clash on a shared slug. Refused on any holding, not only a clashing slug: the same rule as the
+# other holders, and a folder another id already owns is not the owner's to take in.
 # (`mcp_signin.person` has no unique key, so a clash there breaks nothing.)
 _HELD_BY: tuple[tuple[str, str], ...] = (
     ("person", "id"),
     ("mcp_agent", "person"),
     ("mcp_app", "person"),
     ("agent_person", "person"),
+    ("folder", "owner"),
+    ("folder_alias", "owner"),
 )
 
 
@@ -188,8 +193,8 @@ def change_owner(db: Database, new: str, *, dry_run: bool) -> dict[str, int]:
     """Move the database to owner id `new`: rewrite every stored column in one transaction
     and record `new`. Returns the rows changed (or that would change) per `table.column`,
     plus `service_meta`. Raises `Refused` for an invalid id, an id some agent already
-    holds, an id a person or an app agent's person already holds (the move would collide with
-    that row), an unrecorded database, or `new` equal to the stored one."""
+    holds, an id a person, an app agent's person or a folder's owner already holds (the move
+    would collide with that row), an unrecorded database, or `new` equal to the stored one."""
     if not OWNER_ID.fullmatch(new):
         raise Refused(f"invalid owner id {new!r}: must match {OWNER_ID.pattern!r}")
     counts: dict[str, int] = {}
@@ -217,7 +222,8 @@ def change_owner(db: Database, new: str, *, dry_run: bool) -> dict[str, int]:
                 " an owner id must not be an agent's name"
             )
         # The rows moved to `new` must not meet rows already there: `person.id` is the key and
-        # the app tables are unique per (person, client). Said before anything is written.
+        # the app tables are unique per (person, client), the folder tables per (owner, slug).
+        # Said before anything is written.
         held = [
             f"{table}.{col}"
             for table, col in _HELD_BY
@@ -230,7 +236,7 @@ def change_owner(db: Database, new: str, *, dry_run: bool) -> dict[str, int]:
         if held:
             raise Refused(
                 f"{new!r} is already held in {', '.join(held)}; an owner id must not be"
-                " one a person or an app agent already has"
+                " one a person, an app agent or a folder already has"
             )
         for column, extra in _COLUMNS:
             table, col = column.split(".")

@@ -498,7 +498,8 @@ def test_change_owner_refuses_what_it_should(db):
 
 
 def _hold_new_id(db, how: str) -> None:
-    """Make `ann` already held: as a person row, or as the person of an app agent."""
+    """Make `ann` already held: as a person row, the person of an app agent or an app, or the
+    owner of a folder or a folder alias."""
     if how == "person":
         with db.connect() as conn:
             conn.execute("insert into person (id) values (%s)", ("ann",))
@@ -508,6 +509,27 @@ def _hold_new_id(db, how: str) -> None:
                 "insert into agent_person (agent, person) values (%s, %s)",
                 ("laptop", "ann"),
             )
+    elif how in ("folder", "folder_alias"):
+        with db.connect() as conn:
+            conn.execute(
+                "insert into folder (id, owner, slug, title) values"
+                " ('fann', 'ann', 'notes', 'Notes')"
+            )
+            if how == "folder_alias":
+                conn.execute(
+                    "insert into folder_alias (owner, old_slug, folder_id)"
+                    " values ('ann', 'old-notes', 'fann')"
+                )
+    elif how == "mcp_app":
+        agent = mcp_apps.agent_for(db, "ann", APP_CLIENT, "claude.ai").agent
+        mcp_apps.create_app(
+            db,
+            person="ann",
+            client_id=APP_CLIENT,
+            agent=agent,
+            permissions=["read"],
+            redirect_uri="https://claude.ai/cb",
+        )
     else:
         mcp_apps.agent_for(db, "ann", APP_CLIENT, "claude.ai")
 
@@ -517,11 +539,14 @@ def _hold_new_id(db, how: str) -> None:
     [
         ("person", "person"),
         ("mcp_agent", "mcp_agent"),
+        ("mcp_app", "mcp_app"),
         ("agent_person", "agent_person"),
+        ("folder", "folder.owner"),
+        ("folder_alias", "folder_alias.owner"),
     ],
 )
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_change_owner_refuses_an_id_a_person_or_app_agent_already_holds(
+def test_change_owner_refuses_an_id_a_person_app_or_folder_already_holds(
     db, how, table, dry_run
 ):
     """The move would collide with the row that is there (a key, a unique pair): it is refused
