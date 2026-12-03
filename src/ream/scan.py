@@ -183,10 +183,10 @@ _PLACEHOLDER = re.compile(
 #     that ends at the first `>`;
 #   - `<!--` opens a comment that ends at `-->` or `--!>` (`<!-->` and `<!--->` are whole
 #     comments), and a `>` inside it ends nothing;
-#   - `<![CDATA[ ... ]]>` is TEXT here, everywhere: inside `<svg>` or `<math>` a browser shows
+#   - `<![CDATA[ ... ]]>` is TEXT in the text view: inside `<svg>` or `<math>` a browser shows
 #     its content, in HTML proper it makes a bogus comment, and which one it is depends on an
-#     element stack this scanner does not build. Reading it as text can only add a match. The
-#     markers go and the content stays, with the tags in it deleted as everywhere else.
+#     element stack this scanner does not build. The markers go and the content stays, with the
+#     tags in it deleted; the HTML-only view reads it as a bogus comment instead (below).
 # What a browser does with `rest` is to hide it (a tag that never closes is dropped at the end of
 # the page). Here it is read with the OLD rule (`_OLD_TAG`: `<` + a letter, `/`, `!` or `?`, up
 # to the first `>`, no `<` inside), which is linear and never deletes more than before, so it hides
@@ -196,9 +196,18 @@ _PLACEHOLDER = re.compile(
 # The content of `<script>`, `<style>`, `<textarea>`, `<title>` and the like is read as text up to
 # its own end tag, but the states a browser adds to that (a script's double-escaped state, no raw
 # text inside `<svg>`, `<math>`, `<select>`, `<noscript>`, CDATA only in foreign content) are NOT
-# modelled. Instead the page is read a second time with the old rule alone (`_detag_old`, the
-# `_OLD_TAG`-only deletion that every earlier version used), and both text views are scanned, so
-# this reading can only ADD a match to what the old rule found, never hide one.
+# modelled. So the page is read in four views, and every view is scanned; each can only ADD a
+# match to the others:
+#   - the raw view (no tag deleted);
+#   - the text view above (raw-text elements and CDATA sections honoured: right when no such
+#     foreign state is in play);
+#   - the HTML-only view (`_detag(html_only=True)`): the same tag reader with NO raw-text
+#     handling and `<![CDATA[` a bogus comment ending at the first `>`, which is what a browser
+#     does inside `<svg>`, `<math>` or `<select>`, or in HTML content for CDATA. Whatever a
+#     raw-text element or CDATA section hides from the text view, this view reads as markup;
+#   - the old-rule view (`_detag_old`: `_OLD_TAG` alone, decoded with only the SIX invisible
+#     characters 51f8d54 knew: U+00AD, U+200B-U+200D, U+2060, U+FEFF). It guarantees what that
+#     commit found on a page, including a key followed by a character the wider list now strips.
 _NAME = r"/?[A-Za-z][^\t\n\f />]*+"
 _ATTR_SRC = (
     r"[\t\n\f /]*+[^\t\n\f />][^\t\n\f />=]*+[\t\n\f ]*+"
@@ -217,6 +226,17 @@ _HTML_TAG = re.compile(
     r"|</>"
     r"|<(?:/[^A-Za-z>]|[!?])[^>]*+(?:>|\Z)"
 )
+# The same reading for the view that models no foreign content: `<![CDATA[` is not a section,
+# it falls to the last alternative, a bogus comment that ends at the first `>`, as in HTML content.
+_HTML_TAG_NO_CDATA = re.compile(
+    _HTML_TAG.pattern.replace(
+        r"|<!\[CDATA\[(?:(?P<cdata>[\s\S]*?)\]\]>|(?P<cdata_rest>[\s\S]*))", ""
+    )
+)
+if (
+    _HTML_TAG_NO_CDATA.pattern == _HTML_TAG.pattern
+):  # the CDATA alternative was not found
+    raise RuntimeError("scan: the tag reader has no CDATA alternative to drop")
 # The attributes of one tag, read from where its name ends, for their values: group 1 a
 # double-quoted value, 2 a single-quoted one, 3 an unquoted one.
 _TAG_NAME = re.compile(_NAME)
@@ -234,6 +254,9 @@ _RAW_TEXT = (
     "noframes",
     "noscript",
     "plaintext",
+)
+_RAW_OR_CDATA = re.compile(
+    r"<!\[CDATA\[|<(?:" + "|".join(_RAW_TEXT) + ")", re.IGNORECASE | re.ASCII
 )
 _RAW_FIRST = frozenset("spxtinSPXTIN")
 _RAW_TEXT_END = {
@@ -774,6 +797,7 @@ def _detag(
     values: "_AttributeValues | None" = None,
     deadline: "_Deadline | None" = None,
     markup: "str | None" = None,
+    html_only: bool = False,
 ) -> str:
     """A tag-free view of `text`: every HTML tag is DELETED, keeping only the
     newlines it contained (never more, never fewer), so line numbers
@@ -804,6 +828,9 @@ def _detag(
     position = 0  # `text` is counted up to here, and `line` is the line it is on
     line = 1
     ticks = 0
+    # `html_only`: no raw-text elements and no CDATA section, so the reading is the one a
+    # browser has inside `<svg>`, `<math>` or `<select>` (and after a start tag it ignores)
+    tag_pattern = _HTML_TAG_NO_CDATA if html_only else _HTML_TAG
 
     def _tick() -> None:
         nonlocal ticks
@@ -863,7 +890,7 @@ def _detag(
     restart = True
     while restart:
         restart = False
-        for found in _HTML_TAG.finditer(markup, at):
+        for found in tag_pattern.finditer(markup, at):
             ticks += 1
             if not ticks & 0x1FFF:  # a page of very many tags is a Python call each
                 _check_deadline(deadline)
@@ -877,7 +904,7 @@ def _detag(
                     out.append(_tag(text[start:end], tag, start))
                 elif "\n" in tag:
                     out.append("\n" * text.count("\n", start, end))
-                if tag[1:2] in _RAW_FIRST:
+                if not html_only and tag[1:2] in _RAW_FIRST:
                     name = _TAG_NAME.match(tag, 1)
                     raw_text = (
                         _RAW_TEXT_END.get(tag[1 : name.end()].lower()) if name else None
@@ -1027,7 +1054,16 @@ _ENCODED_NEWLINE = re.compile(
 )
 
 
-def _decode(detagged: str, deadline: "_Deadline | None" = None) -> str:
+_INVISIBLE_OLD_RE = re.compile(
+    "[\u00ad\u200b\u200c\u200d\u2060\ufeff]"
+)  # 51f8d54's six
+
+
+def _decode(
+    detagged: str,
+    deadline: "_Deadline | None" = None,
+    invisible: "re.Pattern" = _INVISIBLE_RE,
+) -> str:
     """What a reader sees of tag-free text: references decoded, the invisible
     characters removed, other space characters and dashes read as the plain ones.
     The reading of the text view, and of an attribute value (`_attribute_view`)."""
@@ -1040,7 +1076,7 @@ def _decode(detagged: str, deadline: "_Deadline | None" = None) -> str:
     text_view = html.unescape(detagged)
     _check_deadline(deadline)
     if not text_view.isascii():
-        text_view = _INVISIBLE_RE.sub("", text_view)
+        text_view = invisible.sub("", text_view)
     text_view = _other_spaces_as_space(text_view, deadline, _TEXT_VIEW_SPACES)
     return _dashes_as_hyphen(text_view, deadline)
 
@@ -1482,12 +1518,23 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
         _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
     )
     values = _AttributeValues()
-    text_view = _text_view(raw_view, deadline, values, _markup_view(text, deadline))
-    old_view = _decode(_detag_old(raw_view, deadline), deadline)
+    markup = _markup_view(text, deadline)
+    text_view = _text_view(raw_view, deadline, values, markup)
     view_texts = [raw_view]
-    for extra in (text_view, old_view):
-        if extra not in view_texts:
-            view_texts.append(extra)
+
+    def _add(view: str) -> None:
+        # a view equal to one held is dropped at once: one scan less, and no second copy kept
+        if view not in view_texts:
+            view_texts.append(view)
+
+    _add(text_view)
+    del text_view
+    _add(_decode(_detag_old(raw_view, deadline), deadline, _INVISIBLE_OLD_RE))
+    # the HTML-only view differs from the text view only where a raw-text start tag or a CDATA
+    # opener is on the page: with none, it would be the same string, so it is not made
+    if _RAW_OR_CDATA.search(markup):
+        _add(_decode(_detag(raw_view, None, deadline, markup, True), deadline))
+    del markup
     views = [(view, _lower_ascii(view), csp.Lines) for view in view_texts]
     attributes = _attribute_view(values, deadline)
     if attributes is not None:

@@ -2652,3 +2652,46 @@ def test_the_tag_reader_never_hides_what_a_browser_shows(body):
 def test_the_raw_text_end_tag_is_ascii_only():
     assert scan._RAW_TEXT_END["script"].search("</ſcript>") is None
     assert scan._RAW_TEXT_END["script"].search("</SCRIPT>") is not None
+
+
+_HEADER = '-----BEGIN RSA <i x=">">PRIVATE KEY-----'
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # raw text is not assumed inside svg, math or select: the HTML-only view reads markup
+        "<svg><style><p>" + _HEADER,
+        "<math><style><p>" + _HEADER,
+        "<select><xmp></select>" + _HEADER,
+        # CDATA in HTML content is a bogus comment that ends at the first `>`
+        '<![CDATA[>-----BEGIN RSA <i x="]]>">PRIVATE KEY-----',
+    ],
+)
+def test_a_header_behind_markup_is_found_whatever_the_raw_text_state(body):
+    assert "rsa_private_key_header" in _shapes(body)
+
+
+@pytest.mark.parametrize(
+    "tail", [chr(0x200E), chr(0x200E) + "abc", chr(0x200F), chr(0x2062)]
+)
+def test_the_old_rule_view_keeps_the_characters_the_first_version_kept(tail):
+    # the mailgun key's end is a word edge only while the character after it is not stripped
+    key = "0123456789abcdef<b></b>0123456789abcdef-01234567-89abcdef"
+    assert "mailgun_sending_key" in _shapes(key + tail)
+
+
+def test_tags_are_read_without_the_dash_rewrite_and_without_raw_text_in_the_html_view():
+    body = "<!‐‐ x>" + _HIDDEN_KEY + " -->"
+    raw = scan._dashes_as_hyphen(scan._one_line_ending(body))
+    markup = scan._markup_view(body)
+    # read in the rewritten view the look-alike dashes would open a comment; read in `markup` not
+    assert "AKIAIOSFODNN7EXAMPLE" in scan._text_view(raw, None, None, markup)
+    assert "AKIAIOSFODNN7EXAMPLE" not in scan._text_view(raw, None, None, None)
+    # the HTML-only view: no raw text, CDATA a bogus comment
+    svg = '<style><p x=">">K'
+    assert scan._detag(svg, None, None, svg, True) == "K"
+    assert scan._detag(svg, None, None, svg) == '">K'
+    cdata = "<![CDATA[a>b]]>"
+    assert scan._detag(cdata, None, None, cdata, True) == "b]]>"
+    assert scan._detag(cdata, None, None, cdata) == "a>b"
