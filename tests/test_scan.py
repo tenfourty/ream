@@ -644,6 +644,8 @@ _HEADER_SPACES = {
     "raw U+2003": "\u2003",
     "raw U+202F": "\u202f",
     "raw U+3000": "\u3000",
+    "decimal carriage-return reference": "&#13;",
+    "hex carriage-return reference": "&#x0d;",
 }
 
 
@@ -657,6 +659,8 @@ _HEADER_SPACES = {
         ("BEGIN RSA PRIVATE KEY", "rsa_private_key_header"),
         ("BEGIN OPENSSH PRIVATE KEY", "openssh_private_key_header"),
         ("BEGIN PRIVATE KEY", "private_key_header"),
+        ("BEGIN EC PRIVATE KEY", "ec_private_key_header"),
+        ("BEGIN AGE ENCRYPTED FILE", "age_encrypted_header"),
     ],
 )
 def test_a_key_header_with_another_space_character_is_still_caught(
@@ -666,13 +670,23 @@ def test_a_key_header_with_another_space_character_is_still_caught(
     # writes one of them as a non-breaking space shows the reader the same line.
     line = "-----" + header.replace(" ", space) + "-----"
     body = f"<pre>{line}\nFAKEFAKEFAKE\n</pre>"
-    assert scan.scan(body) != [], f"no finding for a header written with {space!r}"
+    shapes = [f.shape for f in scan.scan(body)]
+    assert shape in shapes, f"{shape} not found for a header written with {space!r}"
 
 
 @pytest.mark.parametrize(
     "space",
-    ["\u00a0", "&nbsp;", "\t", "\u2003", "\u202f", "\u3000"],
-    ids=["raw U+00A0", "named reference", "tab", "U+2003", "U+202F", "U+3000"],
+    ["\u00a0", "&nbsp;", "\t", "\u2003", "\u202f", "\u3000", "&#13;", "&#x0D;"],
+    ids=[
+        "raw U+00A0",
+        "named reference",
+        "tab",
+        "U+2003",
+        "U+202F",
+        "U+3000",
+        "decimal carriage-return reference",
+        "hex carriage-return reference",
+    ],
 )
 @pytest.mark.parametrize(
     ("template", "shape"),
@@ -691,6 +705,25 @@ def test_a_value_shape_with_another_space_character_next_to_it_is_still_caught(
     # follows the `=` is read after whatever space comes next; other space
     # characters read as the plain one in both places.
     body = "<pre>" + template.format(s=space) + "</pre>"
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
+@pytest.mark.parametrize(
+    "space", ["\u00a0", "\t", "\u2003"], ids=["U+00A0", "tab", "U+2003"]
+)
+@pytest.mark.parametrize(
+    ("template", "shape"),
+    [
+        ('<input value="-----BEGIN{s}PRIVATE KEY-----">', "private_key_header"),
+        ('<p title="PrivateKey{s}= FAKEBASE64KEYDATA">x</p>', "private_key_field"),
+    ],
+)
+def test_other_space_characters_inside_a_tag_attribute_are_read_as_spaces(
+    template, shape, space
+):
+    # The text view deletes tags, so only the raw view sees an attribute's value:
+    # it reads other space characters as plain spaces too.
+    body = template.format(s=space)
     assert shape in [f.shape for f in scan.scan(body)]
 
 
@@ -754,6 +787,15 @@ def test_other_spaces_become_one_plain_space_each_and_line_ends_stay():
     assert out == "a b c d e f\ng\u2028h\x85i"
     assert len(out) == len(text)
     assert scan._other_spaces_as_space("plain text") == "plain text"
+
+
+def test_a_carriage_return_is_a_space_in_the_text_view_only():
+    for ref in ("&#13;", "&#x0d;", "&#X0D;"):
+        assert scan._text_view(f"a{ref}b") == "a b", ref
+    # the raw view's own carriage returns are line ends by then, and stay so
+    assert scan._other_spaces_as_space("a\rb") == "a\rb"
+    assert scan._other_spaces_as_space("a\rb", None, scan._TEXT_VIEW_SPACES) == "a b"
+    assert scan._one_line_ending("a\rb") == "a\nb"
 
 
 def test_a_past_deadline_stops_the_other_spaces_rewrite():

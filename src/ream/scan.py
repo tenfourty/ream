@@ -12,7 +12,9 @@ carries scanned text.
 
 `scan()` checks two VIEWS of the body against every shape, once each (not
 line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
-width-stripped TEXT view. The text view exists because the scanner's whole
+width-stripped TEXT view. In both views each other space character (a non-breaking
+space, a tab, U+2003 and the like; never a line end) is read as one plain space, one
+for one, because the shapes spell their words with one. The text view exists because the scanner's whole
 input is HTML -- a credential sitting in `<td>AKIA...</td>`, split key-in-
 one-cell/value-in-the-next across a table row, or split token-by-token by
 syntax-highlighting spans (`<span>DB_PASSWORD</span><span>=</span>...`), is
@@ -712,7 +714,8 @@ _ENCODED_NEWLINE = re.compile(
 
 def _text_view(raw_view: str, deadline: "_Deadline | None" = None) -> str:
     """The raw view with tags deleted, entities unescaped, soft-hyphen/
-    zero-width characters removed and other space characters made plain spaces --
+    zero-width characters removed and other space characters (a carriage return
+    from a reference included) made plain spaces --
     what exposes a credential that markup, an HTML entity, or an invisible
     line-wrap hint runs through. Entities
     are unescaped before the zero-width strip, not after, because an entity
@@ -733,7 +736,7 @@ def _text_view(raw_view: str, deadline: "_Deadline | None" = None) -> str:
     if not text_view.isascii():
         for char in _INVISIBLE:
             text_view = text_view.replace(char, "")
-    return _other_spaces_as_space(text_view, deadline)
+    return _other_spaces_as_space(text_view, deadline, _TEXT_VIEW_SPACES)
 
 
 def _value_after(text: str, start: int) -> str:
@@ -898,16 +901,27 @@ _OTHER_SPACES = (
 )
 
 
-def _other_spaces_as_space(text: str, deadline: "_Deadline | None" = None) -> str:
-    """`text` with each character of `_OTHER_SPACES` made one plain space: one character
-    for one, so no offset and no line number moves, and no line end is touched. Plain
-    `replace` calls, each skipped when its character is absent (a table-driven
+# What the text view also reads as a space: a carriage return. The raw view never holds one
+# (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#X0D;` unescape to
+# one in the text view, where a browser shows it as a space; there it is one for one too, and
+# `csp.Lines` counts only "\n", so no line number moves.
+_TEXT_VIEW_SPACES = _OTHER_SPACES + ("\r",)
+
+
+def _other_spaces_as_space(
+    text: str,
+    deadline: "_Deadline | None" = None,
+    chars: tuple[str, ...] = _OTHER_SPACES,
+) -> str:
+    """`text` with each character of `chars` (`_OTHER_SPACES`, or `_TEXT_VIEW_SPACES` for the
+    text view) made one plain space: one character for one, so no offset and no line number
+    moves. Plain `replace` calls, each skipped when its character is absent (a table-driven
     `translate` is many times slower on a page holding any non-ASCII text), and the whole
-    pass skipped for ASCII text with no tab. With a `deadline`, the clocks are read before
-    each `replace` that runs."""
-    if text.isascii() and "\t" not in text:
+    pass skipped for ASCII text holding none of the ASCII characters among `chars`. With a
+    `deadline`, the clocks are read before each `replace` that runs."""
+    if text.isascii() and not any(char in text for char in chars if char.isascii()):
         return text
-    for char in _OTHER_SPACES:
+    for char in chars:
         if char in text:
             _check_deadline(deadline)
             text = text.replace(char, " ")
@@ -1026,7 +1040,8 @@ def _check_deadline(deadline: _Deadline | None) -> None:
 def scan(text: str) -> list[Finding]:
     """Return every (shape, line) a shape pattern matched in `text` -- across
     the raw body and (unless it would be identical) a tag-stripped, entity-
-    unescaped, zero-width-stripped text view -- minus any match whose value
+    unescaped, zero-width-stripped text view, both reading every other space character
+    (a tab, a non-breaking space, U+2003 ...) as a plain space -- minus any match whose value
     is plainly a placeholder, bounded to at most `_MAX_LINES_PER_SHAPE`
     lines per shape and `_MAX_FINDINGS_TOTAL` overall.
 
