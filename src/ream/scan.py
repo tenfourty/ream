@@ -216,6 +216,26 @@ _HTML_TAG = re.compile(
 # double-quoted value, 2 a single-quoted one, 3 an unquoted one.
 _TAG_NAME = re.compile(_NAME)
 _ATTR = re.compile(_ATTR_SRC % r""""([^"]*+)"|'([^']*+)'|(?!["'])([^\t\n\f >]*+)""")
+# Elements whose content a browser reads as text, up to their own end tag: no tag in it, so a
+# quote or `<!--` there opens nothing. `_RAW_FIRST` is the first letters, a quick test.
+_RAW_TEXT = (
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+)
+_RAW_FIRST = frozenset("spxtinSPXTIN")
+_RAW_TEXT_END = {
+    name: re.compile(r"</" + name + r"(?=[\t\n\f />])", re.IGNORECASE)
+    for name in _RAW_TEXT
+}
+_RAW_TEXT_END["plaintext"] = re.compile(r"(?!)")  # never ends
 
 # Characters a font draws nothing for, between or inside the words of a header or a token:
 # the soft hyphen and the zero-width family a syntax highlighter or a line-wrap hint inserts
@@ -748,6 +768,7 @@ def _detag(
     text: str,
     values: "_AttributeValues | None" = None,
     deadline: "_Deadline | None" = None,
+    markup: "str | None" = None,
 ) -> str:
     """A tag-free view of `text`: every HTML tag is DELETED, keeping only the
     newlines it contained (never more, never fewer), so line numbers
@@ -768,50 +789,115 @@ def _detag(
     with a character reference or a non-ASCII character in it -- is added to it, with its
     line, for `_attribute_view` to read as a view of its own.
     """
+    # `markup` is what tags are READ in: `text` with only the line ends and spaces an HTML
+    # tokenizer knows (a carriage return, CRLF, a form feed, a tab, a space), the same length as
+    # `text`, so a vertical tab, U+0085 or U+2028 that `text` shows as a line end is an
+    # ordinary character in a tag, as in a browser. What is kept, and every newline counted,
+    # is read from `text`; the two have the same offsets.
+    if markup is None or len(markup) != len(text):
+        markup = text
     position = 0  # `text` is counted up to here, and `line` is the line it is on
     line = 1
-    tags = 0
+    ticks = 0
 
-    def _tag(tag: str, offset: int) -> str:
+    def _tick() -> None:
+        nonlocal ticks
+        ticks += 1
+        if not ticks & 0x1FFF:
+            _check_deadline(deadline)
+
+    def _tag(raw: str, tag: str, offset: int) -> str:
         nonlocal position, line
         # An attribute value is read as the text view reads text, references unescaped, so a
         # value refused here (`href="/a?by=x&amp;key=y"`, `title="Bearer&nbsp;abc..."`) is one the
         # same words in a paragraph are refused for too (`tests/test_scan.py`): consistent, if
         # strict, never a rule only attributes meet.
         if values is not None and ("&" in tag or not tag.isascii()):
-            name = _TAG_NAME.match(tag)
-            for value in _ATTR.finditer(tag, name.end() if name else 0):
-                index = value.lastindex
-                word = value.group(index) if index else None
-                if word and ("&" in word or not word.isascii()):
-                    line += text.count("\n", position, offset)
-                    position = offset
-                    values.add(
-                        line + tag.count("\n", 0, value.start(index)), word, deadline
+            name = _TAG_NAME.match(tag, 1)
+            if name:
+                done = extra = (
+                    0  # newlines in the tag are counted from the last value on
+                )
+                for value in _ATTR.finditer(tag, name.end()):
+                    index = value.lastindex
+                    if not index:
+                        continue
+                    start, end = value.span(index)
+                    word = raw[start:end]
+                    if word and ("&" in word or not word.isascii()):
+                        line += text.count("\n", position, offset)
+                        position = offset
+                        extra += raw.count("\n", done, start)
+                        done = start
+                        values.add(line + extra, word, deadline)
+        return "\n" * raw.count("\n")
+
+    def _as_tag(found: re.Match) -> str:
+        _tick()
+        start, end = found.span()
+        return _tag(text[start:end], found.group(), start)
+
+    def _kept_lines(found: re.Match) -> str:
+        _tick()
+        return "\n" * text.count("\n", found.start(), found.end())
+
+    def _old(start: int, end: int, read: "Callable[[re.Match], str]") -> str:
+        # `text[start:end]` with each whole `_OLD_TAG` in it replaced by `read(it)`
+        parts = []
+        last = start
+        for found in _OLD_TAG.finditer(markup, start, end):
+            parts.append(text[last : found.start()])
+            parts.append(read(found))
+            last = found.end()
+        parts.append(text[last:end])
+        return "".join(parts)
+
+    out = []
+    copied = 0  # `text` is in `out` up to here
+    at = 0
+    restart = True
+    while restart:
+        restart = False
+        for found in _HTML_TAG.finditer(markup, at):
+            ticks += 1
+            if not ticks & 0x1FFF:  # a page of very many tags is a Python call each
+                _check_deadline(deadline)
+            kind = found.lastgroup
+            start, end = found.span()
+            if kind is None:
+                tag = found.group()
+                out.append(text[copied:start])
+                copied = end
+                if "=" in tag:
+                    out.append(_tag(text[start:end], tag, start))
+                elif "\n" in tag:
+                    out.append("\n" * text.count("\n", start, end))
+                if tag[1:2] in _RAW_FIRST:
+                    name = _TAG_NAME.match(tag, 1)
+                    raw_text = (
+                        _RAW_TEXT_END.get(tag[1 : name.end()].lower()) if name else None
                     )
-        return "\n" * tag.count("\n")
-
-    def _kept_lines(match: re.Match) -> str:
-        return "\n" * match.group().count("\n")
-
-    def _replace(match: re.Match) -> str:
-        nonlocal tags
-        tags += 1
-        if not tags & 0x1FFF:  # a page of very many tags is a Python call each
-            _check_deadline(deadline)
-        kind = match.lastgroup
-        tag = match.group()
-        if kind is None:
-            return _tag(tag, match.start()) if "=" in tag else _kept_lines(match)
-        if kind == "cdata":  # the markers go, the content stays
-            return _OLD_TAG.sub(_kept_lines, match.group("cdata"))
-        if kind == "cdata_rest":
-            return _OLD_TAG.sub(_kept_lines, tag[9:])
-        # a tag, comment or bogus comment that never closes: its text is read as plain tags
-        start = match.start()
-        return _OLD_TAG.sub(lambda t: _tag(t.group(), start + t.start()), tag)
-
-    return _HTML_TAG.sub(_replace, text)
+                    if raw_text is not None:
+                        # its content is text to a browser, not markup, up to its own end
+                        # tag: read with the old rule, so a quote or `<!--` in it runs nowhere
+                        closing = raw_text.search(markup, end)
+                        stop = closing.start() if closing else len(markup)
+                        out.append(_old(end, stop, _kept_lines))
+                        copied = at = stop
+                        restart = True
+                        break
+                continue
+            out.append(text[copied:start])
+            copied = end
+            if kind == "cdata":  # the markers go, the content stays
+                out.append(_old(found.start("cdata"), found.end("cdata"), _kept_lines))
+            elif kind == "cdata_rest":
+                out.append(_old(start + 9, end, _kept_lines))
+            else:
+                # a tag, comment or bogus comment that never closes: read as plain tags
+                out.append(_old(start, end, _as_tag))
+    out.append(text[copied:])
+    return "".join(out)
 
 
 # `html.unescape`'s own charref regex places no limit on how many decimal
@@ -940,6 +1026,7 @@ def _text_view(
     raw_view: str,
     deadline: "_Deadline | None" = None,
     values: "_AttributeValues | None" = None,
+    markup: "str | None" = None,
 ) -> str:
     """The raw view with tags deleted, entities unescaped, soft-hyphen/
     zero-width characters removed and other space characters (a carriage return
@@ -954,7 +1041,7 @@ def _text_view(
     so a page of very many entities raises `ScanTimeout` here, not only at the first shape.
     With `values`, the attribute values the tags held are added to it (see `_detag`).
     """
-    return _decode(_detag(raw_view, values, deadline), deadline)
+    return _decode(_detag(raw_view, values, deadline, markup), deadline)
 
 
 class _ValueLines:
@@ -1353,13 +1440,34 @@ def scan(text: str) -> list[Finding]:
         return _scan(text, _Deadline(SCAN_CPU_SECONDS, wall))
 
 
+# The characters `raw_view` shows as a line end or a space that an HTML tokenizer does not
+# (it knows a tab, a line feed, a form feed, a carriage return and a space): tags are read where
+# these are ordinary characters.
+_NOT_HTML_SPACE = tuple(
+    c for c in _OTHER_LINE_ENDS + _OTHER_SPACES if c not in "\r\x0c\t"
+)
+
+
+def _markup_view(text: str, deadline: "_Deadline | None" = None) -> "str | None":
+    """`text` as the tag reader needs it, or None when `raw_view` is already that: the
+    line ends of `_one_line_ending` made `\n` only where HTML makes them (CRLF, a carriage
+    return), the same length as `raw_view`, with the last line end dropped as there."""
+    if not any(char in text for char in _NOT_HTML_SPACE):
+        return None
+    _check_deadline(deadline)
+    view = text.replace("\r\n", "\n").replace("\r", "\n")
+    if text and (text[-1] == "\n" or text[-1] in _OTHER_LINE_ENDS):
+        view = view[:-1]
+    return view
+
+
 def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     """`scan` without the slot: the views, the shapes, the bounds, and (when given) the deadline."""
     raw_view = _dashes_as_hyphen(
         _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
     )
     values = _AttributeValues()
-    text_view = _text_view(raw_view, deadline, values)
+    text_view = _text_view(raw_view, deadline, values, _markup_view(text, deadline))
     view_texts = (raw_view,) if text_view == raw_view else (raw_view, text_view)
     views = [(view, _lower_ascii(view), csp.Lines) for view in view_texts]
     attributes = _attribute_view(values, deadline)

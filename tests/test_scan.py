@@ -2431,9 +2431,9 @@ def test_a_split_token_after_a_quote_that_opens_no_value_is_still_one_token():
 @pytest.mark.parametrize("size", [16_000, 100_000])
 def test_a_tag_that_never_closes_is_read_in_linear_time(quote, size):
     body = "<a" + f"={quote}<a{quote}" * size + "<"
-    start = time.perf_counter()
+    start = time.thread_time()
     scan.scan(body)
-    assert time.perf_counter() - start < 3
+    assert time.thread_time() - start < 3
 
 
 @pytest.mark.parametrize(
@@ -2449,9 +2449,9 @@ def test_a_tag_that_never_closes_is_read_in_linear_time(quote, size):
     ids=["tail", "attrs", "bogus", "cdata", "end tag", "single"],
 )
 def test_other_unclosed_markup_is_read_in_linear_time(body):
-    start = time.perf_counter()
+    start = time.thread_time()
     scan.scan(body)
-    assert time.perf_counter() - start < 3
+    assert time.thread_time() - start < 3
 
 
 def test_a_scan_of_a_page_of_open_tags_stops_at_the_deadline():
@@ -2538,3 +2538,83 @@ def test_an_attribute_value_is_refused_where_the_same_text_in_the_body_is(
 ):
     assert scan.scan(plain) != []
     assert scan.scan(attribute) != []
+
+
+# --- review round: one tag's newlines, HTML's own spaces, raw-text elements ---------------------
+
+
+def test_one_tag_of_very_many_values_is_read_in_linear_time():
+    body = "<a" + (" b=&" * 65536)[:262141] + ">"
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 3
+
+
+def test_a_value_after_newlines_in_its_tag_has_its_own_line():
+    body = '<a\nb="x"\n\nc="Bearer&nbsp;abcdefghijklmnopqrstu">'
+    assert [f.line for f in scan.scan(body)] == [4]
+
+
+_AKIA = "AKIA<i></i>IOSFODNN7EXAMPLE"
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        '<b a=\x0b">',
+        '<b a=\x85">',
+        '<b a=\u2028">',
+        '<b a=\u2029">',
+        '<b a=\x1c">',
+        '<b a=\x1d">',
+        '<b a=\x1e">',
+        '<b a=\xa0">',
+        '<b\x1ca=">',
+        '<b\x0b="">',
+        '<b a=\x0b"x>',
+        '<b a=\x85"x>',
+    ],
+)
+def test_only_html_spaces_end_a_name_or_open_a_value_when_a_tag_is_read(opening):
+    # a browser keeps VT, FS, GS, RS, NEL, LS, PS and NBSP inside a name or an unquoted
+    # value, so the quote after one opens nothing and the tag ends at its first `>`
+    body = f'{opening}{_AKIA}</b><i title="y">'
+    assert "aws_access_key_id" in _shapes(body)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<textarea>Use <a title="</textarea><p>{a}</p><i title="">',
+        '<title>Use <a title="</title><p>{a}</p><i title="">',
+        '<xmp>Use <a title="</xmp><p>{a}</p><i title="">',
+        '<iframe>x <a title="</iframe><p>{a}</p><i title="">',
+        'x<script>for(i=0;i<n; s = "x</script><p>{a}</p>"; </script>',
+        '<script>var s = "<!--";</script><p>{a}</p><!-- note -->',
+        "<style>a{{content:'<!--'}}</style><p>{a}</p><!-- note -->",
+        "<textarea><!--</textarea><p>{a}</p><!-- note -->",
+        "<title><!--</title><p>{a}</p><!-- note -->",
+        '<SCRIPT>"</SCRIPT ><p>{a}</p><i a="',
+        '<script type=x>"</script/><p>{a}</p><i a="',
+    ],
+)
+def test_the_content_of_a_raw_text_element_holds_no_markup(body):
+    assert "aws_access_key_id" in _shapes(body.format(a=_AKIA))
+
+
+def test_a_raw_text_element_that_never_ends_reads_to_the_end_of_the_page():
+    assert "aws_access_key_id" in _shapes("<script>x <b>" + _AKIA)
+
+
+def test_the_markup_of_a_page_with_a_script_still_comes_out_as_before():
+    body = '<p>-----BEGIN <script></script>RSA<b a="1"> PRIVATE KEY-----</p>'
+    assert "rsa_private_key_header" in _shapes(body)
+
+
+def test_a_page_of_many_tags_after_an_unclosed_comment_stops_at_the_deadline():
+    body = "<!--" + "<a &>" * 600_000
+    with pytest.raises(scan.ScanTimeout):
+        scan._text_view(body, _past_deadline())
+    body = "<![CDATA[" + "<a &>" * 600_000
+    with pytest.raises(scan.ScanTimeout):
+        scan._text_view(body, _past_deadline())
