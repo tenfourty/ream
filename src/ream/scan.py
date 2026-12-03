@@ -711,9 +711,10 @@ _ENCODED_NEWLINE = re.compile(
 
 
 def _text_view(raw_view: str, deadline: "_Deadline | None" = None) -> str:
-    """The raw view with tags deleted, entities unescaped, and soft-hyphen/
-    zero-width characters removed -- what exposes a credential that markup,
-    an HTML entity, or an invisible line-wrap hint runs through. Entities
+    """The raw view with tags deleted, entities unescaped, soft-hyphen/
+    zero-width characters removed and other space characters made plain spaces --
+    what exposes a credential that markup, an HTML entity, or an invisible
+    line-wrap hint runs through. Entities
     are unescaped before the zero-width strip, not after, because an entity
     such as `&shy;` decodes TO a zero-width character in the first place.
 
@@ -732,7 +733,7 @@ def _text_view(raw_view: str, deadline: "_Deadline | None" = None) -> str:
     if not text_view.isascii():
         for char in _INVISIBLE:
             text_view = text_view.replace(char, "")
-    return text_view
+    return _other_spaces_as_space(text_view, deadline)
 
 
 def _value_after(text: str, start: int) -> str:
@@ -869,6 +870,48 @@ def _one_line_ending(text: str, deadline: "_Deadline | None" = None) -> str:
     if text and (text[-1] == "\n" or text[-1] in _OTHER_LINE_ENDS):
         return joined[:-1]
     return joined
+
+
+# The characters other than a plain space that a reader sees as a space: a tab and every
+# non-ASCII character `str.isspace` knows, less the line ends above (U+0085, U+2028 and
+# U+2029 are in `_OTHER_LINE_ENDS`, and a line end stays one). The shapes spell their
+# words with a plain space, so `_other_spaces_as_space` gives each of these one.
+# `tests/test_scan.py` checks the list against `str.isspace` over every code point.
+_OTHER_SPACES = (
+    "\t",
+    "\xa0",
+    "\u1680",
+    "\u2000",
+    "\u2001",
+    "\u2002",
+    "\u2003",
+    "\u2004",
+    "\u2005",
+    "\u2006",
+    "\u2007",
+    "\u2008",
+    "\u2009",
+    "\u200a",
+    "\u202f",
+    "\u205f",
+    "\u3000",
+)
+
+
+def _other_spaces_as_space(text: str, deadline: "_Deadline | None" = None) -> str:
+    """`text` with each character of `_OTHER_SPACES` made one plain space: one character
+    for one, so no offset and no line number moves, and no line end is touched. Plain
+    `replace` calls, each skipped when its character is absent (a table-driven
+    `translate` is many times slower on a page holding any non-ASCII text), and the whole
+    pass skipped for ASCII text with no tab. With a `deadline`, the clocks are read before
+    each `replace` that runs."""
+    if text.isascii() and "\t" not in text:
+        return text
+    for char in _OTHER_SPACES:
+        if char in text:
+            _check_deadline(deadline)
+            text = text.replace(char, " ")
+    return text
 
 
 def _shape_lines(
@@ -1011,7 +1054,7 @@ def scan(text: str) -> list[Finding]:
 
 def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     """`scan` without the slot: the views, the shapes, the bounds, and (when given) the deadline."""
-    raw_view = _one_line_ending(text, deadline)
+    raw_view = _other_spaces_as_space(_one_line_ending(text, deadline), deadline)
     text_view = _text_view(raw_view, deadline)
     view_texts = (raw_view,) if text_view == raw_view else (raw_view, text_view)
     views = [(view, _lower_ascii(view)) for view in view_texts]

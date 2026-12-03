@@ -640,6 +640,10 @@ _HEADER_SPACES = {
     "decimal reference": "&#160;",
     "hex reference": "&#xA0;",
     "raw U+00A0": "\u00a0",
+    "tab": "\t",
+    "raw U+2003": "\u2003",
+    "raw U+202F": "\u202f",
+    "raw U+3000": "\u3000",
 }
 
 
@@ -663,6 +667,102 @@ def test_a_key_header_with_another_space_character_is_still_caught(
     line = "-----" + header.replace(" ", space) + "-----"
     body = f"<pre>{line}\nFAKEFAKEFAKE\n</pre>"
     assert scan.scan(body) != [], f"no finding for a header written with {space!r}"
+
+
+@pytest.mark.parametrize(
+    "space",
+    ["\u00a0", "&nbsp;", "\t", "\u2003", "\u202f", "\u3000"],
+    ids=["raw U+00A0", "named reference", "tab", "U+2003", "U+202F", "U+3000"],
+)
+@pytest.mark.parametrize(
+    ("template", "shape"),
+    [
+        ("PrivateKey{s}= FAKEBASE64KEYDATA", "private_key_field"),
+        ("PrivateKey ={s}FAKEBASE64KEYDATA", "private_key_field"),
+        ("PresharedKey{s}={s}FAKEBASE64KEYDATA", "preshared_key_field"),
+        ("password={s}hunter2realvalue", "password_assignment"),
+        ("token={s}hunter2realvalue", "token_assignment"),
+    ],
+)
+def test_a_value_shape_with_another_space_character_next_to_it_is_still_caught(
+    template, shape, space
+):
+    # `PrivateKey =` is spelled with a plain space in the shape, and a value that
+    # follows the `=` is read after whatever space comes next; other space
+    # characters read as the plain one in both places.
+    body = "<pre>" + template.format(s=space) + "</pre>"
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<pre>PrivateKey = FAKEBASE64KEYDATA</pre>",
+        "<pre>password= hunter2realvalue</pre>",
+    ],
+    ids=["private_key_field", "password_assignment"],
+)
+def test_the_plain_space_forms_of_the_value_rows_are_caught(body):
+    # The control for the rows above: the same lines with plain spaces.
+    assert scan.scan(body) != []
+
+
+def test_a_placeholder_value_after_another_space_character_is_still_a_placeholder():
+    assert scan.scan("<pre>password= xxxxxxxx</pre>") == []
+    assert scan.scan("<pre>password=\u00a0xxxxxxxx</pre>") == []
+    assert scan.scan("<pre>password=&nbsp;xxxxxxxx</pre>") == []
+
+
+def test_other_space_characters_leave_line_numbers_where_they_were():
+    plain = "one two\nthree four\nfive six\nPrivateKey = FAKEBASE64KEYDATA\n"
+    other = "one\u00a0two\nthree\tfour\n&nbsp;five\u3000six\nPrivateKey\u00a0= FAKEBASE64KEYDATA\n"
+    assert scan.scan(plain) == [scan.Finding(shape="private_key_field", line=4)]
+    assert scan.scan(other) == [scan.Finding(shape="private_key_field", line=4)]
+
+
+def test_other_space_characters_leave_a_text_view_line_number_where_it_was():
+    # Only the text view sees the key through its tags and reference; the line
+    # it is on is the line of the raw body.
+    other = "a\u00a0b\n&nbsp;\n<b>Private</b>Key&#160;= FAKEBASE64KEYDATA\n"
+    assert scan.scan(other) == [scan.Finding(shape="private_key_field", line=3)]
+
+
+@pytest.mark.parametrize(
+    "line_end", ["\n", "\r\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"]
+)
+def test_a_line_end_is_not_read_as_a_space_between_header_words(line_end):
+    # A line end stays a line end: words on two lines are not one header line,
+    # as before other space characters were read as spaces.
+    assert scan.scan(f"<pre>-----BEGIN{line_end}PRIVATE KEY-----</pre>") == []
+    assert scan.scan(f"<pre>-----BEGIN PRIVATE{line_end}KEY-----</pre>") == []
+    assert scan.scan("<pre>-----BEGIN&#x2028;PRIVATE KEY-----</pre>") == []
+
+
+def test_the_other_spaces_are_every_space_character_but_a_line_end():
+    expected = {
+        chr(code)
+        for code in range(0x110000)
+        if chr(code).isspace() and (code >= 0x80 or code == 9)
+    } - set(scan._OTHER_LINE_ENDS)
+    assert set(scan._OTHER_SPACES) == expected
+    assert len(scan._OTHER_SPACES) >= 15, "the list emptied out"
+
+
+def test_other_spaces_become_one_plain_space_each_and_line_ends_stay():
+    text = "a\u00a0b\tc\u2003d\u202fe\u3000f\ng\u2028h\x85i"
+    out = scan._other_spaces_as_space(text)
+    assert out == "a b c d e f\ng\u2028h\x85i"
+    assert len(out) == len(text)
+    assert scan._other_spaces_as_space("plain text") == "plain text"
+
+
+def test_a_past_deadline_stops_the_other_spaces_rewrite():
+    with pytest.raises(scan.ScanTimeout):
+        scan._other_spaces_as_space("a\u00a0b", _past_deadline())
+    with pytest.raises(scan.ScanTimeout):
+        scan._other_spaces_as_space("a\tb", _past_deadline())
+    # nothing to rewrite, so nothing to check
+    assert scan._other_spaces_as_space("a b", _past_deadline()) == "a b"
 
 
 def test_a_text_view_only_hit_is_placed_with_the_text_views_own_newlines():
