@@ -14,7 +14,10 @@ carries scanned text.
 line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
 width-stripped TEXT view. In both views each other space character (a non-breaking
 space, a tab, U+2003 and the like; never a line end) is read as one plain space, one
-for one, because the shapes spell their words with one. The text view exists because the scanner's whole
+for one, because the shapes spell their words with one. The header shapes (those that spell words
+with a space, which take any run of spaces between them) are also matched over the same two views with each line break a browser
+shows as a space (outside a tag and a `pre`, `listing`, `textarea` or `plaintext`) read as one, one for one; a line number
+still comes from the view with its line breaks. The text view exists because the scanner's whole
 input is HTML -- a credential sitting in `<td>AKIA...</td>`, split key-in-
 one-cell/value-in-the-next across a table row, or split token-by-token by
 syntax-highlighting spans (`<span>DB_PASSWORD</span><span>=</span>...`), is
@@ -901,11 +904,14 @@ _OTHER_SPACES = (
 )
 
 
-# What the text view also reads as a space: a carriage return. The raw view never holds one
-# (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#X0D;` unescape to
-# one in the text view, where a browser shows it as a space; there it is one for one too, and
-# `csp.Lines` counts only "\n", so no line number moves.
-_TEXT_VIEW_SPACES = _OTHER_SPACES + ("\r",)
+# What the text view also reads as a space: a carriage return and a form feed. The raw view never
+# holds either (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#12;`,
+# `&#x0c;` unescape to one in the text view, where a browser shows a carriage return as a space.
+# CSS does not collapse a form feed to a space (only space, tab and segment breaks), and a
+# browser draws it as nothing or as a space-width mark, so reading it as a space adds matches
+# and removes none (reasoned from the specification, not seen in a browser: none was at hand).
+# Each is one for one, and `csp.Lines` counts only "\n", so no line number moves.
+_TEXT_VIEW_SPACES = _OTHER_SPACES + ("\r", "\x0c")
 
 
 def _other_spaces_as_space(
@@ -928,11 +934,99 @@ def _other_spaces_as_space(
     return text
 
 
+# A line break between two words is a space on screen, except where the page keeps its line
+# breaks. `_flowed` marks each one that is not kept (not in a tag, not in a `pre`, `listing`,
+# `textarea` or `plaintext` element) so the header shapes can read it as a space while a line
+# number still comes from the view with its line breaks.
+_LINE_BREAK_MARK = "\x1f"
+_KEEPING_TAGS = re.compile(
+    r"<(/?)(pre|listing|textarea|plaintext|script|style)(?=[\s/>])", re.IGNORECASE
+)
+_HTML_TAG_KEPT = re.compile(r"(<[A-Za-z/!?][^<>]*>)")
+
+
+def _kept_spans(
+    view: str, deadline: "_Deadline | None" = None
+) -> list[tuple[int, int]]:
+    """The spans of `view` whose line breaks a browser shows: from an opening `pre`,
+    `listing` or `textarea` tag to its close (a `plaintext` to the end). Tags inside a comment, a
+    `script`, a `style` or a `textarea` are text there and open nothing. Found in one pass over
+    the tags that name one of those elements."""
+    spans: list[tuple[int, int]] = []
+    state = ""  # "", "pre", "textarea", "script" or "style"
+    depth = 0
+    start = 0
+    visible = csp.outside_comments(view)
+    for count, match in enumerate(_KEEPING_TAGS.finditer(visible)):
+        if count % 256 == 0:
+            _check_deadline(deadline)
+        closing = bool(match.group(1))
+        name = match.group(2).lower()
+        if state == "":
+            if closing:
+                continue
+            if name in ("pre", "listing"):
+                state, depth, start = "pre", 1, match.start()
+            elif name == "textarea":
+                state, start = "textarea", match.start()
+            elif name == "plaintext":
+                spans.append((match.start(), len(view)))
+                return spans
+            else:
+                state = name
+        elif state == "pre":
+            if name in ("pre", "listing"):
+                depth += -1 if closing else 1
+                if depth == 0:
+                    spans.append((start, match.start()))
+                    state = ""
+        elif closing and name == state:
+            if state == "textarea":
+                spans.append((start, match.start()))
+            state = ""
+    if state in ("pre", "textarea"):
+        spans.append((start, len(view)))
+    return spans
+
+
+def _flowed(view: str, deadline: "_Deadline | None" = None) -> str | None:
+    """`view` with each line break that a browser shows as a space made `_LINE_BREAK_MARK`,
+    one for one (so every offset stays), or None when there is none. A line break inside a tag,
+    or inside a kept span (`_kept_spans`), stays. The tags are split off in C, so a page of
+    very many costs a list, not a call each."""
+    if "\n" not in view:
+        return None
+    _check_deadline(deadline)
+    pieces: list[str] = []
+    done = 0
+    for begin, end in [*_kept_spans(view, deadline), (len(view), len(view))]:
+        if begin > done:
+            parts = _HTML_TAG_KEPT.split(view[done:begin])
+            parts[::2] = [part.replace("\n", _LINE_BREAK_MARK) for part in parts[::2]]
+            pieces.extend(parts)
+        pieces.append(view[begin:end])
+        done = max(done, end)
+    flowed = "".join(pieces)
+    return flowed if _LINE_BREAK_MARK in flowed else None
+
+
+def _header_shape(pattern: re.Pattern) -> bool:
+    """Whether a shape spells words with a space: the header shapes, which are also searched
+    over the flowed views."""
+    return " " in pattern.pattern
+
+
+# The first word (lowercased) of every header shape. The flowed views are made only for a page
+# holding one, in either view, so a page without any pays nothing for them.
+# `tests/test_scan.py` checks that each header shape starts with one of these.
+_HEADER_FIRST_WORDS = ("begin", "privatekey", "presharedkey")
+
+
 def _shape_lines(
     name: str,
     pattern: re.Pattern,
     needs_lowered: bool,
-    views: list[tuple[str, str]],
+    views: list[tuple[str, str, str]],
     deadline: "_Deadline | None" = None,
 ) -> list[int]:
     """The distinct lines (up to `_MAX_LINES_PER_SHAPE`) where `pattern`
@@ -953,10 +1047,10 @@ def _shape_lines(
     """
     lines: dict[int, None] = {}
     real_examined = 0
-    for view, lowered in views:
+    for view, lowered, line_view in views:
         # One counter per shape and view: `finditer` yields matches in increasing
         # offset order, so each counter makes one forward pass over its view.
-        counter = csp.Lines(view)
+        counter = csp.Lines(line_view)
         search_text = lowered if needs_lowered else view
         for match in pattern.finditer(search_text):
             _check_deadline(deadline)
@@ -1072,13 +1166,36 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     raw_view = _other_spaces_as_space(_one_line_ending(text, deadline), deadline)
     text_view = _text_view(raw_view, deadline)
     view_texts = (raw_view,) if text_view == raw_view else (raw_view, text_view)
-    views = [(view, _lower_ascii(view)) for view in view_texts]
+    views = [(view, _lower_ascii(view), view) for view in view_texts]
+
+    # The header views: the same two, with each line break a browser shows as a space read as one.
+    # Matched with the header shapes only; a line number comes from the view with its breaks.
+    header_views = list(views)
+    marked = None
+    if any(word in lowered for _, lowered, _ in views for word in _HEADER_FIRST_WORDS):
+        marked = _flowed(raw_view, deadline)
+    if marked is not None:
+        flow_raw = marked.replace(_LINE_BREAK_MARK, " ")
+        header_views.append((flow_raw, _lower_ascii(flow_raw), raw_view))
+        marked_text = _text_view(marked, deadline)
+        flow_text = marked_text.replace(_LINE_BREAK_MARK, " ")
+        if flow_text != flow_raw:
+            header_views.append(
+                (
+                    flow_text,
+                    _lower_ascii(flow_text),
+                    marked_text.replace(_LINE_BREAK_MARK, "\n"),
+                )
+            )
 
     findings: list[Finding] = []
     for name, pattern in SHAPES:
         _check_deadline(deadline)
         fast_pattern, needs_lowered = _fast_pattern(pattern)
-        for line in _shape_lines(name, fast_pattern, needs_lowered, views, deadline):
+        shape_views = header_views if _header_shape(pattern) else views
+        for line in _shape_lines(
+            name, fast_pattern, needs_lowered, shape_views, deadline
+        ):
             findings.append(Finding(shape=name, line=line))
         if len(findings) >= _MAX_FINDINGS_TOTAL:
             break
