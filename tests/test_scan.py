@@ -1668,7 +1668,7 @@ def test_each_transformation_actually_changes_the_text():
 def test_the_invisible_column_uses_every_invisible_the_scanner_strips():
     """A column that exercised one member of `_INVISIBLE` would be the same
     mistake as the one hand-picked encoding that started all this."""
-    wrapped = _sprinkle_invisibles("Authorization: Bearer FAKETOKEN123")
+    wrapped = _sprinkle_invisibles("x" * len(scan._INVISIBLE))
     for char in scan._INVISIBLE:
         assert char in wrapped, f"{char!r} is stripped by the scanner but never tested"
 
@@ -2049,3 +2049,337 @@ def test_an_assignment_with_a_split_value_is_still_read_with_its_line_breaks(bod
     # so the views with their line breaks stay searched for these shapes
     found = [f.shape for f in scan.scan(body)]
     assert any(shape.endswith("_key_field") for shape in found)
+
+
+# --- a header that markup, a reference or an unusual character runs through -----------------
+
+_HEADERS = [
+    ("RSA PRIVATE KEY", "rsa_private_key_header"),
+    ("OPENSSH PRIVATE KEY", "openssh_private_key_header"),
+    ("PGP PRIVATE KEY BLOCK", "pgp_private_key_header"),
+    ("EC PRIVATE KEY", "ec_private_key_header"),
+    ("PRIVATE KEY", "private_key_header"),
+    ("ENCRYPTED PRIVATE KEY", "private_key_header"),
+]
+_HEADER_IDS = [words for words, _ in _HEADERS]
+
+
+def _shapes(body: str) -> list[str]:
+    return [f.shape for f in scan.scan(body)]
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADERS, ids=_HEADER_IDS)
+@pytest.mark.parametrize(
+    "gap",
+    [
+        " <!-- a>b --> ",
+        " <!----> ",
+        " <!-- a>b --!> ",
+        " <!--\n>\n--> ",
+        ' <b title=">"></b> ',
+        " <b title='>'></b> ",
+        ' <b title="a > b" class=x></b> ',
+        ' <b data-x = ">" ></b> ',
+        ' <i title="<">',
+        ' <img alt="<b>">',
+    ],
+    ids=[
+        "comment",
+        "empty comment",
+        "comment closed by --!>",
+        "comment over lines",
+        "double-quoted >",
+        "single-quoted >",
+        "quoted > among attributes",
+        "spaced equals",
+        "quoted <",
+        "quoted tag",
+    ],
+)
+def test_a_header_split_by_a_comment_or_a_quoted_attribute_with_a_bracket_is_caught(
+    words, shape, gap
+):
+    head, _, rest = words.partition(" ")
+    body = f"<p>-----BEGIN{gap}{words}-----</p>"
+    assert shape in _shapes(body)
+    # and between the words of the header itself
+    if rest:
+        assert shape in _shapes(f"<p>-----BEGIN {head}{gap}{rest}-----</p>")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<p>a &lt; b and c &gt; d</p>",
+        "<p>if (a < b) { x = 1 } else { y = 2 > 1 }</p>",
+        '<a title="x>y" href="/a">text</a><p>-----BEGIN CERTIFICATE-----</p>',
+        "<!-- a note about > things --><p>hello</p>",
+        "<!-- -----BEGIN CERTIFICATE ----- --><p>BEGIN</p><p>RSA</p>",
+        "<input value=\"plain\" placeholder='plain' title=plain>",
+        "<p>5 < 6 and 7 > 6</p>\n<p>BEGIN</p>\n<p>PUBLIC KEY</p>",
+        '<b title="">a</b><!--->b<!-->c',
+    ],
+)
+def test_ordinary_markup_with_brackets_and_quotes_is_still_clean(body):
+    assert scan.scan(body) == []
+
+
+def test_an_unterminated_comment_or_quote_does_not_hide_a_later_header():
+    # A browser shows nothing after an unclosed comment; the scanner still reads it.
+    assert "rsa_private_key_header" in _shapes(
+        "<!-- never closed <p>BEGIN</p><p>RSA PRIVATE KEY</p>"
+    )
+    assert "rsa_private_key_header" in _shapes(
+        '<b title="never closed><p>BEGIN</p><p>RSA PRIVATE KEY</p>'
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<!--" * 400_000,
+        '<a "' * 400_000,
+        "<a '" * 200_000 + '<a "' * 200_000,
+        '<a title="' * 300_000,
+        "<a x=" * 400_000,
+        "<!-- --> <a x='" * 150_000,
+    ],
+    ids=["comments", "double quotes", "mixed quotes", "values", "equals", "mixed"],
+)
+def test_unterminated_markup_is_scanned_in_linear_time(body):
+    start = time.perf_counter()
+    scan.scan(body)
+    assert time.perf_counter() - start < 5
+
+
+def test_a_header_found_through_a_comment_is_on_the_line_it_starts_on():
+    body = "one\ntwo\n<p>-----BEGIN <!-- a>\nb\n--> RSA PRIVATE KEY-----</p>\nfive"
+    assert {f.line for f in scan.scan(body)} == {3}
+    assert "rsa_private_key_header" in _shapes(body)
+
+
+# (b) character references inside an attribute value
+
+_ATTRS = ["value", "placeholder", "title", "alt", "aria-label", "data-x"]
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADERS, ids=_HEADER_IDS)
+@pytest.mark.parametrize(
+    "gap",
+    ["&#32;", "&nbsp;", "&#10;", "&#x20;", "&#9;", "&Tab;", "&NewLine;", "&ensp;"],
+)
+def test_a_reference_between_the_words_of_a_header_in_an_attribute_value_is_caught(
+    words, shape, gap
+):
+    value = "-----BEGIN" + gap + words.replace(" ", gap) + "-----"
+    body = f'<input value="{value}">'
+    assert shape in _shapes(body)
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADERS, ids=_HEADER_IDS)
+@pytest.mark.parametrize("attr", _ATTRS)
+@pytest.mark.parametrize("quote", ['"', "'", ""], ids=["double", "single", "bare"])
+def test_a_header_with_a_reference_in_any_attribute_value_is_caught(
+    words, shape, attr, quote
+):
+    # an unquoted value cannot hold a space; its words are joined by references alone
+    text = words.replace(" ", "&#32;" if quote == "" else " ")
+    body = f"<input {attr}={quote}-----&#66;EGIN&#32;{text}-----{quote}>"
+    assert shape in _shapes(body)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "-----BEGIN&#32;RSA PRIVATE KEY-----",
+        "-----BEGIN&nbsp;RSA PRIVATE KEY-----",
+        "-----BEGIN&#10;RSA PRIVATE KEY-----",
+        "-----&#66;EGIN RSA PRIVATE KEY-----",
+        "-----BEGIN RSA&#x20;PRIVATE&#32;KEY-----",
+        "-----BEGIN&shy; RSA PRIVATE KEY-----",
+    ],
+)
+def test_the_named_attribute_examples_are_caught(value):
+    assert "rsa_private_key_header" in _shapes(f'<input value="{value}">')
+
+
+def test_a_header_in_an_attribute_value_is_on_the_line_of_the_value():
+    body = 'a\n<input\n class=x\n value="-----BEGIN&#32;RSA PRIVATE KEY----->">\nz'
+    assert {f.line for f in scan.scan(body)} == {4}
+    assert "rsa_private_key_header" in _shapes(body)
+    body = 'a\n<input value="x\ny\n-----BEGIN&#32;RSA PRIVATE KEY-----">\nz'
+    assert {f.line for f in scan.scan(body)} == {4}
+    assert "rsa_private_key_header" in _shapes(body)
+
+
+def test_an_attribute_value_does_not_come_between_the_pieces_of_a_split_token():
+    # the tag is deleted and the text either side glued, whatever its attributes say
+    assert "aws_access_key_id" in _shapes('AKIA<b title="zz&amp;">IOSFODNN7EXAMPLE</b>')
+    assert "aws_access_key_id" in _shapes('AKIA<b title="é">IOSFODNN7EXAMPLE</b>')
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<a href="/x?a=1&amp;b=2" title="Tom &amp; Jerry">go</a>',
+        '<input value="&#32;" placeholder="&nbsp;&lt;name&gt;">',
+        '<p title="caf&eacute; &mdash; menu">x</p>',
+        '<b title="BEGIN">a</b><i title="RSA">b</i><u title="PRIVATE KEY">c</u>',
+    ],
+)
+def test_ordinary_attribute_values_with_references_stay_clean(body):
+    assert scan.scan(body) == []
+
+
+# (c) characters that draw nothing between the letters of a header
+
+
+_NEW_INVISIBLES = [
+    chr(code)
+    for code in (
+        0x200E,
+        0x200F,
+        0x034F,
+        0x2062,
+        0xFE0F,
+        0x180E,
+        0x2061,
+        0x2063,
+        0x2064,
+        0x061C,
+        0x202A,
+        0x202E,
+        0x2066,
+        0x2069,
+        0x206A,
+        0x180B,
+        0xFE00,
+        0x3164,
+        0xFFA0,
+        0x115F,
+        0x17B4,
+        0xE0001,
+        0xE0041,
+        0xE0100,
+    )
+]
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADERS, ids=_HEADER_IDS)
+@pytest.mark.parametrize(
+    "char", _NEW_INVISIBLES, ids=[f"U+{ord(c):04X}" for c in _NEW_INVISIBLES]
+)
+def test_an_invisible_character_in_or_between_header_words_is_stripped(
+    words, shape, char
+):
+    head, _, rest = words.partition(" ")
+    assert shape in _shapes(f"<p>-----BEGIN{char} {words}-----</p>")
+    assert shape in _shapes(f"<p>-----BEGIN {head[0]}{char}{head[1:]} {rest}-----</p>")
+    assert shape in _shapes(f"<p>-----BEG{char}IN {words}-----</p>")
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADERS, ids=_HEADER_IDS)
+@pytest.mark.parametrize("ref", ["&lrm;", "&rlm;", "&#8206;", "&#x200F;", "&#x34f;"])
+def test_a_reference_to_an_invisible_character_in_a_header_is_stripped(
+    words, shape, ref
+):
+    body = f"<p>-----BEGIN{ref} {words.replace(' ', ref + ' ', 1)}-----</p>"
+    assert shape in _shapes(body)
+    body = f'<input value="-----BEGIN{ref} {words}----->">'
+    assert shape in _shapes(body)
+
+
+def _format_characters() -> list[str]:
+    import unicodedata
+
+    return [
+        chr(code) for code in range(0x110000) if unicodedata.category(chr(code)) == "Cf"
+    ]
+
+
+def test_every_format_character_is_stripped():
+    # Cf is what a font draws nothing for; the list is written out, so a Unicode
+    # update that adds one fails here and not on a page.
+    missing = [c for c in _format_characters() if not scan._INVISIBLE_RE.fullmatch(c)]
+    assert missing == [], [f"U+{ord(c):04X}" for c in missing]
+
+
+def test_the_invisible_list_holds_no_space_character():
+    for char in scan._INVISIBLE:
+        assert not char.isspace(), hex(ord(char))
+        assert scan._INVISIBLE_RE.fullmatch(char)
+
+
+def test_stripping_invisibles_leaves_ordinary_non_ascii_text_alone():
+    text = "café 日本語 \U0001f600 العربية"
+    assert scan._text_view(text) == text
+    assert scan.scan(f"<p>{text}</p>") == []
+
+
+# (d) dashes that look like the hyphen of a header line
+
+_DASHES = [
+    chr(code)
+    for code in (
+        0x2010,
+        0x2011,
+        0x2012,
+        0x2013,
+        0x2014,
+        0x2015,
+        0x2212,
+        0xFF0D,
+        0xFE63,
+        0xFE58,
+    )
+]
+
+
+@pytest.mark.parametrize(
+    "words", ["PRIVATE KEY", "ENCRYPTED PRIVATE KEY"], ids=["pkcs8", "encrypted pkcs8"]
+)
+@pytest.mark.parametrize("dash", _DASHES, ids=[f"U+{ord(c):04X}" for c in _DASHES])
+def test_unicode_dashes_in_a_pkcs8_header_are_read_as_hyphens(words, dash):
+    assert "private_key_header" in _shapes(f"<p>{dash * 5}BEGIN {words}{dash * 5}</p>")
+    assert "private_key_header" in _shapes(f"<p>-----BEGIN {words}{dash * 5}</p>")
+    assert "private_key_header" in _shapes(
+        f"<p>{dash}-{dash}-{dash}BEGIN {words}-----</p>"
+    )
+
+
+@pytest.mark.parametrize(
+    "words", ["PRIVATE KEY", "ENCRYPTED PRIVATE KEY"], ids=["pkcs8", "encrypted pkcs8"]
+)
+@pytest.mark.parametrize(
+    "ref", ["&hyphen;", "&dash;", "&#8208;", "&#x2011;", "&minus;"]
+)
+def test_a_reference_to_a_dash_in_a_pkcs8_header_is_read_as_a_hyphen(words, ref):
+    assert "private_key_header" in _shapes(f"<p>{ref * 5}BEGIN {words}{ref * 5}</p>")
+    assert "private_key_header" in _shapes(
+        f'<input value="{ref * 5}BEGIN {words}-----">'
+    )
+
+
+def test_dashes_leave_line_numbers_and_other_text_alone():
+    body = "a–b\n—\n<p>-‐-‑-BEGIN PRIVATE KEY-----</p>"
+    assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=3)]
+    assert scan.scan("<p>pages 3–5 — the end, 2−1 = 1</p>") == []
+
+
+def test_attribute_values_on_several_lines_are_each_reported_on_their_own_line():
+    body = (
+        '<p title="a&amp;b">x</p>\n<p title="plain">y</p>\n'
+        '<p title="c&#32;d">z</p>\n<p class=k\n title="-----BEGIN&#32;RSA PRIVATE KEY-----">'
+    )
+    assert {f.line for f in scan.scan(body)} == {5}
+    assert "rsa_private_key_header" in _shapes(body)
+    body = '<b title="BEGIN&#32;RSA&#32;PRIVATE KEY">\n\n<i title="&amp;">'
+    assert {f.line for f in scan.scan(body)} == {1}
+
+
+def test_a_separator_in_a_value_does_not_make_two_values_one():
+    # U+001F ends each value in the attribute view; a literal one is read as a space
+    body = '<b title="BEGIN&#32;RSA\x1fPRIVATE KEY">'
+    assert "rsa_private_key_header" in _shapes(body)
+    body = '<b title="BEGIN&#32;RSA"><i title="PRIVATE KEY&#32;">'
+    assert scan.scan(body) == []
