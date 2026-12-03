@@ -763,12 +763,33 @@ def test_other_space_characters_leave_a_text_view_line_number_where_it_was():
 @pytest.mark.parametrize(
     "line_end", ["\n", "\r\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"]
 )
-def test_a_line_end_is_not_read_as_a_space_between_header_words(line_end):
-    # A line end stays a line end: words on two lines are not one header line,
-    # as before other space characters were read as spaces.
-    assert scan.scan(f"<pre>-----BEGIN{line_end}PRIVATE KEY-----</pre>") == []
-    assert scan.scan(f"<pre>-----BEGIN PRIVATE{line_end}KEY-----</pre>") == []
-    assert scan.scan("<pre>-----BEGIN&#x2028;PRIVATE KEY-----</pre>") == []
+def test_a_line_end_between_header_words_is_read_as_a_space_for_the_header_shapes(
+    line_end,
+):
+    # Every line end is a space for the header shapes, a `pre` too: a header split over two
+    # lines there is a finding (accepted), reported on the line it starts on.
+    for body in (
+        f"<pre>-----BEGIN{line_end}PRIVATE KEY-----</pre>",
+        f"<pre>-----BEGIN PRIVATE{line_end}KEY-----</pre>",
+    ):
+        assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
+
+
+@pytest.mark.parametrize("ref", ["&#8232;", "&#x2028;", "&#x2029;"])
+def test_a_reference_to_a_line_separator_is_a_space_between_header_words(ref):
+    # These change what is matched: the reference becomes U+2028/U+2029, read as a space.
+    body = f"<pre>-----BEGIN{ref}PRIVATE KEY-----</pre>"
+    assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
+
+
+@pytest.mark.parametrize("ref", ["&#11;", "&#28;", "&#29;", "&#30;"])
+def test_a_reference_to_a_c0_line_end_between_header_words_is_caught_only_by_the_glue(
+    ref,
+):
+    # `html.unescape` drops these references, so the words are glued (`BEGINPRIVATE`), which
+    # the `[ \n]*` between the words matches. This does not exercise `_TEXT_VIEW_SPACES`.
+    body = f"<pre>-----BEGIN{ref}PRIVATE KEY-----</pre>"
+    assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
 
 
 def test_the_other_spaces_are_every_space_character_but_a_line_end():
@@ -1699,7 +1720,8 @@ def test_a_finding_is_on_the_line_splitlines_would_give_it(brk):
 def test_a_page_of_newlines_is_scanned_in_no_list():
     import tracemalloc
 
-    body = "\n" * (8 * 1024 * 1024 - 100) + f"const k = '{FAKE_AWS}'\n"
+    # the word "begin" is a header shape's first word; the shapes search only the two views
+    body = "\n" * (8 * 1024 * 1024 - 100) + f"const k = '{FAKE_AWS}' // begin\n"
     tracemalloc.start()
     try:
         findings = scan.scan(body)
@@ -1765,3 +1787,265 @@ def test_a_past_deadline_stops_the_line_ending_rewrite():
     assert scan._one_line_ending("a\r\nb\rc") == "a\nb\nc"
     # nothing to rewrite, so nothing to check
     assert scan._one_line_ending("a\nb", _past_deadline()) == "a\nb"
+
+
+# --- other spacing between header words -------------------------------------------------
+
+_HEADER_ROWS = [
+    ("PGP PRIVATE KEY BLOCK", "pgp_private_key_header"),
+    ("AGE ENCRYPTED FILE", "age_encrypted_header"),
+    ("RSA PRIVATE KEY", "rsa_private_key_header"),
+    ("OPENSSH PRIVATE KEY", "openssh_private_key_header"),
+    ("EC PRIVATE KEY", "ec_private_key_header"),
+    ("PRIVATE KEY", "private_key_header"),
+]
+
+
+def _header(words: str, spacing: str) -> str:
+    return "-----BEGIN" + spacing + words.replace(" ", spacing) + "-----"
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADER_ROWS)
+@pytest.mark.parametrize(
+    "spacing",
+    [
+        "  ",
+        "     ",
+        "&nbsp;&nbsp;",
+        " &nbsp; ",
+        "\t ",
+        " \t\t",
+        "&#12;",
+        "&#x0c; ",
+        "&#12;&#x0C;",
+    ],
+    ids=[
+        "two spaces",
+        "five spaces",
+        "two named references",
+        "mixed space and reference",
+        "tab and space",
+        "space and tabs",
+        "form feed reference",
+        "hex form feed and space",
+        "two form feed references",
+    ],
+)
+def test_a_header_with_other_spacing_between_its_words_is_still_caught(
+    words, shape, spacing
+):
+    body = f"<p>{_header(words, spacing)}</p>"
+    assert shape in [f.shape for f in scan.scan(body)]
+    assert shape in [f.shape for f in scan.scan(_header(words, spacing))]
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADER_ROWS)
+@pytest.mark.parametrize(
+    "brk", ["\n", "\r\n", "\n\n", "\n  "], ids=["LF", "CRLF", "blank", "indent"]
+)
+@pytest.mark.parametrize(
+    "template",
+    [
+        "<p>{h}</p>",
+        "<div>\n{h}\n</div>",
+        "{h}",
+        "<span>BEGIN</span><b>x</b>\n<p>{h}</p>",
+    ],
+    ids=["p", "div", "bare text", "after other tags"],
+)
+def test_a_line_break_between_header_words_outside_pre_is_read_as_a_space(
+    words, shape, brk, template
+):
+    # HTML shows a line break outside a `pre` as a space.
+    body = template.format(h=_header(words, brk))
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADER_ROWS)
+@pytest.mark.parametrize("brk", ["\n", "\r\n"], ids=["LF", "CRLF"])
+@pytest.mark.parametrize(
+    "template",
+    [
+        "<pre>{h}</pre>",
+        "<textarea>{h}</textarea>",
+        "<plaintext>{h}",
+        "<div><pre>x</div>{h}",
+        '<a title="<pre>">x</a>{h}',
+        "<!-- <pre> -->{h}",
+        "<title><pre></title>{h}",
+        "<xmp><pre></xmp>{h}",
+        "<textarea><!--</textarea>{h}",
+    ],
+    ids=[
+        "pre",
+        "textarea",
+        "plaintext",
+        "implied close",
+        "pre in an attribute",
+        "pre in a comment",
+        "pre in a title",
+        "pre in xmp",
+        "comment open in a textarea",
+    ],
+)
+def test_a_header_split_over_a_line_break_is_found_wherever_the_page_puts_it(
+    words, shape, brk, template
+):
+    # Every line break is read as a space, with no parse of the page's elements: a header
+    # split inside a `pre` is a finding too (accepted, as an extra finding on such a page).
+    body = template.format(h=_header(words, brk))
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
+def test_a_comment_before_a_split_header_does_not_move_it():
+    pad = "c" * 300
+    body = f"<!-- {pad} -->\n<p>-----BEGIN PGP\nPRIVATE KEY BLOCK-----</p>\n<pre>{pad}</pre>"
+    assert scan.scan(body) == [scan.Finding(shape="pgp_private_key_header", line=2)]
+
+
+def test_a_split_inside_a_tag_between_header_words_is_found():
+    body = "<p>-----BEGIN <span\nclass=k>RSA PRIVATE KEY-----</p>"
+    assert "rsa_private_key_header" in [f.shape for f in scan.scan(body)]
+    body = "<p>-----BEGIN <span\nclass=k>PGP</span> PRIVATE KEY-----</p>"
+    assert "pgp_private_key_header" in [f.shape for f in scan.scan(body)]
+
+
+def test_a_literal_unit_separator_does_not_move_a_line_number():
+    body = "a\x1fb\nc\x1f\x1f\n<p>-----BEGIN PGP\nPRIVATE KEY BLOCK-----</p>\n"
+    assert scan.scan(body) == [scan.Finding(shape="pgp_private_key_header", line=3)]
+    body = "a\x1f\nAKIAIOSFODNN7EXAMPLE\n"
+    assert [f.line for f in scan.scan(body)] == [2]
+
+
+def test_a_header_split_over_a_line_break_reports_the_line_it_starts_on():
+    body = "one\ntwo\n<p>three\n-----BEGIN PGP\nPRIVATE KEY BLOCK-----</p>\nsix"
+    assert scan.scan(body) == [scan.Finding(shape="pgp_private_key_header", line=4)]
+
+
+def test_a_header_split_over_a_line_break_reports_its_line_through_tags():
+    body = "a\n<b>\nb</b>\n<p class='x'>-----BEGIN</p>\nPGP\n<i>PRIVATE</i> KEY\nlast"
+    assert scan.scan(body) == [scan.Finding(shape="pgp_private_key_header", line=4)]
+
+
+def test_a_header_after_earlier_lines_keeps_its_line_with_spacing_in_it():
+    body = "a\n\nb &nbsp;\n<p>-----BEGIN  AGE   ENCRYPTED FILE-----</p>\n"
+    assert scan.scan(body) == [scan.Finding(shape="age_encrypted_header", line=4)]
+
+
+def test_a_split_header_leaves_a_later_header_line_number_alone():
+    body = "<p>-----BEGIN PGP\nPRIVATE KEY BLOCK-----</p>\n<pre>\nx\n-----BEGIN RSA PRIVATE KEY-----</pre>"
+    found = [(f.shape, f.line) for f in scan.scan(body)]
+    assert ("pgp_private_key_header", 1) in found
+    assert ("rsa_private_key_header", 5) in found
+    assert ("pgp_private_key_header", 5) not in found
+
+
+@pytest.mark.parametrize("ref", ["&#12;", "&#x0c;", "&#X0C;"])
+def test_a_form_feed_reference_is_a_space_in_the_text_view_only(ref):
+    assert scan._text_view(f"a{ref}b") == "a b"
+    # a form feed in the page itself is a line end, as before
+    assert scan._one_line_ending("a\x0cb") == "a\nb"
+
+
+def test_a_long_run_of_spaces_in_a_header_scans_quickly():
+    import time
+
+    for body in (
+        "-----BEGIN" + " " * 50_000 + "x",
+        "-----BEGIN PGP" + " " * 50_000 + "x",
+        "BEGIN" + " " * 50_000 + "PGP" + " " * 50_000 + "x",
+        ("BEGIN PGP" + " " * 500 + "\n") * 5_000,
+        ("<p>BEGIN\n" + " " * 100) * 30_000,
+    ):
+        start = time.thread_time()
+        scan.scan(body)
+        assert time.thread_time() - start < 5, body[:30]
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADER_ROWS)
+@pytest.mark.parametrize(
+    "joiner",
+    ["<br>", "</p><p>", "</div><div>", "<br/>"],
+)
+def test_a_line_breaking_tag_between_header_words_with_no_newline_is_caught(
+    words, shape, joiner
+):
+    head, _, tail = words.partition(" ")
+    body = f"<p>-----BEGIN{joiner}{words.replace(' ', joiner)}-----</p>"
+    assert shape in [f.shape for f in scan.scan(body)]
+    body = f"<p>-----BEGIN {head}{joiner}{tail}-----</p>"
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
+@pytest.mark.parametrize(
+    ("field", "shape"),
+    [
+        ("PrivateKey", "private_key_field"),
+        ("PresharedKey", "preshared_key_field"),
+    ],
+)
+@pytest.mark.parametrize(
+    "template",
+    [
+        "<p>{f}\n= FAKEBASE64KEYDATA</p>",
+        "<p>{f}<br>= FAKEBASE64KEYDATA</p>",
+        "<td>{f}</td><td>= FAKEBASE64KEYDATA</td>",
+        "<p>{f}</p><p>= FAKEBASE64KEYDATA</p>",
+        "{f}=FAKEBASE64KEYDATA",
+        "[Interface]\n{f}=FAKEBASE64KEYDATA\n",
+    ],
+    ids=["newline", "br", "cells", "paragraphs", "no space", "wireguard"],
+)
+def test_a_key_field_is_caught_with_any_gap_before_its_equals_sign(
+    field, shape, template
+):
+    assert shape in [f.shape for f in scan.scan(template.format(f=field))]
+
+
+@pytest.mark.parametrize("field", ["PrivateKey", "PresharedKey"])
+def test_a_key_field_with_a_placeholder_value_is_still_exempt_with_no_gap(field):
+    assert scan.scan(f"{field}=<your-key>") == []
+    assert scan.scan(f"{field}=xxxxxxxx") == []
+    assert scan.scan(f"<td>{field}</td><td>=xxxxxxxx</td>") == []
+
+
+def test_header_shapes_cost_no_page_length_copy():
+    # A page with "begin" in it once built four more page-length strings. The peak with the
+    # word must stay near the peak without it (the same page, one letter changed).
+    import tracemalloc
+
+    def peak(word: str) -> int:
+        body = "\U0001f600 &amp; " + word + "\n" + ("x" * 79 + "\n") * 13_000
+        tracemalloc.start()
+        try:
+            scan.scan(body)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    size = 13_000 * 80
+    assert peak("begin") <= peak("bagin") + size, (
+        "a header word built page-length copies"
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "PrivateKey = ${A\nB}",
+        "PrivateKey = {{ a\n }}",
+        "PresharedKey = ${A\nB} begin",
+        "<p>PresharedKey = {{ a\n }}</p>",
+    ],
+    ids=[
+        "private dollar",
+        "private braces",
+        "preshared dollar",
+        "preshared braces in a tag",
+    ],
+)
+def test_an_assignment_with_a_split_value_is_still_read_with_its_line_breaks(body):
+    # a value split over lines is a placeholder only when its own line break is a space,
+    # so the views with their line breaks stay searched for these shapes
+    found = [f.shape for f in scan.scan(body)]
+    assert any(shape.endswith("_key_field") for shape in found)

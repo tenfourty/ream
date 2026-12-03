@@ -14,7 +14,11 @@ carries scanned text.
 line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
 width-stripped TEXT view. In both views each other space character (a non-breaking
 space, a tab, U+2003 and the like; never a line end) is read as one plain space, one
-for one, because the shapes spell their words with one. The text view exists because the scanner's whole
+for one, because the shapes spell their words with one. The header shapes and the two key-field
+shapes carry their own spacing: each writes `[ \n]*` between its words (and before the `=`), so a
+run of spaces, a line break, or nothing at all (a `<br>` that `_detag` deleted) between them still
+matches, over the same two views. No third view and no page-length copy is made for them.
+The text view exists because the scanner's whole
 input is HTML -- a credential sitting in `<td>AKIA...</td>`, split key-in-
 one-cell/value-in-the-next across a table row, or split token-by-token by
 syntax-highlighting spans (`<span>DB_PASSWORD</span><span>=</span>...`), is
@@ -120,6 +124,8 @@ _ASSIGNMENT_SHAPES = frozenset(
 # deliberately not entropy scoring -- the threat this
 # guards against is an agent accidentally including a real secret, not an
 # adversary evading a gate, and a real secret does not look like `${FOO}`.
+# Also out of that threat model, so not read here: blank-looking letters that are not spaces,
+# CSS that changes case or hides text, and lookalike letters from another script.
 _PLACEHOLDER = re.compile(
     r"""(
         <[A-Za-z0-9_ .-]+>  # <YOUR_TOKEN>, <your-token-here>, <PASSWORD>
@@ -901,11 +907,27 @@ _OTHER_SPACES = (
 )
 
 
-# What the text view also reads as a space: a carriage return. The raw view never holds one
-# (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#X0D;` unescape to
-# one in the text view, where a browser shows it as a space; there it is one for one too, and
-# `csp.Lines` counts only "\n", so no line number moves.
-_TEXT_VIEW_SPACES = _OTHER_SPACES + ("\r",)
+# What the text view also reads as a space: a carriage return, a form feed, the other C0 line
+# ends and U+2028/U+2029. The raw view never holds a carriage return or a form feed
+# (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#12;`, `&#x0c;`
+# unescape to one in the text view, where a browser shows a carriage return as a space.
+# CSS does not collapse a form feed to a space (only space, tab and segment breaks), and a
+# browser draws it as a space-width mark: headless Chromium 158 renders `BEGIN&#12;RSA` at the
+# same width as `BEGIN RSA` (86.4 px, against 76.8 px for `BEGINRSA`), so it reads as a space.
+# `\x0b`, `\x1c`, `\x1d` and `\x1e` are UNREACHABLE today: a raw one is already a line end, and
+# `html.unescape` turns `&#11;` and the like into nothing. They are kept as harmless insurance;
+# only U+2028 and U+2029 (references to them) change what is matched.
+# Each is one for one, and `csp.Lines` counts only "\n", so no line number moves.
+_TEXT_VIEW_SPACES = _OTHER_SPACES + (
+    "\r",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\u2028",
+    "\u2029",
+)
 
 
 def _other_spaces_as_space(
