@@ -1114,6 +1114,11 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
         _check_deadline(deadline)
         fast_pattern, needs_lowered = _fast_pattern(pattern)
         shape_views = header_views if _header_shape(pattern) else views
+        if header_views is not views and name in _ASSIGNMENT_SHAPES:
+            # An assignment's value is classified as a placeholder over the view it was found in,
+            # and a value split over lines reads differently with its line breaks as spaces: the
+            # views as they were stay searched too, so nothing found before is lost.
+            shape_views = [*header_views, *views]
         for line in _shape_lines(
             name, fast_pattern, needs_lowered, shape_views, deadline
         ):

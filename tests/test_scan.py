@@ -1879,7 +1879,7 @@ def test_a_header_split_over_a_line_break_is_found_wherever_the_page_puts_it(
     words, shape, brk, template
 ):
     # Every line break is read as a space, with no parse of the page's elements: a header
-    # split inside a `pre` is a finding too (accepted: it costs a false finding, never a miss).
+    # split inside a `pre` is a finding too (accepted, as an extra finding on such a page).
     body = template.format(h=_header(words, brk))
     assert shape in [f.shape for f in scan.scan(body)]
 
@@ -1956,3 +1956,25 @@ def test_every_header_shape_starts_with_a_word_the_line_break_views_wait_for():
         folded = scan._fast_pattern(pattern)[0].pattern.lower()
         first = folded.replace("(?:", "").replace("-----", "").lstrip("(")
         assert any(first.startswith(w) for w in scan._HEADER_FIRST_WORDS), name
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "PrivateKey = ${A\nB}",
+        "PrivateKey = {{ a\n }}",
+        "PresharedKey = ${A\nB} begin",
+        "<p>PresharedKey = {{ a\n }}</p>",
+    ],
+    ids=[
+        "private dollar",
+        "private braces",
+        "preshared dollar",
+        "preshared braces in a tag",
+    ],
+)
+def test_an_assignment_with_a_split_value_is_still_read_with_its_line_breaks(body):
+    # a value split over lines is a placeholder only when its own line break is a space,
+    # so the views with their line breaks stay searched for these shapes
+    found = [f.shape for f in scan.scan(body)]
+    assert any(shape.endswith("_key_field") for shape in found)
