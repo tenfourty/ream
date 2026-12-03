@@ -763,11 +763,19 @@ def test_other_space_characters_leave_a_text_view_line_number_where_it_was():
 @pytest.mark.parametrize(
     "line_end", ["\n", "\r\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"]
 )
-def test_a_line_end_is_not_read_as_a_space_between_header_words(line_end):
-    # A line end stays a line end: words on two lines are not one header line,
-    # as before other space characters were read as spaces.
-    assert scan.scan(f"<pre>-----BEGIN{line_end}PRIVATE KEY-----</pre>") == []
-    assert scan.scan(f"<pre>-----BEGIN PRIVATE{line_end}KEY-----</pre>") == []
+def test_a_line_end_between_header_words_is_read_as_a_space_for_the_header_shapes(
+    line_end,
+):
+    # Every line end is a space for the header shapes, a `pre` too: a header split over two
+    # lines there is a finding (accepted), reported on the line it starts on.
+    for body in (
+        f"<pre>-----BEGIN{line_end}PRIVATE KEY-----</pre>",
+        f"<pre>-----BEGIN PRIVATE{line_end}KEY-----</pre>",
+    ):
+        assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
+
+
+def test_a_character_reference_to_a_line_separator_is_not_a_space_between_header_words():
     assert scan.scan("<pre>-----BEGIN&#x2028;PRIVATE KEY-----</pre>") == []
 
 
@@ -1699,7 +1707,8 @@ def test_a_finding_is_on_the_line_splitlines_would_give_it(brk):
 def test_a_page_of_newlines_is_scanned_in_no_list():
     import tracemalloc
 
-    body = "\n" * (8 * 1024 * 1024 - 100) + f"const k = '{FAKE_AWS}'\n"
+    # the word "begin" makes the header views (line breaks read as spaces) part of the run
+    body = "\n" * (8 * 1024 * 1024 - 100) + f"const k = '{FAKE_AWS}' // begin\n"
     tracemalloc.start()
     try:
         findings = scan.scan(body)
@@ -1779,13 +1788,13 @@ _HEADER_ROWS = [
 ]
 
 
-def _header(words: str, gap: str) -> str:
-    return "-----BEGIN" + gap + words.replace(" ", gap) + "-----"
+def _header(words: str, spacing: str) -> str:
+    return "-----BEGIN" + spacing + words.replace(" ", spacing) + "-----"
 
 
 @pytest.mark.parametrize(("words", "shape"), _HEADER_ROWS)
 @pytest.mark.parametrize(
-    "gap",
+    "spacing",
     [
         "  ",
         "     ",
@@ -1810,11 +1819,11 @@ def _header(words: str, gap: str) -> str:
     ],
 )
 def test_a_header_with_other_spacing_between_its_words_is_still_caught(
-    words, shape, gap
+    words, shape, spacing
 ):
-    body = f"<p>{_header(words, gap)}</p>"
+    body = f"<p>{_header(words, spacing)}</p>"
     assert shape in [f.shape for f in scan.scan(body)]
-    assert shape in [f.shape for f in scan.scan(_header(words, gap))]
+    assert shape in [f.shape for f in scan.scan(_header(words, spacing))]
 
 
 @pytest.mark.parametrize(("words", "shape"), _HEADER_ROWS)
@@ -1834,7 +1843,7 @@ def test_a_header_with_other_spacing_between_its_words_is_still_caught(
 def test_a_line_break_between_header_words_outside_pre_is_read_as_a_space(
     words, shape, brk, template
 ):
-    # HTML shows a line break outside a kept span as a space.
+    # HTML shows a line break outside a `pre` as a space.
     body = template.format(h=_header(words, brk))
     assert shape in [f.shape for f in scan.scan(body)]
 
@@ -1845,58 +1854,54 @@ def test_a_line_break_between_header_words_outside_pre_is_read_as_a_space(
     "template",
     [
         "<pre>{h}</pre>",
-        "<PRE class=x>{h}</PRE>",
         "<textarea>{h}</textarea>",
-        "<listing>{h}</listing>",
         "<plaintext>{h}",
-        "<pre><b>{h}</b></pre>",
-        "<pre><pre>x</pre>{h}</pre>",
-        "<!-- <pre> --><pre>{h}</pre>",
-        "<script>var a = '<pre>';</script><pre>{h}</pre>",
+        "<div><pre>x</div>{h}",
+        '<a title="<pre>">x</a>{h}',
+        "<!-- <pre> -->{h}",
+        "<title><pre></title>{h}",
+        "<xmp><pre></xmp>{h}",
+        "<textarea><!--</textarea>{h}",
     ],
     ids=[
         "pre",
-        "upper-case pre",
         "textarea",
-        "listing",
         "plaintext",
-        "tag inside pre",
-        "nested pre",
-        "comment before",
-        "script before",
+        "implied close",
+        "pre in an attribute",
+        "pre in a comment",
+        "pre in a title",
+        "pre in xmp",
+        "comment open in a textarea",
     ],
 )
-def test_a_line_break_between_header_words_inside_a_kept_span_stays_a_line_break(
+def test_a_header_split_over_a_line_break_is_found_wherever_the_page_puts_it(
     words, shape, brk, template
 ):
+    # Every line break is read as a space, with no parse of the page's elements: a header
+    # split inside a `pre` is a finding too (accepted: it costs a false finding, never a miss).
     body = template.format(h=_header(words, brk))
-    assert shape not in [f.shape for f in scan.scan(body)]
+    assert shape in [f.shape for f in scan.scan(body)]
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "<!-- <pre> --><p>{h}</p>",
-        "<script>var a = '<pre>';</script><p>{h}</p>",
-        "<style>/* <pre> */</style><p>{h}</p>",
-        "<textarea>x</textarea><p>{h}</p>",
-        "<pre>x</pre><p>{h}</p>",
-        "<textarea><pre></textarea><p>{h}</p>",
-        "</pre><p>{h}</p>",
-    ],
-    ids=[
-        "pre in a comment",
-        "pre in a script",
-        "pre in a style",
-        "closed textarea",
-        "closed pre",
-        "pre inside a textarea",
-        "stray close",
-    ],
-)
-def test_a_kept_span_ends_where_the_page_ends_it(body):
-    h = _header("PGP PRIVATE KEY BLOCK", "\n")
-    assert "pgp_private_key_header" in [f.shape for f in scan.scan(body.format(h=h))]
+def test_a_comment_before_a_split_header_does_not_move_it():
+    pad = "c" * 300
+    body = f"<!-- {pad} -->\n<p>-----BEGIN PGP\nPRIVATE KEY BLOCK-----</p>\n<pre>{pad}</pre>"
+    assert scan.scan(body) == [scan.Finding(shape="pgp_private_key_header", line=2)]
+
+
+def test_a_split_inside_a_tag_between_header_words_is_found():
+    body = "<p>-----BEGIN <span\nclass=k>RSA PRIVATE KEY-----</p>"
+    assert "rsa_private_key_header" in [f.shape for f in scan.scan(body)]
+    body = "<p>-----BEGIN <span\nclass=k>PGP</span> PRIVATE KEY-----</p>"
+    assert "pgp_private_key_header" in [f.shape for f in scan.scan(body)]
+
+
+def test_a_literal_unit_separator_does_not_move_a_line_number():
+    body = "a\x1fb\nc\x1f\x1f\n<p>-----BEGIN PGP\nPRIVATE KEY BLOCK-----</p>\n"
+    assert scan.scan(body) == [scan.Finding(shape="pgp_private_key_header", line=3)]
+    body = "a\x1f\nAKIAIOSFODNN7EXAMPLE\n"
+    assert [f.line for f in scan.scan(body)] == [2]
 
 
 def test_a_header_split_over_a_line_break_reports_the_line_it_starts_on():
@@ -1914,7 +1919,7 @@ def test_a_header_after_earlier_lines_keeps_its_line_with_spacing_in_it():
     assert scan.scan(body) == [scan.Finding(shape="age_encrypted_header", line=4)]
 
 
-def test_a_flowed_header_leaves_a_later_pre_header_line_number_alone():
+def test_a_split_header_leaves_a_later_header_line_number_alone():
     body = "<p>-----BEGIN PGP\nPRIVATE KEY BLOCK-----</p>\n<pre>\nx\n-----BEGIN RSA PRIVATE KEY-----</pre>"
     found = [(f.shape, f.line) for f in scan.scan(body)]
     assert ("pgp_private_key_header", 1) in found
@@ -1927,19 +1932,6 @@ def test_a_form_feed_reference_is_a_space_in_the_text_view_only(ref):
     assert scan._text_view(f"a{ref}b") == "a b"
     # a form feed in the page itself is a line end, as before
     assert scan._one_line_ending("a\x0cb") == "a\nb"
-
-
-def test_a_line_break_in_a_tag_is_not_marked():
-    assert scan._flowed("<a\nhref=x>t</a>") is None
-    assert scan._flowed("no break") is None
-    assert scan._flowed("<pre>a\nb</pre>") is None
-    assert scan._flowed("a\nb") == "a\x1fb"
-    assert scan._flowed("<pre>a\nb</pre>\nc") == "<pre>a\nb</pre>\x1fc"
-
-
-def test_a_past_deadline_stops_the_line_break_pass():
-    with pytest.raises(scan.ScanTimeout):
-        scan._flowed("<pre>a</pre>\n" * 3, _past_deadline())
 
 
 def test_a_long_run_of_spaces_in_a_header_scans_quickly():
@@ -1957,7 +1949,7 @@ def test_a_long_run_of_spaces_in_a_header_scans_quickly():
         assert time.thread_time() - start < 5, body[:30]
 
 
-def test_every_header_shape_starts_with_a_word_the_flowed_views_wait_for():
+def test_every_header_shape_starts_with_a_word_the_line_break_views_wait_for():
     headers = [(n, p) for n, p in scan.SHAPES if scan._header_shape(p)]
     assert len(headers) >= 7
     for name, pattern in headers:
