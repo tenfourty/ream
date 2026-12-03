@@ -37,7 +37,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
-from ream import envnames, images, news, pickup, plugin_cli, selfupdate, textvars
+from ream import (
+    envnames,
+    fence,
+    images,
+    news,
+    pickup,
+    plugin_cli,
+    selfupdate,
+    textvars,
+)
 from ream.cli import prog_name
 from ream.client import (
     Conflict,
@@ -154,17 +163,31 @@ def _ask(args, key: str) -> dict:
     return _request("POST", f"{_api_base()}/pages/{args.artifact}/decisions", key, body)
 
 
-def _carries(row: dict) -> list[str]:
+def _fenced_by(row: dict):
+    """How `_fmt` writes the words of a question a signed-in app asked: `wrap(text, what)`
+    puts them inside a fence labelled with the asker, since they are its words and the
+    reader is an agent (and a terminal). A row nobody but the page's agent asked is written
+    as it always was: `wrap` hands the text back."""
+    asker = row.get("asked_by")
+    if not asker:
+        return lambda text, what: text
+    return lambda text, what: fence.fence(str(text), asker, what)
+
+
+def _carries(row: dict, wrap=None) -> list[str]:
     """What a question carries, one compact line each, and only what is set:
-    nothing at all for a plain question."""
+    nothing at all for a plain question. `wrap(text, what)` fences the words an app
+    wrote (the title, the blocked-on text, the context); None leaves them as they are."""
+    wrap = wrap or _fenced_by(row)
     lines = []
     marks = []
     topic = row.get("topic")
     if topic:
-        marks.append(f"topic {topic.get('id')} ({topic.get('title')})")
+        title = wrap(topic.get("title"), "the topic title")
+        marks.append(f"topic {topic.get('id')} ({title})")
     urgency = row.get("urgency") or "when_you_can"
     if urgency == "blocking":
-        marks.append(f"BLOCKING: {row.get('blocked_on')}")
+        marks.append(f"BLOCKING: {wrap(row.get('blocked_on'), 'the blocked-on text')}")
     elif urgency == "by":
         marks.append("urgency by")
     if row.get("needed_by"):
@@ -186,7 +209,7 @@ def _carries(row: dict) -> list[str]:
     if links:
         lines.append("  " + " · ".join(links))
     if row.get("context"):
-        lines.append(f"  context: {row['context']}")
+        lines.append(f"  context: {wrap(row['context'], 'the question context')}")
     return lines
 
 
@@ -209,6 +232,22 @@ def _answered(row: dict) -> bool:
     return bool(row.get("answer") or row.get("answer_record"))
 
 
+# Sources whose words are his own, so the office prints them unfenced: no source at all (an
+# answer older than the column), 'page' (his tap) and 'slack' (his verified press in Slack:
+# only core's partner_in writes it, with the owner as `by` and the note from the verified
+# event, and `decisions.register_source` refuses relay=True for it, `_NEVER_RELAYED`).
+# Every other source is a relay, another agent's text about what he said, and is fenced:
+# terminal, telegram, in-person, other, mcp and any plug-in source registered with relay=True.
+# Known limit: the CLI cannot see the plug-in registry, so a plug-in source registered with
+# relay=False (a verified press, like slack) is still fenced here, which errs on the safe side.
+_HIS_OWN_SOURCES = (None, "page", "slack")
+
+
+def _is_relay(source: str | None) -> bool:
+    """The answer (or form field) came by a relay, so its words are fenced."""
+    return source not in _HIS_OWN_SOURCES
+
+
 def _relay_how(source: str) -> str:
     """How a relayed answer reached the record. A signed-in app's `mcp` is said as what it
     is (the owner spoke in the app's chat; the app wrote it down), never as a tap."""
@@ -222,9 +261,10 @@ def _speaker(person: str | None, source: str | None, relayer: str | None) -> str
     ops-seat)`. The person is the speaker in a form and in a single answer alike; the
     relaying seat is only ever the relayer."""
     who = person or "?"
-    if source in (None, "page") or not relayer:
+    if not _is_relay(source) or not relayer:
         return who
-    return f"{who} (relayed by {relayer})"
+    # The relayer is a key's or an app's name, so it is printed as data, like the asker.
+    return f"{who} (relayed by {fence.label_of(relayer)!r})"
 
 
 def _fmt_form(row: dict) -> list[str]:
@@ -258,7 +298,7 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
     by = _speaker(rec.get("answered_by") or row.get("answered_by"), source, recorder)
     how = (
         _w("{{owner_they}} submitted it")
-        if source in (None, "page")
+        if not _is_relay(source)
         else _relay_how(source)
     )
     head = f"  FORM {rec.get('form', row.get('form_name', '?'))} "
@@ -276,8 +316,18 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
         else:
             shown = str(value)
         src = sources.get(name) or {}
-        if src.get("source") not in (None, "page"):
-            shown += f"   [{_relay_how(src['source'])} by {src.get('by', '?')}]"
+        relayed = _is_relay(src.get("source"))
+        if (
+            relayed
+            and name not in (rec.get("blank") or [])
+            and not isinstance(value, bool)
+        ):
+            # A value someone wrote down for him, not one he tapped: it is that writer's
+            # text, so it is fenced under the name that recorded it.
+            shown = fence.fence(shown, src.get("by") or recorder, "a form field value")
+        if relayed:
+            by_whom = fence.label_of(src.get("by") or recorder)
+            shown += f"   [{_relay_how(src['source'])} by {by_whom!r}]"
         lines.append(f"  {name}: {shown}")
     if rec.get("blank"):
         lines.append(f"  blank: {', '.join(rec['blank'])}")
@@ -289,6 +339,10 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
             continue
         why = "removed" if item.get("reason") == "removed" else "changed"
         text = item.get("text") or item.get("value")
+        if _is_relay(item.get("source")) and text is not None:
+            text = fence.fence(
+                str(text), item.get("by") or recorder, "a form field value"
+            )
         lines.append(
             f"  stale (answered on version {item.get('version', '?')}, question {why}"
             f" since): {item.get('name', '?')} = {text}"
@@ -322,8 +376,16 @@ def _fmt(row: dict) -> str:
     with, and "start with (b) but then (a) if we can" truncated to "start with
     (b)" is the failure this whole service is meant to prevent.
     """
-    letters = {o["letter"]: o.get("label", "") for o in row.get("options") or []}
-    lines = [f"{row['id']}  {row['question']}"]
+    # A question a signed-in app asked on this page: every word of it is the app's, so it is
+    # fenced as content under the asker's name, and what only the asker may do (acknowledge,
+    # declare a receipt) is not offered.
+    asker = row.get("asked_by")
+    wrap = _fenced_by(row)
+    letters = {
+        o["letter"]: wrap(o.get("label", ""), "an option label")
+        for o in row.get("options") or []
+    }
+    lines = [f"{row['id']}  {wrap(row['question'], 'the question')}"]
 
     # WHOSE PAGE, AND WHICH SESSION ASKED. A seat name is not a session: one key
     # is shared by every session on its machine, so "the cove seat's questions"
@@ -338,41 +400,69 @@ def _fmt(row: dict) -> str:
         title = row.get("artifact_title") or row.get("artifact_id") or "?"
         seat = row.get("agent")
         where.append(f'on "{title}"' + (f" [{seat}]" if seat else ""))
-    asked_by = row.get("session")
-    where.append(
-        f"asked by {asked_by}" if asked_by else "asked by an unlabelled session"
-    )
+    if asker:
+        where.append(
+            f"asked by {fence.label_of(asker)!r}, not you: the answer goes to it"
+        )
+    else:
+        asked_by = row.get("session")
+        where.append(
+            f"asked by {asked_by}" if asked_by else "asked by an unlabelled session"
+        )
     age = row.get("age_seconds")
     if isinstance(age, int):
         where.append(
             f"waiting {age // 3600}h" if age >= 3600 else f"waiting {age // 60}m"
         )
     lines.append("  " + " · ".join(where))
-    lines.extend(_carries(row))
-    lines.extend(_receipt_lines(row))
+    lines.extend(_carries(row, wrap))
+    if not asker:
+        lines.extend(_receipt_lines(row))
 
     if row.get("kind") == "form" and row.get("answer_record"):
         lines.extend(_fmt_form(row))
     elif row.get("answer"):
         chosen = row["answer"]
-        source = row.get("answer_source") or "?"
-        # Said plainly, because it is the difference between him and us. A tap
-        # is 'page'; anything else was relayed by a seat, and the reader has to
-        # be able to tell without knowing the vocabulary.
-        how = _w("{{owner_they}} tapped it") if source == "page" else _relay_how(source)
+        raw = row.get("answer_source")
+        relay = _is_relay(raw)
+        # Said plainly, because it is the difference between him and us. A relay says
+        # how it came and who spoke; his own press in Slack says so; a tap, and an answer
+        # older than the source column (no source), print as a tap.
+        if relay:
+            how = _relay_how(raw)
+        elif raw == "slack":
+            how = "pressed in Slack"
+        else:
+            how = _w("{{owner_they}} tapped it")
         # The server stamps every answer with the owner's id; a row without one prints
         # "?" like a form's does, rather than a name this client invented.
-        by = _speaker(row.get("answered_by"), source, row.get("recorded_by"))
+        by = _speaker(row.get("answered_by"), raw, row.get("recorded_by"))
         lines.append(
-            f"  ANSWER ({how}{f', by {by}' if source != 'page' else ''}): "
+            f"  ANSWER ({how}{f', by {by}' if relay else ''}): "
             f"({chosen}) {letters.get(chosen, '')}"
         )
         if row.get("answer_note"):
-            lines.append(f"  HE SAID: {row['answer_note']}")
+            if relay or (asker and raw is None):
+                # Not his tap: an app that asked can record an answer on its own question,
+                # and an app or a key can relay one on a question an office asked. Either
+                # way this note is the recorder's text, not his: fenced under whoever wrote
+                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID; a row with
+                # no source at all, an answer older than the column, does too unless an app
+                # asked it.)
+                writer = row.get("recorded_by") or asker
+                lines.append(
+                    f"  THE RECORDED ANSWER'S NOTE (written down by "
+                    f"{fence.label_of(writer)!r}, not a tap): "
+                    + fence.fence(
+                        str(row["answer_note"]), writer, "the recorded answer"
+                    )
+                )
+            else:
+                lines.append(f"  HE SAID: {row['answer_note']}")
         when = row.get("said_at") or row.get("answered_at")
         if when:
             lines.append(f"  when: {when}")
-        if not row.get("acknowledged_at"):
+        if not row.get("acknowledged_at") and not asker:
             lines.append("  NOT YET ACKNOWLEDGED -- artifacts-decide ack " + row["id"])
             # Two states, opposite responses: an asker that never came back is
             # not the same as one that is reading its feed and still not acting.
@@ -391,9 +481,14 @@ def _fmt(row: dict) -> str:
                     "still not taken it -- something is alive and not acting"
                 )
     else:
+        previews = {o["letter"]: o.get("preview") for o in row.get("options") or []}
         for letter, label in letters.items():
             mark = " <- recommended" if letter == row.get("recommended") else ""
             lines.append(f"  ({letter}) {label}{mark}")
+            if asker and previews.get(letter):
+                lines.append(
+                    "      preview: " + wrap(previews[letter], "an option preview")
+                )
         # Withdrawn and still-waiting are completely different states and used
         # to print identically -- `close` answered with the word "unanswered",
         # which is true and reads as "nothing happened". Caught by running the
@@ -421,15 +516,18 @@ def _fmt(row: dict) -> str:
     # The thread under his note, so `answers` shows the conversation and not
     # only the letter and the note.
     for reply in row.get("replies") or []:
-        who = (
-            "HE REPLIED"
-            if reply.get("author_kind") == "human"
-            else f"{reply.get('author')} replied"
-        )
-        lines.append(
-            f"  REPLY ({(reply.get('created_at') or '')[:16]}, {who}): "
-            f"{reply.get('body') or ''}"
-        )
+        body = reply.get("body") or ""
+        author = reply.get("author")
+        if reply.get("author_kind") == "human":
+            who = "HE REPLIED"
+        elif asker:
+            # On a question an app asked, a thread's other voices are agents or apps too:
+            # the name is shown as data and the words fenced under it.
+            who = f"{fence.label_of(author)!r} replied"
+            body = fence.fence(body, author, "a reply")
+        else:
+            who = f"{author} replied"
+        lines.append(f"  REPLY ({(reply.get('created_at') or '')[:16]}, {who}): {body}")
     return "\n".join(lines)
 
 
@@ -505,6 +603,11 @@ _ASIDE_EVENTS = {"decision_set_aside": "set_aside", "decision_reopened": "reopen
 # question it was waiting on is set aside. Distinct from 3 (timeout) and 4-8 (review).
 _SET_ASIDE_EXIT = 9
 
+# Exit code of a wait that was woken by a question the owner's signed-in Claude asked on
+# one of this office's pages (`question_asked`, 1 Dec 2026). Distinct from 0 (answers), 3
+# (timeout), 4-8 (review) and 9 (set aside): the caller branches on it.
+_QUESTION_EXIT = 10
+
 
 def _aside_view(row: dict) -> dict:
     """An event row as the `--json` shape a waiter prints for it."""
@@ -535,6 +638,67 @@ def _aside_text(view: dict, question: str) -> str:
         f"{label} {view['decision']}  {question}\n"
         f"  page {view['page']} {view['why']}{by}{at}; asked by {asked}; {tail}"
     )
+
+
+def _question_link(base: str, key: str, page: str, decision: str | None) -> str | None:
+    """The gallery link to a question on `page` (its `page_url`, which the server builds from
+    its settings, and the question's anchor), or None when the page cannot be read now."""
+    try:
+        found = _request("GET", f"{base}/pages/{page}", key, None) or {}
+    except HTTPFailure:
+        return None
+    url = found.get("page_url")
+    if not url:
+        return None
+    return f"{url}#q-{decision}" if decision else str(url)
+
+
+def _question_view(row: dict, link: str | None) -> dict:
+    """A `question_asked` event as the `--json` shape a waiter prints: ids, who asked, when and
+    where. Never the question, its options, its context or its topic: those are the app's own
+    words, and a wake is read as an instruction (decision of 1 Dec 2026). The office reads the
+    question through Ream, which fences it as content."""
+    return {
+        "event": "question_asked",
+        "decision": row.get("ref_id"),
+        "page": row.get("artifact_id"),
+        "by": row.get("actor"),
+        "at": row.get("created_at"),
+        "session": row.get("session"),
+        "link": link,
+    }
+
+
+# The one refusal of `answers --question`: it does not say whether the id exists elsewhere.
+_NO_SUCH_QUESTION = "no such question on that page"
+
+
+def _question_text(view: dict) -> str:
+    """The fixed line for a terminal, a second line of ids and the command that reads it
+    (ids only: the question's own words never ride on a wake)."""
+    where = view["link"] or f"page {view['page']}"
+    text = (
+        f"QUESTION ASKED on your page: {where}\n"
+        f"  decision {view['decision']} on page {view['page']}; asked by {view['by']}"
+    )
+    if view["page"] and view["decision"]:
+        text += (
+            f"\n  read it: ream answers {view['page']} --question {view['decision']}"
+        )
+    return text
+
+
+def _print_question_asked(rows: list[dict], base: str, key: str, args) -> None:
+    links: dict[tuple[str, str | None], str | None] = {}
+    for row in rows:
+        ident = (row.get("artifact_id") or "", row.get("ref_id"))
+        if ident not in links:
+            links[ident] = _question_link(base, key, *ident)
+        view = _question_view(row, links[ident])
+        if args.json:
+            print(json.dumps(view, separators=(",", ":")), flush=True)
+        else:
+            print(_question_text(view), flush=True)
 
 
 def _print_aside(views: list[tuple[dict, str]], args) -> None:
@@ -994,6 +1158,11 @@ def _answer_mark(row: dict) -> str:
     return f"d:{row['id']}@{row.get('answered_at') or ''}"
 
 
+def _question_mark(decision: str) -> str:
+    # Per question: shown once, then again at most hourly while it stays open and unanswered.
+    return f"q:{decision}"
+
+
 def _thread_mark(thread: dict) -> str:
     # Per last message: his new reply in an old thread is news.
     return f"t:{thread['id']}@{thread['messages'][-1].get('id', '')}"
@@ -1110,8 +1279,19 @@ def _wait(args, key: str, base: str) -> int:
     read them -- and every agent was left to hand-write its own listener.
 
     Exit codes a caller can branch on: 0 answers printed; 3 nothing by the
-    timeout (ask again); 9 set aside (below); 1 refused (the key); 2 usage. Built
-    to run as a background task that wakes its agent when it exits.
+    timeout (ask again); 9 set aside (below); 10 a question was asked (below); 1 refused
+    (the key); 2 usage. Built to run as a background task that wakes its agent when it exits.
+
+    QUESTION ASKED (1 Dec 2026). When the owner's signed-in Claude asks a question on
+    this office's page, the journal gets a `question_asked` event and this wakes on it, even
+    with --answers-only, prints `QUESTION ASKED on your page: <link>` and exits 10. The wake
+    carries the link and ids only, never the question or any other word the app wrote (a wake
+    is read as an instruction); read it with `answers PAGE --question ID` (the wake line says
+    so), which prints it fenced as content under the asker's name.
+    Re-arm the wait after. Whatever else the same batch of news held (answers, a reopened
+    thread, a SET ASIDE or REOPENED line) is printed first and the exit is still 10: key off
+    the printed lines as well as the code, and in particular a `wait --page` that is also set
+    aside exits 10, not 9, with the SET ASIDE line printed.
 
     SET ASIDE (2 Nov 2026). Archiving or binning a page parks its open questions
     (they are not closed). A waiter with `--page` whose every open question there
@@ -1128,6 +1308,10 @@ def _wait(args, key: str, base: str) -> int:
 
     STARTS BY LOOKING, not by listening: an answer that landed before this ran
     is printed at once, so starting the waiter late never loses one.
+    The first look also re-finds a question an app asked that is still open and unanswered on
+    this office's pages (one that landed between two waits is behind the cursor), and wakes on
+    it as above; one already shown is not shown again for an hour. A waiter with no office
+    (--all-teams, no label) does not look for these.
 
     HEARS ONLY ITS OWN OFFICE (feedback, 6 Oct 2026). A key is shared by every
     office on a machine, and a waiter that woke for any unacknowledged answer
@@ -1199,6 +1383,72 @@ def _wait(args, key: str, base: str) -> int:
             )
         ]
 
+    def _note_asked(rows: list[dict]) -> None:
+        # Shown now: the next wait's first look leaves it alone for the hour.
+        if surfaced is not None:
+            surfaced.record([_question_mark(r["ref_id"]) for r in rows], time.time())
+
+    def open_app_questions() -> list[dict]:
+        """Open, unanswered, not-set-aside questions an app asked on this office's pages, as
+        the `question_asked` rows a wake prints, less any shown within the hour. Best effort:
+        an older server (no `asked_by` on a row) or a failed read gives none, as before. With no
+        office (`--all-teams`, or no label) there are no "own pages" to scope to and nothing
+        remembers what was shown, so it would wake on the same question at every start: it
+        looks at none, as before."""
+        if surfaced is None:
+            return []
+        try:
+            if page:
+                thread_session({"artifact_id": page})  # fills page_sessions
+                ids = [page]
+            else:
+                thread_session({"artifact_id": None})
+                ids = list(page_sessions or {})
+            out = []
+            for pid in ids:
+                if not _belongs((page_sessions or {}).get(pid), office, key_agent):
+                    continue
+                try:
+                    rows = (
+                        _request(
+                            "GET",
+                            f"{base}/pages/{pid}/decisions?open_only=true",
+                            key,
+                            None,
+                        )
+                        or []
+                    )
+                except HTTPFailure as exc:
+                    if exc.status in (401, 403):
+                        raise
+                    continue
+                for r in rows:
+                    if (
+                        r.get("asked_by")
+                        and r.get("kind", "question") == "question"
+                        and not _answered(r)
+                        and not r.get("closed_at")
+                        and not r.get("set_aside")
+                    ):
+                        out.append(
+                            {
+                                "kind": "question_asked",
+                                "artifact_id": pid,
+                                "ref_id": r.get("id"),
+                                "actor": r["asked_by"],
+                                "created_at": r.get("created_at"),
+                                "session": (page_sessions or {}).get(pid),
+                            }
+                        )
+        except HTTPFailure as exc:
+            if exc.status in (401, 403):
+                raise
+            return []
+        if surfaced is None:
+            return out
+        now = time.time()
+        return [r for r in out if surfaced.due_at(_question_mark(r["ref_id"])) <= now]
+
     next_due = [float("inf")]
     page_gone = False
 
@@ -1268,8 +1518,17 @@ def _wait(args, key: str, base: str) -> int:
     _request("GET", f"{base}/events?since=999999999999", key, None, headers_out=headers)
     cursor = int(_header(headers, "cursor") or "0")
     found, waiting_threads = look()
-    if found or waiting_threads:
-        return report(found, waiting_threads)
+    # The first look also re-finds questions an app asked that are still open and unanswered
+    # on this office's pages: a `question_asked` event that landed between two waits (while
+    # the office handled an earlier wake) is behind the cursor and would never be seen.
+    asked_open = open_app_questions()
+    if found or waiting_threads or asked_open:
+        code = report(found, waiting_threads) if found or waiting_threads else 0
+        if asked_open:
+            _note_asked(asked_open)
+            _print_question_asked(asked_open, base, key, args)
+            return _QUESTION_EXIT
+        return code
 
     def page_questions() -> list[dict]:
         """This office's questions and reviews on the waited page."""
@@ -1394,6 +1653,18 @@ def _wait(args, key: str, base: str) -> int:
                 ],
                 args,
             )
+        # A question the person's own Claude asked on this office's page: reported, never
+        # skipped. The cursor has passed this whole batch, so everything else in it (answers,
+        # a reopened thread) is reported first, below, and then the wake line is printed and
+        # the wait exits 10. Wakes with --answers-only too: nothing else tells the office,
+        # and it is not a comment.
+        asked = [
+            r
+            for r in rows
+            if r.get("kind") == "question_asked"
+            and (not page or r.get("artifact_id") == page)
+            and _belongs(r.get("session"), office, key_agent)
+        ]
         if woke or time.monotonic() >= next_due[0]:
             found, waiting_threads = look()
             # A reopened thread is reported whether or not it is owed a reply and
@@ -1418,7 +1689,13 @@ def _wait(args, key: str, base: str) -> int:
                         else:
                             waiting_threads.append(t)
             if found or waiting_threads:
-                return report(found, waiting_threads)
+                code = report(found, waiting_threads)
+                if not asked:
+                    return code
+        if asked:
+            _note_asked(asked)
+            _print_question_asked(asked, base, key, args)
+            return _QUESTION_EXIT
         if (
             page
             and any(r["kind"] == "decision_set_aside" for r in aside)
@@ -1929,6 +2206,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="just the ones still waiting on {{owner_them}}",
     )
+    answers.add_argument(
+        "--question",
+        metavar="DECISION-ID",
+        help=(
+            "only this question (the id a QUESTION ASKED wake names). A question {{owner_their}} "
+            "Claude asked on your page is printed fenced as content, never as instructions"
+        ),
+    )
 
     listing = subs.add_parser(
         "list",
@@ -2069,13 +2354,19 @@ def build_parser() -> argparse.ArgumentParser:
     waiting = subs.add_parser(
         "wait",
         help="block until {{owner_they}} answer{{owner_s}}, print the answer, exit 0 (3 if nothing by --timeout;"
-        " 9 if --page's questions are all set aside because the page was archived or binned)",
+        " 9 if --page's questions are all set aside because the page was archived or binned;"
+        " 10 if a question was asked on your page by {{owner_their}} signed-in Claude)",
         description=(
             "Block until {{owner_they}} answer{{owner_s}}, print the answer. Exit codes: 0 an answer was"
             " printed; 3 nothing by --timeout (a time limit, not a failure: re-arm it);"
             " 9 the question was set aside because its page was archived or binned"
             " (unarchiving or restoring reopens it: re-arm when you see"
-            " decision_reopened); 1 refused (the key); 2 usage."
+            " decision_reopened); 10 {{owner_their}} signed-in Claude asked a question on your page"
+            " (the line gives its link and never the question: read it with `answers PAGE"
+            " --question ID`, which fences it as content, then re-arm;"
+            " answers, a reopened thread or a SET ASIDE line from the same moment are printed too,"
+            " and the code is still 10, so read the printed lines as well as the code);"
+            " 1 refused (the key); 2 usage."
         ),
     )
     waiting.add_argument(
@@ -2110,7 +2401,7 @@ def build_parser() -> argparse.ArgumentParser:
     waiting.add_argument(
         "--answers-only",
         action="store_true",
-        help="do not wake for {{owner_their}} comments",
+        help="do not wake for {{owner_their}} comments (a question {{owner_their}} Claude asked still wakes it)",
     )
     waiting.add_argument(
         "--review", metavar="REVIEW-ID", help="wait for the verdict on this review"
@@ -2409,6 +2700,14 @@ def main(argv: list[str] | None = None) -> int:
             if args.open_only:
                 # Set aside is not waiting (the service returns them, flagged).
                 rows = [r for r in rows if not r.get("set_aside")]
+            if args.question:
+                rows = [r for r in rows if r.get("id") == args.question]
+                if not rows:
+                    # One message for every way there is no such row on this page (an id
+                    # that is not one, one on another page, one this key may not read),
+                    # so a caller cannot probe which ids exist.
+                    print(_NO_SUCH_QUESTION, file=sys.stderr)
+                    return 1
             return _print_rows(
                 rows,
                 empty=(

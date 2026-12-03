@@ -5,7 +5,7 @@ served, with the address read from settings and never from the request."""
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import keys, settings
+from ream import keys, oauth, settings
 from ream.app import create_gallery_app
 
 PUBLIC = "https://artifacts.tenfourty.site"
@@ -118,3 +118,17 @@ def test_no_token_key_client_secret_or_cookie_is_in_the_section(db, gallery, tmp
         assert needle not in section
     # The address is the one thing in it that comes from settings.
     assert section.count("https://") == 1
+
+
+def test_the_shown_address_is_html_escaped(gallery, monkeypatch):
+    # The address is read from settings, but it is printed as text in a page: a character
+    # that means something in HTML is shown, never obeyed.
+    hostile = 'https://a.example/mcp?x=<b onclick="y">&z=1'
+    monkeypatch.setattr(oauth, "resource", lambda: hostile)
+    with settings.override(mcp_public_url=PUBLIC, mcp_sign_in="on"):
+        page = gallery.get("/machines").text
+    section = _section(page)
+    assert "<pre>https://a.example/mcp?x=&lt;b onclick=" in section
+    assert "&gt;&amp;z=1</pre>" in section
+    assert "<b onclick" not in page
+    assert 'onclick="y"' not in page

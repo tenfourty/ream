@@ -332,3 +332,52 @@ def test_the_asker_name_is_escaped_on_the_card():
     assert "<b>" not in hosted
     assert "&lt;b&gt;host&lt;/b&gt;" in hosted
     assert gallery._asker_line(SimpleNamespace(asked_by=None), None) == ""
+
+
+# --- The page's agent reads a question his Claude asked (runcove-5t3oj.160.15) -----------------
+# Through the page's own list, no route of its own: a second scope rule for reading by id would
+# be one more way to probe which ids exist.
+
+
+def _api(db):
+    return TestClient(create_gallery_app(db), base_url="https://testserver")
+
+
+def _bearer(db, agent):
+    token, _ = keys.mint(db, agent=agent)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_the_page_agent_reads_an_app_question_from_the_page_list_with_its_asker(
+    db, page
+):
+    app, out = _ask_as_app(db, page.id)
+    qid = out["structuredContent"]["id"]
+    response = _api(db).get(
+        f"/api/v1/pages/{page.id}/decisions", headers=_bearer(db, "office")
+    )
+    assert response.status_code == 200, response.text
+    [row] = [r for r in response.json() if r["id"] == qid]
+    assert row["asked_by"] == app.agent
+    assert row["question"] == "Which one?"
+    assert [o["label"] for o in row["options"]] == ["Alpha", "Beta"]
+
+
+def test_the_app_question_is_not_in_the_agents_own_decision_list(db, page):
+    _, out = _ask_as_app(db, page.id)
+    qid = out["structuredContent"]["id"]
+    response = _api(db).get("/api/v1/decisions", headers=_bearer(db, "office"))
+    assert response.status_code == 200, response.text
+    assert qid not in [r["id"] for r in response.json()]
+
+
+def test_a_page_closed_to_agents_answers_another_key_as_it_answers_a_random_id(
+    db, page
+):
+    _ask_as_app(db, page.id)
+    client = _api(db)
+    other = _bearer(db, "seat")
+    refused = client.get(f"/api/v1/pages/{page.id}/decisions", headers=other)
+    missing = client.get(f"/api/v1/pages/{ids.new_id()}/decisions", headers=other)
+    assert refused.status_code == missing.status_code == 404
+    assert refused.content == missing.content

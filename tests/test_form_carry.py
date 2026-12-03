@@ -778,7 +778,11 @@ def test_decide_show_prints_stale_reopened_and_relayed_fields():
             ],
         )
     )
-    assert "region: b   [relayed from telegram by cove]" in out
+    # A relayed value is the recorder's text: fenced under its name, then who passed it on.
+    assert "  region: <<<" in out
+    assert "BEGIN a form field value, written by agent 'cove'" in out
+    assert "\nb\n<<<" in out
+    assert "   [relayed from telegram by 'cove']" in out
     assert "REOPENED" in out
     assert (
         "stale (answered on version 1, question changed since): why = old   [was: Why]"

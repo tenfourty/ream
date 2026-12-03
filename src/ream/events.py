@@ -32,6 +32,24 @@ from ream.db import TRANSIENT, Database, in_list
 # "decision_answered" has a live producer this slice, so wiring up the other
 # two later is a line of code at a new call site, never a migration to widen
 # what this journal accepts.
+# `data` key set to True on an event whose summary and note are a signed-in app's words
+# (a comment an app wrote): a webhook sends it without them, a plug-in is told to do the same.
+APP_WORDS = "app_words"
+
+
+def app_marker(conn, agent: str | None) -> dict:
+    """`{APP_WORDS: True}` when `agent` is a signed-in app (an agent with an `mcp_agent` row),
+    else `{}`: the one app check, merged into the `data` of every event that carries its words."""
+    if (
+        agent
+        and conn.execute(
+            "select 1 from mcp_agent where agent = %s", (agent,)
+        ).fetchone()
+    ):
+        return {APP_WORDS: True}
+    return {}
+
+
 KINDS = (
     "decision_answered",
     "comment_added",

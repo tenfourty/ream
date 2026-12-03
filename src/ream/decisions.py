@@ -921,6 +921,13 @@ def ask(
                 # The page's agent is told a question was put on its page, as a comment
                 # would tell it: a journal event it can wait on, and the same nudge. The
                 # question itself is the asker's, so it is not offered the answer.
+                # The session is the page's latest version's, as a comment's event
+                # carries it: on a key shared by several offices, it is what tells the
+                # office that owns the page (`ream wait` hears only its own office).
+                page_session = conn.execute(
+                    "select session from version where artifact_id = %s and n = %s",
+                    (artifact_id, version_n),
+                ).fetchone()[0]
                 emissions.append(
                     events.emit(
                         conn,
@@ -932,6 +939,7 @@ def ask(
                             ref_id=decision_id,
                             summary=question,
                             note=question,
+                            session=page_session,
                             data={"title": owned[1], "nudge_note": ""},
                         ),
                     )
@@ -967,7 +975,8 @@ def ask(
                         actor=agent,
                         ref_id=decision_id,
                         session=session,
-                        data={"body": asked_body},
+                        # An app's question, options and context are its words.
+                        data={"body": asked_body, **events.app_marker(conn, agent)},
                     ),
                 )
             )
@@ -2015,6 +2024,8 @@ def record_elsewhere(
                                     said_at=said_at,
                                 ),
                                 "at": answered_at.isoformat(),
+                                # The note is the recorder's words; the body holds no question text.
+                                **events.app_marker(conn, recorded_by),
                             },
                         ),
                     )
@@ -2324,6 +2335,7 @@ def answer(
                             "title": title,
                             "letter": answered.answer,
                             "recommended": answered.recommended,
+                            **events.app_marker(conn, owning_agent),
                         },
                     ),
                 )

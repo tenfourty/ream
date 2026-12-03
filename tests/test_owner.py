@@ -498,7 +498,8 @@ def test_change_owner_refuses_what_it_should(db):
 
 
 def _hold_new_id(db, how: str) -> None:
-    """Make `ann` already held: as a person row, or as the person of an app agent."""
+    """Make `ann` already held: as a person row, the person of an app agent or an app, or the
+    owner of a folder or a folder alias."""
     if how == "person":
         with db.connect() as conn:
             conn.execute("insert into person (id) values (%s)", ("ann",))
@@ -508,6 +509,27 @@ def _hold_new_id(db, how: str) -> None:
                 "insert into agent_person (agent, person) values (%s, %s)",
                 ("laptop", "ann"),
             )
+    elif how in ("folder", "folder_alias"):
+        with db.connect() as conn:
+            conn.execute(
+                "insert into folder (id, owner, slug, title) values"
+                " ('fann', 'ann', 'notes', 'Notes')"
+            )
+            if how == "folder_alias":
+                conn.execute(
+                    "insert into folder_alias (owner, old_slug, folder_id)"
+                    " values ('ann', 'old-notes', 'fann')"
+                )
+    elif how == "mcp_app":
+        agent = mcp_apps.agent_for(db, "ann", APP_CLIENT, "claude.ai").agent
+        mcp_apps.create_app(
+            db,
+            person="ann",
+            client_id=APP_CLIENT,
+            agent=agent,
+            permissions=["read"],
+            redirect_uri="https://claude.ai/cb",
+        )
     else:
         mcp_apps.agent_for(db, "ann", APP_CLIENT, "claude.ai")
 
@@ -517,11 +539,14 @@ def _hold_new_id(db, how: str) -> None:
     [
         ("person", "person"),
         ("mcp_agent", "mcp_agent"),
+        ("mcp_app", "mcp_app"),
         ("agent_person", "agent_person"),
+        ("folder", "folder.owner"),
+        ("folder_alias", "folder_alias.owner"),
     ],
 )
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_change_owner_refuses_an_id_a_person_or_app_agent_already_holds(
+def test_change_owner_refuses_an_id_a_person_app_or_folder_already_holds(
     db, how, table, dry_run
 ):
     """The move would collide with the row that is there (a key, a unique pair): it is refused
@@ -629,9 +654,13 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt re-taken on 26 Nov 2026 for review of watching (wait_for_answer includes watched events once woken; watch_page and unwatch_page need only ream:read and are listed apart from the read tools); skill.md and agent.json did not move.
 # agents.txt, skill.md and agent.json re-taken on 27 Nov 2026: the name is shown as just Ream (the "(formerly artifacts)" qualifier dropped); nothing else moved.
 # agents.txt, skill.md and the artifacts-publish help re-taken on 30 Nov 2026 for named readers (page readers slice 3: `--readers` on publish, `ream readers`, the readers routes and MCP tool named in the onboarding text); agent.json and the news tail did not move (the entry 2026-11-30a is added in front).
+# skill.md and the artifacts-decide help re-taken on 2 Dec 2026 for the question wake (`ream wait` exits 10 on a question his Claude asked: the exit code and the --answers-only note are named in the wait help and the onboarding text); agents.txt, agent.json, the artifacts-publish help and the news tail did not move.
+# the artifacts-decide help re-taken again on 2 Dec 2026 (review of the question wake: the wait help says answers, a reopened thread or a SET ASIDE line from the same moment are printed with it and the code is still 10); nothing else moved.
+# the artifacts-decide help re-taken on 2 Dec 2026 (`answers --question ID` and the wait help naming it, so an office can read a question his Claude asked); nothing else moved (the news entry 2026-12-02b is added in front of the tail).
+# skill.md re-taken on 2 Dec 2026: the question-wake sentence names `ream answers <page> --question <id>` instead of "read it through Ream"; agents.txt, agent.json and the help digests did not move.
 GOLDEN = {
     "agents.txt": "01c2cc77ac16ef0ea060f419f54117302c39fb5adaf8a801296c27e2ac9f45d5",
-    "skill.md": "76d513492feda7299bdd5536679adeb889d3b929ae6a3aab2cf238ff6aba23a5",
+    "skill.md": "728f1649a1b83b7674b95bf66c76602301bc5065bf162ab4e92cfdc55825cc86",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -676,7 +705,7 @@ NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these ne
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
     "artifacts-publish": "f7f78c98416d108be369ad23d32a5c90d40d979148bc0263b3c700869f1360e6",
-    "artifacts-decide": "94c073b6cb697516f5453c076435d0ff98cf75fe1d13f8a672b6f085f4b3b524",
+    "artifacts-decide": "6844d9b65c953d5cbbfff3514ceb86cfb795d733510c17561de40ac2f436b471",
 }
 
 

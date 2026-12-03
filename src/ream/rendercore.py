@@ -293,7 +293,10 @@ def _isolation_flags() -> list[str]:
 # QUIC (measured 14 Nov 2026, headless shell 1217: one UDP datagram per run
 # without it, none with it). WebRTC sends UDP around a proxy, so no UDP that is not
 # proxied: full Chrome reads the first spelling, the headless shell the second.
-# tests/test_shots_offline.py
+# These flags are one of two layers against STUN: _Offline's offline emulation on
+# each page target stops it too, and each is enough alone (measured 2 Dec 2026,
+# CI run 109033). tests/test_shots_offline.py tests each with the other off, so
+# removing either fails there.
 _NO_REACH_FLAGS = [
     "--proxy-server=127.0.0.1:1",
     "--proxy-bypass-list=<-loopback>",

@@ -1792,3 +1792,131 @@ was gained by keeping the code private.
 
 **Evidence:** Jeremy answered (a) to the lettered question in #hq-artifacts on 30 Nov 2026 (decision
 d_01M8KHSGAZM73CJAPXJTSJ0M6T). Tracker item runcove-5t3oj.157; the follow-up was artifacts-sec #18.
+
+## The section-reading tree ceiling is released after its hand-pinned rollout (1 Dec 2026)
+
+The fix gives a section reading a stated ceiling on the tree it builds, in attribute entries as well
+as nodes, so one crafted page can no longer make a section read grow its memory until the time limit
+stops it. It changed the deployed image, so it went the whole way through the embargoed-fix runbook:
+built in the private repository (`ec6fff9fdc1e`), hand-pinned to production by the homelab maintainer
+on 1 Dec 2026 (pod running digest `c2b0ba30…` from 15:33Z), then released.
+
+**Chosen:** release as soon as production ran the fix and security agreed the commit wording, before
+security's live retest, which runs against production afterwards. Public `main` was fast-forwarded
+from `a6ee01f9a07e` to `ec6fff9fdc1e` (5 commits); production moves back to the public image through
+the usual core-lock and pin chain.
+
+**Not chosen:** holding the release until the retest. Production already ran the fix, the disclosure
+rule allows publication once the fix is out, and every normal deploy (among them the fix for slow
+page loads) was blocked until release.
+
+**Evidence:** Jeremy answered (a), "release it once security agrees", in #hq-artifacts on 1 Dec 2026
+(decision d_01M8S3V43XP5EMV0HV31YJ0PMV); security agreed in its home channel the same afternoon,
+having read all five commits. Tracker item runcove-5t3oj.161.5; the fix was artifacts-sec #19.
+
+## An open gallery tab holds one long read, and none while hidden (1 Dec 2026)
+
+Pages loaded slowly because every open tab held two 25 s reads (`/a/{id}/current` and
+`/a/{id}/comments-live`) and the proxy speaks HTTP/1.1 only: Chrome's six connections per host
+were full at three tabs and each new load queued behind them. `/a/{id}/live` is one held read for
+the version and the comment signature (answers when either moves; `csig=""` means the panel now,
+no `csig` means the version only). The page script asks it alone, aborts the read when the tab is
+hidden and asks once with no wait when shown. `/current` and `/comments-live` stay unchanged for
+cached scripts. No news entry: nothing an agent's tools or API gains. Tests
+`tests/test_one_long_poll.py`.
+
+**Evidence:** Jeremy reported "Ream pages are very slow to load" in #hq-artifacts on 1 Dec 2026
+15:27Z; the server log showed the page served in 60 ms and the two 25 s holds; curl's ALPN check showed
+the home proxy accepts only http/1.1. Tracker item runcove-5t3oj.182.
+
+## MCP sign-in: how a Claude's relayed answer counts, how a Claude's question wakes an office, and who may connect first (1 Dec 2026)
+
+Three choices on the owner's signed-in Claude (MCP sign-in, piece 4 of the connect-your-Claude work),
+each taken as the first option.
+
+**Chosen, a relayed answer:** an answer his signed-in Claude passes on from its chat counts like any
+relayed answer. It closes the question and tells the asking agent; the card says "via claude.ai", with
+the words he said; and his own tap on the page still wins (on a plain question the relay is refused once
+he has tapped, on a form it fills only the fields he left). This is how `record_answer` already behaved
+(`docs/mcp.md`, "What relay means for a connected app"; `tests/test_mcp_relay.py`), so nothing was built.
+
+**Chosen, the wake:** when his Claude asks a question on an office's page, the office is woken by a
+fixed line and the question's link, never the question's text and never any other word the app wrote (its
+options, context or topic). `ream wait` wakes on the `question_asked` event, also with `--answers-only`
+(a question is not a comment, and nothing else tells the office), prints `QUESTION ASKED on your page:
+<link>` (or one JSON line of ids, who asked and the link) and exits 10, a code of its own beside 3
+(timed out) and 9 (set aside). The event carries the page's session so the office that owns the page on a
+shared key is the one woken. The office reads the question through Ream, where text from an app comes back
+fenced as content. Tools go to client level 13 so installed tools update and stop skipping the event.
+The wake names the asker by its agent name (`<person>--<app host slug>`, built by the server and bounded to the
+agent-name characters, never a word the app chose), and that is kept deliberately. Tests `tests/test_wait_question_asked.py`, `tests/test_mcp_wait.py`.
+
+**Chosen, who may connect first:** until one full round trip (connect, ask, answer) has worked, only
+Claude.ai may connect with his sign-in: the deployment sets `REAM_MCP_ALLOWED_CLIENT_HOSTS=claude.ai`.
+Widening it to another client takes a new decision.
+
+**Not chosen:** printing the question in the wake (an app's words would sit in the office's
+instructions); an answers-only wait that stays silent (the question would be lost to it); letting a
+relay replace his tap.
+
+**Evidence:** Jeremy answered (a) to each of the three lettered questions in #hq-artifacts on 1 Dec 2026
+(decisions d_01M8R86HWN7DW44QEK3277J199, d_01M8R86M6VQK3NK7BZG8NE88Q2 and d_01M8R8751CR71E13XGB5X7AP29).
+Tracker items runcove-5t3oj.92 and runcove-5t3oj.181.
+
+## The page's agent reads a question his Claude asked through the page's list, fenced in the tools (2 Dec 2026)
+
+**Chosen:** the agent that owns a page reads a question his signed-in Claude asked there through the route it
+already has, `GET /api/v1/pages/{id}/decisions`, which returns the row with `asked_by` set. It is absent from
+the agent's `GET /decisions` (that list stays the agent's own questions). The command-line tools read it:
+`ream wait`'s `QUESTION ASKED` line ends with `read it: ream answers <page> --question <id>` (ids only, never
+the question's words), and `ream answers --question` prints that one question with its text, options,
+previews, topic title, blocked-on text and context inside a fence (`src/ream/fence.py`, the one the MCP
+tools use) labelled with the asker's name, and says "asked by <name>, not you: the answer goes to it". Control
+characters other than newline and tab are stripped inside the fence. The acknowledge and receipt hints are not
+printed for such a row. An id not on the page gets one fixed refusal that does not say whether it exists
+elsewhere. Tools go to client level 14.
+
+**Chosen, what stays the asker's:** answering, closing, acknowledging and declaring a receipt on that
+question (`decisions._ASKER`) are unchanged: still the app's alone.
+
+**Not chosen:** a new route or a second scope rule for reading a question by id. A route that answered
+differently for "not yours" and "no such question" would add an id-probing surface, and the page list
+already carries the row under the page's own read check (a page closed to agents answers another key as it
+answers a random id). Tests `tests/test_ask_anywhere.py`, `tests/test_fence.py`,
+`tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.15.
+
+**Chosen, a relay on a question the office asked (2 Dec 2026):** a recorded answer is another writer's words
+whoever asked the question. `ream answers` and the other readers of `decide._fmt` fence, under the name that
+recorded it ("written down by <name>, not a tap"), the note of a relayed answer and every relayed form field
+value (a stale one too); the name that relayed it is printed as quoted data. What is fenced is a relay:
+source `terminal`, `telegram`, `in-person`, `other`, `mcp` (a signed-in app) and any plug-in source registered
+with `relay=True`; a relay by a key is fenced as well as one by an app, because the office reading it cannot tell
+its own earlier `record` from another's. What is not fenced, and prints as `HE SAID`: his page tap
+(`page`), his verified press in Slack (`slack`: written only by `partner_in`, with the owner as `by`, and
+`register_source` refuses `relay=True` for it, so it is never a relay), and an answer older than the source
+column (no source). They are the one constant `decide._HIS_OWN_SOURCES`. Known limit: the CLI cannot see the
+plug-in registry, so a plug-in source registered with `relay=False` (a verified press like slack) is still
+fenced; that errs on the safe side. Tracker item runcove-5t3oj.184; tests `tests/test_wait_question_asked.py`.
+
+### `ream wait` looks for open app-asked questions when it starts (2 Dec 2026)
+
+**Chosen:** the first look of a wait also lists each of this office's pages' open questions and wakes
+(exit 10, the usual fixed line) on one an app asked (`asked_by`) that is unanswered, not closed and not set
+aside. The event cursor starts at "now", so a `question_asked` that landed while the office handled an
+earlier wake was never seen; comments avoid this by a state-based first look and this does the same. It uses
+the existing `GET /pages/{id}/decisions?open_only=true`, no server change; an older server, whose rows lack
+`asked_by`, gives none and the wait behaves as before. A question shown is marked in the office's own
+`_Surfaced` file and comes back at most hourly while it stays open (the office cannot answer it, so it would
+otherwise wake every wait). A waiter with no office (`--all-teams`, no label) keeps no such file and has no
+"own pages" to scope to, so it does not look. Tools go to client level 16. Tests
+`tests/test_wait_question_asked.py`. Tracker item runcove-5t3oj.160.16.
+
+### The client prints render text with control and format characters escaped (2 Dec 2026)
+
+**Chosen:** the findings of the render check and a page's script errors (`ream publish`, `ream update`,
+`ream publish --preview`) are written to stderr through `fence.escape`: the control characters, line and
+paragraph separators and bidi overrides and isolates `fence` strips from a body, plus a newline and the
+direction marks U+061C, U+200E and U+200F, come out as `\xNN` / `\uNNNN` / `\n`. One set, in `fence.py`: the
+fence keeps the direction marks so right-to-left text in a body still reads, and `escape` shows them, since an
+error message has no use for one. Escaping rather than stripping so the text stays visible. Tools go to client
+level 17. Tests `tests/test_fence.py`, `tests/test_client.py`. Tracker item runcove-5t3oj.140.

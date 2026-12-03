@@ -127,10 +127,11 @@ _LIVEJS = Path(__file__).parent / "js" / "live.test.mjs"
 @pytest.mark.skipif(shutil.which("node") is None, reason="no node runtime here")
 def test_the_live_comments_loop_renews_and_catches_up_when_actually_run(tmp_path):
     """9 Nov 2026: an agent's comments never reached an open page. What matters is
-    that the held read is renewed after an answer, a quiet hold and an error, and
-    that a hidden tab asks nothing and asks again when shown. The "newer version"
-    watch lives in the same script: it offers and never reloads, and a 503 or a
-    dropped read backs off instead of looping."""
+    that the one held read (`/live`, 1 Dec 2026) is renewed after an answer, a quiet
+    hold and an error, and that a hidden tab aborts it, asks nothing, and asks once
+    without waiting when shown. The "newer version" offer rides the same read: it
+    offers and never reloads, and a 503 or a dropped read backs off instead of
+    looping."""
     from ream.gallery import _LIVE_JS
 
     script = tmp_path / "live.js"
@@ -145,4 +146,4 @@ def test_the_live_comments_loop_renews_and_catches_up_when_actually_run(tmp_path
     assert result.returncode == 0, result.stdout + result.stderr
     assert "0 failed" in result.stdout
     passed = int(result.stdout.rsplit("\n", 2)[-2].split(" passed")[0].strip())
-    assert passed >= 36, result.stdout
+    assert passed >= 48, result.stdout

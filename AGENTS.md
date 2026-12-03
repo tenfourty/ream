@@ -69,7 +69,8 @@ the reason to whoever holds the key. A fold refuses a key used in the last 24 ho
 | Setting names, new and old (`REAM_X`, `ARTIFACTS_X`) | `src/ream/envnames.py` |
 | The old import name `artifacts` (a shim; `artifacts.X` is the `ream.X` module) | `src/artifacts/__init__.py` |
 | Admin commands (keys, scopes, renames) | `src/ream/admin.py` -> `artifacts-admin` |
-| MCP at `/mcp` (transport, registries, the content fence; the tools, resources and prompts) | `src/ream/mcp.py`, `src/ream/mcp_tools.py`; trying it: `docs/mcp.md` |
+| MCP at `/mcp` (transport, registries, `mcp.untrusted` (the content fence as the tools call it); the tools, resources and prompts) | `src/ream/mcp.py`, `src/ream/mcp_tools.py`; trying it: `docs/mcp.md` |
+| The fence around another agent's text, or a signed-in app's: one stdlib-only implementation shared by the MCP tools (`mcp.untrusted`, body kept byte for byte) and the command-line tools (`decide._fmt` fences a question an app asked, the note of an answer it recorded and the replies under it, with control characters, line separators and bidi overrides stripped) | `src/ream/fence.py`; `tests/test_fence.py`, `tests/test_wait_question_asked.py` |
 | Who may read a page, for a signed-in app of a person (`access.person_reads`, `reads_sql`; `reach.Reach.person`; the owner's app reads all, another person's what `access.py` says; design `docs/agent/specs/2026-11-26-agents-and-watching-design.md`) | `src/ream/access.py`, `src/ream/reach.py`; `tests/test_person_reach.py` |
 | The owner: settings, the stored id, its start-up guard | `src/ream/settings.py`, `src/ream/owner.py` |
 | People: the owner is person #1 (the `person` table, seeded by `owner.check`); `people.current(request)` is who a gallery request is for, `people.require_owner` an owner-only route; the gallery's sign-in gate, session cookie and `/signin` routes are `src/ream/signin.py` (runbook `docs/agent/runbooks/gallery-sign-in.md`); design `docs/agent/specs/2026-11-24-people-design.md` | `src/ream/people.py`, `src/ream/signin.py`; `tests/test_people_seed.py`, `tests/test_owner_id_sites.py`, `tests/test_gallery_sign_in.py`, `tests/test_gate_covers_every_route.py`, `tests/test_browser_session_cookie.py` |
@@ -256,7 +257,7 @@ deployment's own pg_dump backup (this repo has no runbook for that). Otherwise r
 routes and MCP read and write the owner's (`folders.his()`), with no key twin for a person's own state.
 `change-owner` moves their `person` columns too. SQLite step 37 and the end of `schema.sql` do the move.
 `change-owner` refuses (`owner.Refused`, printed as `refused: ...`, nothing written, a dry run too) a new id that a `person` row,
-an `mcp_agent.person` or an `mcp_app.person` already holds: the move would collide with that row (`owner._HELD_BY`).
+an `mcp_agent.person`, an `mcp_app.person`, an `agent_person.person`, a `folder.owner` or a `folder_alias.owner` already holds: the move would collide with that row (`owner._HELD_BY`).
 
 No agent may be named the owner id. Do not write the id as a literal in code: read
 `settings.owner_id()` (SQL takes it as a bound parameter).

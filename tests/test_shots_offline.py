@@ -25,7 +25,12 @@ class _Listener:
     it can be, so a `localhost` that resolves to either is caught; counts every
     connection and datagram."""
 
-    def __init__(self):
+    def __init__(self, hold: bool = False):
+        # With `hold`, a GET of /hold is counted (as "GET /hold") and kept open
+        # until a datagram arrives: the page's load then waits for it. For the
+        # WebRTC probe only, on both sides.
+        self.hold = hold
+        self.parked: list[socket.socket] = []
         self.tcp = socket.create_server(("127.0.0.1", 0))
         self.port = self.tcp.getsockname()[1]
         self.tcp6 = []
@@ -49,6 +54,7 @@ class _Listener:
                 if sock is self.udp:
                     self.udp.recvfrom(4096)
                     self.seen.append("<udp>")
+                    self._release()
                     continue
                 conn, _ = sock.accept()
                 conn.settimeout(0.5)
@@ -56,12 +62,21 @@ class _Listener:
                     first = conn.recv(512).split(b"\r\n", 1)[0]
                 except OSError:
                     first = b""
+                if self.hold and first.startswith(b"GET /hold "):
+                    self.seen.append("GET /hold")
+                    self.parked.append(conn)
+                    continue
                 self.seen.append(first.decode("latin-1") or "<no bytes>")
                 conn.close()
+
+    def _release(self):
+        while self.parked:
+            self.parked.pop().close()
 
     def close(self):
         self._stop.set()
         self._thread.join(timeout=2)
+        self._release()
         for sock in [self.tcp, *self.tcp6, self.udp]:
             sock.close()
 
@@ -147,21 +162,71 @@ def _picture(path: str, page: str, element: str | None = None) -> bytes | None:
     return thumbs.render_report(page, RENDER_W, RENDER_H)[0]
 
 
-def _try(path: str, way: str, tries: int) -> list[str]:
+# WebRTC sends its STUN request only once the browser has found its networks and
+# started gathering, a second or more after the page's load; a picture taken at
+# load ends the browser first (measured with Chrome for Testing 147: no datagram in
+# 12 of 12 pictures, one in each of 3 of 3 with the load held open). The control
+# page therefore holds its own load open on the listener until the datagram
+# arrives (or the shot's settle bound, 6 s, passes): the real signal, not a sleep.
+# The as-shipped runs use SPIN_WEBRTC below instead: with the block on, /hold is
+# refused at once and would not hold the load.
+HOLD = '<script src="{b}/hold"></script>'
+
+# The as-shipped run cannot use HOLD: with the block on that request is refused at
+# once, so the load is not held and STUN has no time to leave. This page holds the
+# load open with no network at all: a script that spins on the real clock for SPIN_MS
+# before the load event (the settle's virtual time only starts after the load, and a
+# timer would then fire at once, so only a script that runs before the load holds
+# real time). setLocalDescription() with no argument starts ICE gathering from the
+# page's call, on the browser's own threads, so the datagram leaves while the page
+# spins. The control below runs the same page with the block off and needs the
+# datagram, which shows the spin leaves STUN time to go.
+SPIN_MS = 3000
+SPIN_WEBRTC = (
+    "<!doctype html><p>out</p><script>try{{var pc=new RTCPeerConnection("
+    "{{iceServers:[{{urls:'stun:127.0.0.1:{p}'}},{{urls:'stun:localhost:{p}'}}]}});"
+    "pc.createDataChannel('x');pc.setLocalDescription().catch(()=>0)}}"
+    "catch(e){{}}</script><script>var t=Date.now();"
+    "while(Date.now()-t<" + str(SPIN_MS) + ");</script>"
+)
+
+
+# A control (STUN must leave) stops at its first datagram, so more tries cost only
+# when it is failing; 3 missed every time once (run 109439, the shot path).
+CONTROL_TRIES = 8
+
+
+def _try_spin(path: str, tries: int) -> list[str]:
     listener = _Listener()
+    try:
+        page = SPIN_WEBRTC.format(p=listener.port)
+        for _ in range(tries):
+            assert _picture(path, page) is not None, f"{path}: no picture"
+            time.sleep(0.5)
+            if listener.seen:
+                break
+    finally:
+        listener.close()
+    return listener.seen
+
+
+def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
+    listener = _Listener(hold=hold)
     try:
         # Each way twice: to the listener by address, and by the name `localhost`.
         page = "<!doctype html><p>out</p>" + "".join(
             WAYS[way].format(b=f"http://{h}:{listener.port}", h=h, p=listener.port)
             for h in ("127.0.0.1", "localhost")
         )
+        if hold:
+            page += HOLD.format(b=f"http://127.0.0.1:{listener.port}")
         for _ in range(tries):
             png = _picture(path, page)
             # A page that navigates itself away may leave nothing to shoot.
             if way != "meta_refresh":
                 assert png is not None, f"{path}: no picture"
             time.sleep(0.5)  # a connection still in flight as the browser exits
-            if listener.seen:
+            if ("<udp>" in listener.seen) if hold else listener.seen:
                 break
     finally:
         listener.close()
@@ -172,12 +237,15 @@ def _try(path: str, way: str, tries: int) -> list[str]:
 @pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize("way", sorted(WAYS))
 def test_the_probe_fires_with_the_block_off(path, way, block_off):
-    # WebRTC's STUN goes out in most runs without the flags, not all, and on some
-    # browser builds less often: its control passes if any of 8 tries fires. The
-    # as-shipped side below is not loosened by this: every try there must reach
-    # nothing.
-    tries = 8 if way == "webrtc" else 3
-    assert _try(path, way, tries), f"{path} {way}: the probe never reached the listener"
+    # WebRTC's STUN leaves after the load, so its page holds the load open until
+    # the listener hears it (HOLD), and the control needs that datagram itself: the
+    # /hold request alone does not pass it.
+    hold = way == "webrtc"
+    seen = _try(path, way, 3, hold)
+    needed = "<udp>" if hold else None
+    assert (needed in seen) if needed else seen, (
+        f"{path} {way}: the probe never reached the listener"
+    )
 
 
 @needs_browser
@@ -187,7 +255,67 @@ def test_a_page_reaches_nothing(path, way, monkeypatch):
     if way == "popup":
         shipped = [*rendercore._NO_REACH_FLAGS, NO_POPUP_BLOCKER]
         monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", shipped)
-    assert _try(path, way, 3) == [], f"{path} {way} reached the listener"
+    if way == "webrtc":
+        # The spin page, not HOLD (see SPIN_WEBRTC); once is enough, it is not luck.
+        seen = _try_spin(path, 1)
+    else:
+        seen = _try(path, way, 3)
+    assert seen == [], f"{path} {way} reached the listener"
+
+
+@needs_browser
+@pytest.mark.parametrize("path", PATHS)
+def test_the_spin_page_sends_stun_with_the_block_off(path, block_off):
+    assert "<udp>" in _try_spin(path, CONTROL_TRIES), (
+        f"{path}: no STUN from the spin page"
+    )
+
+
+# TWO things stop the as-shipped WebRTC page's STUN, each enough alone (measured in
+# CI, 2 Dec 2026, Debian's Chromium 156, the spin page, 3 tries each, shot and render):
+#   - the WebRTC policy flags (the two in `_NO_REACH_FLAGS` that name webrtc), and
+#   - the offline emulation `_Offline` puts on every page target
+#     (`Network.emulateNetworkConditions`), which also stops WebRTC (the tests swap
+#     out the whole of `_Offline`; CI proof runs showed the emulation is what stops it);
+# the proxy flags alone do not (STUN seen with them on and the other two off). With
+# both of the first two off STUN leaves; with either on it does not. So the run of
+# the whole block above cannot fail for one of them being removed. These two run
+# each protection alone, each with a control that shows STUN leaves without it.
+RTC_FLAGS = [f for f in rendercore._NO_REACH_FLAGS if "webrtc" in f]
+OTHER_FLAGS = [f for f in rendercore._NO_REACH_FLAGS if "webrtc" not in f]
+
+
+@needs_browser
+@pytest.mark.parametrize("path", PATHS)
+def test_the_webrtc_flags_alone_stop_stun(path, monkeypatch):
+    # The shipped flags, the request filter and offline emulation off.
+    monkeypatch.setattr(rendercore, "_Offline", _Open)
+    monkeypatch.setattr(
+        rendercore, "_NO_REACH_FLAGS", [*rendercore._NO_REACH_FLAGS, NO_POPUP_BLOCKER]
+    )
+    assert _try_spin(path, 3) == [], f"{path}: STUN left with the WebRTC flags on"
+
+
+@needs_browser
+@pytest.mark.parametrize("path", PATHS)
+def test_stun_leaves_without_the_webrtc_flags(path, monkeypatch):
+    # The control for the one above: the same, minus the two WebRTC flags.
+    monkeypatch.setattr(rendercore, "_Offline", _Open)
+    monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
+    assert "<udp>" in _try_spin(path, CONTROL_TRIES), (
+        f"{path}: no STUN without the WebRTC flags"
+    )
+
+
+@needs_browser
+@pytest.mark.parametrize("path", PATHS)
+def test_the_offline_emulation_alone_stops_stun(path, monkeypatch):
+    # The shipped `_Offline` (target hold, request filter, offline emulation), no
+    # WebRTC flags. Its control is test_stun_leaves_without_the_webrtc_flags: the
+    # same with `_Offline` swapped for `_Open`, which sends STUN. CI proof runs put
+    # the stop on the emulation command: with only `offline` set False, this fails.
+    monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
+    assert _try_spin(path, 3) == [], f"{path}: STUN left with the emulation on"
 
 
 def _local_file_page(tmp_path) -> str:
