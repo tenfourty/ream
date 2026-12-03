@@ -2618,3 +2618,37 @@ def test_a_page_of_many_tags_after_an_unclosed_comment_stops_at_the_deadline():
     body = "<![CDATA[" + "<a &>" * 600_000
     with pytest.raises(scan.ScanTimeout):
         scan._text_view(body, _past_deadline())
+
+
+# --- the delta review of the tag reader: five ways a browser hides less than it read ------------
+_HIDDEN_KEY = "AKIA<b></b>IOSFODNN7EXAMPLE"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # a raw-text end tag is matched in ASCII only: U+017F (long s) is no `s`
+        "<script></ſcript><!--</script>{k}<!---->",
+        "<style></ſtyle><!--</style>{k}<!---->",
+        # a script's double-escaped state is not modelled; the old rule's reading is scanned too
+        "<script><!--<script></script><!--</script>{k}<!---->",
+        # no raw text inside svg, math or select
+        '<svg><style><x a="</style><!--"></x></style></svg>{k}<!---->',
+        '<math><mi><style><x a="</style><!--"></x></style></mi></math>{k}<!---->',
+        '<select><xmp><x a="</xmp><!--"></select>{k}<!---->',
+        '<noscript><x a="</noscript><!--"></x></noscript>{k}<!---->',
+        # look-alike dashes make no comment
+        "<!‐‐ x>{k} -->",
+        "<!-‑ x>{k} -->",
+        "\xa0<!‐‐ x>{k} -->",
+        # CDATA is a real section only in foreign content
+        '<![CDATA[><a title="]]><!--">{k}<!---->',
+    ],
+)
+def test_the_tag_reader_never_hides_what_a_browser_shows(body):
+    assert "aws_access_key_id" in _shapes(body.format(k=_HIDDEN_KEY))
+
+
+def test_the_raw_text_end_tag_is_ascii_only():
+    assert scan._RAW_TEXT_END["script"].search("</ſcript>") is None
+    assert scan._RAW_TEXT_END["script"].search("</SCRIPT>") is not None

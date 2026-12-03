@@ -191,9 +191,14 @@ _PLACEHOLDER = re.compile(
 # the page). Here it is read with the OLD rule (`_OLD_TAG`: `<` + a letter, `/`, `!` or `?`, up
 # to the first `>`, no `<` inside), which is linear and never deletes more than before, so it hides
 # nothing from the text view that the text view showed.
-# Not modelled: the contents of `<script>`, `<style>`, `<textarea>`, `<title>` and the like, which
-# a browser reads as text, not tags; their tags are deleted like any other (the raw view is
-# unchanged).
+# Tags are read in `markup`, the page without the dash and space rewrites of the raw view, so
+# `<!‐‐ x>` (look-alike dashes) is a bogus comment, not a comment, as in a browser.
+# The content of `<script>`, `<style>`, `<textarea>`, `<title>` and the like is read as text up to
+# its own end tag, but the states a browser adds to that (a script's double-escaped state, no raw
+# text inside `<svg>`, `<math>`, `<select>`, `<noscript>`, CDATA only in foreign content) are NOT
+# modelled. Instead the page is read a second time with the old rule alone (`_detag_old`, the
+# `_OLD_TAG`-only deletion that every earlier version used), and both text views are scanned, so
+# this reading can only ADD a match to what the old rule found, never hide one.
 _NAME = r"/?[A-Za-z][^\t\n\f />]*+"
 _ATTR_SRC = (
     r"[\t\n\f /]*+[^\t\n\f />][^\t\n\f />=]*+[\t\n\f ]*+"
@@ -232,7 +237,7 @@ _RAW_TEXT = (
 )
 _RAW_FIRST = frozenset("spxtinSPXTIN")
 _RAW_TEXT_END = {
-    name: re.compile(r"</" + name + r"(?=[\t\n\f />])", re.IGNORECASE)
+    name: re.compile(r"</" + name + r"(?=[\t\n\f />])", re.IGNORECASE | re.ASCII)
     for name in _RAW_TEXT
 }
 _RAW_TEXT_END["plaintext"] = re.compile(r"(?!)")  # never ends
@@ -900,6 +905,24 @@ def _detag(
     return "".join(out)
 
 
+def _detag_old(text: str, deadline: "_Deadline | None" = None) -> str:
+    """`text` with each `_OLD_TAG` deleted, keeping its newlines: the only reading before the
+    tokenizer-like one, linear, one pass. Read as a view of its own beside `_detag`'s."""
+    parts = []
+    last = 0
+    ticks = 0
+    for found in _OLD_TAG.finditer(text):
+        ticks += 1
+        if not ticks & 0x1FFF:
+            _check_deadline(deadline)
+            ticks = 0
+        parts.append(text[last : found.start()])
+        parts.append("\n" * found.group().count("\n"))
+        last = found.end()
+    parts.append(text[last:])
+    return "".join(parts)
+
+
 # `html.unescape`'s own charref regex places no limit on how many decimal
 # digits can follow `&#`, and CPython's int(str) conversion refuses one past
 # a few thousand digits (its integer-string conversion limit) -- a numeric
@@ -1440,21 +1463,13 @@ def scan(text: str) -> list[Finding]:
         return _scan(text, _Deadline(SCAN_CPU_SECONDS, wall))
 
 
-# The characters `raw_view` shows as a line end or a space that an HTML tokenizer does not
-# (it knows a tab, a line feed, a form feed, a carriage return and a space): tags are read where
-# these are ordinary characters.
-_NOT_HTML_SPACE = tuple(
-    c for c in _OTHER_LINE_ENDS + _OTHER_SPACES if c not in "\r\x0c\t"
-)
-
-
-def _markup_view(text: str, deadline: "_Deadline | None" = None) -> "str | None":
-    """`text` as the tag reader needs it, or None when `raw_view` is already that: the
-    line ends of `_one_line_ending` made `\n` only where HTML makes them (CRLF, a carriage
-    return), the same length as `raw_view`, with the last line end dropped as there."""
-    if not any(char in text for char in _NOT_HTML_SPACE):
-        return None
-    _check_deadline(deadline)
+def _markup_view(text: str, deadline: "_Deadline | None" = None) -> str:
+    """`text` as the tag reader needs it: the line ends of `_one_line_ending` made `\n` only
+    where HTML makes them (CRLF, a carriage return), with no dash or space rewrite, the same
+    length as `raw_view`, with the last line end dropped as there. So a vertical tab, U+0085 or
+    U+2028 is an ordinary character in a tag, and a look-alike dash is not a `-`."""
+    if "\r" in text:
+        _check_deadline(deadline)
     view = text.replace("\r\n", "\n").replace("\r", "\n")
     if text and (text[-1] == "\n" or text[-1] in _OTHER_LINE_ENDS):
         view = view[:-1]
@@ -1468,7 +1483,11 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     )
     values = _AttributeValues()
     text_view = _text_view(raw_view, deadline, values, _markup_view(text, deadline))
-    view_texts = (raw_view,) if text_view == raw_view else (raw_view, text_view)
+    old_view = _decode(_detag_old(raw_view, deadline), deadline)
+    view_texts = [raw_view]
+    for extra in (text_view, old_view):
+        if extra not in view_texts:
+            view_texts.append(extra)
     views = [(view, _lower_ascii(view), csp.Lines) for view in view_texts]
     attributes = _attribute_view(values, deadline)
     if attributes is not None:
