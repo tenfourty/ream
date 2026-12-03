@@ -775,10 +775,19 @@ def test_a_line_end_between_header_words_is_read_as_a_space_for_the_header_shape
         assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
 
 
-@pytest.mark.parametrize(
-    "ref", ["&#11;", "&#28;", "&#29;", "&#30;", "&#8232;", "&#x2028;", "&#x2029;"]
-)
-def test_a_reference_to_a_line_end_is_a_space_between_header_words(ref):
+@pytest.mark.parametrize("ref", ["&#8232;", "&#x2028;", "&#x2029;"])
+def test_a_reference_to_a_line_separator_is_a_space_between_header_words(ref):
+    # These change what is matched: the reference becomes U+2028/U+2029, read as a space.
+    body = f"<pre>-----BEGIN{ref}PRIVATE KEY-----</pre>"
+    assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
+
+
+@pytest.mark.parametrize("ref", ["&#11;", "&#28;", "&#29;", "&#30;"])
+def test_a_reference_to_a_c0_line_end_between_header_words_is_caught_only_by_the_glue(
+    ref,
+):
+    # `html.unescape` drops these references, so the words are glued (`BEGINPRIVATE`), which
+    # the `[ \n]*` between the words matches. This does not exercise `_TEXT_VIEW_SPACES`.
     body = f"<pre>-----BEGIN{ref}PRIVATE KEY-----</pre>"
     assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
 
@@ -1711,7 +1720,7 @@ def test_a_finding_is_on_the_line_splitlines_would_give_it(brk):
 def test_a_page_of_newlines_is_scanned_in_no_list():
     import tracemalloc
 
-    # the word "begin" makes the header views (line breaks read as spaces) part of the run
+    # the word "begin" is a header shape's first word; the shapes search only the two views
     body = "\n" * (8 * 1024 * 1024 - 100) + f"const k = '{FAKE_AWS}' // begin\n"
     tracemalloc.start()
     try:

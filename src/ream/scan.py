@@ -14,10 +14,11 @@ carries scanned text.
 line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
 width-stripped TEXT view. In both views each other space character (a non-breaking
 space, a tab, U+2003 and the like; never a line end) is read as one plain space, one
-for one, because the shapes spell their words with one. The header shapes (those that spell words
-with a space, which take any run of spaces between them) are also matched over the same two views with each line break a browser
-shows as a space read as one (all of them: no element is parsed), one for one; a line number
-still comes from the view with its line breaks. The text view exists because the scanner's whole
+for one, because the shapes spell their words with one. The header shapes (those that spell
+words with a space) carry their own spacing: each writes `[ \n]*` between its words, so a run of
+spaces, a line break, or nothing at all (a `<br>` that `_detag` deleted) between them still
+matches, over the same two views. No third view and no page-length copy is made for them.
+The text view exists because the scanner's whole
 input is HTML -- a credential sitting in `<td>AKIA...</td>`, split key-in-
 one-cell/value-in-the-next across a table row, or split token-by-token by
 syntax-highlighting spans (`<span>DB_PASSWORD</span><span>=</span>...`), is
@@ -906,12 +907,16 @@ _OTHER_SPACES = (
 )
 
 
-# What the text view also reads as a space: a carriage return and a form feed. The raw view never
-# holds either (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#12;`,
-# `&#x0c;` unescape to one in the text view, where a browser shows a carriage return as a space.
+# What the text view also reads as a space: a carriage return, a form feed, the other C0 line
+# ends and U+2028/U+2029. The raw view never holds a carriage return or a form feed
+# (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#12;`, `&#x0c;`
+# unescape to one in the text view, where a browser shows a carriage return as a space.
 # CSS does not collapse a form feed to a space (only space, tab and segment breaks), and a
 # browser draws it as a space-width mark: headless Chromium 158 renders `BEGIN&#12;RSA` at the
 # same width as `BEGIN RSA` (86.4 px, against 76.8 px for `BEGINRSA`), so it reads as a space.
+# `\x0b`, `\x1c`, `\x1d` and `\x1e` are UNREACHABLE today: a raw one is already a line end, and
+# `html.unescape` turns `&#11;` and the like into nothing. They are kept as harmless insurance;
+# only U+2028 and U+2029 (references to them) change what is matched.
 # Each is one for one, and `csp.Lines` counts only "\n", so no line number moves.
 _TEXT_VIEW_SPACES = _OTHER_SPACES + (
     "\r",
