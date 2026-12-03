@@ -144,7 +144,9 @@ _ASSIGNMENT_SHAPES = frozenset(
 # guards against is an agent accidentally including a real secret, not an
 # adversary evading a gate, and a real secret does not look like `${FOO}`.
 # Also out of that threat model, so not read here: blank-looking letters that are not spaces,
-# CSS that changes case or hides text, and lookalike letters from another script.
+# CSS that changes case or hides text (the text of a `<script>`, `<style>` or `<template>`
+# element is hidden by the browser's own style sheet, and is read here like any other text:
+# it is scanned, never excused), and lookalike letters from another script.
 _PLACEHOLDER = re.compile(
     r"""(
         <[A-Za-z0-9_ .-]+>  # <YOUR_TOKEN>, <your-token-here>, <PASSWORD>
@@ -159,43 +161,61 @@ _PLACEHOLDER = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
-# A `<` starts a tag only when followed by a letter, `/`, `!`, or `?` --
-# matching the HTML tokenizer's own rule that `<` followed by anything else
-# (a space, a digit, ...) is not a tag start -- and one tag's match can never
-# span across another. Both choices matter for the same reason: the previous
-# `<[^>]*>` was quadratic on any body containing a `<` with no LATER `>` at all
-# (minified JS, R's `x <- 1`, C++'s `<<`), because the engine had to scan to the
-# end of the body looking for a `>` that never comes, for every such `<`.
-# Measured: a clean 4 MiB page cost 204.6 s of CPU under the old pattern; this
-# one is linear (~6 ms on 256 KiB where the old one cost 748 ms).
-#
-# Where a tag ends is read the way a browser reads it, so what the text view
-# deletes is what a browser does not show:
-#   - a tag whose name starts with a letter or `/` holds quoted attribute values,
-#     and a `>` or `<` inside one (`<b title=">">`) does not end it. A quote opens a
-#     value only straight after `=` (and any spaces), as in the tokenizer; a quote
-#     anywhere else is an ordinary character. A quote that never closes opens
-#     nothing, so the tag ends at its first `>` as before;
-#   - `<!--` opens a comment that ends at `-->` or `--!>` (`<!-->` and `<!--->`
-#     are whole comments), and a `>` inside it ends nothing. A comment that never
-#     closes would run to the end of the page in a browser; here it is read as the
-#     old rule did (`<!--` ... first `>`), so it hides nothing from the text view
-#     and costs one pass: the match takes the rest of the page and `_detag` reads
-#     that rest again as plain tags (`_TAG_ONLY`), which cannot be quadratic
-#     because no later `<!--` is then tried as a comment;
-#   - `<!` and `<?` otherwise (a doctype, a bogus comment) end at the first `>`.
-# Every repeat is possessive (`*+`, `++`): a tag of millions of characters holds
-# no backtracking states, which is what keeps the memory of a tag-dense 8 MiB page
-# where it was.
-_TAG_BODY = (
-    r"""<[A-Za-z/][^<>"'=]*+(?:(?:=[ \t\n\r\f]*+(?:"[^"]*+"|'[^']*+')?|["'])[^<>"'=]*+)*+>"""
-    r"|<[!?][^<>]*+>"
+# Where a tag, a comment or a CDATA section ends is read the way the HTML tokenizer reads it, so
+# what the text view deletes is what a browser does not show. This is the one place that decides
+# it, and it is ONE LINEAR PASS: a regex whose every repeat is possessive (`*+`, `++`: no
+# backtracking states, so a tag of millions of characters holds none, which keeps the memory of a
+# tag-dense 8 MiB page where it was) and in which no alternative can fail after scanning ahead
+# -- what could not close (a tag with no `>`, a quote that never ends, a comment with no `-->`)
+# is matched, as a whole, to the end of the page as `rest`, so no later `<` ever scans that
+# stretch again. The old `<[^>]*>` was quadratic on a page with a `<` and no later `>` (minified
+# JS, `x <- 1`); a first version of this one (a quote opens a value anywhere after `=`) was
+# quadratic on `<a="<a"="<a"...<`, and wrong too: it took a quote after any `=` for a value,
+# so `<b a=x=">` swallowed the visible text after it. The states, from the WHATWG tokenizer:
+#   - `<` + an ASCII letter, or `</` + an ASCII letter, opens a tag: its name runs to a space,
+#     `/` or `>`; then attributes, each a name (any first character but a space, `/` or `>`,
+#     so one may start with `=`; the rest up to a space, `/`, `>` or `=`), then optionally `=`,
+#     spaces and a value: quoted `"..."` or `'...'`, or unquoted up to a space or `>`, quotes
+#     and `=` and `<` included. A quote opens a value only straight after an attribute name's
+#     `=` (spaces allowed). A `>` ends the tag; `/` and spaces between attributes are skipped.
+#     `<` inside a tag is an ordinary character, as it is in a browser;
+#   - `</>` is dropped; `</` + anything else, `<?` and `<!` + anything else are a bogus comment
+#     that ends at the first `>`;
+#   - `<!--` opens a comment that ends at `-->` or `--!>` (`<!-->` and `<!--->` are whole
+#     comments), and a `>` inside it ends nothing;
+#   - `<![CDATA[ ... ]]>` is TEXT here, everywhere: inside `<svg>` or `<math>` a browser shows
+#     its content, in HTML proper it makes a bogus comment, and which one it is depends on an
+#     element stack this scanner does not build. Reading it as text can only add a match. The
+#     markers go and the content stays, with the tags in it deleted as everywhere else.
+# What a browser does with `rest` is to hide it (a tag that never closes is dropped at the end of
+# the page). Here it is read with the OLD rule (`_OLD_TAG`: `<` + a letter, `/`, `!` or `?`, up
+# to the first `>`, no `<` inside), which is linear and never deletes more than before, so it hides
+# nothing from the text view that the text view showed.
+# Not modelled: the contents of `<script>`, `<style>`, `<textarea>`, `<title>` and the like, which
+# a browser reads as text, not tags; their tags are deleted like any other (the raw view is
+# unchanged).
+_NAME = r"/?[A-Za-z][^\t\n\f />]*+"
+_ATTR_SRC = (
+    r"[\t\n\f /]*+[^\t\n\f />][^\t\n\f />=]*+[\t\n\f ]*+"
+    r"(?:=[\t\n\f ]*+(?:%s)|(?!=))"
 )
-_TAG_ONLY = re.compile(_TAG_BODY)
-_HTML_TAG = re.compile(r"<!--(?:-?>|[\s\S]*?--!?>|(?P<rest>[\s\S]*))|" + _TAG_BODY)
-# The attribute values of one tag, as the tokenizer reads them: quoted either way, or
-# bare (up to a space, a quote, `=`, `<`, `>` or a backtick).
-_ATTR_VALUE = re.compile(r"""=[ \t\n\r\f]*+(?:"([^"]*+)"|'([^']*+)'|([^\s"'<>=`]++))""")
+_ATTR_PLAIN = _ATTR_SRC % r""""[^"]*+"|'[^']*+'|(?!["'])[^\t\n\f >]*+"""
+_OLD_TAG = re.compile(r"<[A-Za-z/!?][^<>]*>")
+_HTML_TAG = re.compile(
+    r"<!--(?:-?>|[\s\S]*?--!?>|(?P<rest>[\s\S]*))"
+    r"|<!\[CDATA\[(?:(?P<cdata>[\s\S]*?)\]\]>|(?P<cdata_rest>[\s\S]*))"
+    r"|<(?=/?[A-Za-z])(?:"
+    + _NAME
+    + "(?:>|(?:"
+    + _ATTR_PLAIN
+    + r")*+[\t\n\f /]*+>)|(?P<tag_rest>[\s\S]*))"
+    r"|</>"
+    r"|<(?:/[^A-Za-z>]|[!?])[^>]*+(?:>|\Z)"
+)
+# The attributes of one tag, read from where its name ends, for their values: group 1 a
+# double-quoted value, 2 a single-quoted one, 3 an unquoted one.
+_TAG_NAME = re.compile(_NAME)
+_ATTR = re.compile(_ATTR_SRC % r""""([^"]*+)"|'([^']*+)'|(?!["'])([^\t\n\f >]*+)""")
 
 # Characters a font draws nothing for, between or inside the words of a header or a token:
 # the soft hyphen and the zero-width family a syntax highlighter or a line-wrap hint inserts
@@ -254,17 +274,22 @@ _INVISIBLE = tuple(
     for code in range(low, high + 1)
 )
 
-# Dashes a browser draws as a hyphen-minus: the hyphen, the non-breaking hyphen, the figure,
-# en and em dash and horizontal bar, the minus sign, the small hyphen-minus and small em dash,
-# the full-width hyphen-minus, and the hyphen bullet. The PKCS8 header (`-----BEGIN PRIVATE
-# KEY-----`) is the one shape that spells dashes, and a page that draws it with these reads as
-# that header. Read as `-`, one for one, in both views (so `&hyphen;`, `&dash;` and `&minus;`
-# are too, once unescaped), so no offset and no line number moves.
-_DASHES = tuple(
-    chr(code)
-    for code in (0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2043, 0x2212)
-    + (0xFE58, 0xFE63, 0xFF0D)
-)
+# Dashes a browser draws as a hyphen-minus, or near enough to read as one: every character of
+# Unicode category Pd (dash punctuation: the hyphen, the non-breaking hyphen, the figure, en and
+# em dash and horizontal bar, the small and full-width forms, the wave dashes ...; written out,
+# and `tests/test_scan.py` compares the list with the `unicodedata` of the running Python, as for
+# the invisible characters) and the look-alikes that are not Pd: the minus sign, the super- and
+# subscript minus, the heavy minus, the modifier letter minus, the hyphen bullet, the box-drawing
+# light line and the prolonged sound mark. The PKCS8 header (`-----BEGIN PRIVATE KEY-----`) is the
+# one shape that spells dashes, and a page that draws it with these reads as that header. Read as
+# `-`, one for one, in both views (so `&hyphen;`, `&dash;` and `&minus;` are too, once
+# unescaped), so no offset and no line number moves. It can only add a match: a hyphen in a
+# shape's word (`xoxb-`, `key-`, `X-Auth-Token`) is now also matched drawn with one of these.
+_PD = (0x058A, 0x05BE, 0x1400, 0x1806, 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015)
+_PD += (0x2E17, 0x2E1A, 0x2E3A, 0x2E3B, 0x2E40, 0x2E5D, 0x301C, 0x3030, 0x30A0, 0xFE31)
+_PD += (0xFE32, 0xFE58, 0xFE63, 0xFF0D, 0x10D6E, 0x10EAD)
+_DASH_LOOK_ALIKES = (0x02D7, 0x2043, 0x207B, 0x208B, 0x2212, 0x2500, 0x2796, 0x30FC)
+_DASHES = tuple(chr(code) for code in _PD + _DASH_LOOK_ALIKES)
 
 # ASCII-only, length-preserving lowercase: only A-Z is remapped, every other
 # character, ASCII or not, passes through unchanged. str.lower() is never
@@ -476,7 +501,7 @@ def _survives_lowering(folded: str) -> str | None:
 # as value text, `</code>` in the raw view turned `<code>API_TOKEN=&lt;your-
 # token&gt;</code>` -- the visible way to write a placeholder in HTML -- into
 # a value that is no placeholder. Only a whole tag counts, the same shape
-# _HTML_TAG deletes; the text view has those deleted already, and glues
+# `_OLD_TAG` reads; the text view has those deleted already, and glues
 # the pieces either side of one back together, so a value split by markup
 # is still read whole there.
 _VALUE_BOUNDARY = re.compile(r"""[\s"'&;,]|<[A-Za-z/!?][^<>]*>""")
@@ -745,13 +770,19 @@ def _detag(
     """
     position = 0  # `text` is counted up to here, and `line` is the line it is on
     line = 1
+    tags = 0
 
     def _tag(tag: str, offset: int) -> str:
         nonlocal position, line
+        # An attribute value is read as the text view reads text, references unescaped, so a
+        # value refused here (`href="/a?by=x&amp;key=y"`, `title="Bearer&nbsp;abc..."`) is one the
+        # same words in a paragraph are refused for too (`tests/test_scan.py`): consistent, if
+        # strict, never a rule only attributes meet.
         if values is not None and ("&" in tag or not tag.isascii()):
-            for value in _ATTR_VALUE.finditer(tag):
+            name = _TAG_NAME.match(tag)
+            for value in _ATTR.finditer(tag, name.end() if name else 0):
                 index = value.lastindex
-                word = value.group(index)
+                word = value.group(index) if index else None
                 if word and ("&" in word or not word.isascii()):
                     line += text.count("\n", position, offset)
                     position = offset
@@ -760,15 +791,25 @@ def _detag(
                     )
         return "\n" * tag.count("\n")
 
+    def _kept_lines(match: re.Match) -> str:
+        return "\n" * match.group().count("\n")
+
     def _replace(match: re.Match) -> str:
+        nonlocal tags
+        tags += 1
+        if not tags & 0x1FFF:  # a page of very many tags is a Python call each
+            _check_deadline(deadline)
+        kind = match.lastgroup
         tag = match.group()
-        if "=" not in tag and not tag.startswith("<!--"):  # the common tag
-            return "\n" * tag.count("\n") if "\n" in tag else ""
-        if match.group("rest") is None:
-            return _tag(tag, match.start())
-        # a comment that never closes: read as plain tags (see `_HTML_TAG`)
+        if kind is None:
+            return _tag(tag, match.start()) if "=" in tag else _kept_lines(match)
+        if kind == "cdata":  # the markers go, the content stays
+            return _OLD_TAG.sub(_kept_lines, match.group("cdata"))
+        if kind == "cdata_rest":
+            return _OLD_TAG.sub(_kept_lines, tag[9:])
+        # a tag, comment or bogus comment that never closes: its text is read as plain tags
         start = match.start()
-        return _TAG_ONLY.sub(lambda t: _tag(t.group(), start + t.start()), tag)
+        return _OLD_TAG.sub(lambda t: _tag(t.group(), start + t.start()), tag)
 
     return _HTML_TAG.sub(_replace, text)
 
@@ -1027,7 +1068,7 @@ def _value_after(text: str, start: int) -> str:
         if (
             close != -1
             and _PLACEHOLDER.fullmatch(text, pos, close + 1) is None
-            and _HTML_TAG.fullmatch(text, pos, close + 1)
+            and _OLD_TAG.fullmatch(text, pos, close + 1)
         ):
             return ""
         skip = close + 1 if close != -1 else pos

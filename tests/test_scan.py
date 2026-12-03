@@ -2383,3 +2383,158 @@ def test_a_separator_in_a_value_does_not_make_two_values_one():
     assert "rsa_private_key_header" in _shapes(body)
     body = '<b title="BEGIN&#32;RSA"><i title="PRIVATE KEY&#32;">'
     assert scan.scan(body) == []
+
+
+# --- where a tag ends is where a browser ends it ---------------------------------------------
+
+
+@pytest.mark.parametrize(("words", "shape"), _HEADERS, ids=_HEADER_IDS)
+@pytest.mark.parametrize(
+    "gap",
+    [
+        '<b a=x=">',
+        '<b =">',
+        '<b a==">',
+        '<b a="x"=">',
+        '</ a=">',
+        "<b a=x'>",
+        "<b a='x'='>",
+        "</>",
+        '<b a=">">',
+        '<b\ta\n=\n">">',
+    ],
+)
+def test_a_quote_that_opens_no_value_does_not_make_a_tag_swallow_visible_text(
+    words, shape, gap
+):
+    # A quote opens a value only straight after an attribute name's `=`; an unquoted value,
+    # or a name, runs on through quotes and `=` to the next space or `>`.
+    head, _, rest = words.partition(" ")
+    gap_ends_at_first_bracket = gap != '<b a=">">' and gap != '<b\ta\n=\n">">'
+    body = f'<p>-----BEGIN {gap}{head}<i></i> {rest}-----"></p>'
+    if gap_ends_at_first_bracket:
+        assert shape in _shapes(body)
+    else:
+        assert shape in _shapes(f"<p>-----BEGIN {gap}{head} {rest}-----</p>")
+
+
+def test_a_split_token_after_a_quote_that_opens_no_value_is_still_one_token():
+    assert "aws_access_key_id" in _shapes(
+        '<p>AKIA<b a=x=">IOSF<i></i>ODNN7EXAMPLE"></p>'
+    )
+    assert "aws_access_key_id" in _shapes(
+        "<p>AKIA<b a='x'='>IOSF<i></i>ODNN7EXAMPLE'></p>"
+    )
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+@pytest.mark.parametrize("size", [16_000, 100_000])
+def test_a_tag_that_never_closes_is_read_in_linear_time(quote, size):
+    body = "<a" + f"={quote}<a{quote}" * size + "<"
+    start = time.perf_counter()
+    scan.scan(body)
+    assert time.perf_counter() - start < 3
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<a" + '="<a"' * 20_000 + "<" + "<b>x</b>" * 20_000,
+        "<a " + "b=c " * 100_000,
+        "<!x" * 200_000,
+        "<![CDATA[" * 100_000,
+        "</ " * 200_000,
+        "<a b" + "<a b='" * 100_000,
+    ],
+    ids=["tail", "attrs", "bogus", "cdata", "end tag", "single"],
+)
+def test_other_unclosed_markup_is_read_in_linear_time(body):
+    start = time.perf_counter()
+    scan.scan(body)
+    assert time.perf_counter() - start < 3
+
+
+def test_a_scan_of_a_page_of_open_tags_stops_at_the_deadline():
+    body = "<b>x</b>" * 600_000
+    with pytest.raises(scan.ScanTimeout):
+        scan._text_view(body, _past_deadline())
+
+
+def test_a_tag_that_never_closes_hides_nothing_after_it():
+    # the rest of the page is read as the plain tags the old rule read
+    body = '<a b="<a x="<a b="<p>BEGIN</p><p>RSA PRIVATE KEY</p>'
+    assert "rsa_private_key_header" in _shapes(body)
+
+
+# CDATA in svg and math is text a browser shows: the markers go, what they hold stays
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<svg><text>-----BEGIN <![CDATA[RSA]]><!----><![CDATA[ PRIVATE KEY-----]]></text></svg>",
+        "<svg><text>-----BEGIN RSA <![CDATA[PRIVATE KEY]]>-----</text></svg>",
+        "<math><mtext><![CDATA[-----BEGIN RSA PRIVATE KEY-----]]></mtext></math>",
+        "<svg><text>-----BEG<![CDATA[IN RSA PRIV]]>ATE KEY-----</text></svg>",
+        "<svg><text>-----BEGIN <![CDATA[RSA PRIVATE KEY-----</text></svg>",
+        "<svg><text>-----BEGIN <![CDATA[ <b>RSA</b> PRIVATE KEY-----]]></text></svg>",
+    ],
+)
+def test_text_inside_cdata_is_read_as_text(body):
+    assert "rsa_private_key_header" in _shapes(body)
+
+
+def test_a_cdata_section_keeps_its_lines():
+    body = (
+        "a\n<svg><text><![CDATA[x\ny\n-----BEGIN RSA PRIVATE KEY-----]]></text></svg>"
+    )
+    assert {f.line for f in scan.scan(body)} == {4}
+
+
+# the dashes: every Unicode dash punctuation, and the look-alikes of a hyphen-minus
+
+
+def test_every_dash_punctuation_character_and_the_look_alikes_are_read_as_hyphens():
+    import unicodedata
+
+    expected = {
+        chr(code) for code in range(0x110000) if unicodedata.category(chr(code)) == "Pd"
+    } - {"-"}
+    expected |= {chr(code) for code in scan._DASH_LOOK_ALIKES}
+    assert expected <= set(scan._DASHES), [
+        f"U+{ord(c):04X}" for c in expected - set(scan._DASHES)
+    ]
+    assert "-" not in scan._DASHES
+
+
+@pytest.mark.parametrize(
+    "code", [0x2796, 0x02D7, 0x2500, 0x30FC, 0x207B, 0x208B, 0x2212, 0x1806, 0x301C]
+)
+def test_the_wider_dashes_read_as_hyphens_in_a_header(code):
+    dash = chr(code)
+    assert "private_key_header" in _shapes(
+        f"<p>{dash * 5}BEGIN PRIVATE KEY{dash * 5}</p>"
+    )
+
+
+# an attribute value is read as text is: what text refuses, a value refuses
+
+
+@pytest.mark.parametrize(
+    "plain, attribute",
+    [
+        (
+            "<p>/sort?by=name&amp;key=title</p>",
+            '<a href="/sort?by=name&amp;key=title">x</a>',
+        ),
+        (
+            "<p>Bearer&nbsp;abcdefghijklmnopqrstu</p>",
+            '<p title="Bearer&nbsp;abcdefghijklmnopqrstu">x</p>',
+        ),
+    ],
+)
+def test_an_attribute_value_is_refused_where_the_same_text_in_the_body_is(
+    plain, attribute
+):
+    assert scan.scan(plain) != []
+    assert scan.scan(attribute) != []
