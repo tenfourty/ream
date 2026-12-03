@@ -40,8 +40,8 @@
 # reqOwner: an owner of its organization, or a site admin); a repository admin is refused 403.
 #
 # `repo` also proves who owns the repository's organization (owners_team and judge_owners, below):
-# the members of its Owners team are exactly EXPECTED_OWNERS (the operator and the checker
-# account). Listing them needs read:organization (already required) and organization membership.
+# the members of its Owners team are exactly EXPECTED_OWNERS (the operator, the checker account
+# and the homelab maintainer office, Jeremy's decision of 30 Nov 2026). Listing them needs read:organization (already required) and organization membership.
 #
 # Tokens, in the environment, never on argv (they reach curl on stdin as a config line):
 #   SEC_CHECK_TOKEN     `repo`: a token of an account that owns the repository (an owner of its
@@ -447,7 +447,7 @@ check_runners() { # <repo> <job label>
 # read from the forge: the operator's own forge account and the checker account, which owns the
 # organization so that it may list the runners (judge_runners). This list changes only with
 # security's read.
-EXPECTED_OWNERS="jeremy artifacts-sec-checker"
+EXPECTED_OWNERS="jeremy artifacts-sec-checker homelab-maintainer"
 
 # The total a list answer's X-Total-Count header gives, or nothing (pure).
 total_count() { # <headers file>
@@ -1061,14 +1061,15 @@ selftest() {
   page_fixture tmore 3 "[$OWNERS,$CHECK]"
   page_fixture tnocount - "[$OWNERS,$CHECK]"
   page_fixture tbadid 1 '[{"id":"5","name":"Owners","permission":"owner"}]'
-  page_fixture mok 2 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"}]'
-  page_fixture mextra 3 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"someone"}]'
+  page_fixture mok 3 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"}]'
+  page_fixture mold 2 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"}]'
+  page_fixture mextra 4 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"},{"id":4,"login":"someone"}]'
   page_fixture mmissing 1 '[{"id":1,"login":"jeremy"}]'
-  page_fixture mswapped 2 '[{"id":1,"login":"jeremy"},{"id":4,"login":"artifacts-maintainer"}]'
-  page_fixture mdup 2 '[{"id":1,"login":"jeremy"},{"id":1,"login":"jeremy"}]'
-  page_fixture mmore 4 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"}]'
-  page_fixture mnocount - '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"}]'
-  page_fixture mnologin 2 '[{"id":1},{"id":2,"login":"artifacts-sec-checker"}]'
+  page_fixture mswapped 3 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":5,"login":"artifacts-maintainer"}]'
+  page_fixture mdup 3 '[{"id":1,"login":"jeremy"},{"id":1,"login":"jeremy"},{"id":3,"login":"homelab-maintainer"}]'
+  page_fixture mmore 4 '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"}]'
+  page_fixture mnocount - '[{"id":1,"login":"jeremy"},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"}]'
+  page_fixture mnologin 3 '[{"id":1},{"id":2,"login":"artifacts-sec-checker"},{"id":3,"login":"homelab-maintainer"}]'
   printf '{"message":"Must be an organization member","url":"u"}' > "$d/notmember.json"
   printf '{"message":"token does not have at least one of required scope(s): [read:organization]","url":"u"}' > "$d/ref-rorg.json"
   ot() { owners_team o "$1" "$d/$2.json" "$d/$2.h"; }   # <code> <teams fixture>
@@ -1084,11 +1085,13 @@ selftest() {
   expect_has "owners: teams scope refusal names it"       "SEC_CHECK_TOKEN lacks read:organization" "$(ot 403 ref-rorg)"
   expect_has "owners: teams, not a member, names it"      "is not a member of o" "$(ot 403 notmember)"
   expect_has "owners: teams 404 is could not tell"        "could not list the teams of o: the API answered 404" "$(ot 404 notfound)"
-  expect "owners: exactly the expected two"               empty "$(om 200 mok)"
+  expect "owners: exactly the expected three"             empty "$(om 200 mok)"
+  expect_has "owners: the old two (homelab missing) fails" "o is missing the expected owner homelab-maintainer" "$(om 200 mold)"
   expect_has "owners: an extra owner fails"               "o has an owner not on the expected list: someone" "$(om 200 mextra)"
   expect_has "owners: a missing owner fails"              "o is missing the expected owner artifacts-sec-checker" "$(om 200 mmissing)"
+  expect_has "owners: only jeremy misses homelab too"     "o is missing the expected owner homelab-maintainer" "$(om 200 mmissing)"
   expect_has "owners: a swapped owner fails (extra)"      "not on the expected list: artifacts-maintainer" "$(om 200 mswapped)"
-  expect_has "owners: a swapped owner fails (missing)"    "missing the expected owner artifacts-sec-checker" "$(om 200 mswapped)"
+  expect_has "owners: a swapped owner fails (missing)"    "missing the expected owner homelab-maintainer" "$(om 200 mswapped)"
   expect_has "owners: a login twice fails"                "names an account twice" "$(om 200 mdup)"
   expect_has "owners: members over one page fails"        "X-Total-Count says 4" "$(om 200 mmore)"
   expect_has "owners: members without a count fails"      "no X-Total-Count" "$(om 200 mnocount)"
@@ -1182,12 +1185,13 @@ RUNNERS = {
 }
 # token kind -> the members of org o's Owners team (team 5)
 OWNERS = {
-    "exact":         ["jeremy", "artifacts-sec-checker"],
-    "ownersextra":   ["jeremy", "artifacts-sec-checker", "someone"],
-    "ownersmissing": ["artifacts-sec-checker"],
+    "exact":         ["jeremy", "artifacts-sec-checker", "homelab-maintainer"],
+    "ownersextra":   ["jeremy", "artifacts-sec-checker", "homelab-maintainer", "someone"],
+    "ownersmissing": ["artifacts-sec-checker", "homelab-maintainer"],
+    "ownersold":     ["jeremy", "artifacts-sec-checker"],
 }
 for k in ("collabextra", "collabmissing", "collabchanged", "runnersnone", "runnersplain", "runnersglobal", "runnersglobunp", "runnersextra", "runnersorg", "runnersorgonly", "runnersthird", "runnersnotowner",
-          "ownersextra", "ownersmissing", "ownersnotmember"):
+          "ownersextra", "ownersmissing", "ownersold", "ownersnotmember"):
     TOKENS[k] = (EXACT, False)
 # (method, path) -> (scope it needs, the answer when the token has it)
 ROUTES = {
@@ -1417,6 +1421,7 @@ PY
     collab_case "e2e runners: the account is not an owner fails"    runnersnotowner "is not an owner of o/r"
     collab_case "e2e owners: an extra owner fails"                  ownersextra     "o has an owner not on the expected list: someone"
     collab_case "e2e owners: a missing owner fails"                 ownersmissing   "o is missing the expected owner jeremy"
+    collab_case "e2e owners: the old two (homelab missing) fails"   ownersold       "o is missing the expected owner homelab-maintainer"
     collab_case "e2e owners: the account is not a member fails"     ownersnotmember "is not a member of o"
     got=$(repo_as exact dedicated-unpriv-1 runcove-sec-unpriv)
     case "$got" in *"PROVEN PRIVATE: o/r"*"exit=0") printf '  ok    e2e runners: a job on the unprivileged runner, proven\n' ;;

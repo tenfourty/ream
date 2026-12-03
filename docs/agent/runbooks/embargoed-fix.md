@@ -130,8 +130,8 @@ Secrets on `runcove-sec/artifacts-sec` (homelab sets them; never in a file or on
 `artifacts-maintainer` (write), `security` (read), `artifacts-sec-checker` (owner: the forge
 reports a collaborator's effective role, and the checker owns `runcove-sec`) and
 `homelab-maintainer` (admin, standing: docs/decisions.md, 12 Nov 2026; owner from 1 Dec 2026: the
-forge reports it as owner because it is a forge site admin, since 30 Nov; it is not in `runcove-sec`'s
-Owners team, and `EXPECTED_OWNERS` is unchanged) and `protection-watch` (admin, from
+forge reports it as owner because it is a forge site admin, since 30 Nov; and an owner of
+`runcove-sec` (the Owners team) by Jeremy's decision of 30 Nov 2026, so it is in `EXPECTED_OWNERS`) and `protection-watch` (admin, from
 1 Dec 2026: security's read-only watch of main's protection, which Forgejo shows only to admins);
 that list (`EXPECTED_COLLABORATORS` in the script) changes only with security's read, and both
 1 Dec changes have it (#bot-homelab, 1 Dec 2026).
@@ -162,7 +162,8 @@ Every `repo` run checks the ownership itself: it lists `runcove-sec`'s teams
 (`GET /orgs/{org}/teams`), finds the Owners team, and lists its members
 (`GET /teams/{id}/members`); both need only `read:organization` and membership of the Owners team
 itself (org membership is not enough for the members list), which the checker has as an owner. The members must
-be exactly the operator's forge account `jeremy` and `artifacts-sec-checker` (`EXPECTED_OWNERS` in
+be exactly the operator's forge account `jeremy`, `artifacts-sec-checker` and `homelab-maintainer`
+(`EXPECTED_OWNERS` in
 the script, a fixed list never read from the forge; it changes only with security's read). The check
 turns red, and the build stops, when:
 

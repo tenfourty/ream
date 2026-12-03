@@ -1051,8 +1051,9 @@ ways. `protection-watch`, the read-only account of security's main-protection wa
 admin (Forgejo shows branch protection only to admins; the account is also a collaborator on
 `runcove/runcove` and `runcove/cove`). `homelab-maintainer` is expected as owner instead of admin: since
 30 Nov it is a forge site admin and owner of every organization, so the forge reports its role as
-owner. It is not in `runcove-sec`'s Owners team, so `EXPECTED_OWNERS` is unchanged (the privacy run of
-1 Dec 07:30Z passed the Owners-team check with it unchanged). The 12 and 15 Nov grant itself stands,
+owner. It was not then in `runcove-sec`'s Owners team, so `EXPECTED_OWNERS` was unchanged (the privacy run of
+1 Dec 07:30Z passed the Owners-team check with it unchanged; superseded by "The privacy check expects
+homelab-maintainer in the Owners team", 3 Dec 2026). The 12 and 15 Nov grant itself stands,
 and any other collaborator, or either of these two at another role, is still refused.
 
 **Evidence:** security read both changes and accepted them (1 Dec 2026, #bot-homelab)
@@ -1920,3 +1921,12 @@ direction marks U+061C, U+200E and U+200F, come out as `\xNN` / `\uNNNN` / `\n`.
 fence keeps the direction marks so right-to-left text in a body still reads, and `escape` shows them, since an
 error message has no use for one. Escaping rather than stripping so the text stays visible. Tools go to client
 level 17. Tests `tests/test_fence.py`, `tests/test_client.py`. Tracker item runcove-5t3oj.140.
+
+## The privacy check expects homelab-maintainer in runcove-sec's Owners team (3 Dec 2026)
+
+**Chosen:** `EXPECTED_OWNERS` in `sec-private-check.sh` is exactly `jeremy`, `artifacts-sec-checker` and
+`homelab-maintainer`: the homelab maintainer office is an owner of `runcove-sec` (a member of its Owners team)
+by Jeremy's decision of 30 Nov 2026. Every other refusal of the Owners-team check is unchanged; the old two
+members, a fourth member and a substituted name all still turn the check red. The change must merge in the
+same window as homelab #1310, which adds the account to the Owners team, and not before: until then the team
+lacks the account and the check refuses. Tests: the Owners rows of `sec-private-check.sh --selftest`.
