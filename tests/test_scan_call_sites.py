@@ -10,6 +10,7 @@ says which kind it is.
 """
 
 import ast
+import collections
 import functools
 import importlib
 import pathlib
@@ -32,6 +33,11 @@ TARGETS = {
     "ream.store._guard",
     "ream.store.check_body",
 }
+# A wrapper of a target (a new `def check(v): store._check_secrets(v, ...)`) is classified
+# where it makes its call, but its own callers are not traced: add the wrapper to TARGETS by
+# hand when one is written, so its callers are classified too.
+# The modules the targets live in: reaching into one dynamically (`vars(scan)`) is flagged.
+TARGET_MODULES = {t.rpartition(".")[0] for t in TARGETS}
 # The bare names, for a call whose receiver cannot be resolved (`self.scan(x)`, `obj._guard(x)`).
 TARGET_ATTRS = {t.rpartition(".")[2] for t in TARGETS}
 # A first argument is found by position, or by these keywords when it is passed by name.
@@ -170,7 +176,8 @@ SITES: dict[tuple[str, str, str, str], str] = {
     ("receipts.py", "declare", "store._check_secrets", "body"): "receipts.MAX_NOTE",
     # A plug-in's own scanner, a callback handed in (`scanners.register(scan=...)`): not the
     # core scan, and it never takes a slot. It is given text the core scan has just cleared.
-    ("scanners.py", "work", "?.scan", "text"): PLUGIN,
+    ("scanners.py", "_call_bounded", "?.scan", "text"): PLUGIN,
+    ("scanners.py", "run_named", "?.scan", "<reference>"): PLUGIN,
 }
 # Where one site holds two fields of different caps, the larger is the one named above;
 # `decisions.ask` also scans `blocked_on` and the topic title through the `value` loop, whose
@@ -254,7 +261,12 @@ class _World:
         """The dotted names an expression may stand for; empty when it is not a name or an
         attribute of one, or cannot be followed (a parameter, a call's result)."""
         if isinstance(node, ast.Name):
-            return set(env.get(node.id, ()))
+            out = set()
+            for target in env.get(
+                node.id, ()
+            ):  # `from ream.x import f`: x may re-export f
+                out |= self.canon(target)
+            return out
         if isinstance(node, ast.Attribute):
             out: set[str] = set()
             for base in self.resolve(node.value, env):
@@ -356,138 +368,185 @@ def _first_argument(call: ast.Call) -> str:
     return "<no first argument>"
 
 
+Site = tuple[str, str, str, str]
+
+
 def _sites_in(
     file: str, module: str, tree: ast.Module, world: _World
-) -> set[tuple[str, str, str, str]]:
-    """Every place `tree` starts a scan: a call, however its name is spelled, and any other
-    way of holding on to a scan function (passing it, storing it, `getattr` on its module)
-    or calling one through a receiver nothing here can resolve."""
+) -> collections.Counter[Site]:
+    """Every place `tree` starts a scan, counted: a call, however its name is spelled, any
+    other way of holding on to a scan function (passing it, storing it, `getattr` or
+    `vars()` on its module), and a call or reference through a receiver nothing here can
+    resolve to where it is defined. An unresolved site is keyed by the outermost function
+    around it, so renaming a closure does not move it."""
     env = world.envs[module]
     parent = {
         child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
     }
 
-    def enclosing(node: ast.AST) -> str:
+    def enclosing(node: ast.AST, outermost: bool = False) -> str:
+        name = "<module>"
         while node in parent:
             node = parent[node]
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                return node.name
-        return "<module>"
+                name = node.name
+                if not outermost:
+                    return name
+        return name
 
-    found = set()
+    found: collections.Counter[Site] = collections.Counter()
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.ImportFrom)
             and any(a.name == "*" for a in node.names)
-            and _from_base(node, ".".join(module.split(".")[:-1]))
-            in {"ream.scan", "ream.store"}
+            and _from_base(node, ".".join(module.split(".")[:-1])) in TARGET_MODULES
         ):
-            found.add((file, enclosing(node), "star-import", "*"))
+            found[(file, enclosing(node), "star-import", "*")] += 1
+        # `vars(scan)` / `scan.__dict__` / `getattr(scan, name)` with a name read at run time
+        if (
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func) in {"vars", "getattr"}
+            and node.args
+            and world.resolve(node.args[0], env) & TARGET_MODULES
+            and not (
+                ast.unparse(node.func) == "getattr"
+                and len(node.args) > 1
+                and isinstance(node.args[1], ast.Constant)
+            )
+        ) or (
+            isinstance(node, ast.Attribute)
+            and node.attr == "__dict__"
+            and world.resolve(node.value, env) & TARGET_MODULES
+        ):
+            found[(file, enclosing(node), "dynamic-module-access", "<reference>")] += 1
         if isinstance(node, (ast.Name, ast.Attribute)) and not isinstance(
             node.ctx, ast.Load
         ):
             continue
         if not isinstance(node, (ast.Name, ast.Attribute, ast.Call, ast.Subscript)):
             continue
-        hit = world.resolve(node, env) & TARGETS
+        resolved = world.resolve(node, env)
+        hit = resolved & TARGETS
         up = parent.get(node)
         is_called = isinstance(up, ast.Call) and up.func is node
         if hit:
             name = _short(min(hit))
-            if is_called:
-                found.add((file, enclosing(node), name, _first_argument(up)))
-            else:  # passed, stored, returned: it is called where nobody classified
-                found.add((file, enclosing(node), name, "<reference>"))
-        elif isinstance(node, ast.Call):
-            func = node.func
-            attr = func.attr if isinstance(func, ast.Attribute) else None
-            attr = attr or (func.id if isinstance(func, ast.Name) else None)
-            if attr in TARGET_ATTRS and not world.resolve(func, env):
-                # a method or a name this walk cannot follow to where it is defined
-                found.add((file, enclosing(node), f"?.{attr}", _first_argument(node)))
+            where = enclosing(node)
+            found[
+                (file, where, name, _first_argument(up) if is_called else "<reference>")
+            ] += 1
+            continue
+        attr = node.attr if isinstance(node, ast.Attribute) else None
+        if isinstance(node, ast.Name) and is_called:
+            attr = node.id
+        if attr not in TARGET_ATTRS:
+            continue
+        # The name is a scan function's, yet nothing resolves it to one: a method, a
+        # parameter, a receiver this walk cannot follow, or a ream name that is not a target
+        # (`from ream.comments import _check_secrets`, which is a re-export it cannot see).
+        near = {r for r in resolved if r.startswith("ream.")}
+        if not resolved or near:
+            arg = _first_argument(up) if is_called else "<reference>"
+            found[(file, enclosing(node, outermost=True), f"?.{attr}", arg)] += 1
     return found
 
 
-def _found() -> set[tuple[str, str, str, str]]:
+def _found() -> collections.Counter[Site]:
     sources = _real_sources()
     world = _world(sources)
-    found = set()
+    found: collections.Counter[Site] = collections.Counter()
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC.parent).with_suffix("")
         parts = [p for p in rel.parts if p != "__init__"]
         module = ".".join(parts)
-        found |= _sites_in(path.name, module, sources[module][1], world)
+        found.update(_sites_in(path.name, module, sources[module][1], world))
     return found
 
 
 def _synthetic(
-    source: str, module: str = "ream.synthetic"
-) -> set[tuple[str, str, str, str]]:
-    """The sites in `source` as if it were a module of `src/ream`."""
+    source: str, other_modules: dict[str, str] | None = None
+) -> collections.Counter[Site]:
+    """The sites in `source` as if it were a module of `src/ream` (`other_modules`: more
+    modules, by name, for it to import from)."""
     sources = _real_sources()
     tree = ast.parse(source)
-    sources[module] = ("ream", tree)
+    sources["ream.synthetic"] = ("ream", tree)
+    for name, text in (other_modules or {}).items():
+        sources[name] = ("ream", ast.parse(text))
     world = _world(sources)
-    return _sites_in("synthetic.py", module, tree, world)
+    return _sites_in("synthetic.py", "ream.synthetic", tree, world)
+
+
+# How many times a classified site occurs, where it is not once: two identical calls in one
+# function are two sites, and a second one must be classified too.
+COUNTS: dict[Site, int] = {
+    # `patch` scans the title once for a changed body and once when only the title changed.
+    ("store.py", "patch", "store._check_secrets", "title"): 2,
+}
+
+
+def _count_problems(
+    found: collections.Counter[Site], sites: dict[Site, str], counts: dict[Site, int]
+) -> list[str]:
+    problems = [f"unclassified: {k} x{n}" for k, n in found.items() if k not in sites]
+    problems += [f"no longer exists: {k}" for k in sites if k not in found]
+    problems += [
+        f"{k}: found {found[k]}, classified {counts.get(k, 1)}"
+        for k in sites
+        if k in found and found[k] != counts.get(k, 1)
+    ]
+    return problems
 
 
 def test_every_call_that_starts_a_scan_is_classified():
     found = _found()
     assert found, "the walk found no call site: it is broken, not the code clean"
-    assert found - set(SITES) == set(), (
-        "a new call that reaches the secret scan (or a new way to hold on to one): say in "
-        "SITES whether it is the page body (may take a slot) or a field capped below "
-        "SMALL_PAGE before its scan"
-    )
-    assert set(SITES) - found == set(), "a classified call site that no longer exists"
+    # A new call that reaches the secret scan (or a new way to hold on to one, or a second
+    # identical call in a function): say in SITES (and COUNTS) whether it is the page body
+    # (may take a slot) or a field capped below SMALL_PAGE before its scan.
+    assert _count_problems(found, SITES, COUNTS) == []
 
 
-# Where each cap is enforced, when it is not in the calling function or a function of the same
-# module that it calls: (file, function) of the check. Empty cells say nothing.
-CAP_CHECKED_IN: dict[tuple[str, str, str, str], tuple[str, str]] = {
-    # A form field's value is held to its own `maxlength` (`formanswer._one`, default
-    # `DEFAULT_TEXT`), which `forms._build_form` refuses above `MAX_MAXLENGTH` when the page
-    # is published; the answer side is not where the constant is read.
+# Where else a cap is enforced, when the calling function or the same-module functions it
+# calls do not read the constant: every (file, function, name) listed must hold a check on the
+# name, and a function in the site's own file must be reachable from the site's function.
+CAP_CHECKED_IN: dict[Site, tuple[tuple[str, str, str], ...]] = {
+    # A form field's value is held to its own `maxlength`: `formanswer._one` refuses a longer
+    # one (`len(text) > cap`, `cap` defaulting to `DEFAULT_TEXT`), on his submit and on a
+    # relay alike, and `forms._build_form` refuses a `maxlength` above `MAX_MAXLENGTH` when the
+    # page is published.
     ("formanswer.py", "relay", "store._check_secrets", "value"): (
-        "forms.py",
-        "_build_form",
+        ("forms.py", "_build_form", "MAX_MAXLENGTH"),
+        ("formanswer.py", "_one", "cap"),
     ),
     ("formanswer.py", "submit", "store._check_secrets", "v"): (
-        "forms.py",
-        "_build_form",
+        ("forms.py", "_build_form", "MAX_MAXLENGTH"),
+        ("formanswer.py", "_one", "cap"),
     ),
 }
+# A call to one of these with the cap as an argument is a size check too: `store._check_size`
+# and `store._guard(value, limit, ...)` refuse a value over the limit, `text.sanitize(value,
+# limit)` cuts it down to it.
+SIZE_HELPERS = ("check_size", "_check_size", "_guard", "sanitize")
 
 
-def _idents(nodes: list[ast.AST]) -> set[str]:
-    """Every name or attribute read in `nodes` (not in a docstring or a comment)."""
-    out = set()
-    for root in nodes:
-        for node in ast.walk(root):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                out.add(node.id)
-            elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
-                out.add(node.attr)
-    return out
-
-
-def _reads_in_function(tree: ast.Module, function: str, depth: int = 3) -> set[str]:
-    """Names read by `function` and, to `depth` levels, by the functions of the same module it
-    calls (by name, or as `self.x` / `cls.x`)."""
+def _reachable(tree: ast.Module, function: str, depth: int = 3) -> list[ast.AST]:
+    """`function` and, to `depth` levels, the functions of the same module it calls (by name,
+    or as `self.x` / `cls.x`): their definitions."""
     defs: dict[str, list[ast.AST]] = {}
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             defs.setdefault(node.name, []).append(node)
     seen: set[str] = set()
+    out: list[ast.AST] = []
     frontier = [function]
-    reads: set[str] = set()
     for _ in range(depth + 1):
         nxt = []
         for name in frontier:
             if name in seen or name not in defs:
                 continue
             seen.add(name)
-            reads |= _idents(defs[name])
+            out += defs[name]
             for root in defs[name]:
                 for node in ast.walk(root):
                     if isinstance(node, ast.Call):
@@ -500,25 +559,63 @@ def _reads_in_function(tree: ast.Module, function: str, depth: int = 3) -> set[s
                         }:
                             nxt.append(f.attr)
         frontier = nxt
-    return reads
+    return out
+
+
+def _names_in(node: ast.AST) -> set[str]:
+    return {
+        n.id if isinstance(n, ast.Name) else n.attr
+        for n in ast.walk(node)
+        if isinstance(n, (ast.Name, ast.Attribute)) and isinstance(n.ctx, ast.Load)
+    }
+
+
+def _is_checked(defs: list[ast.AST], name: str) -> bool:
+    """Whether `name` is compared (`len(v) > NAME`) or handed to a size-check helper in `defs`.
+    A bare read, a docstring or a comment is no check."""
+    for root in defs:
+        for node in ast.walk(root):
+            if isinstance(node, ast.Compare) and name in _names_in(node):
+                return True
+            if isinstance(node, ast.Call):
+                callee = ast.unparse(node.func).rpartition(".")[2]
+                if callee in SIZE_HELPERS and any(
+                    name in _names_in(arg) for arg in node.args
+                ):
+                    return True
+    return False
 
 
 def _cap_missing(
-    sites: dict[tuple[str, str, str, str], str],
+    sites: dict[Site, str],
     trees: dict[str, ast.Module],
-    overrides: dict[tuple[str, str, str, str], tuple[str, str]],
+    overrides: dict[Site, tuple[tuple[str, str, str], ...]],
 ) -> list[str]:
-    """The classified sites whose named cap constant is never read where the value is bounded."""
+    """The classified sites whose cap is not checked where the value is bounded."""
     missing = []
     for key, cap in sorted(sites.items()):
         if cap in NOT_A_CAP:
             continue
         file, function, _call, _arg = key
-        where_file, where_function = overrides.get(key, (file, function))
-        constant = cap.split(".")[1]
-        tree = trees.get(where_file)
-        if tree is None or constant not in _reads_in_function(tree, where_function):
-            missing.append(f"{key}: {cap} is not read in {where_file}:{where_function}")
+        wheres = overrides.get(key, ((file, function, cap.split(".")[1]),))
+        for where_file, where_function, name in wheres:
+            tree = trees.get(where_file)
+            defs = _reachable(tree, where_function) if tree else []
+            if not _is_checked(defs, name):
+                missing.append(
+                    f"{key}: no check on {name} in {where_file}:{where_function}"
+                )
+            elif (
+                where_file == file
+                and where_function != function
+                and not any(
+                    getattr(d, "name", "") == where_function
+                    for d in _reachable(trees[file], function)
+                )
+            ):
+                missing.append(
+                    f"{key}: {where_function} is not reached from {function}"
+                )
     return missing
 
 
@@ -546,10 +643,10 @@ def test_only_page_bodies_may_take_a_slot():
 def test_every_classified_cap_is_enforced_where_the_value_is_scanned():
     sites = {k: v for k, v in SITES.items() if v not in NOT_A_CAP}
     assert sites, "no capped site: the check is broken, not the code clean"
-    assert _cap_missing(sites, _trees_by_file(), CAP_CHECKED_IN) == []
     trees = _trees_by_file()
+    assert _cap_missing(sites, trees, CAP_CHECKED_IN) == []
     for cap, (file, function) in sorted(ALSO_CAPPED.items()):
-        assert cap.split(".")[1] in _reads_in_function(trees[file], function), cap
+        assert _is_checked(_reachable(trees[file], function), cap.split(".")[1]), cap
 
 
 # The walk is shown to fail: each source below is a scan call nobody classified, spelled a
@@ -595,6 +692,46 @@ _UNCLASSIFIED = [
     ("method_on_an_unknown_object", "def f(self, x):\n    self.scan(x)\n"),
     ("unknown_receiver", "def f(mod, x):\n    mod._check_secrets(x)\n"),
     ("star_import", "from ream.scan import *\n"),
+    # a reference, not a call, through a receiver nothing resolves
+    ("unknown_receiver_passed", "def f(pool, o, x):\n    pool.submit(o.scan, x)\n"),
+    (
+        "unknown_receiver_partial",
+        "import functools\ndef f(self):\n    return functools.partial(self._guard, 1)\n",
+    ),
+    # the module's own namespace
+    (
+        "vars_of_the_module",
+        "from ream import scan\ndef f():\n    return vars(scan)['scan']\n",
+    ),
+    (
+        "dict_of_the_module",
+        "from ream import scan\ndef f():\n    return scan.__dict__['scan']\n",
+    ),
+    (
+        "getattr_with_a_name_read_at_run_time",
+        "from ream import scan\ndef f(n):\n    return getattr(scan, n)\n",
+    ),
+    # a ream name that looks like a scan function but cannot be followed to one
+    (
+        "near_miss_in_another_module",
+        "from ream.comments import _check_secrets\ndef f(x):\n    _check_secrets(x)\n",
+    ),
+]
+# Each of these needs another module to import from: a re-export of a scan function.
+_REEXPORTED = {"ream.reexport": "from ream.store import _check_secrets, check_body\n"}
+_UNCLASSIFIED_VIA_REEXPORT = [
+    (
+        "reexport",
+        "from ream.reexport import _check_secrets\ndef f(x):\n    _check_secrets(x)\n",
+    ),
+    (
+        "reexport_alias",
+        "from ream.reexport import _check_secrets as c\ndef f(x):\n    c(x)\n",
+    ),
+    (
+        "reexport_module_attr",
+        "from ream import reexport\ndef f(x):\n    reexport.check_body(x)\n",
+    ),
 ]
 
 
@@ -604,48 +741,98 @@ _UNCLASSIFIED = [
 def test_a_hidden_scan_call_is_found_and_unclassified(source):
     found = _synthetic(source)
     assert found, "the walk did not see it"
-    assert found - set(SITES), "the walk saw it but it would pass as classified"
+    assert set(found) - set(SITES), "the walk saw it but it would pass as classified"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [s for _, s in _UNCLASSIFIED_VIA_REEXPORT],
+    ids=[n for n, _ in _UNCLASSIFIED_VIA_REEXPORT],
+)
+def test_a_scan_call_through_a_reexport_is_found_and_unclassified(source):
+    found = _synthetic(source, _REEXPORTED)
+    assert found, "the walk did not see it"
+    assert set(found) - set(SITES), "the walk saw it but it would pass as classified"
+    assert all(call.startswith("store.") for _f, _fn, call, _a in found), found
 
 
 def test_an_alias_is_the_same_site_as_the_plain_call():
     plain = _synthetic("from ream import scan\ndef f(x):\n    scan.scan(x)\n")
     aliased = _synthetic("import ream.scan as sc\ndef f(x):\n    sc.scan(x)\n")
-    assert plain == aliased == {("synthetic.py", "f", "scan.scan", "x")}
+    assert plain == aliased == {("synthetic.py", "f", "scan.scan", "x"): 1}
 
 
 def test_unrelated_calls_are_not_flagged():
-    assert (
-        _synthetic(
-            "import re\nfrom ream import text\n"
-            "def f(x):\n    re.compile(x)\n    text.scan_words(x)\n    print(x)\n"
-        )
-        == set()
+    assert not _synthetic(
+        "import re\nfrom ream import text\n"
+        "def f(x):\n    re.compile(x)\n    text.scan_words(x)\n    print(x)\n"
+        "    return re.scan\n"
     )
+
+
+def test_a_second_identical_call_in_one_function_is_a_second_site():
+    found = _synthetic(
+        "from ream import scan\ndef f(x):\n    scan.scan(x)\n    scan.scan(x)\n"
+    )
+    key = ("synthetic.py", "f", "scan.scan", "x")
+    assert found == {key: 2}
+    assert _count_problems(found, {key: BODY}, {}) != []  # classified once: refused
+    assert _count_problems(found, {key: BODY}, {key: 2}) == []
+
+
+def test_an_unresolved_site_is_keyed_by_the_outermost_function():
+    found = _synthetic(
+        "def outer(f):\n    def inner(t):\n        return f.scan(t)\n    return inner\n"
+    )
+    assert found == {("synthetic.py", "outer", "?.scan", "t"): 1}
+
+
+def _cap_sites(*names):
+    return {("m.py", fn, "scan.scan", "v"): "m.MAX" for fn in names}
 
 
 def test_a_cap_that_is_not_enforced_is_caught():
-    tree = ast.parse(
-        "MAX = 10\n"
-        "def checked(v):\n    if len(v) > MAX:\n        raise ValueError\n    scan(v)\n"
-        "def via_helper(v):\n    _size(v)\n    scan(v)\n"
-        "def _size(v):\n    assert len(v) <= MAX\n"
-        "def unchecked(v):\n    scan(v)\n"
-    )
-    trees = {"m.py": tree}
-    key = lambda fn: ("m.py", fn, "scan.scan", "v")
-    sites = {
-        key("checked"): "m.MAX",
-        key("via_helper"): "m.MAX",
-        key("unchecked"): "m.MAX",
-    }
-    missing = _cap_missing(sites, trees, {})
-    assert len(missing) == 1 and "unchecked" in missing[0]
-    assert (
-        _cap_missing(
-            {key("unchecked"): "m.MAX"}, trees, {key("unchecked"): ("m.py", "checked")}
+    trees = {
+        "m.py": ast.parse(
+            "MAX = 10\n"
+            "def checked(v):\n    if len(v) > MAX:\n        raise ValueError\n    scan(v)\n"
+            "def via_helper(v):\n    _size(v)\n    scan(v)\n"
+            "def _size(v):\n    assert len(v) <= MAX\n"
+            "def via_check_size(v):\n    _check_size(v, MAX, 'v')\n    scan(v)\n"
+            "def via_guard(v):\n    _guard(v, MAX, 'v')\n    scan(v)\n"
+            "def via_sanitize(v):\n    v = sanitize(v, MAX)\n    scan(v)\n"
+            "def unchecked(v):\n    scan(v)\n"
+            "def only_read(v):\n    limit = MAX\n    scan(v)\n"
+            "def other_name(v):\n    if len(v) > OTHER:\n        raise ValueError\n    scan(v)\n"
         )
-        == []
+    }
+    ok = _cap_sites(
+        "checked", "via_helper", "via_check_size", "via_guard", "via_sanitize"
     )
+    assert _cap_missing(ok, trees, {}) == []
+    for bad in ("unchecked", "only_read", "other_name"):  # a bare read is not a check
+        assert len(_cap_missing(_cap_sites(bad), trees, {})) == 1, bad
+    # a check elsewhere, named for the site (in the same file it must be reached from it)
+    elsewhere = {"n.py": trees["m.py"], **trees}
+    where = {("m.py", "unchecked", "scan.scan", "v"): (("n.py", "checked", "MAX"),)}
+    assert _cap_missing(_cap_sites("unchecked"), elsewhere, where) == []
+    same_file = {("m.py", "unchecked", "scan.scan", "v"): (("m.py", "checked", "MAX"),)}
+    assert _cap_missing(_cap_sites("unchecked"), trees, same_file)
     # a cap in a comment or a docstring is no cap
     doc = {"m.py": ast.parse('def f(v):\n    """MAX"""\n    # MAX\n    scan(v)\n')}
-    assert _cap_missing({("m.py", "f", "scan.scan", "v"): "m.MAX"}, doc, {})
+    assert _cap_missing(_cap_sites("f"), doc, {})
+
+
+def test_the_form_field_length_check_is_required():
+    key = ("formanswer.py", "relay", "store._check_secrets", "value")
+    sites = {key: "forms.MAX_MAXLENGTH"}
+    real = _trees_by_file()
+    assert _cap_missing(sites, real, CAP_CHECKED_IN) == []
+    # `formanswer._one` without its `len(text) > cap` comparison, or no longer reached from
+    # the site: refused
+    source = pathlib.Path(SRC / "formanswer.py").read_text()
+    assert "if len(text) > cap:" in source
+    without = ast.parse(source.replace("if len(text) > cap:", "if False:"))
+    assert _cap_missing(sites, {**real, "formanswer.py": without}, CAP_CHECKED_IN)
+    unreached = ast.parse(source.replace("_one(spec, value)", "_two(spec, value)"))
+    assert _cap_missing(sites, {**real, "formanswer.py": unreached}, CAP_CHECKED_IN)
