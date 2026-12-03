@@ -123,6 +123,8 @@ _ASSIGNMENT_SHAPES = frozenset(
 # deliberately not entropy scoring -- the threat this
 # guards against is an agent accidentally including a real secret, not an
 # adversary evading a gate, and a real secret does not look like `${FOO}`.
+# Also out of that threat model, so not read here: blank-looking letters that are not spaces,
+# CSS that changes case or hides text, and lookalike letters from another script.
 _PLACEHOLDER = re.compile(
     r"""(
         <[A-Za-z0-9_ .-]+>  # <YOUR_TOKEN>, <your-token-here>, <PASSWORD>
@@ -911,7 +913,16 @@ _OTHER_SPACES = (
 # browser draws it as a space-width mark: headless Chromium 158 renders `BEGIN&#12;RSA` at the
 # same width as `BEGIN RSA` (86.4 px, against 76.8 px for `BEGINRSA`), so it reads as a space.
 # Each is one for one, and `csp.Lines` counts only "\n", so no line number moves.
-_TEXT_VIEW_SPACES = _OTHER_SPACES + ("\r", "\x0c")
+_TEXT_VIEW_SPACES = _OTHER_SPACES + (
+    "\r",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\u2028",
+    "\u2029",
+)
 
 
 def _other_spaces_as_space(
@@ -932,18 +943,6 @@ def _other_spaces_as_space(
             _check_deadline(deadline)
             text = text.replace(char, " ")
     return text
-
-
-def _header_shape(pattern: re.Pattern) -> bool:
-    """Whether a shape spells words with a space: the header shapes, which are also searched
-    over the views with line breaks read as spaces."""
-    return " " in pattern.pattern
-
-
-# The first word (lowercased) of every header shape. The views with line breaks read as spaces are made only for a page
-# holding one, in either view, so a page without any pays nothing for them.
-# `tests/test_scan.py` checks that each header shape starts with one of these.
-_HEADER_FIRST_WORDS = ("begin", "privatekey", "presharedkey")
 
 
 def _shape_lines(
@@ -1092,36 +1091,11 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     view_texts = (raw_view,) if text_view == raw_view else (raw_view, text_view)
     views = [(view, _lower_ascii(view), view) for view in view_texts]
 
-    # The header views: the same two, each line break read as a space (a browser shows one outside
-    # `pre` as a space; inside `pre` it is a line, and a header split there is now a finding too,
-    # on purpose: no parse of the page's elements is needed). Same length, so a line number comes
-    # from the same offset in the view with its line breaks. Made only for a page holding a first
-    # word of a header shape.
-    header_views = views
-    if any(word in lowered for _, lowered, _ in views for word in _HEADER_FIRST_WORDS):
-        header_views = []
-        for view, lowered, _ in views:
-            if "\n" not in view:
-                header_views.append((view, lowered, view))
-                continue
-            _check_deadline(deadline)
-            flow = view.replace("\n", " ")
-            _check_deadline(deadline)
-            header_views.append((flow, lowered.replace("\n", " "), view))
-
     findings: list[Finding] = []
     for name, pattern in SHAPES:
         _check_deadline(deadline)
         fast_pattern, needs_lowered = _fast_pattern(pattern)
-        shape_views = header_views if _header_shape(pattern) else views
-        if header_views is not views and name in _ASSIGNMENT_SHAPES:
-            # An assignment's value is classified as a placeholder over the view it was found in,
-            # and a value split over lines reads differently with its line breaks as spaces: the
-            # views as they were stay searched too, so nothing found before is lost.
-            shape_views = [*header_views, *views]
-        for line in _shape_lines(
-            name, fast_pattern, needs_lowered, shape_views, deadline
-        ):
+        for line in _shape_lines(name, fast_pattern, needs_lowered, views, deadline):
             findings.append(Finding(shape=name, line=line))
         if len(findings) >= _MAX_FINDINGS_TOTAL:
             break

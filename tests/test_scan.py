@@ -775,8 +775,12 @@ def test_a_line_end_between_header_words_is_read_as_a_space_for_the_header_shape
         assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
 
 
-def test_a_character_reference_to_a_line_separator_is_not_a_space_between_header_words():
-    assert scan.scan("<pre>-----BEGIN&#x2028;PRIVATE KEY-----</pre>") == []
+@pytest.mark.parametrize(
+    "ref", ["&#11;", "&#28;", "&#29;", "&#30;", "&#8232;", "&#x2028;", "&#x2029;"]
+)
+def test_a_reference_to_a_line_end_is_a_space_between_header_words(ref):
+    body = f"<pre>-----BEGIN{ref}PRIVATE KEY-----</pre>"
+    assert scan.scan(body) == [scan.Finding(shape="private_key_header", line=1)]
 
 
 def test_the_other_spaces_are_every_space_character_but_a_line_end():
@@ -1949,13 +1953,50 @@ def test_a_long_run_of_spaces_in_a_header_scans_quickly():
         assert time.thread_time() - start < 5, body[:30]
 
 
-def test_every_header_shape_starts_with_a_word_the_line_break_views_wait_for():
-    headers = [(n, p) for n, p in scan.SHAPES if scan._header_shape(p)]
-    assert len(headers) >= 7
-    for name, pattern in headers:
-        folded = scan._fast_pattern(pattern)[0].pattern.lower()
-        first = folded.replace("(?:", "").replace("-----", "").lstrip("(")
-        assert any(first.startswith(w) for w in scan._HEADER_FIRST_WORDS), name
+@pytest.mark.parametrize(("words", "shape"), _HEADER_ROWS)
+@pytest.mark.parametrize(
+    "joiner",
+    ["<br>", "</p><p>", "</div><div>", "<br/>"],
+)
+def test_a_line_breaking_tag_between_header_words_with_no_newline_is_caught(
+    words, shape, joiner
+):
+    head, _, tail = words.partition(" ")
+    body = f"<p>-----BEGIN{joiner}{words.replace(' ', joiner)}-----</p>"
+    assert shape in [f.shape for f in scan.scan(body)]
+    body = f"<p>-----BEGIN {head}{joiner}{tail}-----</p>"
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<p>PrivateKey\n= FAKEBASE64KEYDATA</p>",
+        "<p>PresharedKey\n= FAKEBASE64KEYDATA</p>",
+    ],
+)
+def test_a_line_break_before_a_key_field_equals_sign_is_caught(body):
+    assert scan.scan(body) != []
+
+
+def test_header_shapes_cost_no_page_length_copy():
+    # A page with "begin" in it once built four more page-length strings. The peak with the
+    # word must stay near the peak without it (the same page, one letter changed).
+    import tracemalloc
+
+    def peak(word: str) -> int:
+        body = "\U0001f600 &amp; " + word + "\n" + ("x" * 79 + "\n") * 13_000
+        tracemalloc.start()
+        try:
+            scan.scan(body)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    size = 13_000 * 80
+    assert peak("begin") <= peak("bagin") + size, (
+        "a header word built page-length copies"
+    )
 
 
 @pytest.mark.parametrize(
