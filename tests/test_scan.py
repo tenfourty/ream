@@ -1978,14 +1978,35 @@ def test_a_line_breaking_tag_between_header_words_with_no_newline_is_caught(
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("field", "shape"),
     [
-        "<p>PrivateKey\n= FAKEBASE64KEYDATA</p>",
-        "<p>PresharedKey\n= FAKEBASE64KEYDATA</p>",
+        ("PrivateKey", "private_key_field"),
+        ("PresharedKey", "preshared_key_field"),
     ],
 )
-def test_a_line_break_before_a_key_field_equals_sign_is_caught(body):
-    assert scan.scan(body) != []
+@pytest.mark.parametrize(
+    "template",
+    [
+        "<p>{f}\n= FAKEBASE64KEYDATA</p>",
+        "<p>{f}<br>= FAKEBASE64KEYDATA</p>",
+        "<td>{f}</td><td>= FAKEBASE64KEYDATA</td>",
+        "<p>{f}</p><p>= FAKEBASE64KEYDATA</p>",
+        "{f}=FAKEBASE64KEYDATA",
+        "[Interface]\n{f}=FAKEBASE64KEYDATA\n",
+    ],
+    ids=["newline", "br", "cells", "paragraphs", "no space", "wireguard"],
+)
+def test_a_key_field_is_caught_with_any_gap_before_its_equals_sign(
+    field, shape, template
+):
+    assert shape in [f.shape for f in scan.scan(template.format(f=field))]
+
+
+@pytest.mark.parametrize("field", ["PrivateKey", "PresharedKey"])
+def test_a_key_field_with_a_placeholder_value_is_still_exempt_with_no_gap(field):
+    assert scan.scan(f"{field}=<your-key>") == []
+    assert scan.scan(f"{field}=xxxxxxxx") == []
+    assert scan.scan(f"<td>{field}</td><td>=xxxxxxxx</td>") == []
 
 
 def test_header_shapes_cost_no_page_length_copy():

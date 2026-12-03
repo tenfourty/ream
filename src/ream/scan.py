@@ -14,9 +14,9 @@ carries scanned text.
 line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
 width-stripped TEXT view. In both views each other space character (a non-breaking
 space, a tab, U+2003 and the like; never a line end) is read as one plain space, one
-for one, because the shapes spell their words with one. The header shapes (those that spell
-words with a space) carry their own spacing: each writes `[ \n]*` between its words, so a run of
-spaces, a line break, or nothing at all (a `<br>` that `_detag` deleted) between them still
+for one, because the shapes spell their words with one. The header shapes and the two key-field
+shapes carry their own spacing: each writes `[ \n]*` between its words (and before the `=`), so a
+run of spaces, a line break, or nothing at all (a `<br>` that `_detag` deleted) between them still
 matches, over the same two views. No third view and no page-length copy is made for them.
 The text view exists because the scanner's whole
 input is HTML -- a credential sitting in `<td>AKIA...</td>`, split key-in-
@@ -954,7 +954,7 @@ def _shape_lines(
     name: str,
     pattern: re.Pattern,
     needs_lowered: bool,
-    views: list[tuple[str, str, str]],
+    views: list[tuple[str, str]],
     deadline: "_Deadline | None" = None,
 ) -> list[int]:
     """The distinct lines (up to `_MAX_LINES_PER_SHAPE`) where `pattern`
@@ -975,10 +975,10 @@ def _shape_lines(
     """
     lines: dict[int, None] = {}
     real_examined = 0
-    for view, lowered, line_view in views:
+    for view, lowered in views:
         # One counter per shape and view: `finditer` yields matches in increasing
         # offset order, so each counter makes one forward pass over its view.
-        counter = csp.Lines(line_view)
+        counter = csp.Lines(view)
         search_text = lowered if needs_lowered else view
         for match in pattern.finditer(search_text):
             _check_deadline(deadline)
@@ -1094,7 +1094,7 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     raw_view = _other_spaces_as_space(_one_line_ending(text, deadline), deadline)
     text_view = _text_view(raw_view, deadline)
     view_texts = (raw_view,) if text_view == raw_view else (raw_view, text_view)
-    views = [(view, _lower_ascii(view), view) for view in view_texts]
+    views = [(view, _lower_ascii(view)) for view in view_texts]
 
     findings: list[Finding] = []
     for name, pattern in SHAPES:
