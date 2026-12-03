@@ -634,6 +634,37 @@ def test_a_pkcs8_header_split_across_html_elements_is_still_caught():
     assert any(f.shape == "private_key_header" for f in findings)
 
 
+_HEADER_SPACES = {
+    "plain space": " ",
+    "named reference": "&nbsp;",
+    "decimal reference": "&#160;",
+    "hex reference": "&#xA0;",
+    "raw U+00A0": "\u00a0",
+}
+
+
+@pytest.mark.parametrize(
+    "space", list(_HEADER_SPACES.values()), ids=list(_HEADER_SPACES)
+)
+@pytest.mark.parametrize(
+    ("header", "shape"),
+    [
+        ("BEGIN PGP PRIVATE KEY BLOCK", "pgp_private_key_header"),
+        ("BEGIN RSA PRIVATE KEY", "rsa_private_key_header"),
+        ("BEGIN OPENSSH PRIVATE KEY", "openssh_private_key_header"),
+        ("BEGIN PRIVATE KEY", "private_key_header"),
+    ],
+)
+def test_a_key_header_with_another_space_character_is_still_caught(
+    header, shape, space
+):
+    # The shapes spell their header words with plain spaces; a page that
+    # writes one of them as a non-breaking space shows the reader the same line.
+    line = "-----" + header.replace(" ", space) + "-----"
+    body = f"<pre>{line}\nFAKEFAKEFAKE\n</pre>"
+    assert scan.scan(body) != [], f"no finding for a header written with {space!r}"
+
+
 def test_a_text_view_only_hit_is_placed_with_the_text_views_own_newlines():
     # Only the text view sees `<b>password</b>=...`, and deleting two long
     # tags puts that match at a text-view offset smaller than the raw body's
