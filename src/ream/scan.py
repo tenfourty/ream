@@ -76,6 +76,9 @@ NAMED LIMITS, what the guarantee does not reach:
     raw text a browser never shows (`<noembed>`, `<noframes>`, `<title><iframe srcdoc=...>`), so an
     honest page that holds iframe-like text there can be refused (never a miss: no real iframe
     needs it, `tests/test_scan_classifier.py`);
+  - the look-ahead after a placeholder (`password=xxxxxxxx <key>`, `_Ahead`) misses a base64url
+    key (`-` or `_`), a run under 32 characters that is not padded, and a key on the next line
+    (it ends at the line end);
   - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
   - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
     node of the DOM, and no scan of the page's text can see it).
@@ -2046,16 +2049,21 @@ def _value_after(text: str, start: int) -> str:
 
 # What a placeholder must not be followed by, on its own line, to excuse the field: a run that
 # looks like a key (`_Ahead`), as `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>`
-# has one. A line ends at `\n`; in the RAW view (the only one where a `<` is a tag, the others
-# are read with tags deleted and entities decoded, so a `<` there is the page's own text, as
-# `&lt;-` is) also at `<` (a tag is markup, not the value's text; the text view deletes tags and
-# glues the pieces, so a key split by one is read there); and in the attribute view (and only
-# there) at U+001F, which separates the attribute values there. A run is tried only where it
+# has one. A line ends at `\n`; in the RAW view (the only one where a tag is still in the text,
+# the others are read with tags deleted and entities decoded, so a `<` there is the page's own
+# text, as `&lt;-` is) also at a `<` that OPENS MARKUP, one followed by a letter, `/`, `!` or `?`
+# (the HTML tokenizer's tag-open rule; a `<` followed by anything else, as in `<- `, `< `, `<=`
+# or `<3`, is shown as text and does not end it); the text view deletes tags and glues the
+# pieces, so a key split by one is read there. In the attribute view (and only there) U+001F
+# also ends it, as it separates the attribute values there. A run is tried only where it
 # starts (the look-behind), so a run is read once however it ends.
 _KEY_RUN = r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}"
 _KEY_AHEADS = {
     (tags, sep): re.compile(
-        "[\n" + ("<" if tags else "") + ("\x1f" if sep else "") + "]|" + _KEY_RUN
+        "\n|"
+        + ("<(?=[A-Za-z/!?])|" if tags else "")
+        + ("\x1f|" if sep else "")
+        + _KEY_RUN
     )
     for tags in (False, True)
     for sep in (False, True)
@@ -2116,7 +2124,7 @@ class _Ahead:
                 self.hit, self.key = len(text), False
                 break
             run = found.group()
-            if len(run) == 1:  # a line end
+            if run[0] in "\n<\x1f":  # a line end, a tag or a separator
                 self.hit, self.key = found.start(), False
                 break
             core = run.rstrip("=")

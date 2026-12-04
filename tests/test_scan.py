@@ -3053,6 +3053,15 @@ _FRESH_KEY = "".join(chr(65 + (i * 7) % 26) + str(i % 10) for i in range(22)) + 
         "password=xxxxxxxx &lt;b&gt; <code>@K</code>",
         "<p>password=xxxxxxxx &#60;- the real one:</p><code>@K</code>",
         "password=xxxxxxxx \x1f @K",
+        "password=xxxxxxxx <- @K",
+        "password=xxxxxxxx < @K",
+        "password=xxxxxxxx <= @K",
+        "password=xxxxxxxx <3 @K",
+        "password=xxxxxxxx <- the real one: @K",
+        "password=xxxxxxxx <- " + "Zq9" * 11,
+        "password=xxxxxxxx < " + "Zq9" * 11,
+        "password=xxxxxxxx <= " + "Zq9" * 11,
+        "password=xxxxxxxx <3 " + "Zq9" * 11,
         "password=xxxxxxxx sha1 password=xxxxxxxx " + "0123456789abcdef" * 2,
     ],
 )
@@ -3060,6 +3069,13 @@ def test_a_key_after_a_placeholder_is_refused_past_an_escaped_angle_or_a_stray_s
     body,
 ):
     assert scan.scan(body.replace("@K", _FRESH_KEY)) != []
+
+
+def test_a_real_tag_still_ends_the_raw_look_ahead():
+    # the long run is an attribute value: the page never shows it, so only the tag stop in the
+    # raw view keeps it from being read as a key after the placeholder
+    body = 'password=xxxxxxxx <a href="' + "Zq9" * 11 + '">link</a>'
+    assert scan.scan(body) == []
 
 
 def test_a_digest_after_a_placeholder_and_a_tag_is_still_allowed():
@@ -3073,6 +3089,8 @@ def test_a_digest_after_a_placeholder_and_a_tag_is_still_allowed():
         "password=xxxxxxxx " + "sha1 " * 51_000 + "0123456789abcdef" * 2,
         ("password=xxxxxxxx sha1 " * 11_000) + "0123456789abcdef" * 2,
     ],
+    # only "placeholders-and-words" fails on the regression this guards (bbaed91); "words"
+    # passes there too and is kept as a baseline
     ids=["words", "placeholders-and-words"],
 )
 def test_the_digest_word_look_ahead_is_linear_at_the_size_cap(body):
