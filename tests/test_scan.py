@@ -250,7 +250,9 @@ def test_the_packaged_shapes_file_passes_every_load_time_guard():
     assert [name for name, _ in scan.parse_shapes(text)] == [
         name for name, _ in scan.SHAPES
     ]
-    assert len(scan.SHAPES) == 27  # +1 Slack token, 24 Sep 2026 (homelab-ij8.2)
+    assert (
+        len(scan.SHAPES) == 29
+    )  # +2 key-field shapes (runcove-0cn27.277); +1 Slack token, 24 Sep 2026
 
 
 # --- performance: each view is scanned once per shape, not once per line
@@ -350,6 +352,14 @@ SHAPE_FIXTURES: dict[str, tuple[str, str]] = {
     "preshared_key_field": (
         "PresharedKey = FAKEBASE64KEYDATA",
         "PresharedKeys rotate weekly",
+    ),
+    "key_field_fullwidth_equals": (
+        "PrivateKey \uff1d FAKEBASE64KEYDATA",
+        "PrivateKeystore \uff1d is a name",
+    ),
+    "key_field_secret": (
+        "PrivateKey: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfG=",
+        "the private key is stored in the vault",
     ),
     "credential_set_literal": (
         "the credential-set fake-creds-01 was rotated",
@@ -1452,7 +1462,7 @@ def test_a_shape_anchored_on_an_operator_still_fires_with_a_defang_right_after_i
     only here and only at this position; this is that finding made
     permanent."""
     positive, _ = SHAPE_FIXTURES[name]
-    operator_end = positive.index("=") + 1
+    operator_end = max(positive.find("="), positive.find("\uff1d")) + 1
     injected = positive[:operator_end] + _BIG_DEFANG_RUN + positive[operator_end:]
     findings = scan.scan(injected)
     assert any(f.shape == name for f in findings), (
@@ -1495,7 +1505,7 @@ def _property_corpus() -> list[str]:
         corpus.append(positive)
         corpus.append(_charref_encode(positive))
         if "=" in positive:
-            operator_end = positive.index("=") + 1
+            operator_end = max(positive.find("="), positive.find("\uff1d")) + 1
             corpus.append(
                 positive[:operator_end] + _BIG_DEFANG_RUN + positive[operator_end:]
             )
@@ -2695,3 +2705,136 @@ def test_tags_are_read_without_the_dash_rewrite_and_without_raw_text_in_the_html
     cdata = "<![CDATA[a>b]]>"
     assert scan._detag(cdata, None, None, cdata, True) == "b]]>"
     assert scan._detag(cdata, None, None, cdata) == "a>b"
+
+
+# --- a key after a placeholder, and the other spellings of a key field (runcove-0cn27.277) ---
+
+_WG = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfG="  # 44 characters, WireGuard-shaped, fake
+assert len(_WG) == 44
+
+_PLACEHOLDER_THEN_KEY = [
+    "PrivateKey = xxxxxxxx {K}",
+    "PrivateKey=REDACTED,{K}",
+    "PrivateKey = ${{WG_KEY}} {K}",
+    "<p>PrivateKey = <your-key> {K}</p>",
+    "PrivateKey = <your-key> {K}",
+    "PrivateKey = {{{{ vault_key }}}} {K}",
+    "PrivateKey = &lt;your-key&gt; {K}",
+    "PresharedKey = xxxxxxxx {K}",
+    "password=xxxxxxxx {K}",
+    "password=${{PW}} {K}",
+    "PrivateKey = xxxxxxxx" + " " * 300 + "{K}",
+    "PrivateKey = xxxxxxxx\t{K}",
+    "PrivateKey = xxxxxxxx ${{A}} {K}",
+    'PrivateKey = xxxxxxxx "{K}"',
+]
+
+_OTHER_SPELLINGS = [
+    "PrivateKey := {K}",
+    "PrivateKey: = {K}",
+    "Private Key = {K}",
+    "private_key = {K}",
+    "private-key = {K}",
+    "Preshared Key = {K}",
+    "preshared_key = {K}",
+    'preshared-key="{K}"',
+    '{{"PrivateKey": "{K}"}}',
+    '{{"private_key": "{K}"}}',
+    "PrivateKey: {K}",
+    "PresharedKey: {K}",
+    '"PrivateKey" = "{K}"',
+    "private_key: '{K}'",
+    "| PrivateKey | = | {K} |",
+    "| PrivateKey | {K} |",
+    "|PrivateKey|{K}|",
+    "<dt>PrivateKey</dt><dd>{K}</dd>",
+    "<td>PrivateKey</td><td>{K}</td>",
+    "PrivateKey ＝ {K}",
+    "PrivateKey＝{K}",
+    "wg set %i private-key <(echo {K})",
+    "wg set wg0 private-key /dev/stdin <<< {K}",
+]
+
+
+@pytest.mark.parametrize("body", _PLACEHOLDER_THEN_KEY + _OTHER_SPELLINGS)
+def test_a_wireguard_key_is_refused_however_the_field_is_spelled(body):
+    assert scan.scan(body.format(K=_WG)) != []
+
+
+_PLACEHOLDER_ONLY = [
+    "PrivateKey = xxxxxxxx",
+    "PrivateKey = ${WG_KEY}",
+    "PrivateKey = <your-key>",
+    "PrivateKey = <your-key-here-as-a-long-placeholder-name>",
+    "PrivateKey=REDACTED",
+    "PrivateKey = {{ vault_key }}",
+    "PrivateKey = &lt;your-key&gt;",
+    "<p>PrivateKey = <your-key></p>",
+    "<p>PrivateKey = &lt;your-key&gt; (from the vault)</p>",
+    "PrivateKey = xxxxxxxx  # replace with your own key from the vault",
+    "PresharedKey = xxxxxxxx",
+    "password=xxxxxxxx",
+    "password=${PW}",
+    "password=<your-password>",
+    "password=xxxxxxxx and then some prose about rotating credentials",
+    '{"PrivateKey": "xxxxxxxx"}',
+    '{"PrivateKey": "<your-key>"}',
+    '{"private_key": "${WG_KEY}"}',
+    "PrivateKey: xxxxxxxx",
+    "PrivateKey: <your-key>",
+    "PrivateKey: ${WG_KEY}",
+    '"PrivateKey" = "xxxxxxxx"',
+    '"PrivateKey" = "<your-key>"',
+    "PrivateKey := <your-key>",
+    "Private Key = <your-key>",
+    "private_key = xxxxxxxx",
+    "private-key = ${WG_KEY}",
+    "| PrivateKey | = | xxxxxxxx |",
+    "| PrivateKey | <your-key> |",
+    "<dt>PrivateKey</dt><dd>xxxxxxxx</dd>",
+    "PrivateKey ＝ <your-key>",
+    "wg set %i private-key <(echo <your-key>)",
+    "wg set wg0 private-key /dev/stdin <<< xxxxxxxx",
+    "the private key is stored in the vault",
+    "Private Key: stored in the vault, never in the repo",
+    "Your private key must be kept secret.",
+    "| Private key | rotated quarterly by the platform team |",
+    "<dt>Private key</dt><dd>kept offline in the safe</dd>",
+    "private_key is read from the environment at start-up",
+    "the private-key file is mode 0600",
+]
+
+
+@pytest.mark.parametrize("body", _PLACEHOLDER_ONLY)
+def test_a_placeholder_alone_or_plain_prose_about_a_key_is_allowed(body):
+    assert scan.scan(body) == []
+
+
+_LONG = 50_000
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "PrivateKey = xxxxxxxx " * (_LONG // 22),
+        "password=xxxxxxxx " * (_LONG // 18),
+        "PrivateKey = <a> " * (_LONG // 17),
+        "private key " * (_LONG // 12),
+        "private_key" + " " * _LONG + "x",
+        "private-key:" + " " * _LONG + "x",
+        '"PrivateKey"' + " " * _LONG + "x",
+        "| PrivateKey |" + " |" * (_LONG // 2),
+        "PrivateKey" + "|" * _LONG,
+        "PrivateKey" + ":" * _LONG,
+        "PrivateKey = xxxxxxxx " + "-" * _LONG,
+        "PrivateKey: " + "A" * _LONG,
+        "PrivateKey: " + "A B " * (_LONG // 4),
+        "<dt>PrivateKey</dt>" + "<dd>" * (_LONG // 4),
+        "wg set private-key " + "<(" * (_LONG // 2),
+        "private-key " * (_LONG // 12),
+    ],
+)
+def test_the_key_field_shapes_stay_linear_on_a_long_line(body):
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 0.2, body[:30]

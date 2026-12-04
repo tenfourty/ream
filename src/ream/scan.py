@@ -156,6 +156,7 @@ _ASSIGNMENT_SHAPES = frozenset(
         "secret_assignment",
         "private_key_field",
         "preshared_key_field",
+        "key_field_fullwidth_equals",
     }
 )
 
@@ -1939,7 +1940,7 @@ def _attribute_view(
     return _decode(values.text.getvalue(), deadline), values.lines
 
 
-def _value_after(text: str, start: int) -> str:
+def _value_span(text: str, start: int) -> "tuple[str, int]":
     """The value token following an assignment match that ends at `start`:
     bounded at the next whitespace, quote, `&`, `;`, `,`, whole HTML tag, or
     the end of a `_VALUE_WINDOW`-character window. For placeholder classification only --
@@ -1962,6 +1963,8 @@ def _value_after(text: str, start: int) -> str:
     HTML tag in first place that is not placeholder-shaped (`</td>`) is not
     a value either; a tag later on ends one (see _VALUE_BOUNDARY).
 
+    Returns the token and the offset where it ends (`start` for an empty one).
+
     A `${...}`/`{{...}}`/`<...>`/`&lt;...&gt;` wrapper's OWN closing
     delimiter is found first, and the boundary search resumes only after
     it: `{{ vault_secret }}` has a plain space inside the braces that is not
@@ -1976,13 +1979,13 @@ def _value_after(text: str, start: int) -> str:
     # the operator is followed by whitespace, a quote or an `&` at all.
     end = len(text)
     if start == end:
-        return ""
+        return "", start
     first = text[start]
     pos = start
     if first in _SKIPPABLE or first == "&":
         pos = _VALUE_START.match(text, start).end()
         if pos == end:
-            return ""
+            return "", start
         first = text[pos]
     limit = pos + _VALUE_WINDOW
     # Where the boundary search starts: past the first character when that
@@ -1990,12 +1993,12 @@ def _value_after(text: str, start: int) -> str:
     skip = pos
     if first == "&":
         if _EMPTY_BEFORE_AMPERSAND.match(text, pos, limit):
-            return ""
+            return "", start
         close = text.find("&gt;", pos, limit) if text.startswith("&lt;", pos) else -1
         skip = close + 4 if close != -1 else pos + 1
     elif first in ";,":
         if _EMPTY_BEFORE_SEPARATOR.match(text, pos):
-            return ""
+            return "", start
         skip = pos + 1
     elif first == "$" and text.startswith("${", pos):
         close = text.find("}", pos, limit)
@@ -2012,13 +2015,49 @@ def _value_after(text: str, start: int) -> str:
             and _PLACEHOLDER.fullmatch(text, pos, close + 1) is None
             and _OLD_TAG.fullmatch(text, pos, close + 1)
         ):
-            return ""
+            return "", start
         skip = close + 1 if close != -1 else pos
     boundary = _VALUE_BOUNDARY.search(text, skip, limit)
-    return text[pos : boundary.start() if boundary else limit]
+    end_of_token = boundary.start() if boundary else limit
+    return text[pos:end_of_token], end_of_token
 
 
-def _is_placeholder(shape: str, match: re.Match, text: str) -> bool:
+def _value_after(text: str, start: int) -> str:
+    """The value token alone (see `_value_span`)."""
+    return _value_span(text, start)[0]
+
+
+# What a placeholder must not be followed by, on its own line, to excuse the field: a run that
+# looks like a key (32 or more base64 characters, or 20 or more ending in the `=` padding), as
+# `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>` has one. `\n` ends the line.
+_KEY_AHEAD = re.compile(r"[A-Za-z0-9+/]{32,}|[A-Za-z0-9+/]{20,}={1,2}|\n")
+
+
+class _Ahead:
+    """Whether a key-like run follows an offset on its line, for the placeholders of ONE view.
+    `finditer` visits matches in increasing order, so the first hit found is reused for every
+    later start before it, and a line of a placeholder flood is read once, not once per
+    placeholder."""
+
+    __slots__ = ("from_", "hit", "key")
+
+    def __init__(self) -> None:
+        self.from_ = 0
+        self.hit = -1
+        self.key = False
+
+    def key_after(self, text: str, start: int) -> bool:
+        if not self.from_ <= start <= self.hit:
+            found = _KEY_AHEAD.search(text, start)
+            self.from_ = start
+            self.hit = found.start() if found else len(text)
+            self.key = found is not None and found.group() != "\n"
+        return self.key
+
+
+def _is_placeholder(
+    shape: str, match: re.Match, text: str, ahead: "_Ahead | None" = None
+) -> bool:
     """Whether `match`'s value is plainly a placeholder. Scoped deliberately
     to shapes that actually have a value to classify (see
     `_ASSIGNMENT_SHAPES`); every other shape always returns False here --
@@ -2036,7 +2075,15 @@ def _is_placeholder(shape: str, match: re.Match, text: str) -> bool:
     elif shape in _ASSIGNMENT_SHAPES:
         # _value_after's token never starts or ends with whitespace or a
         # quote, so there is nothing to strip.
-        value = _value_after(text, match.end())
+        value, end = _value_span(text, match.end())
+        # A placeholder excuses the field only when nothing key-like follows it on its line:
+        # `PrivateKey = xxxxxxxx <key>` and `password=REDACTED,<key>` are not placeholders.
+        if (
+            value
+            and _PLACEHOLDER.fullmatch(value) is not None
+            and (ahead if ahead is not None else _Ahead()).key_after(text, end)
+        ):
+            return False
     else:
         return False
     return not value or _PLACEHOLDER.fullmatch(value) is not None
@@ -2194,9 +2241,10 @@ def _search_view(
     # offset order, so each counter makes one forward pass over its view.
     counter = lines_of(view)
     search_text = lowered if needs_lowered else view
+    ahead = _Ahead()
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
-        if _is_placeholder(name, match, view):
+        if _is_placeholder(name, match, view, ahead):
             continue
         result.real_examined += 1
         result.lines.setdefault(counter.of(match.start()), None)
