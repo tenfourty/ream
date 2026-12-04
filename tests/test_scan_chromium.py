@@ -281,6 +281,7 @@ def test_a_key_split_across_each_tokenizing_context_chromium_shows_is_found_or_r
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="foster parenting: runcove-0cn27.285 (a named limit of the scan)",
 )
 @pytest.mark.parametrize("page", FOSTER.values(), ids=list(FOSTER))

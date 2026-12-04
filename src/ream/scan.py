@@ -1520,7 +1520,12 @@ def _post_decode(
 # What a browser does not show of the elements whose content is raw text or RCDATA, and what it
 # shows as a control or as it is written (`_TokenViews`): the text of a page read three ways is
 # found if it is found in any, so a key split by a hidden element (`AKIA<style>x</style>IOS...`)
-# and one split by a shown one (`AKIA<textarea>x</textarea>IOS...`) are each joined.
+# and one split by a shown one (`AKIA<textarea>x</textarea>IOS...`) are each joined ON A PAGE THAT
+# TAKES THIS PATH. A page that does not need the HTML pass or the exact path is read by the
+# simpler views, which do not join across a hidden element: a key split by one is a NAMED LIMIT
+# (the same as a key a style sheet hides), caught only when the page needs the exact path anyway
+# (`-----BEGIN RSA <style>x</style>PRIVATE KEY-----` alone is missed; with a `<noscript></noscript>`
+# on the page it is caught).
 _NEVER_SHOWN = frozenset(
     [
         "style",
