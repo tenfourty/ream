@@ -626,3 +626,30 @@ def test_the_adversarial_rows_are_ones_the_scan_of_51f8d54_missed(name):
     old = importlib.util.module_from_spec(spec)
     exec(compile(source, "scan_51f8d54", "exec"), old.__dict__)  # noqa: S102
     assert not old._scan(_SPLIT[name], None), name
+
+
+# ---- a tag whose line end only the raw view shows ---------------------------------------------
+
+
+def test_a_tag_with_a_form_feed_keeps_its_newline_in_every_view():
+    # `_one_line_ending` turns \f (and \v, \x1c-\x1e) into "\n" in the raw view, while the
+    # markup view keeps them: the tag's newline is counted in the raw view
+    page = "<a b=1\fc=2>x"
+    raw = scan._dashes_as_hyphen(
+        scan._other_spaces_as_space(scan._one_line_ending(page, None), None), None
+    )
+    markup = scan._markup_view(page, None)
+    assert "\n" in raw and "\n" not in markup
+    assert scan._detag(raw, None, None, markup) == "\nx"
+    assert scan._detag(raw, None, None, markup, True) == "\nx"
+    for scripting in (True, False):
+        views, needs_exact = scan._detag_html(
+            raw, markup, None, None, scripting=scripting
+        )
+        assert not needs_exact and views[0] == "\nx"
+
+
+def test_a_finding_after_tags_with_form_feeds_is_on_the_right_line():
+    page = "<i\fa=1>" * 5 + "<b>" + "AKIA" + "</b><b>" + "IOSFODNN7EXAMPLE" + "</b>"
+    found = [(f.shape, f.line) for f in scan._scan(page, None)]
+    assert found == [("aws_access_key_id", 6)]

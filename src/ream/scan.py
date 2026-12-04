@@ -1125,8 +1125,11 @@ def _detag(
                     ):
                         # nothing for the tag reader to add: only its newlines are kept
                         # (`_TagReader.read` returns the same for such a tag)
-                        if "\n" in tag:
-                            out.append("\n" * text.count("\n", start, end))
+                        # (counted in `text`: `_one_line_ending` made line ends of more
+                        # characters than `tag`, a slice of the markup view, shows)
+                        lines = text.count("\n", start, end)
+                        if lines:
+                            out.append("\n" * lines)
                     else:
                         out.append(_tag(text[start:end], tag, start, True))
                 elif "\n" in tag:
@@ -1482,8 +1485,10 @@ def _detag_html(
                     "&" in tag or not tag.isascii() or _srcdoc_word(tag)
                 ):
                     # nothing for the tag reader to add: only its newlines are kept
-                    if "\n" in tag:
-                        out.append("\n" * text.count("\n", start, end))
+                    # counted in `text`, not in `tag` (see `_detag`)
+                    lines = text.count("\n", start, end)
+                    if lines:
+                        out.append("\n" * lines)
                 else:
                     out.append(read(text[start:end], tag, start, True))
             if name[0] == "/":
