@@ -273,7 +273,53 @@ _ATTR_SRC = (
 )
 _ATTR_PLAIN = _ATTR_SRC % r""""[^"]*+"|'[^']*+'|(?!["'])[^\t\n\f >]*+"""
 _OLD_TAG = re.compile(r"<[A-Za-z/!?][^<>]*>")
-_HTML_TAG = re.compile(
+_RAW_TEXT = (
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+)
+
+
+# A run of tags that are only a name (`<g>`, `</g>`, no attribute, no space) and not a raw-text
+# element's: the regex engine passes a whole run as ONE match (group 1, `run`), where each tag
+# would otherwise be a Python call. What `_detag` does with such a tag (the text before it is
+# kept, the tag is dropped) is what a run is.
+def _plain_run(excluded: "tuple[str, ...]") -> str:
+    """A regex source for a run of tags that are only a name (`<g>`, `</g>`) and none of
+    `excluded`: a group `run`, then `|`. The names are tried as a prefix tree, so most tags
+    fail on their first letter."""
+
+    def tree(names: "list[str]") -> str:
+        if "" in names:
+            rest = tree([n for n in names if n])
+            return "(?:" + rest + ")?" if rest else ""
+        heads: dict[str, list[str]] = {}
+        for name in names:
+            heads.setdefault(name[0], []).append(name[1:])
+        return "|".join(
+            re.escape(head) + (sub if len(sub := tree(rest)) < 2 else "(?:" + sub + ")")
+            for head, rest in heads.items()
+        )
+
+    # the first `<` is outside the repeat, so the engine still knows every alternative of the
+    # whole pattern starts with one and skips to the next with a search, not a try at each character
+    one = (
+        r"(?=/?[A-Za-z][A-Za-z0-9]*+>)(?!(?ai:/?(?:"
+        + tree(sorted(excluded))
+        + r")>))/?[A-Za-z][A-Za-z0-9]*+>"
+    )
+    return "(?P<run><" + one + "(?:<" + one + ")*+)|"
+
+
+_PLAIN_RUN = _plain_run(_RAW_TEXT)
+_HTML_TAG_SRC = (
     r"<!--(?:-?>|[\s\S]*?--!?>|(?P<rest>[\s\S]*))"
     r"|<!\[CDATA\[(?:(?P<cdata>[\s\S]*?)\]\]>|(?P<cdata_rest>[\s\S]*))"
     r"|<(?=/?[A-Za-z])(?:"
@@ -284,24 +330,43 @@ _HTML_TAG = re.compile(
     r"|</>"
     r"|<(?:/[^A-Za-z>]|[!?])[^>]*+(?:>|\Z)"
 )
+_HTML_TAG_SRC_NO_CDATA = _HTML_TAG_SRC.replace(
+    r"|<!\[CDATA\[(?:(?P<cdata>[\s\S]*?)\]\]>|(?P<cdata_rest>[\s\S]*))", ""
+)
+if _HTML_TAG_SRC_NO_CDATA == _HTML_TAG_SRC:  # the CDATA alternative was not found
+    raise RuntimeError("scan: the tag reader has no CDATA alternative to drop")
+_HTML_TAG = re.compile(_HTML_TAG_SRC)
 # The same reading for the view that models no foreign content: `<![CDATA[` is not a section,
 # it falls to the last alternative, a bogus comment that ends at the first `>`, as in HTML content.
-_HTML_TAG_NO_CDATA = re.compile(
-    _HTML_TAG.pattern.replace(
-        r"|<!\[CDATA\[(?:(?P<cdata>[\s\S]*?)\]\]>|(?P<cdata_rest>[\s\S]*))", ""
-    )
-)
-if (
-    _HTML_TAG_NO_CDATA.pattern == _HTML_TAG.pattern
-):  # the CDATA alternative was not found
-    raise RuntimeError("scan: the tag reader has no CDATA alternative to drop")
+_HTML_TAG_NO_CDATA = re.compile(_HTML_TAG_SRC_NO_CDATA)
+# The same two with a run of plain tags as one match (group 1). A run costs the regex engine a
+# failed try at every other tag, so a reader moves to these after `_RUN_AFTER` plain tags in a
+# row and back at the first match that is not a run.
+_HTML_TAG_RUNS = re.compile(_PLAIN_RUN + _HTML_TAG_SRC)
+_HTML_TAG_NO_CDATA_RUNS = re.compile(_PLAIN_RUN + _HTML_TAG_SRC_NO_CDATA)
+_RUN_AFTER = 16
 # The same two readings with the tag's name in a group of its own (`name`, a leading `/` for an end
 # tag), for `_detag_html`, which needs it for every tag: no second match to find it. Then
 # `lastgroup` is `name` for a tag and None for `</>`, a comment and a bogus comment.
 _NAMED_NAME = "(?P<name>" + _NAME + ")"
-_BROWSER_TAG = re.compile(_HTML_TAG.pattern.replace(_NAME, _NAMED_NAME, 1))
+# In the plain state (mode 0 of `_detag_html`) a run of tags that are only a name and none of the
+# names that raw text, a foreign root or a dependent root (`select`, `frameset`) would act on
+# changes nothing: a start tag or an end tag of any other name is dropped. `_detag_html` reads
+# with these patterns while in that state (group 1, `run`) and with the plain ones otherwise.
+# In the state that never ends (mode 2) only a raw-text element's tag does anything.
+_BROWSER_TAG = re.compile(_HTML_TAG_SRC.replace(_NAME, _NAMED_NAME, 1))
 _BROWSER_TAG_NO_CDATA = re.compile(
-    _HTML_TAG_NO_CDATA.pattern.replace(_NAME, _NAMED_NAME, 1)
+    _HTML_TAG_SRC_NO_CDATA.replace(_NAME, _NAMED_NAME, 1)
+)
+# With runs of tags that change nothing in the plain state (mode 0 of `_detag_html`: not a raw-text
+# element's, `svg`, `math`, `select` or `frameset`) and in the state that never ends (mode 2:
+# not a raw-text element's), as one match (group 1).
+_BROWSER_RUN0_TAG_NO_CDATA = re.compile(
+    _plain_run((*_RAW_TEXT, "svg", "math", "select", "frameset"))
+    + _HTML_TAG_SRC_NO_CDATA.replace(_NAME, _NAMED_NAME, 1)
+)
+_BROWSER_RUN2_TAG_NO_CDATA = re.compile(
+    _plain_run(_RAW_TEXT) + _HTML_TAG_SRC_NO_CDATA.replace(_NAME, _NAMED_NAME, 1)
 )
 if (
     _NAMED_NAME not in _BROWSER_TAG.pattern
@@ -317,18 +382,6 @@ _SRCDOC_WORD = _SRCDOC_ATTR
 _ATTR = re.compile(_ATTR_SRC % r""""([^"]*+)"|'([^']*+)'|(?!["'])([^\t\n\f >]*+)""")
 # Elements whose content a browser reads as text, up to their own end tag: no tag in it, so a
 # quote or `<!--` there opens nothing. `_RAW_FIRST` is the first letters, a quick test.
-_RAW_TEXT = (
-    "script",
-    "style",
-    "textarea",
-    "title",
-    "xmp",
-    "iframe",
-    "noembed",
-    "noframes",
-    "noscript",
-    "plaintext",
-)
 _RAW_OR_CDATA = re.compile(
     r"<!\[CDATA\[|<(?:" + "|".join(_RAW_TEXT) + ")", re.IGNORECASE | re.ASCII
 )
@@ -1001,9 +1054,12 @@ def _detag(
         markup = text
     ticks = 0
     _tag = _TagReader(text, values, deadline).read
+    _srcdoc_word = _SRCDOC_WORD.search
     # `html_only`: no raw-text elements and no CDATA section, so the reading is the one a
     # browser has inside `<svg>`, `<math>` or `<select>` (and after a start tag it ignores)
-    tag_pattern = _HTML_TAG_NO_CDATA if html_only else _HTML_TAG
+    tag_pattern = base_pattern = _HTML_TAG_NO_CDATA if html_only else _HTML_TAG
+    run_pattern = _HTML_TAG_NO_CDATA_RUNS if html_only else _HTML_TAG_RUNS
+    plain = 0  # tags in a row that are only a name, dropped
 
     def _tick() -> None:
         nonlocal ticks
@@ -1041,15 +1097,40 @@ def _detag(
             ticks += 1
             if not ticks & 0x1FFF:  # a page of very many tags is a Python call each
                 _check_deadline(deadline)
-            kind = found.lastgroup
             start, end = found.span()
-            if kind is None:
+            if tag_pattern is run_pattern:
+                if found.lastindex == 1:  # a run of plain tags, dropped
+                    _check_deadline(deadline)
+                    if start > copied:
+                        out.append(text[copied:start])
+                    copied = end
+                    continue
+                # not a run: read from here with the plain pattern
+                tag_pattern = base_pattern
+                plain = 0
+                at = start
+                restart = True
+                break
+            if found.lastindex is None:
                 tag = found.group()
-                out.append(text[copied:start])
+                if start > copied:
+                    out.append(text[copied:start])
                 copied = end
                 if "=" in tag:
-                    out.append(_tag(text[start:end], tag, start, True))
+                    plain = 0
+                    if (
+                        values is None
+                        or not ("&" in tag or not tag.isascii())
+                        and not _srcdoc_word(tag)
+                    ):
+                        # nothing for the tag reader to add: only its newlines are kept
+                        # (`_TagReader.read` returns the same for such a tag)
+                        if "\n" in tag:
+                            out.append("\n" * text.count("\n", start, end))
+                    else:
+                        out.append(_tag(text[start:end], tag, start, True))
                 elif "\n" in tag:
+                    plain = 0
                     out.append("\n" * text.count("\n", start, end))
                 if not html_only and tag[1:2] in _RAW_FIRST:
                     name = _TAG_NAME.match(tag, 1)
@@ -1057,15 +1138,30 @@ def _detag(
                         _RAW_TEXT_END.get(tag[1 : name.end()].lower()) if name else None
                     )
                     if raw_text is not None:
+                        plain = 0
                         # its content is text to a browser, not markup, up to its own end
                         # tag: read with the old rule, so a quote or `<!--` in it runs nowhere
                         closing = raw_text.search(markup, end)
                         stop = closing.start() if closing else len(markup)
+                        if markup.find("<", end, stop) < 0:
+                            # no tag in it: `_old` would return the text unchanged, which the
+                            # next copy from `copied` does; and every tag starts with a `<`,
+                            # so the next match is at `stop` or after it already
+                            copied = end
+                            continue
                         out.append(_old(end, stop, _kept_lines))
                         copied = at = stop
                         restart = True
                         break
+                plain += 1
+                if plain >= _RUN_AFTER:
+                    tag_pattern = run_pattern
+                    at = end
+                    restart = True
+                    break
                 continue
+            plain = 0
+            kind = found.lastgroup
             out.append(text[copied:start])
             copied = end
             if kind == "cdata":  # the markers go, the content stays
@@ -1079,22 +1175,33 @@ def _detag(
     return "".join(out)
 
 
+# `_OLD_TAG` split by whether the tag holds a line end: a tag without one is deleted whole by
+# the regex engine, one with one (possessive, so linear) is read by a call that keeps its newlines.
+# They are the same matches as `_OLD_TAG`'s, since a match has no `<` inside, so no attempt starts
+# within another's text.
+_OLD_TAG_FLAT = re.compile(r"<[A-Za-z/!?][^<>\n]*+>")
+_OLD_TAG_LINES = re.compile(r"<[A-Za-z/!?][^<>\n]*+(?:\n[^<>\n]*+)++>")
+
+
 def _detag_old(text: str, deadline: "_Deadline | None" = None) -> str:
     """`text` with each `_OLD_TAG` deleted, keeping its newlines: the only reading before the
-    tokenizer-like one, linear, one pass. Read as a view of its own beside `_detag`'s."""
-    parts = []
-    last = 0
+    tokenizer-like one, linear. Read as a view of its own beside `_detag`'s."""
     ticks = 0
-    for found in _OLD_TAG.finditer(text):
+
+    def _kept(found: re.Match) -> str:
+        nonlocal ticks
         ticks += 1
         if not ticks & 0x1FFF:
             _check_deadline(deadline)
-            ticks = 0
-        parts.append(text[last : found.start()])
-        parts.append("\n" * found.group().count("\n"))
-        last = found.end()
-    parts.append(text[last:])
-    return "".join(parts)
+        return "\n" * found.group().count("\n")
+
+    # the tags with a line end become their newlines first: a `<` is left before them, and a
+    # newline follows it at once, which no tag begins with, so the second pass reads no new tag
+    text = _OLD_TAG_LINES.sub(_kept, text)
+    _check_deadline(deadline)
+    text = _OLD_TAG_FLAT.sub("", text)
+    _check_deadline(deadline)
+    return text
 
 
 # The script data states of the HTML tokenizer (WHATWG 13.2.5.4, .15-.31), read from one forward pass
@@ -1299,23 +1406,60 @@ def _detag_html(
     if markup is None or len(markup) != len(text):
         markup = text
     read = _TagReader(text, values, deadline).read
+    _srcdoc_word = _SRCDOC_WORD.search
     lower = _ASCII_LOWER
     out: list = []
+    raws: list = []  # (index in `out`, name, content) of each raw-text element's content
     copied = at = ticks = 0
     mode = 0
     stack: list[str] = []
     restart = True
+    pattern = _BROWSER_TAG_NO_CDATA
+    runs = False  # read with the patterns that take a run of plain tags as one match
+    streak = 0  # tags in a row that did nothing but be dropped
     while restart:
         restart = False
-        for found in _BROWSER_TAG_NO_CDATA.finditer(markup, at):
+        for found in pattern.finditer(markup, at):
             ticks += 1
             if not ticks & 0x1FFF:
                 _check_deadline(deadline)
+            if streak >= _RUN_AFTER:
+                runs = True
+            wanted = (
+                _BROWSER_TAG_NO_CDATA
+                if mode == 1 or not runs
+                else _BROWSER_RUN0_TAG_NO_CDATA
+                if mode == 0
+                else _BROWSER_RUN2_TAG_NO_CDATA
+            )
+            if pattern is not wanted:
+                # the state changed at the last tag: read from its end with the other pattern
+                pattern = wanted
+                at = copied
+                restart = True
+                break
             start, end = found.span()
-            out.append(text[copied:start])
+            if pattern is not _BROWSER_TAG_NO_CDATA:
+                if found.lastindex == 1:
+                    # a run of tags that do nothing in this mode, dropped
+                    _check_deadline(deadline)
+                    if start > copied:
+                        out.append(text[copied:start])
+                    copied = end
+                    continue
+                # not a run: read from here with the plain pattern
+                runs = False
+                streak = 0
+                pattern = _BROWSER_TAG_NO_CDATA
+                at = start
+                restart = True
+                break
+            if start > copied:
+                out.append(text[copied:start])
             copied = end
             kind = found.lastgroup
             if kind != "name":
+                streak = 0
                 # a comment, a bogus comment, `</>`, or something that never closes: dropped
                 # (`rest`, `tag_rest`: to the end of the page, which is where `end` is)
                 if "\n" in markup[start:end]:
@@ -1328,9 +1472,20 @@ def _detag_html(
                     ), True  # CDATA outside HTML content: never benign
                 continue
             tag = found.group()
-            name = found.group("name")
+            name = found.group(found.lastindex)  # the `name` group closes last
+            if "=" in tag or "\n" in tag or mode == 1:
+                streak = 0
+            else:
+                streak += 1
             if "=" in tag or "\n" in tag:
-                out.append(read(text[start:end], tag, start, True))
+                if values is None or not (
+                    "&" in tag or not tag.isascii() or _srcdoc_word(tag)
+                ):
+                    # nothing for the tag reader to add: only its newlines are kept
+                    if "\n" in tag:
+                        out.append("\n" * text.count("\n", start, end))
+                else:
+                    out.append(read(text[start:end], tag, start, True))
             if name[0] == "/":
                 if mode == 1:
                     name = name[1:].translate(lower)
@@ -1343,7 +1498,7 @@ def _detag_html(
                     else:
                         mode = 2
                 continue
-            name = name.translate(lower)
+            name = name.lower() if name.isascii() else name.translate(lower)
             if mode == 1 and name in _ISLAND_BREAKS:
                 mode = 2
             if mode == 1:
@@ -1359,8 +1514,12 @@ def _detag_html(
                     else:
                         closing = _RAW_TEXT_END[name].search(markup, end)
                         stop = closing.start() if closing else len(markup)
-                    out.append((name, text[end:stop]))
+                    streak = 0
+                    raws.append((len(out), name, text[end:stop]))
+                    out.append("")
                     copied = at = stop
+                    if markup.find("<", end, stop) < 0:
+                        continue  # every tag starts with one: none to skip over
                     restart = True
                     break
                 if name in _FOREIGN_ROOTS:
@@ -1379,33 +1538,29 @@ def _detag_html(
                     return ("", "", ""), True
                 # no tag inside: its text, taken out of the run so a reading can leave it out
                 stop = following if following >= 0 else len(markup)
-                out.append((name, text[end:stop]))
-                copied = at = stop
-                restart = True
-                break
+                streak = 0
+                raws.append((len(out), name, text[end:stop]))
+                out.append("")
+                copied = stop
+                continue  # no `<` before `stop`, so no tag to skip over
     out.append(text[copied:])
-    return _raw_text_readings(out), False
+    return _raw_text_readings(out, raws), False
 
 
-def _raw_text_readings(out: list) -> "tuple[str, str, str]":
-    """The three readings of what `_detag_html` collected (strings, and `(name, content)` for
-    a raw-text element's content): all of it; without the content of the elements a browser
-    never shows (`_NEVER_SHOWN`); and without every raw-text element's (`_SHOWN_RAW` too). What
-    is left out keeps its newlines. The same string where nothing was left out."""
-    if not any(isinstance(item, tuple) for item in out):
+def _raw_text_readings(out: list, raws: list) -> "tuple[str, str, str]":
+    """The three readings of what `_detag_html` collected (`out`, strings, with an empty one
+    where a raw-text element's content goes, and `raws`, `(index, name, content)` for those): all
+    of it; without the content of the elements a browser never shows (`_NEVER_SHOWN`); and
+    without every raw-text element's (`_SHOWN_RAW` too). What is left out keeps its newlines.
+    The same string where nothing was left out."""
+    if not raws:
         whole = "".join(out)
         return whole, whole, whole
-    kinds = (frozenset(), _NEVER_SHOWN, _NEVER_SHOWN | _SHOWN_RAW)
     views = []
-    for hidden in kinds:
-        views.append(
-            "".join(
-                item
-                if isinstance(item, str)
-                else (item[1] if item[0] not in hidden else "\n" * item[1].count("\n"))
-                for item in out
-            )
-        )
+    for hidden in (frozenset(), _NEVER_SHOWN, _NEVER_SHOWN | _SHOWN_RAW):
+        for index, name, content in raws:
+            out[index] = content if name not in hidden else "\n" * content.count("\n")
+        views.append("".join(out))
     return views[0], views[1], views[2]
 
 
