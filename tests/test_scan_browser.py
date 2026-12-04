@@ -1,4 +1,4 @@
-"""The per-element reading of a page (`scan._detag_browser`): a header or key hidden from every
+"""The per-element reading of a page (removed in round 4: see tests/test_scan_classifier.py): a header or key hidden from every
 whole-page view by markup a browser removes, where the browser's tokenizer state changes with the
 element it is in (raw text in HTML but not in svg, CDATA a section only in foreign content,
 integration points, breakouts, a script's escaped states, a select, a noscript)."""
@@ -138,15 +138,6 @@ def test_noscript_with_scripting_off():
 
 def test_legacy_select_ignores_every_tag_in_it():
     _hidden_aws(f'<select><xmp><x a="</xmp><!--"></select>{AWS}<!---->')
-
-
-# 11. the depth cap
-def test_past_the_foreign_depth_cap_the_scan_times_out():
-    page = "<svg>" + "<g>" * (scan._MAX_FOREIGN_DEPTH + 10)
-    with pytest.raises(scan.ScanTimeout):
-        scan._scan(page, None)
-    ok = "<svg>" + "<g>" * (scan._MAX_FOREIGN_DEPTH - 10) + AWS
-    assert "aws_access_key_id" in _shapes(ok)
 
 
 # 12. honest pages give what they gave
@@ -297,35 +288,3 @@ def test_an_unquoted_value_ending_in_a_quote_and_slash_leaves_the_element_open()
     # `<g x=a"/>` opens a g in svg; the style inside it is still foreign, so not raw text
     page = f'<svg><g x=a"/><style><i x="</style>{H1}{H2}'
     _hidden_header(page)
-
-
-_VARIANT_TOKENS = [
-    "<svg>", "</svg>", "<math>", "</math>", "<g>", "</g>", "<select>", "</select>",
-    "<option>", "<noscript>", "</noscript>", "<NoScript>", "<div>", "</div>", "<p>",
-    "</p>", "<foreignObject>", "</foreignObject>", "<script>", "</script>", "<style>",
-    "</style>", "<!--", "-->", "<![CDATA[", "]]>", '<b a="x">', "text ", "\n",
-    "<font color=1>", "<input>", "<textarea>", "</textarea>", "<template>",
-    "<plaintext>", "<br>", "</br>", "<mi>", "</mi>", "<title>", "</title>", "&amp;", "<",
-    ">", '<annotation-xml encoding="text/html">', "</annotation-xml>", "<desc>",
-]  # fmt: skip
-
-
-def test_a_reading_that_takes_the_main_ones_output_equals_the_full_reading():
-    """The readings with the other settings take the first one's output where the two are in
-    the state of nothing open at the same tag end (`_GroundMarks`): the same string as reading
-    the whole page, for random pages built of the tokens that change the state."""
-    rng = random.Random(276)
-    for _ in range(1500):
-        page = "".join(rng.choice(_VARIANT_TOKENS) for _ in range(rng.randint(1, 60)))
-        markup = scan._markup_view(page)
-
-        def read(page=page, markup=markup, **kwargs):
-            values = scan._AttributeValues(len(page))
-            return scan._detag_browser(page, markup, values, None, **kwargs)
-
-        marks = scan._GroundMarks()
-        assert read(marks=marks) == read()
-        for scripting, legacy in ((False, False), (False, True), (True, True)):
-            full = read(scripting=scripting, legacy_select=legacy)
-            taken = read(scripting=scripting, legacy_select=legacy, base=marks)
-            assert taken == full, (page, scripting, legacy)
