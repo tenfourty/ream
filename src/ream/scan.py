@@ -73,7 +73,7 @@ import io
 import re
 import string
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any
@@ -1360,53 +1360,56 @@ def _dashes_as_hyphen(text: str, deadline: "_Deadline | None" = None) -> str:
     return text
 
 
-def _shape_lines(
+class _ShapeResult:
+    """One shape's findings so far, carried across the views in the order they are scanned: the
+    distinct lines (up to `_MAX_LINES_PER_SHAPE`) where it matched something that is not a
+    placeholder, and how many REAL matches were examined (a placeholder match is never counted
+    toward `_MAX_RAW_MATCHES_PER_SHAPE`, see the module docstring: a flood of them ahead of one
+    real secret cannot let the real one through unexamined). `done` once either bound is
+    reached, after which no further view is searched for this shape."""
+
+    __slots__ = ("done", "lines", "real_examined")
+
+    def __init__(self) -> None:
+        self.lines: dict[int, None] = {}
+        self.real_examined = 0
+        self.done = False
+
+
+def _search_view(
     name: str,
     pattern: re.Pattern,
     needs_lowered: bool,
-    views: list[tuple[str, str, Callable[[str], Any]]],
+    view: str,
+    lowered: str,
+    lines_of: Callable[[str], Any],
+    result: _ShapeResult,
     deadline: "_Deadline | None" = None,
-) -> list[int]:
-    """The distinct lines (up to `_MAX_LINES_PER_SHAPE`) where `pattern`
-    matches something that isn't a placeholder, across the `(view,
-    lowered, line counter)` triples -- de-duplicated, and stopping early either once enough
-    lines are found or once `_MAX_RAW_MATCHES_PER_SHAPE` REAL matches have
-    been examined. A placeholder match is never counted toward that second
-    bound (see module docstring): only a real (non-placeholder) match
-    advances `real_examined`, so a flood of placeholder matches ahead of one
-    real secret cannot let the real one through unexamined.
+) -> None:
+    """Search one view for one shape, adding to `result`.
 
-    `pattern` searches `lowered` when `needs_lowered` is true (the
-    fast-path form for an originally case-insensitive shape), but every
-    other function here -- line lookup, placeholder classification -- is
-    always given `view`, the original, never `lowered`: the two are the
-    same length, so a match offset found in one is valid in the other, but
-    only `view` has the right case and content to classify or report.
+    `pattern` searches `lowered` when `needs_lowered` is true (the fast-path form for an
+    originally case-insensitive shape), but every other function here -- line lookup,
+    placeholder classification -- is always given `view`, the original, never `lowered`: the
+    two are the same length, so a match offset found in one is valid in the other, but only
+    `view` has the right case and content to classify or report.
     """
-    lines: dict[int, None] = {}
-    real_examined = 0
-    for view, lowered, lines_of in views:
-        # One counter per shape and view: `finditer` yields matches in increasing
-        # offset order, so each counter makes one forward pass over its view.
-        counter = lines_of(view)
-        search_text = lowered if needs_lowered else view
-        for match in pattern.finditer(search_text):
-            _check_deadline(deadline)
-            if _is_placeholder(name, match, view):
-                continue
-            real_examined += 1
-            lines.setdefault(counter.of(match.start()), None)
-            if (
-                len(lines) >= _MAX_LINES_PER_SHAPE
-                or real_examined >= _MAX_RAW_MATCHES_PER_SHAPE
-            ):
-                break
+    # One counter per shape and view: `finditer` yields matches in increasing
+    # offset order, so each counter makes one forward pass over its view.
+    counter = lines_of(view)
+    search_text = lowered if needs_lowered else view
+    for match in pattern.finditer(search_text):
+        _check_deadline(deadline)
+        if _is_placeholder(name, match, view):
+            continue
+        result.real_examined += 1
+        result.lines.setdefault(counter.of(match.start()), None)
         if (
-            len(lines) >= _MAX_LINES_PER_SHAPE
-            or real_examined >= _MAX_RAW_MATCHES_PER_SHAPE
+            len(result.lines) >= _MAX_LINES_PER_SHAPE
+            or result.real_examined >= _MAX_RAW_MATCHES_PER_SHAPE
         ):
-            break
-    return list(lines)
+            result.done = True
+            return
 
 
 # The most CPU time one secret scan may use, however large the page: counted on the scanning
@@ -1512,40 +1515,87 @@ def _markup_view(text: str, deadline: "_Deadline | None" = None) -> str:
     return view
 
 
-def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
-    """`scan` without the slot: the views, the shapes, the bounds, and (when given) the deadline."""
+def _views(
+    text: str, deadline: "_Deadline | None" = None
+) -> "Iterator[tuple[str, Callable[[str], Any], bool]]":
+    """The views of `text`, one at a time, each as `(view, line counter, dedupe)`: a view is built
+    when asked for, so the caller can scan it and let it go before the next one is made (the
+    peak is one view, not all of them). The raw view, the text view, the old-rule view, the
+    HTML-only view where a raw-text start tag or a CDATA opener is on the page, and last the
+    attribute values. `dedupe` is False for the last: its line numbers are its own."""
     raw_view = _dashes_as_hyphen(
         _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
     )
     values = _AttributeValues()
-    markup = _markup_view(text, deadline)
-    text_view = _text_view(raw_view, deadline, values, markup)
-    view_texts = [raw_view]
-
-    def _add(view: str) -> None:
-        # a view equal to one held is dropped at once: one scan less, and no second copy kept
-        if view not in view_texts:
-            view_texts.append(view)
-
-    _add(text_view)
-    del text_view
-    _add(_decode(_detag_old(raw_view, deadline), deadline, _INVISIBLE_OLD_RE))
     # the HTML-only view differs from the text view only where a raw-text start tag or a CDATA
     # opener is on the page: with none, it would be the same string, so it is not made
-    if _RAW_OR_CDATA.search(markup):
-        _add(_decode(_detag(raw_view, None, deadline, markup, True), deadline))
-    del markup
-    views = [(view, _lower_ascii(view), csp.Lines) for view in view_texts]
+    html_only = _RAW_OR_CDATA.search(_markup_view(text, deadline)) is not None
+    yield raw_view, csp.Lines, True
+    markup = _markup_view(
+        text, deadline
+    )  # made as needed, never held while a view is scanned
+    yield _text_view(raw_view, deadline, values, markup), csp.Lines, True
+    del markup  # made again below if needed: not held while the views are scanned
+    yield (
+        _decode(_detag_old(raw_view, deadline), deadline, _INVISIBLE_OLD_RE),
+        csp.Lines,
+        True,
+    )
+    if html_only:
+        markup = _markup_view(text, deadline)
+        yield (
+            _decode(_detag(raw_view, None, deadline, markup, True), deadline),
+            csp.Lines,
+            True,
+        )
+        del markup
+    del raw_view
     attributes = _attribute_view(values, deadline)
     if attributes is not None:
         view, lines = attributes
-        views.append((view, _lower_ascii(view), lambda text: _ValueLines(text, lines)))
+        yield view, lambda text: _ValueLines(text, lines), False
 
+
+def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
+    """`scan` without the slot: the views, the shapes, the bounds, and (when given) the deadline.
+
+    The views are the outer loop and the shapes the inner one: each view is built, searched
+    for every shape and freed, so the peak memory is one view. A shape's lines and its count of
+    real matches carry from one view to the next in the order the views are made, so what a
+    shape finds is what it found when the shapes were the outer loop."""
+    shapes = [(name, *_fast_pattern(pattern)) for name, pattern in SHAPES]
+    results = [_ShapeResult() for _ in shapes]
+    scanned: set[tuple[int, int]] = set()
+    for view, lines_of, dedupe in _views(text, deadline):
+        if dedupe:
+            # a view equal to one scanned is dropped at once: one scan less
+            identity = (len(view), hash(view))
+            if identity in scanned:
+                del view  # not held while the next view is made
+                continue
+            scanned.add(identity)
+        lowered = _lower_ascii(view)
+        for (name, fast_pattern, needs_lowered), result in zip(
+            shapes, results, strict=True
+        ):
+            if not result.done:
+                _check_deadline(deadline)
+                _search_view(
+                    name,
+                    fast_pattern,
+                    needs_lowered,
+                    view,
+                    lowered,
+                    lines_of,
+                    result,
+                    deadline,
+                )
+        del view, lowered  # not held while the next view is made
+        if results and all(result.done for result in results):
+            break
     findings: list[Finding] = []
-    for name, pattern in SHAPES:
-        _check_deadline(deadline)
-        fast_pattern, needs_lowered = _fast_pattern(pattern)
-        for line in _shape_lines(name, fast_pattern, needs_lowered, views, deadline):
+    for (name, _fast, _lowered), result in zip(shapes, results, strict=True):
+        for line in result.lines:
             findings.append(Finding(shape=name, line=line))
         if len(findings) >= _MAX_FINDINGS_TOTAL:
             break
