@@ -925,6 +925,62 @@ class _AttributeValues:
             _check_deadline(deadline)
 
 
+class _TagReader:
+    """Adds the attribute values of the tags a reading of the page reads to an
+    `_AttributeValues`, with their lines (`read`), for `_detag` and `_detag_browser`. Tags
+    are given in increasing order of offset, so the lines are counted in one pass."""
+
+    __slots__ = ("deadline", "line", "position", "text", "values")
+
+    def __init__(
+        self,
+        text: str,
+        values: "_AttributeValues | None",
+        deadline: "_Deadline | None",
+    ) -> None:
+        self.text = text
+        self.values = values
+        self.deadline = deadline
+        self.position = (
+            0  # `text` is counted up to here, and `line` is the line it is on
+        )
+        self.line = 1
+
+    def read(self, raw: str, tag: str, offset: int, once: bool = False) -> str:
+        """The newlines `raw`, the text of the tag at `offset`, held, and its attribute values
+        added to `values`."""
+        text, values, deadline = self.text, self.values, self.deadline
+        # An attribute value is read as the text view reads text, references unescaped, so a
+        # value refused here (`href="/a?by=x&amp;key=y"`, `title="Bearer&nbsp;abc..."`) is one the
+        # same words in a paragraph are refused for too (`tests/test_scan.py`): consistent, if
+        # strict, never a rule only attributes meet.
+        # `once`: a tag read by the tag reader itself (the same match from the same offset in
+        # every reading); a tag read by the old rule inside what never closes is not
+        if (
+            values is not None
+            and ("&" in tag or not tag.isascii())
+            and (not once or values.first(offset))
+        ):
+            name = _TAG_NAME.match(tag, 1)
+            if name:
+                done = extra = (
+                    0  # newlines in the tag are counted from the last value on
+                )
+                for value in _ATTR.finditer(tag, name.end()):
+                    index = value.lastindex
+                    if not index:
+                        continue
+                    start, end = value.span(index)
+                    word = raw[start:end]
+                    if word and ("&" in word or not word.isascii()):
+                        self.line += text.count("\n", self.position, offset)
+                        self.position = offset
+                        extra += raw.count("\n", done, start)
+                        done = start
+                        values.add(self.line + extra, word, deadline)
+        return "\n" * raw.count("\n")
+
+
 def _detag(
     text: str,
     values: "_AttributeValues | None" = None,
@@ -958,9 +1014,8 @@ def _detag(
     # is read from `text`; the two have the same offsets.
     if markup is None or len(markup) != len(text):
         markup = text
-    position = 0  # `text` is counted up to here, and `line` is the line it is on
-    line = 1
     ticks = 0
+    _tag = _TagReader(text, values, deadline).read
     # `html_only`: no raw-text elements and no CDATA section, so the reading is the one a
     # browser has inside `<svg>`, `<math>` or `<select>` (and after a start tag it ignores)
     tag_pattern = _HTML_TAG_NO_CDATA if html_only else _HTML_TAG
@@ -970,38 +1025,6 @@ def _detag(
         ticks += 1
         if not ticks & 0x1FFF:
             _check_deadline(deadline)
-
-    def _tag(raw: str, tag: str, offset: int, once: bool = False) -> str:
-        nonlocal position, line
-        # An attribute value is read as the text view reads text, references unescaped, so a
-        # value refused here (`href="/a?by=x&amp;key=y"`, `title="Bearer&nbsp;abc..."`) is one the
-        # same words in a paragraph are refused for too (`tests/test_scan.py`): consistent, if
-        # strict, never a rule only attributes meet.
-        # `once`: a tag read by the tag reader itself (the same match from the same offset in
-        # every reading); a tag read by the old rule inside what never closes is not
-        if (
-            values is not None
-            and ("&" in tag or not tag.isascii())
-            and (not once or values.first(offset))
-        ):
-            name = _TAG_NAME.match(tag, 1)
-            if name:
-                done = extra = (
-                    0  # newlines in the tag are counted from the last value on
-                )
-                for value in _ATTR.finditer(tag, name.end()):
-                    index = value.lastindex
-                    if not index:
-                        continue
-                    start, end = value.span(index)
-                    word = raw[start:end]
-                    if word and ("&" in word or not word.isascii()):
-                        line += text.count("\n", position, offset)
-                        position = offset
-                        extra += raw.count("\n", done, start)
-                        done = start
-                        values.add(line + extra, word, deadline)
-        return "\n" * raw.count("\n")
 
     def _as_tag(found: re.Match) -> str:
         _tick()
@@ -1118,6 +1141,274 @@ def _script_end(markup: str, start: int, deadline: "_Deadline | None" = None) ->
         elif state == 1:
             state = 2
     return len(markup)
+
+
+# The attributes of one tag as (lowercased name, value) -- for the few that need their names:
+# `<font>` in foreign content and `<annotation-xml>`. Groups: 1 the name, 2 a double-quoted
+# value, 3 a single-quoted one, 4 an unquoted one.
+_ATTR_NAMED = re.compile(
+    _ATTR_SRC.replace(
+        r"[^\t\n\f />][^\t\n\f />=]*+", r"([^\t\n\f />][^\t\n\f />=]*+)", 1
+    )
+    % r""""([^"]*+)"|'([^']*+)'|(?!["'])([^\t\n\f >]*+)"""
+)
+
+
+def _attribute_pairs(tag: str) -> "Iterator[tuple[str, str]]":
+    name = _TAG_NAME.match(tag, 1)
+    for found in _ATTR_NAMED.finditer(tag, name.end() if name else 1):
+        value = found.group(2) or found.group(3) or found.group(4) or ""
+        yield found.group(1).translate(_ASCII_LOWER), value
+
+
+def _self_closing(tag: str) -> bool:
+    """Whether the start tag `tag` (as the tag reader read it) has the self-closing flag: a `/`
+    after its name or after an attribute, straight before the `>`. A `/` that ends an unquoted
+    value is part of the value."""
+    if not tag.endswith("/>"):
+        return False
+    name = _TAG_NAME.match(tag, 1)
+    last = name.end() if name else 1
+    for found in _ATTR.finditer(tag, last):
+        last = found.end()
+    return "/" in tag[last:-1]
+
+
+_K_SVG, _K_MATH, _K_SVG_IP, _K_TIP, _K_ANN_IP, _K_ANN, _K_HTML = range(7)
+_K_NON_IP = (_K_SVG, _K_MATH, _K_ANN)  # foreign, and not an integration point
+_K_BOUNDARY = (
+    _K_SVG_IP,
+    _K_TIP,
+    _K_ANN_IP,
+    _K_ANN,
+)  # a scope ends here for an HTML end tag
+_RAW_TEXT_HTML = frozenset(_RAW_TEXT) - {"noscript"}
+_SELECT_CLOSERS = frozenset(("input", "keygen", "textarea"))
+
+
+def _detag_browser(
+    text: str,
+    markup: str,
+    values: "_AttributeValues | None",
+    deadline: "_Deadline | None" = None,
+    *,
+    legacy_select: bool = False,
+    scripting: bool = True,
+) -> str:
+    """A tag-free view of `text` read element by element, as a browser reads it: what the
+    other views cannot be, because the tokenizer's state changes with the element it is in.
+    One linear pass with the tag reader of `_detag` and a small model of the tree builder, only
+    of what changes how the rest is tokenized:
+
+      - a stack of the open foreign elements (`<svg>`, `<math>` and what opens in them) and,
+        while one is open, of the HTML elements opened in its integration points
+        (`<foreignObject>`, `<desc>` and `<title>` in svg; `<mi>`, `<mo>`, `<mn>`, `<ms>` and
+        `<mtext>` in MathML; `<annotation-xml>` with an HTML `encoding`). A child takes its
+        parent's namespace (`<math><svg>` is MathML); a breakout tag, `<font>` with a
+        `color`, `face` or `size`, `</br>` and `</p>` close the foreign elements down to an
+        integration point or an HTML element. The depth is capped (`ScanTimeout`);
+      - a CDATA section is one only while the current element is foreign, a bogus comment
+        otherwise: the tag reader is switched with it;
+      - the raw-text elements (script, style, textarea, title, xmp, iframe, noembed, noframes,
+        noscript when `scripting`, plaintext) only where HTML is read: their content is
+        TEXT up to their end tag (a script's up to where `_script_end` says) and is dropped,
+        as the tags are, so a header or key split by a style is whole again;
+      - `legacy_select`: inside `<select>` every tag but `<script>` is ignored (`<input>`,
+        `<keygen>`, `<textarea>`, `<select>` and `<template>` end it first).
+    A tag that never closes is dropped, as a browser drops it at the end of the page. The
+    content of a CDATA section is kept as it is. The values of every attribute read go to
+    `values`. The model is approximate where the tree builder is (implied end tags, the adoption
+    agency, foster parenting), and what it gets wrong hides nothing the other views show."""
+    reader = _TagReader(text, values, deadline).read
+    names: list[str] = []
+    kinds: list[int] = []
+    html_top: list[
+        int
+    ] = []  # the index of the nearest HTML element at or below each entry
+    bound: list[int] = []  # ... and of the nearest scope boundary
+    foreign_at: dict[str, list[int]] = {}
+    html_at: dict[str, list[int]] = {}
+
+    def push(name: str, kind: int) -> None:
+        index = len(names)
+        if index >= _MAX_FOREIGN_DEPTH:
+            raise ScanTimeout
+        names.append(name)
+        kinds.append(kind)
+        html_top.append(index if kind == _K_HTML else (html_top[-1] if index else -1))
+        bound.append(index if kind in _K_BOUNDARY else (bound[-1] if index else -1))
+        table = html_at if kind == _K_HTML else foreign_at
+        table.setdefault(name, []).append(index)
+
+    def pop_to(index: int) -> None:
+        # the entry at `index` and everything above it
+        while len(names) > index:
+            name = names.pop()
+            table = html_at if kinds.pop() == _K_HTML else foreign_at
+            html_top.pop()
+            bound.pop()
+            positions = table[name]
+            positions.pop()
+            if not positions:
+                del table[name]
+
+    out: list[str] = []
+    copied = 0  # `text` is in `out` up to here
+    at = 0
+    ticks = 0
+    in_select = False
+    pattern = _HTML_TAG_NO_CDATA
+    restart = True
+    while restart:
+        restart = False
+        ticks += 1
+        if not ticks & 0x1FFF:
+            _check_deadline(deadline)
+        for found in pattern.finditer(markup, at):
+            ticks += 1
+            if not ticks & 0x1FFF:
+                _check_deadline(deadline)
+            kind = found.lastgroup
+            start, end = found.span()
+            out.append(text[copied:start])
+            copied = end
+            if kind == "cdata":  # the markers go, the content stays
+                out.append(text[found.start("cdata") : found.end("cdata")])
+                continue
+            if kind == "cdata_rest":
+                out.append(text[start + 9 : end])
+                continue
+            if kind is not None:  # a tag, comment or bogus comment that never closes
+                out.append("\n" * text.count("\n", start, end))
+                continue
+            tag = found.group()
+            if "=" in tag:
+                out.append(reader(text[start:end], tag, start, True))
+            elif "\n" in tag:
+                out.append("\n" * text.count("\n", start, end))
+            first = tag[1:2]
+            if first == "/":
+                second = tag[2:3]
+                if not (second.isascii() and second.isalpha()):
+                    continue  # `</>` and a bogus comment
+                name = tag[2 : _TAG_NAME.match(tag, 1).end()].translate(_ASCII_LOWER)
+                is_end = True
+            elif first.isascii() and first.isalpha():
+                name = tag[1 : _TAG_NAME.match(tag, 1).end()].translate(_ASCII_LOWER)
+                is_end = False
+            else:
+                continue  # a comment or a bogus comment
+            foreign = bool(kinds) and kinds[-1] != _K_HTML
+            if is_end:
+                if in_select:
+                    in_select = in_select and name != "select"
+                elif kinds:
+                    closed = False
+                    if foreign:
+                        if name in ("br", "p"):
+                            while kinds and kinds[-1] in _K_NON_IP:
+                                pop_to(len(kinds) - 1)
+                            # and the end tag is then read as HTML
+                        else:
+                            hit = foreign_at.get(name)
+                            if hit and hit[-1] > html_top[-1]:
+                                pop_to(hit[-1])
+                                closed = True
+                    if not closed and kinds and html_top[-1] >= 0:
+                        hit = html_at.get(name)
+                        if hit and hit[-1] > bound[html_top[-1]]:
+                            pop_to(hit[-1])
+            else:
+                if in_select:
+                    if name == "select":
+                        in_select = False
+                        continue
+                    if name in _SELECT_CLOSERS or name == "template":
+                        in_select = False  # and the tag is read as HTML
+                    elif name != "script":
+                        continue  # ignored
+                use_html = True
+                if foreign:
+                    top = kinds[-1]
+                    use_html = (
+                        top in (_K_SVG_IP, _K_ANN_IP)
+                        or (top == _K_TIP and name not in ("mglyph", "malignmark"))
+                        or (top == _K_ANN and name == "svg")
+                    )
+                    if not use_html and (
+                        name in _BREAKOUT
+                        or (
+                            name == "font"
+                            and any(
+                                n in _FONT_BREAKOUT_ATTRS
+                                for n, _ in _attribute_pairs(tag)
+                            )
+                        )
+                    ):
+                        while kinds and kinds[-1] in _K_NON_IP:
+                            pop_to(len(kinds) - 1)
+                        use_html = True
+                    elif not use_html and not _self_closing(tag):
+                        # a foreign element, in the namespace of the one it opens in
+                        if top == _K_SVG:
+                            push(name, _K_SVG_IP if name in _SVG_IP else _K_SVG)
+                        elif name in _MATH_TIP:
+                            push(name, _K_TIP)
+                        elif name == "annotation-xml":
+                            encoding = next(
+                                (
+                                    v
+                                    for n, v in _attribute_pairs(tag)
+                                    if n == "encoding"
+                                ),
+                                "",
+                            )
+                            encoding = html.unescape(encoding).translate(_ASCII_LOWER)
+                            push(
+                                name,
+                                _K_ANN_IP
+                                if encoding in _ANNOTATION_ENCODINGS
+                                else _K_ANN,
+                            )
+                        else:
+                            push(name, _K_MATH)
+                if use_html:
+                    if name in ("svg", "math"):
+                        if not _self_closing(tag):
+                            push(name, _K_SVG if name == "svg" else _K_MATH)
+                    elif name in _RAW_TEXT_HTML or (name == "noscript" and scripting):
+                        if name == "plaintext":  # the rest of the page is text
+                            at = len(markup)
+                            restart = True
+                            break
+                        if name == "script":
+                            stop = _script_end(markup, end, deadline)
+                        else:
+                            closing = _RAW_TEXT_END[name].search(markup, end)
+                            stop = closing.start() if closing else len(markup)
+                        out.append("\n" * text.count("\n", end, stop))
+                        copied = at = stop
+                        restart = True
+                        break
+                    elif name == "select" and legacy_select:
+                        in_select = True
+                    elif kinds and name not in _VOID_ELEMENTS:
+                        if (
+                            name in _CLOSED_BY_SIBLING
+                            and kinds[-1] == _K_HTML
+                            and names[-1] == name
+                        ):
+                            pop_to(len(kinds) - 1)
+                        push(name, _K_HTML)
+            # CDATA is read as a section only while the current element is foreign
+            now = _HTML_TAG if kinds and kinds[-1] != _K_HTML else _HTML_TAG_NO_CDATA
+            if now is not pattern:
+                pattern = now
+                at = end
+                restart = True
+                break
+    out.append(text[copied:])
+    return "".join(out)
 
 
 # `html.unescape`'s own charref regex places no limit on how many decimal
