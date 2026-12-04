@@ -340,6 +340,8 @@ _SPLIT = {
     "iframe srcdoc split by an escaped tag": '<iframe srcdoc="-----BEGIN RSA &lt;b title=&quot;'
     '&gt;&quot;&gt;&lt;/b&gt;PRIVATE KEY-----"></iframe>',
     "iframe srcdoc split by a comment": "<iframe srcdoc='-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----'></iframe>",
+    # an unquoted value ends only at a space or `>`: a quote inside it belongs to it
+    "iframe srcdoc unquoted with a quote": '<iframe srcdoc=x"AKIA&lt;i&gt;&lt;/i&gt;IOSFODNN7EXAMPLE>',
     "iframe srcdoc": '<iframe srcdoc="AKIAIOSF&#79;DNN7EXAMPLE"></iframe>',
     "comment closed between": "AKIA<!-- c -->IOSFODNN7EXAMPLE",
     "comment unclosed after": "AKIAIOSFODNN7EXAMPLE<!--",
@@ -347,6 +349,17 @@ _SPLIT = {
     "stray end tag": "AKIAIOSFODNN7</ x>EXAMPLE",
     "template col textarea": "<p>x<template><col><textarea></template>"
     "<style><!--</style>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----<style>--></style>",
+    # one row for each context that 51f8d54's scan misses (security condition 2): the context
+    # swallows a `<!--` or a quote, and the key is split by a comment or an end tag that holds
+    # a `>`, so a reading that gets the context wrong, or the old tag reader, loses it
+    **{
+        f"adversarial {n}": f"<{n}><!--</{n}>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----"
+        for n in ("textarea", "title", "xmp", "iframe", "noscript")
+    },
+    "adversarial plaintext": "-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----<plaintext><!-- x",
+    "adversarial unclosed comment": "<b>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----</b><!-- x",
+    "adversarial stray end tag": '-----BEGIN </a b=">">RSA PRIVATE KEY-----',
+    "adversarial comment closed between": "-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----",
     "select then style": "<select>AKIA<style>IOS</style>FODNN7EXAMPLE",
 }
 
@@ -379,3 +392,27 @@ def test_unclosed_srcdoc_quotes_cost_linear_time():
     t = time.thread_time()
     scan._scan('srcdoc="' * 30_000, scan._Deadline(20.0, 60.0))
     assert time.thread_time() - t < 6.0
+
+
+_MISSED_BY_51F8D54 = [
+    name
+    for name in _SPLIT
+    if name.startswith(("adversarial", "template col", "iframe srcdoc", "math and"))
+    or name in ("CDATA as a bogus comment", "style then xmp in svg")
+]
+
+
+@pytest.mark.parametrize("name", _MISSED_BY_51F8D54)
+def test_the_adversarial_rows_are_ones_the_scan_of_51f8d54_missed(name):
+    """A row that 51f8d54 already found proves nothing about the classifier: each of these fails
+    on that commit's scan (kept in `tests/scan_reference`)."""
+    import importlib.util
+    import pathlib
+
+    source = (
+        pathlib.Path(__file__).parent / "scan_reference" / "scan_51f8d54.py.txt"
+    ).read_text()
+    spec = importlib.util.spec_from_loader("scan_51f8d54", loader=None)
+    old = importlib.util.module_from_spec(spec)
+    exec(compile(source, "scan_51f8d54", "exec"), old.__dict__)  # noqa: S102
+    assert not old._scan(_SPLIT[name], None), name

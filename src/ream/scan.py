@@ -2102,7 +2102,7 @@ def _markup_view(text: str, deadline: "_Deadline | None" = None) -> str:
 # the page, as in a browser, so no try is repeated over the same tail), its references decoded, and read by
 # `_views` as a page, at most `_SRCDOC_DEPTH` documents deep (a deeper one is refused).
 _SRCDOC = re.compile(
-    r"srcdoc[\t\n\f\r /]*=[\t\n\f\r ]*(?:\"([^\"]*)(?:\"|\Z)|'([^']*)(?:'|\Z)|([^\t\n\f\r >\"']*))",
+    r"srcdoc[\t\n\f\r /]*=[\t\n\f\r ]*(?:\"([^\"]*)(?:\"|\Z)|'([^']*)(?:'|\Z)|([^\t\n\f\r >]*))",
     re.IGNORECASE | re.ASCII,
 )
 _SRCDOC_DEPTH = 3
