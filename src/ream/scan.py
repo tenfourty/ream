@@ -849,7 +849,7 @@ class _AttributeValues:
 
     def __init__(self, size: int = 0) -> None:
         self.text = io.StringIO()
-        # the `srcdoc` values of the tags read, `(line, document)`, once each, at most
+        # the `srcdoc` values of the tags read, each distinct document once with the line it was first found on (document -> line), at most
         # `_SRCDOC_MAX` in all: past that the page is refused (`ScanTooComplex`)
         self.docs: dict[str, int] = {}
         self.lines = array.array("I")
