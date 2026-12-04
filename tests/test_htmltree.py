@@ -211,3 +211,15 @@ def test_a_column_group_passes_template_tags_to_the_head_rules():
 def test_a_column_group_with_a_colgroup_current_still_reads_the_token_in_the_table():
     got = _plain("<table><colgroup><col><td>a</td></table>")
     assert "<td>a</td>" in got, got
+
+
+def test_a_colgroup_stays_open_across_an_inner_template_without_an_assertion():
+    # 13.2.4.1: the reset after `</template>` finds the colgroup and is "in column group";
+    # html5lib asserts a fragment parse there
+    got = _plain("<table><colgroup><template></template></colgroup></table>")
+    assert "<colgroup>" in got and "<template>" in got, got
+    got = _plain(
+        "<noscript>x</noscript><table><colgroup><template></template><col></colgroup>"
+        "<tr><td>1</td></tr></table>"
+    )
+    assert "<td>1</td>" in got, got

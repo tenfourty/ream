@@ -647,6 +647,10 @@ class _PatchedParserMixin:
                 # 13.2.4.1: a head that is not the last node is "in head" (html5lib asserts)
                 self.phase = self.phases["inHead"]
                 return
+            if node.name == "colgroup":
+                # 13.2.4.1: a colgroup is "in column group" (html5lib asserts a fragment parse)
+                self.phase = self.phases["inColumnGroup"]
+                return
             if node.name in _RESET_NAMES:
                 break
         if len(tree.openElements) == 1 and tree.openElements[0].name == "html":
