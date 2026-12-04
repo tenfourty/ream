@@ -68,6 +68,10 @@ NAMED LIMITS, what the guarantee does not reach:
   - foster parenting: a `table` makes a parser move text to before it, so the DOM joins what the
     source separates (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`). A known miss,
     runcove-0cn27.285 (an `xfail(strict=True)` row in `tests/test_scan_chromium.py`);
+  - the hidden-element split: a key a hidden element (`<style>`, `<script>`, a `display:none`
+    one) cuts in two (`-----BEGIN RSA <style>x</style>PRIVATE KEY-----`) is read as two runs on a
+    page that needs neither the HTML pass nor the exact path, and joined only on one that does
+    (the comment at `_NEVER_SHOWN`);
   - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
   - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
     node of the DOM, and no scan of the page's text can see it).
@@ -303,6 +307,9 @@ if (
 # The attributes of one tag, read from where its name ends, for their values: group 1 a
 # double-quoted value, 2 a single-quoted one, 3 an unquoted one.
 _TAG_NAME = re.compile(_NAME)
+_ATTR_NAME = re.compile(r"[\t\n\f /]*+([^\t\n\f />=]*+)")
+_SRCDOC_ATTR = re.compile(r"srcdoc", re.IGNORECASE | re.ASCII)
+_SRCDOC_WORD = _SRCDOC_ATTR
 _ATTR = re.compile(_ATTR_SRC % r""""([^"]*+)"|'([^']*+)'|(?!["'])([^\t\n\f >]*+)""")
 # Elements whose content a browser reads as text, up to their own end tag: no tag in it, so a
 # quote or `<!--` there opens nothing. `_RAW_FIRST` is the first letters, a quick test.
@@ -838,10 +845,13 @@ class _AttributeValues:
     a page may hold many hundreds of thousands: a list of strings and tuples cost several
     times the page in memory."""
 
-    __slots__ = ("count", "lines", "seen", "text")
+    __slots__ = ("count", "docs", "lines", "seen", "text")
 
     def __init__(self, size: int = 0) -> None:
         self.text = io.StringIO()
+        # the `srcdoc` values of the tags read, `(line, document)`, once each, at most
+        # `_SRCDOC_MAX` in all: past that the page is refused (`ScanTooComplex`)
+        self.docs: dict[tuple[int, str], None] = {}
         self.lines = array.array("I")
         self.count = 0
         # one bit for each offset of the page (`size` of them; none: nothing is deduplicated):
@@ -858,6 +868,11 @@ class _AttributeValues:
             return False
         self.seen[byte] |= bit
         return True
+
+    def add_doc(self, line: int, document: str) -> None:
+        self.docs[(line, document)] = None
+        if len(self.docs) > _SRCDOC_MAX:
+            raise ScanTooComplex
 
     def add(self, line: int, word: str, deadline: "_Deadline | None") -> None:
         # a literal separator is made a space, so the separator only ever ends a value
@@ -900,13 +915,11 @@ class _TagReader:
         # strict, never a rule only attributes meet.
         # `once`: a tag read by the tag reader itself (the same match from the same offset in
         # every reading); a tag read by the old rule inside what never closes is not
-        if (
-            values is not None
-            and ("&" in tag or not tag.isascii())
-            and (not once or values.first(offset))
+        if values is not None and (
+            "&" in tag or not tag.isascii() or _SRCDOC_WORD.search(tag)
         ):
             name = _TAG_NAME.match(tag, 1)
-            if name:
+            if name and (not once or values.first(offset)):
                 done = extra = (
                     0  # newlines in the tag are counted from the last value on
                 )
@@ -916,12 +929,21 @@ class _TagReader:
                         continue
                     start, end = value.span(index)
                     word = raw[start:end]
-                    if word and ("&" in word or not word.isascii()):
+                    is_doc = bool(
+                        word
+                        and _SRCDOC_ATTR.fullmatch(
+                            _ATTR_NAME.match(value.group()).group(1)
+                        )
+                    )
+                    if word and (is_doc or "&" in word or not word.isascii()):
                         self.line += text.count("\n", self.position, offset)
                         self.position = offset
                         extra += raw.count("\n", done, start)
                         done = start
-                        values.add(self.line + extra, word, deadline)
+                        if is_doc:
+                            values.add_doc(self.line + extra, html.unescape(word))
+                        if "&" in word or not word.isascii():
+                            values.add(self.line + extra, word, deadline)
         return "\n" * raw.count("\n")
 
 
@@ -1579,7 +1601,9 @@ class _TokenViews:
                     self.newlines[index] += data.count("\n")
         elif kind == 3 and token["data"]:  # StartTag
             line = tokenizer.stream.position()[0]
-            for value in token["data"].values():
+            for name, value in token["data"].items():
+                if name == "srcdoc" and value:
+                    self.values.add_doc(line, value)
                 if value and value not in self.seen:
                     self.seen.add(value)
                     self.values.add(line, value, None)
@@ -1589,7 +1613,10 @@ class _TokenViews:
 
 
 def _exact_views(
-    text: str, markup: str, deadline: "_Deadline | None"
+    text: str,
+    markup: str,
+    deadline: "_Deadline | None",
+    page_values: "_AttributeValues | None" = None,
 ) -> "list[tuple[str, Callable[[str], Any], bool]]":
     """The page as a bounded html5lib parse reads it (`htmltree`), for a page the one-pass reading
     cannot decide (`_detag_html`'s `needs_exact`): `(view, line counter, dedupe)` for the text of the
@@ -1643,6 +1670,9 @@ def _exact_views(
                 values.text.write(reader.values.text.getvalue())
                 values.lines.extend(reader.values.lines)
                 values.count += reader.values.count
+                if page_values is not None:
+                    for key in reader.values.docs:
+                        page_values.add_doc(*key)
     if values.count:
         views.append(
             (
@@ -2052,6 +2082,8 @@ class ExactPathUnavailable(ScanTooComplex):
             "not checked here: this page needs the exact reading, which needs html5lib "
             "(the `server` extra), and the server reads it",
         )
+        # what the simpler views found before the exact reading was needed (`_scan` sets it)
+        self.findings: list[Finding] = []
 
 
 class _Deadline:
@@ -2120,15 +2152,14 @@ def _markup_view(text: str, deadline: "_Deadline | None" = None) -> str:
 
 
 # An iframe's `srcdoc` value is a document of its own, rendered and read as a page: its tags split
-# a header no reading of the outer page joins. Found by name wherever it stands (a superset of
-# the attributes of real iframes: more is read, never less; a quote never closed runs to the end of
-# the page, as in a browser, so no try is repeated over the same tail), its references decoded, and read by
-# `_views` as a page, at most `_SRCDOC_DEPTH` documents deep (a deeper one is refused).
-_SRCDOC = re.compile(
-    r"srcdoc[\t\n\f\r /]*=[\t\n\f\r ]*(?:\"([^\"]*)(?:\"|\Z)|'([^']*)(?:'|\Z)|([^\t\n\f\r >]*))",
-    re.IGNORECASE | re.ASCII,
-)
+# a header no reading of the outer page joins. The values are the attributes the tag readers
+# found (`_TagReader`, and the start tokens of the exact parse), never a search of the text: a
+# `srcdoc="` in a title or in text is no attribute and must not shadow a real one. Each is
+# decoded, and read by `_views` as a page, at most `_SRCDOC_DEPTH` documents deep (a deeper one is
+# refused) and at most `_SRCDOC_MAX` documents in all (more is refused too: each is a full set of
+# views, so the count bounds what a page under `scanslots.SMALL_PAGE` may cost without a slot).
 _SRCDOC_DEPTH = 3
+_SRCDOC_MAX = 128
 
 
 class _Shifted:
@@ -2144,25 +2175,25 @@ class _Shifted:
         return self.base + self.inner.of(offset) - 1
 
 
-def _srcdocs(text: str, depth: int, deadline: "_Deadline | None"):
-    """`(line, document)` for each `srcdoc` value of `text`. A page nested deeper than
-    `_SRCDOC_DEPTH` refuses (`ScanTooComplex`): never read less."""
-    line = 1
-    last = 0
-    for ticks, found in enumerate(_SRCDOC.finditer(text), 1):
-        if not ticks & 0xFFF:
-            _check_deadline(deadline)
+def _srcdocs(values: "_AttributeValues", depth: int, budget: list):
+    """`(line, document)` for each `srcdoc` value found. A page nested deeper than
+    `_SRCDOC_DEPTH`, or holding more than `_SRCDOC_MAX` documents in all (`budget`, one
+    count shared by every level of a scan), refuses (`ScanTooComplex`): never read less."""
+    for line, document in tuple(values.docs):
         if depth >= _SRCDOC_DEPTH:
             raise ScanTooComplex
-        line += text.count("\n", last, found.start())
-        last = found.start()
-        value = next(g for g in found.groups() if g is not None)
-        if value:
-            yield line, html.unescape(value)
+        budget[0] += 1
+        if budget[0] > _SRCDOC_MAX:
+            raise ScanTooComplex
+        if document:
+            yield line, document
 
 
 def _views(
-    text: str, deadline: "_Deadline | None" = None, depth: int = 0
+    text: str,
+    deadline: "_Deadline | None" = None,
+    depth: int = 0,
+    budget: "list | None" = None,
 ) -> "Iterator[tuple[str, Callable[[str], Any], bool]]":
     """The views of `text`, one at a time, each as `(view, line counter, dedupe)`: a view is built
     when asked for, so the caller can scan it and let it go before the next one is made (the
@@ -2172,6 +2203,8 @@ def _views(
     raw_view = _dashes_as_hyphen(
         _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
     )
+    if budget is None:
+        budget = [0]
     values = _AttributeValues(len(text))
     # the HTML-only view differs from the text view only where a raw-text start tag or a CDATA
     # opener is on the page: with none, it would be the same string, so it is not made
@@ -2218,15 +2251,15 @@ def _views(
             del view, views
         if exact:
             # the tree decides how the page tokenizes: read it as html5lib does, or refuse
-            yield from _exact_views(text, markup, deadline)
+            yield from _exact_views(text, markup, deadline, values)
     del markup
     del raw_view
     attributes = _attribute_view(values, deadline)
     if attributes is not None:
         view, lines = attributes
         yield view, lambda text: _ValueLines(text, lines), False
-    for line, document in _srcdocs(text, depth, deadline):
-        for view, lines_of, dedupe in _views(document, deadline, depth + 1):
+    for line, document in _srcdocs(values, depth, budget):
+        for view, lines_of, dedupe in _views(document, deadline, depth + 1, budget):
             yield (
                 view,
                 lambda t, f=lines_of, base=line: _Shifted(f(t), base),
@@ -2244,6 +2277,15 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     shapes = [(name, *_fast_pattern(pattern)) for name, pattern in SHAPES]
     results = [_ShapeResult() for _ in shapes]
     scanned: set[tuple[int, int]] = set()
+    try:
+        _read_views(text, deadline, shapes, results, scanned)
+    except ExactPathUnavailable as exc:
+        exc.findings = _collect(shapes, results)
+        raise
+    return _collect(shapes, results)
+
+
+def _read_views(text, deadline, shapes, results, scanned) -> None:
     for view, lines_of, dedupe in _views(text, deadline):
         if dedupe:
             # a view equal to one scanned is dropped at once: one scan less
@@ -2271,6 +2313,9 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
         del view, lowered  # not held while the next view is made
         if results and all(result.done for result in results):
             break
+
+
+def _collect(shapes, results) -> list[Finding]:
     findings: list[Finding] = []
     for (name, _fast, _lowered), result in zip(shapes, results, strict=True):
         for line in result.lines:

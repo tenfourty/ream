@@ -342,6 +342,14 @@ _SPLIT = {
     "iframe srcdoc split by a comment": "<iframe srcdoc='-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----'></iframe>",
     # an unquoted value ends only at a space or `>`: a quote inside it belongs to it
     "iframe srcdoc unquoted with a quote": '<iframe srcdoc=x"AKIA&lt;i&gt;&lt;/i&gt;IOSFODNN7EXAMPLE>',
+    # a `srcdoc="` that is no attribute (a title's text, a paragraph) must not shadow the real one
+    "iframe srcdoc after a fake in a quoted attribute": "<p title='srcdoc=\"'></p><iframe "
+    'srcdoc="-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----"></iframe>',
+    "iframe srcdoc after a fake in text, double decode": '<p>srcdoc="</p><iframe '
+    "srcdoc='&amp;lt;!------BEGIN RSA <!-- a>b -->PRIVATE KEY-----'>",
+    "colgroup with a template, then a key": "<noscript>x</noscript><table><colgroup><template>"
+    "</template><col></colgroup><tr><td>1</td></tr></table>"
+    "-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----",
     "iframe srcdoc": '<iframe srcdoc="AKIAIOSF&#79;DNN7EXAMPLE"></iframe>',
     "comment closed between": "AKIA<!-- c -->IOSFODNN7EXAMPLE",
     "comment unclosed after": "AKIAIOSFODNN7EXAMPLE<!--",
@@ -391,7 +399,40 @@ def test_unclosed_srcdoc_quotes_cost_linear_time():
 
     t = time.thread_time()
     scan._scan('srcdoc="' * 30_000, scan._Deadline(20.0, 60.0))
-    assert time.thread_time() - t < 6.0
+    assert time.thread_time() - t < 1.0
+
+
+def test_srcdoc_documents_past_the_cap_are_refused_and_small_pages_stay_cheap():
+    import time
+
+    def many(n, tag="<i srcdoc=N{}>"):
+        return "".join(tag.format(i) for i in range(n))
+
+    cap = scan._SRCDOC_MAX
+    scan._scan(many(cap), scan._Deadline(20.0, 60.0))
+    for page, refused in (
+        (many(cap + 1), True),
+        (
+            many(250 * 1024 // 14),
+            True,
+        ),  # a page under SMALL_PAGE, many distinct documents
+        ("<i srcdoc=N>" * (250 * 1024 // 12), False),  # one document, read once
+        ("<b>" + "srcdoc=N " * 30_000, False),  # text: no attribute, no document at all
+    ):
+        t = time.thread_time()
+        if refused:
+            with pytest.raises(scan.ScanTooComplex):
+                scan._scan(page, scan._Deadline(20.0, 60.0))
+        else:
+            scan._scan(page, scan._Deadline(20.0, 60.0))
+        assert time.thread_time() - t < 1.0
+    # the cap is one count for every level of nesting
+    page = "".join(
+        f'<iframe srcdoc="{many(cap // 2 + 1, f"<i srcdoc=N{k}_{{}}>")}">'
+        for k in range(2)
+    )
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)
 
 
 _MISSED_BY_51F8D54 = [
