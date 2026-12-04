@@ -258,6 +258,19 @@ if (
     _HTML_TAG_NO_CDATA.pattern == _HTML_TAG.pattern
 ):  # the CDATA alternative was not found
     raise RuntimeError("scan: the tag reader has no CDATA alternative to drop")
+# The same two readings with the tag's name in a group of its own (`name`, a leading `/` for an end
+# tag), for `_detag_browser`, which needs it for every tag: no second match to find it. Then
+# `lastgroup` is `name` for a tag and None for `</>`, a comment and a bogus comment.
+_NAMED_NAME = "(?P<name>" + _NAME + ")"
+_BROWSER_TAG = re.compile(_HTML_TAG.pattern.replace(_NAME, _NAMED_NAME, 1))
+_BROWSER_TAG_NO_CDATA = re.compile(
+    _HTML_TAG_NO_CDATA.pattern.replace(_NAME, _NAMED_NAME, 1)
+)
+if (
+    _NAMED_NAME not in _BROWSER_TAG.pattern
+    or _NAMED_NAME not in _BROWSER_TAG_NO_CDATA.pattern
+):
+    raise RuntimeError("scan: the tag reader has no name to put in a group")
 # The attributes of one tag, read from where its name ends, for their values: group 1 a
 # double-quoted value, 2 a single-quoted one, 3 an unquoted one.
 _TAG_NAME = re.compile(_NAME)
@@ -1176,15 +1189,6 @@ _ATTR_NAMED = re.compile(
 )
 
 
-_NAME_END = re.compile(r"[^\t\n\f />]*+")
-
-
-def _tag_name(tag: str, at: int) -> str:
-    """The lowercased name of the tag `tag`, which starts at `at` (after `<` or `</`)."""
-    name = tag[at : _NAME_END.match(tag, at + 1).end()]
-    return name.lower() if name.isascii() else name.translate(_ASCII_LOWER)
-
-
 def _attribute_pairs(tag: str) -> "Iterator[tuple[str, str]]":
     name = _TAG_NAME.match(tag, 1)
     for found in _ATTR_NAMED.finditer(tag, name.end() if name else 1):
@@ -1198,7 +1202,7 @@ def _self_closing(tag: str) -> bool:
     value is part of the value."""
     if not tag.endswith("/>"):
         return False
-    if "=" not in tag:  # no value, so no `/` that ends one
+    if "=" not in tag or tag[-3] in "\"'":  # no unquoted value ends in that `/`
         return True
     name = _TAG_NAME.match(tag, 1)
     last = name.end() if name else 1
@@ -1275,10 +1279,8 @@ def _detag_browser(
     reader = _TagReader(text, values, deadline).read
     names: list[str] = []
     kinds: list[int] = []
-    html_top: list[
-        int
-    ] = []  # the index of the nearest HTML element at or below each entry
-    bound: list[int] = []  # ... and of the nearest scope boundary
+    html_idx: list[int] = []  # the indices of the HTML entries, bottom to top
+    bound_idx: list[int] = []  # ... and of the scope boundaries
     foreign_at: dict[str, list[int]] = {}
     html_at: dict[str, list[int]] = {}
 
@@ -1288,29 +1290,39 @@ def _detag_browser(
             raise ScanTimeout
         names.append(name)
         kinds.append(kind)
-        html_top.append(index if kind == _K_HTML else (html_top[-1] if index else -1))
-        bound.append(index if kind in _K_BOUNDARY else (bound[-1] if index else -1))
-        table = html_at if kind == _K_HTML else foreign_at
-        table.setdefault(name, []).append(index)
+        if kind == _K_HTML:
+            html_idx.append(index)
+            table = html_at
+        else:
+            table = foreign_at
+            if kind in _K_BOUNDARY:
+                bound_idx.append(index)
+        positions = table.get(name)
+        if positions is None:
+            table[name] = [index]
+        else:
+            positions.append(index)
 
     def pop_to(index: int) -> None:
         # the entry at `index` and everything above it
         while len(names) > index:
             name = names.pop()
             table = html_at if kinds.pop() == _K_HTML else foreign_at
-            html_top.pop()
-            bound.pop()
             positions = table[name]
             positions.pop()
             if not positions:
                 del table[name]
+        while html_idx and html_idx[-1] >= index:
+            html_idx.pop()
+        while bound_idx and bound_idx[-1] >= index:
+            bound_idx.pop()
 
     out: list[str] = []
     copied = 0  # `text` is in `out` up to here
     at = 0
     ticks = 0
     in_select = False
-    pattern = _HTML_TAG_NO_CDATA
+    pattern = _BROWSER_TAG_NO_CDATA
     restart = True
     while restart:
         restart = False
@@ -1331,7 +1343,11 @@ def _detag_browser(
             if kind == "cdata_rest":
                 out.append(text[start + 9 : end])
                 continue
-            if kind is not None:  # a tag, comment or bogus comment that never closes
+            if kind is None:  # `</>`, a comment or a bogus comment, closed
+                if "\n" in found.group():
+                    out.append("\n" * text.count("\n", start, end))
+                continue
+            if kind != "name":  # a tag, comment or bogus comment that never closes
                 out.append("\n" * text.count("\n", start, end))
                 continue
             tag = found.group()
@@ -1339,18 +1355,11 @@ def _detag_browser(
                 out.append(reader(text[start:end], tag, start, True))
             elif "\n" in tag:
                 out.append("\n" * text.count("\n", start, end))
-            first = tag[1:2]
-            if first == "/":
-                second = tag[2:3]
-                if not (second.isascii() and second.isalpha()):
-                    continue  # `</>` and a bogus comment
-                name = _tag_name(tag, 2)
-                is_end = True
-            elif first.isascii() and first.isalpha():
-                name = _tag_name(tag, 1)
-                is_end = False
-            else:
-                continue  # a comment or a bogus comment
+            name = found.group("name")
+            is_end = name[0] == "/"
+            if is_end:
+                name = name[1:]
+            name = name.lower() if name.isascii() else name.translate(_ASCII_LOWER)
             foreign = bool(kinds) and kinds[-1] != _K_HTML
             if is_end:
                 if in_select:
@@ -1362,14 +1371,23 @@ def _detag_browser(
                             while kinds and kinds[-1] in _K_NON_IP:
                                 pop_to(len(kinds) - 1)
                             # and the end tag is then read as HTML
+                        elif names[-1] == name and kinds[-1] in (_K_SVG, _K_MATH):
+                            # the common case: the end tag of the element on top
+                            names.pop()
+                            kinds.pop()
+                            positions = foreign_at[name]
+                            positions.pop()
+                            if not positions:
+                                del foreign_at[name]
+                            closed = True
                         else:
                             hit = foreign_at.get(name)
-                            if hit and hit[-1] > html_top[-1]:
+                            if hit and hit[-1] > (html_idx[-1] if html_idx else -1):
                                 pop_to(hit[-1])
                                 closed = True
-                    if not closed and kinds and html_top[-1] >= 0:
+                    if not closed and html_idx:
                         hit = html_at.get(name)
-                        if hit and hit[-1] > bound[html_top[-1]]:
+                        if hit and hit[-1] > (bound_idx[-1] if bound_idx else -1):
                             pop_to(hit[-1])
             else:
                 if in_select:
@@ -1454,7 +1472,11 @@ def _detag_browser(
                             pop_to(len(kinds) - 1)
                         push(name, _K_HTML)
             # CDATA is read as a section only while the current element is foreign
-            now = _HTML_TAG if kinds and kinds[-1] != _K_HTML else _HTML_TAG_NO_CDATA
+            now = (
+                _BROWSER_TAG
+                if kinds and kinds[-1] != _K_HTML
+                else _BROWSER_TAG_NO_CDATA
+            )
             if now is not pattern:
                 pattern = now
                 at = end
