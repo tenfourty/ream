@@ -3078,6 +3078,36 @@ def test_a_real_tag_still_ends_the_raw_look_ahead():
     assert scan.scan(body) == []
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<input value="password=xxxxxxxx <b @K">',
+        '<p title="password=xxxxxxxx <b @K">',
+        "<p title='password=xxxxxxxx <b @K'>",
+        '<p title="password=xxxxxxxx<b @K">',
+    ],
+    ids=["input-value", "title", "single-quoted", "no-space"],
+)
+def test_a_key_after_a_placeholder_in_a_quoted_value_with_a_less_than_is_refused(body):
+    # a `<` inside a quoted attribute value is text, not a tag: the value goes to the attribute
+    # view, where the look-ahead has no tag stop
+    assert scan.scan(body.replace("@K", _FRESH_KEY)) != []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'password=xxxxxxxx <input value="@K">',
+        "password=xxxxxxxx\f@K",
+    ],
+    ids=["later-tag-value", "form-feed"],
+)
+def test_named_limits_of_the_look_ahead_stay_clean(body):
+    # NAMED LIMITS (module docstring): the look-ahead ends at a real tag and at any line end, so
+    # these are known misses, pinned so a change to them is a decision
+    assert scan.scan(body.replace("@K", _FRESH_KEY)) == []
+
+
 def test_a_digest_after_a_placeholder_and_a_tag_is_still_allowed():
     assert scan.scan("password=xxxxxxxx sha1 " + "0123456789abcdef" * 2) == []
     assert scan.scan("password=xxxxxxxx <b>sha256</b> " + "0123456789abcdef" * 4) == []
