@@ -1089,6 +1089,37 @@ def _detag_old(text: str, deadline: "_Deadline | None" = None) -> str:
     return "".join(parts)
 
 
+_SCRIPT_TOKEN = re.compile(
+    r"<!--|-->|</?script(?=[\t\n\f />])", re.IGNORECASE | re.ASCII
+)
+
+
+def _script_end(markup: str, start: int, deadline: "_Deadline | None" = None) -> int:
+    """Where the script whose content starts at `start` ends in `markup`: the offset of its
+    `</script`, or the end of the page. The tokenizer's script states, from one forward pass over
+    the four things that change them: `<!--` (from the plain state: the escaped state, unless
+    `>` or `->` follows it at once, which leaves it again), `-->` (back to the plain state),
+    `<script` (escaped: the double-escaped state) and `</script` (plain or escaped: the end;
+    double-escaped: back to escaped), the name ending at a space, `/` or `>`. The clocks are read
+    at each of them."""
+    state = 0  # 0 plain, 1 escaped, 2 double-escaped
+    for found in _SCRIPT_TOKEN.finditer(markup, start):
+        _check_deadline(deadline)
+        piece = found.group()
+        if piece == "<!--":
+            if state == 0 and not markup.startswith((">", "->"), found.end()):
+                state = 1
+        elif piece == "-->":
+            state = 0
+        elif piece[1] == "/":
+            if state != 2:
+                return found.start()
+            state = 1
+        elif state == 1:
+            state = 2
+    return len(markup)
+
+
 # `html.unescape`'s own charref regex places no limit on how many decimal
 # digits can follow `&#`, and CPython's int(str) conversion refuses one past
 # a few thousand digits (its integer-string conversion limit) -- a numeric
