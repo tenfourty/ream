@@ -1202,7 +1202,7 @@ def _self_closing(tag: str) -> bool:
     value is part of the value."""
     if not tag.endswith("/>"):
         return False
-    if "=" not in tag or tag[-3] in "\"'":  # no unquoted value ends in that `/`
+    if "=" not in tag:  # no value, so no `/` that ends one
         return True
     name = _TAG_NAME.match(tag, 1)
     last = name.end() if name else 1

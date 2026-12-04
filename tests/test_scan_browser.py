@@ -273,3 +273,27 @@ def test_what_html5lib_shows_is_found():
         if "-----BEGIN RSA PRIVATE KEY-----" in shown and not HEADER <= found:
             missed.append(page)
     assert not missed, missed[:5]
+
+
+@pytest.mark.parametrize(
+    "tag, closing",
+    [
+        ('<g x="a"/>', True),
+        ("<g x='a'/>", True),
+        ('<g x=a"/>', False),  # the `/` ends an unquoted value: the element stays open
+        ("<g x=a'/>", False),
+        ("<g x=a/>", False),
+        ('<g x=a "b"/>', True),
+        ("<g/>", True),
+        ("<g />", True),
+        ("<g x>", False),
+    ],
+)
+def test_self_closing_only_when_the_slash_is_not_part_of_a_value(tag, closing):
+    assert scan._self_closing(tag) is closing
+
+
+def test_an_unquoted_value_ending_in_a_quote_and_slash_leaves_the_element_open():
+    # `<g x=a"/>` opens a g in svg; the style inside it is still foreign, so not raw text
+    page = f'<svg><g x=a"/><style><i x="</style>{H1}{H2}'
+    _hidden_header(page)
