@@ -43,6 +43,7 @@ from ream import (
     agents,
     api,
     fence,
+    forms,
     hosts,
     keys,
     mcp_apps,
@@ -729,6 +730,10 @@ def _call_tool(call: Call, params: dict, id: Any) -> dict:
         # Core's partner stage refused and the action rolled back (step 9e-4): the
         # same words the HTTP routes give with their 503.
         return _tool_error(partner.inbound_held_detail(exc.owner))
+    except forms.FormRefused as exc:
+        # A form that cannot be stored or read: the route's 422 detail as JSON, as a tool error
+        # (the app's handler would answer a bare HTTP 422, which is no tool result)
+        return _tool_error(json.dumps(exc.as_detail(), ensure_ascii=False))
     except HTTPException as exc:
         # The route's own refusal, word for word: its text, or its structured detail
         # (a secret's field, shape and line, never what matched) as JSON.

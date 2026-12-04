@@ -1049,3 +1049,41 @@ def test_a_page_too_complex_to_check_is_refused_with_what_to_do(client, db):
     assert "move inline scripts above the first <select>" in body["detail"]
     listed = client.get("/api/v1/pages", headers=auth(token)).json()
     assert not (listed if isinstance(listed, list) else listed.get("pages"))
+
+
+def _forms_too_complex_page() -> str:
+    """A select, then a tag of 5000 attributes with a `>` in a quote before them: a page the
+    forms reader gives up on (synthetic; the secret scan reads it fine)."""
+    return (
+        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        + " ".join(f"b{i}" for i in range(5000))
+        + "></body></html>"
+    )
+
+
+def test_a_page_whose_forms_cannot_be_read_is_refused_with_what_to_do(client, db):
+    token, _ = keys.mint(db, agent="seat")
+    made = _make(client, token)
+    for response in (
+        client.post(
+            "/api/v1/pages",
+            json={"title": "Big", "body": _forms_too_complex_page()},
+            headers=auth(token),
+        ),
+        client.patch(
+            f"/api/v1/pages/{made['id']}",
+            json={
+                "body": _forms_too_complex_page(),
+                "expected_revision": made["revision"],
+            },
+            headers=auth(token),
+        ),
+    ):
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert detail["field"] == "body"
+        assert "too complex" in detail["detail"] and "NOT saved" in detail["detail"]
+        assert "retrying will not help" in detail["detail"]
+        assert "split the page" in detail["detail"]
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert len(listed if isinstance(listed, list) else listed["pages"]) == 1

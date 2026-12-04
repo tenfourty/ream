@@ -2234,13 +2234,16 @@ TOO_COMPLEX = (
     "this page is too complex to check for secrets, so it was NOT saved and nothing was "
     "stored; retrying will not help, the page has to be made simpler. "
     "Some markup can only be checked by reading the whole page as a browser would, and that "
-    "reading is limited to pages under 1 MiB. The commonest cause: an inline <script> that "
-    "contains a '<' (a comparison, an HTML string) placed after a <select> anywhere earlier on "
-    "the page. Others: a <script>, <style>, <title>, <textarea>, <noscript> or <iframe> inside "
-    "an <svg>, <math>, <select>, <frameset> or <template>; a <noscript>; a CDATA section; an "
-    "iframe srcdoc, or many of them. To fix it: move inline scripts above the first <select> "
-    "(or load them as a separate file), or split the page into several pages of under 1 MiB, "
-    "or move large SVGs out of it, or drop the inline srcdoc and link the page instead."
+    "reading is limited to about 1 MiB (half that if the page has a <select>, a quarter if it "
+    "has a <select> and a <noscript>). The commonest cause: an inline <script> that contains a "
+    "'<' (a comparison, an HTML string) placed after a <select> or <frameset> anywhere earlier "
+    "on the page; a <style>, <title>, <textarea> or <iframe> with a '<' in it does the same. "
+    "Others: such an element inside an <svg> or <math>; a CDATA section inside an <svg>, "
+    "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; more than "
+    "128 iframe srcdocs, or srcdocs nested more than three deep. To fix it: move inline "
+    "scripts above the first <select> (or load them as a separate file), or split the page "
+    "into several smaller pages, or move large SVGs out of it, or drop the inline srcdoc and "
+    "link the page instead."
 )
 
 
