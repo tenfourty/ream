@@ -753,6 +753,8 @@ _EMPTY_BEFORE_SEPARATOR = re.compile(rf"[;,]{_ENDS}")
 # the token starts (not from the operator, so leading whitespace cannot push
 # the value out of reach).
 _VALUE_WINDOW = 200
+# how far past the window a value that goes on is read
+_VALUE_MORE = 4096
 
 _MAX_LINES_PER_SHAPE = 5
 _MAX_RAW_MATCHES_PER_SHAPE = 500
@@ -2018,7 +2020,16 @@ def _value_span(text: str, start: int) -> "tuple[str, int]":
             return "", start
         skip = close + 1 if close != -1 else pos
     boundary = _VALUE_BOUNDARY.search(text, skip, limit)
-    end_of_token = boundary.start() if boundary else limit
+    if boundary:
+        end_of_token = boundary.start()
+    elif limit < end:
+        # cut by the window: the token goes on (`password=` + 200 `x` + a key is one token,
+        # not a placeholder with a key after it). Read on, up to a bound; one longer than
+        # that is never a placeholder to the caller's `fullmatch` of its first part.
+        more = _VALUE_BOUNDARY.search(text, limit, limit + _VALUE_MORE)
+        end_of_token = more.start() if more else min(limit + _VALUE_MORE, end)
+    else:
+        end_of_token = end
     return text[pos:end_of_token], end_of_token
 
 
@@ -2035,17 +2046,36 @@ def _value_after(text: str, start: int) -> str:
 # look-behind), so a run is read once however it ends.
 _KEY_AHEAD = re.compile(r"[\n<\x1f]|(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}")
 _HEX = re.compile(r"[0-9A-Fa-f]+")
-_PUBLIC_OR_PEER = re.compile(r"public|peer", re.IGNORECASE)
+# The gap of a `key_field_secret` match ends in `public key` or `peer` (and nothing but
+# punctuation after it): the value is the other side's public key. A name that only mentions
+# a peer (`PrivateKey_peer1`, `PrivateKey (peer A)`, `for the public gateway`) is not that.
+_PUBLIC_OR_PEER = re.compile(r"(?:\bpublic[ _-]?key\b|\bpeer\b)\W*\Z", re.IGNORECASE)
+# A word that says the hex run after it is a digest, not a key.
+_DIGEST_WORD = re.compile(
+    r"sha1|sha256|sha384|sha512|md5|digest|checksum|integrity|hash", re.IGNORECASE
+)
 
 
-def _key_like(run: str) -> bool:
+def _key_like(run: str, before: str) -> bool:
     """Whether a run of base64 characters (and padding) after a placeholder is a key, not a path
-    (more than three `/`), a digest (pure hex, no padding) or a word: 32 or more characters, or 20 or more
-    with the `=` padding."""
+    (an unpadded run with more than three `/`), a digest (an unpadded hex run that a digest
+    word precedes on its line: `before` is the text just ahead of the run on that line) or a
+    word: 32 or more characters, or 20 or more with the `=` padding. A padded run is a key
+    whatever it holds."""
     core = run.rstrip("=")
-    if run.count("/") > 3 or (core == run and _HEX.fullmatch(core)):
-        return False
+    if core == run:
+        if run.count("/") > 3:
+            return False
+        if _HEX.fullmatch(run) and _DIGEST_WORD.search(before):
+            return False
     return len(core) >= 32 or len(core) < len(run)
+
+
+def _line_before(text: str, at: int) -> str:
+    """Up to 200 characters of the line ahead of `at` (a line ends at `\\n`, `<` or U+001F)."""
+    before = text[max(0, at - 200) : at]
+    cut = max(before.rfind("\n"), before.rfind("<"), before.rfind("\x1f"))
+    return before[cut + 1 :]
 
 
 class _Ahead:
@@ -2073,7 +2103,7 @@ class _Ahead:
             if len(found.group()) == 1:  # a line end
                 self.hit, self.key = found.start(), False
                 break
-            if _key_like(found.group()):
+            if _key_like(found.group(), _line_before(text, found.start())):
                 self.hit, self.key = found.start(), True
                 break
             position = found.end()

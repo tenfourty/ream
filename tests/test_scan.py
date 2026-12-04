@@ -2906,3 +2906,65 @@ def test_review_the_look_ahead_is_linear_in_runs_of_almost_a_key():
     start = time.thread_time()
     scan.scan(base)
     assert time.thread_time() - start < 1.0
+
+
+# --- the delta review of ec9df74 (runcove-0cn27.277) ---
+
+_KS = "AbC/dEf/GhI/jKl/" + "M" * 27 + "="  # a key with four slashes
+_H = "0123456789abcdef" * 4  # 64 hex characters
+assert len(_KS) == 44 and len(_H) == 64
+
+_DELTA_REFUSED = [
+    "PrivateKey_peer1 = @K",
+    "private_key (peer A): @K",
+    "PrivateKey (peer A) = @K",
+    "PrivateKey for the public gateway: @K",
+    "| PrivateKey (peer laptop) | @K |",
+    "<tr><td>PrivateKey for peer laptop</td><td>@K</td></tr>",
+    "password=REDACTED,@KS",
+    "PrivateKey = xxxxxxxx" + " " * 60 + "@KS",
+    "password=REDACTED,@H",
+    "token=${T} " + "0123456789abcdef" * 2 + "01234567",
+    "password=" + "x" * 200 + "@K",
+    "PrivateKey = " + "x" * 200 + "@K",
+    "password=" + "x" * 199 + "@K",
+    "password=" + "x" * 201 + "@K",
+]
+
+
+@pytest.mark.parametrize("body", _DELTA_REFUSED)
+def test_delta_a_key_is_refused(body):
+    assert scan.scan(body.replace("@KS", _KS).replace("@K", _K).replace("@H", _H)) != []
+
+
+_DELTA_ALLOWED = [
+    "password=&lt;pw&gt; sha256: @H",
+    "password=xxxxxxxx md5 @H",
+    "wg set wg0 private-key /path/to/private-key peer @P allowed-ips 10.0.0.0/24",
+    "| PrivateKey | <your-key> | Public Key | @P |",
+    "password=" + "x" * 300,
+]
+
+
+@pytest.mark.parametrize("body", _DELTA_ALLOWED)
+def test_delta_a_digest_or_public_key_after_a_placeholder_is_allowed(body):
+    assert scan.scan(body.replace("@H", _H).replace("@P", _P)) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "password=xxxxxxxx " + "/usr/local/share/doc/wg/" * 2000,
+        "password=xxxxxxxx " + (_H + " ") * 700,
+        "password=xxxxxxxx " + ("digest " + _H + " ") * 600,
+        "password=xxxxxxxx " + ("A" * 31 + "/") * 1500,
+        "password=" * 5000,
+        "password=" + "x" * 50_000,
+        "password=" + "x" * 150 + ("password=" + "x" * 150) * 300,
+    ],
+    ids=["paths", "hex", "digest-words", "slashes", "flood", "long-run", "cut-flood"],
+)
+def test_delta_the_look_ahead_stays_linear(body):
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 0.5
