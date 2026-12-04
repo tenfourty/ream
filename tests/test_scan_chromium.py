@@ -259,7 +259,8 @@ def _batches(count: int, size: int):
 def test_what_chromium_shows_is_found_or_the_page_refused(chromium, batch):
     pages = _batches(1500, 300)[batch]
     checked, missed = _compare(pages, chromium.shown)
-    assert checked > 30, checked  # the generator (html5lib: 126-152 a batch) does give Chromium keys to show
+    # the generator gives html5lib 126-152 keys a batch, so Chromium has some to show
+    assert checked > 30, checked
     assert not missed, (len(missed), missed[:5])
 
 
