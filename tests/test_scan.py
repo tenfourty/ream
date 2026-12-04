@@ -2968,3 +2968,73 @@ def test_delta_the_look_ahead_stays_linear(body):
     start = time.thread_time()
     scan.scan(body)
     assert time.thread_time() - start < 0.5
+
+
+# --- the third delta read of 13e2cdb (runcove-0cn27.277) ---
+
+_THIRD_REFUSED = [
+    "WEBHOOK_HASH_SECRET=REDACTED,@H",
+    "VAULT_TOKEN=${VAULT_TOKEN} # HashiCorp Vault, the live one is @H",
+    "sha256 of the page, " + "word " * 30 + "password=REDACTED,@H",
+    "password=" + "x" * 5000 + "@K",
+    "PrivateKey = " + "x" * 5000 + "@K",
+    "password="
+    + "x" * 5000,  # past the bound a value is never a placeholder: fails closed
+]
+
+
+@pytest.mark.parametrize("body", _THIRD_REFUSED[:-1])
+def test_third_a_key_after_a_word_that_only_looks_like_a_digest_is_refused(body):
+    assert scan.scan(body.replace("@K", _K).replace("@H", _H)) != []
+
+
+def test_third_a_digest_listing_after_two_placeholders_is_allowed():
+    body = "password=xxxxxxxx sha256 " + _H + " token=${T} md5 " + _H
+    assert scan.scan(body) == []
+
+
+def _cpu(body: str) -> float:
+    start = time.thread_time()
+    scan.scan(body)
+    return time.thread_time() - start
+
+
+_SEVEN = "password=xxxxxxxx token=xxxxxxxx secret=xxxxxxxx PrivateKey = xxxxxxxx " * 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _SEVEN + ("A" * 31 + ".") * 8_000,
+        _SEVEN + ("A" * 31 + ".<b></b>") * 6_000,
+        _SEVEN + "sha256 " + ("0123456789abcdef0123 ") * 10_000,
+        _SEVEN + "sha256 " + ("0123456789abcdef0123.") * 10_000,
+        "secret=xxxxxxxx " + ("a" * 25 + " ") * 9_000,
+        "PrivateKey = xxxxxxxx " + ("a" * 25 + "=" + " ") * 9_000,
+        "PrivateKey = xxxxxxxx " + ("A" * 31 + "/") * 9_000,
+        ("token=xxxxxxxx digest " + _H + " ") * 800,
+        ("PrivateKey = xxxxxxxx md5 " + _H + " ") * 800,
+        "password=" + "x" * 150 + ("password=" + "x" * 150) * 300,
+    ],
+    ids=[
+        "short runs",
+        "short runs and tags",
+        "hex 20 with a digest word",
+        "hex 20 dotted",
+        "plain words",
+        "padded 26",
+        "slashes",
+        "digest listing token",
+        "digest listing key",
+        "cut flood",
+    ],
+)
+def test_third_the_look_ahead_is_cheap_on_runs_of_almost_a_key(body):
+    assert _cpu(body) < 1.0
+
+
+def test_third_one_look_ahead_over_a_long_line_looks_at_the_clock(monkeypatch):
+    body = "password=xxxxxxxx " + ("A" * 31 + ".") * 100_000
+    ahead = scan._Ahead(scan._Deadline(0.0, 100.0))
+    with pytest.raises(scan.ScanTimeout):
+        ahead.key_after(body, 17)

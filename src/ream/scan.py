@@ -2027,7 +2027,13 @@ def _value_span(text: str, start: int) -> "tuple[str, int]":
         # not a placeholder with a key after it). Read on, up to a bound; one longer than
         # that is never a placeholder to the caller's `fullmatch` of its first part.
         more = _VALUE_BOUNDARY.search(text, limit, limit + _VALUE_MORE)
-        end_of_token = more.start() if more else min(limit + _VALUE_MORE, end)
+        if more:
+            end_of_token = more.start()
+        elif limit + _VALUE_MORE < end:
+            # no end within the bound: never a placeholder (a NUL cannot be in one)
+            return text[pos : limit + _VALUE_MORE] + "\0", limit + _VALUE_MORE
+        else:
+            end_of_token = end
     else:
         end_of_token = end
     return text[pos:end_of_token], end_of_token
@@ -2039,7 +2045,7 @@ def _value_after(text: str, start: int) -> str:
 
 
 # What a placeholder must not be followed by, on its own line, to excuse the field: a run that
-# looks like a key (`_key_like`), as `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>`
+# looks like a key (`_Ahead`), as `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>`
 # has one. A line ends at `\n`, at U+001F (which separates the attribute values of the attribute
 # view) and at `<` (a tag is markup, not the value's text; the text view deletes tags and glues
 # the pieces, so a key split by one is read there). A run is tried only where it starts (the
@@ -2052,41 +2058,30 @@ _HEX = re.compile(r"[0-9A-Fa-f]+")
 _PUBLIC_OR_PEER = re.compile(r"(?:\bpublic[ _-]?key\b|\bpeer\b)\W*\Z", re.IGNORECASE)
 # A word that says the hex run after it is a digest, not a key.
 _DIGEST_WORD = re.compile(
-    r"sha1|sha256|sha384|sha512|md5|digest|checksum|integrity|hash", re.IGNORECASE
+    r"\b(?:sha1|sha256|sha384|sha512|md5|digest|checksum|integrity|hash)\b",
+    re.IGNORECASE,
 )
-
-
-def _key_like(run: str, before: str) -> bool:
-    """Whether a run of base64 characters (and padding) after a placeholder is a key, not a path
-    (an unpadded run with more than three `/`), a digest (an unpadded hex run that a digest
-    word precedes on its line: `before` is the text just ahead of the run on that line) or a
-    word: 32 or more characters, or 20 or more with the `=` padding. A padded run is a key
-    whatever it holds."""
-    core = run.rstrip("=")
-    if core == run:
-        if run.count("/") > 3:
-            return False
-        if _HEX.fullmatch(run) and _DIGEST_WORD.search(before):
-            return False
-    return len(core) >= 32 or len(core) < len(run)
-
-
-def _line_before(text: str, at: int) -> str:
-    """Up to 200 characters of the line ahead of `at` (a line ends at `\\n`, `<` or U+001F)."""
-    before = text[max(0, at - 200) : at]
-    cut = max(before.rfind("\n"), before.rfind("<"), before.rfind("\x1f"))
-    return before[cut + 1 :]
 
 
 class _Ahead:
     """Whether a key-like run follows an offset on its line, for the placeholders of ONE view.
-    `finditer` visits matches in increasing order, so the answer found is reused for every
-    later start before where it was decided, and a line of a placeholder flood is read once, not
-    once per placeholder."""
 
-    __slots__ = ("from_", "hit", "key")
+    A key-like run is a padded run of 20 or more base64 characters, or an unpadded one of 32 or
+    more that is not a path (more than three `/`) and not a digest (pure hex with a digest word
+    between the placeholder and it: that run ends the search, answering "no"; a key after a
+    digest on the same line is not read). A shorter unpadded run is skipped before anything
+    else is done with it.
 
-    def __init__(self) -> None:
+    `finditer` visits matches in increasing order, so the answer found is reused for every later
+    start up to where it was decided (for a digest, up to its word, so a placeholder after the
+    word reads it afresh), and a line of a placeholder flood is read once, not once per
+    placeholder. Every search steps over text once (`position` only moves forward), and the
+    loop looks at the clock."""
+
+    __slots__ = ("deadline", "from_", "hit", "key")
+
+    def __init__(self, deadline: "_Deadline | None" = None) -> None:
+        self.deadline = deadline
         self.from_ = 0
         self.hit = -1
         self.key = False
@@ -2096,17 +2091,27 @@ class _Ahead:
             return self.key
         position = start
         while True:
+            _check_deadline(self.deadline)
             found = _KEY_AHEAD.search(text, position)
             if found is None:
                 self.hit, self.key = len(text), False
                 break
-            if len(found.group()) == 1:  # a line end
+            run = found.group()
+            if len(run) == 1:  # a line end
                 self.hit, self.key = found.start(), False
                 break
-            if _key_like(found.group(), _line_before(text, found.start())):
-                self.hit, self.key = found.start(), True
-                break
-            position = found.end()
+            core = run.rstrip("=")
+            if len(core) == len(run):  # unpadded
+                if len(run) < 32 or run.count("/") > 3:
+                    position = found.end()
+                    continue
+                if _HEX.fullmatch(run):
+                    word = _DIGEST_WORD.search(text, position, found.start())
+                    if word is not None:
+                        self.hit, self.key = word.start(), False
+                        break
+            self.hit, self.key = found.start(), True
+            break
         self.from_ = start
         return self.key
 
@@ -2300,7 +2305,7 @@ def _search_view(
     # offset order, so each counter makes one forward pass over its view.
     counter = lines_of(view)
     search_text = lowered if needs_lowered else view
-    ahead = _Ahead()
+    ahead = _Ahead(deadline)
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
         if _is_placeholder(name, match, view, ahead):
