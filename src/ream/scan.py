@@ -1068,8 +1068,12 @@ def _detag_old(text: str, deadline: "_Deadline | None" = None) -> str:
 #     start state needs the delimiter straight after the name; `<script1` is no start);
 #   - `</script` + a delimiter: plain or escaped, the script ends there; double-escaped, the
 #     escaped state again.
+# The dash token starts only at the head of a run (`(?<!-)`) and is possessive: a run of n dashes
+# with no `>` is one try, not n tries of up to n steps each (that was quadratic inside one C call,
+# where no clock is read). A run that follows `<!--` is not a head, and needs no token: the `<!--`
+# branch of `_script_end` reads the dashes and `>` itself.
 _SCRIPT_TOKEN = re.compile(
-    r"<!--|-{2,}>|</?script(?=[\t\n\f />])", re.IGNORECASE | re.ASCII
+    r"<!--|(?<!-)-{2,}+>|</?script(?=[\t\n\f />])", re.IGNORECASE | re.ASCII
 )
 _DASHES_THEN_GT = re.compile(r"-*>")
 
@@ -1207,16 +1211,32 @@ _NOSCRIPT_START = re.compile(r"<noscript", re.IGNORECASE | re.ASCII)
 _SCRIPT_START = re.compile(r"<script", re.IGNORECASE | re.ASCII)
 
 
+_TEMPLATE_START = re.compile(r"<template", re.IGNORECASE | re.ASCII)
+_COL_START = re.compile(r"<col", re.IGNORECASE | re.ASCII)
+
+
+def _template_then_col(markup: str) -> bool:
+    """Whether the page has a `<template` and a `<col` after it: the page may sit in the "in
+    column group" mode with a template current, which only a parse reads (`htmltree`'s item 8)."""
+    template = _TEMPLATE_START.search(markup)
+    return template is not None and _COL_START.search(markup, template.end()) is not None
+
+
 def _html_pass_needed(markup: str) -> bool:
     """Whether the page has what the other readings cannot decide alone: a CDATA opener, a
     `<noscript`, a script and a `<!--` (the double-escaped state), or an `<svg>`, `<math>`,
-    `<select>` or `<frameset>` with a raw-text start tag or a CDATA opener after it."""
+    `<select>` or `<frameset>` with a raw-text start tag or a CDATA opener after it, or a
+    `<template` with a `<col` after it (the one other mode that ignores a raw-text start tag)."""
     if "<![CDATA[" in markup or _NOSCRIPT_START.search(markup):
         return True
     if "<!--" in markup and _SCRIPT_START.search(markup):
         return True
     opener = _ISLAND_OPENER.search(markup)
-    return opener is not None and _RAW_OR_CDATA.search(markup, opener.end()) is not None
+    if opener is not None and _RAW_OR_CDATA.search(markup, opener.end()) is not None:
+        return True
+    # "in column group" with a template as the current node (`<template><col>`) ignores every
+    # raw-text start tag (13.2.6.4.12), outside any svg, math, select or frameset
+    return _template_then_col(markup)
 
 
 def _detag_html(
@@ -2112,8 +2132,10 @@ def _views(
     if _html_pass_needed(markup):
         # one reading by HTML rules with the foreign and select states classified; scripts
         # running or not only when the page has a `<noscript`
-        exact = False
-        for scripting in (True, False) if _NOSCRIPT_START.search(markup) else (True,):
+        exact = _template_then_col(markup)
+        for scripting in (
+            () if exact else (True, False) if _NOSCRIPT_START.search(markup) else (True,)
+        ):
             views, needs_exact = _detag_html(
                 raw_view, markup, values, deadline, scripting=scripting
             )

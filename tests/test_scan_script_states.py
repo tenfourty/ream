@@ -72,3 +72,22 @@ def test_matches_html5lib_exhaustively():
         if len(wrong) > 5:
             break
     assert not wrong, wrong
+
+
+def test_a_long_dash_run_takes_linear_time():
+    """Round 4 review, finding 1: `-{2,}>` tried every dash of a run to its end (quadratic, one
+    C call, no clock). A run ten times longer must take about ten times as long, not a hundred."""
+    import time
+
+    def cost(n):
+        page = "<script>" + "-" * n
+        best = 9.0
+        for _ in range(3):
+            t = time.thread_time()
+            scan._script_end(page, 8)
+            best = min(best, time.thread_time() - t)
+        return best
+
+    small, big = cost(20_000), cost(200_000)
+    assert big < 0.5, big  # quadratic: about 50 s
+    assert big < max(small, 0.002) * 40, (small, big)
