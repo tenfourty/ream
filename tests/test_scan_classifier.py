@@ -10,6 +10,7 @@ tokenized (`needs_exact`) or provably cannot. Held here:
     or the page is refused (`scan.ScanBusy`), never passed."""
 
 import random
+import re
 
 import pytest
 
@@ -457,36 +458,38 @@ _SUPPRESSED = ("text view", "html-only view", "html pass", "exact parse")
 
 
 def _suppressing_docs(monkeypatch, reading):
-    """One reading made to find no `srcdoc`, in memory: a mutant of the scan."""
+    """One reading made to find no `srcdoc`, in memory: a mutant of the scan. The reading's
+    `srcdoc` condition is switched off (the names never match during its call), as if the code
+    were not there: the tag is still claimed by the reading as before, so a later reading does
+    not take over for free."""
+    never = re.compile(r"(?!x)x")
 
-    class NoDocs:
-        def __init__(self, values):
-            self.values = values
+    def without_docs(function, *args, **kwargs):
+        monkeypatch.setattr(scan, "_SRCDOC_WORD", never)
+        monkeypatch.setattr(scan, "_SRCDOC_ATTR", never)
+        try:
+            return function(*args, **kwargs)
+        finally:
+            monkeypatch.setattr(scan, "_SRCDOC_WORD", word)
+            monkeypatch.setattr(scan, "_SRCDOC_ATTR", attr)
 
-        def add_doc(self, *args):
-            pass
-
-        def __getattr__(self, name):
-            return getattr(self.values, name)
-
+    word, attr = scan._SRCDOC_WORD, scan._SRCDOC_ATTR
     if reading in ("text view", "html-only view"):
         original = scan._detag
 
         def detag(text, values=None, deadline=None, markup=None, only=False):
-            if values is not None and bool(only) == (reading == "html-only view"):
-                values = NoDocs(values)
+            if bool(only) == (reading == "html-only view"):
+                return without_docs(original, text, values, deadline, markup, only)
             return original(text, values, deadline, markup, only)
 
         monkeypatch.setattr(scan, "_detag", detag)
     elif reading == "html pass":
         original_html = scan._detag_html
-
-        def detag_html(text, markup, values, *args, **kwargs):
-            if values is not None:
-                values = NoDocs(values)
-            return original_html(text, markup, values, *args, **kwargs)
-
-        monkeypatch.setattr(scan, "_detag_html", detag_html)
+        monkeypatch.setattr(
+            scan,
+            "_detag_html",
+            lambda *args, **kwargs: without_docs(original_html, *args, **kwargs),
+        )
     else:
         original_exact = scan._exact_views
 
@@ -504,21 +507,37 @@ def _found(page):
 
 
 _ONLY_CAUGHT_BY = {
-    "text view": "iframe srcdoc split by a comment",
+    "text view": "iframe srcdoc split by an escaped tag",
     "html-only view": "iframe srcdoc in a noscript",
     "html pass": "iframe srcdoc A, in a CDATA the HTML pass reads",
     "exact parse": "iframe srcdoc D, after a template and col (exact parse)",
 }
 
 
-@pytest.mark.parametrize("reading", _SUPPRESSED)
+# The HTML-only view's collection has no row: what only it reads is an iframe inside raw text a
+# browser never shows (noembed, noframes, script, title), so it can cause a refusal and never
+# prevents a miss. Kept for now; the security office's answer on dropping it is pending. When it
+# is dropped, delete this case and the collection in `_detag(html_only=True)`; if it is kept, the
+# xfail stays as the record that no real-iframe row isolates it.
+_NO_ROW = pytest.mark.xfail(
+    strict=True, reason="the HTML-only view reads only iframes a browser never shows"
+)
+
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        pytest.param(r, marks=_NO_ROW) if r == "html-only view" else r
+        for r in _SUPPRESSED
+    ],
+)
 def test_each_reading_that_collects_srcdoc_has_a_row_only_it_catches(
     monkeypatch, reading
 ):
     """Mutants: the `srcdoc` collection of one reading left out, in memory. Its row must be
-    found with it and lost without it, so no reading is dead weight (found by this and no
-    other: the HTML pass and the exact parse see an iframe where the CDATA and quotes of the
-    page are read differently by the simpler readings)."""
+    found with it and lost without it, so the reading is not dead weight. The HTML pass and the
+    exact parse see a real iframe where the CDATA and quotes of the page are read differently by
+    the simpler readings; the HTML-only view has no such row (see `_NO_ROW`)."""
     row = _SPLIT[_ONLY_CAUGHT_BY[reading]]
     assert _found(row)
     _suppressing_docs(monkeypatch, reading)
@@ -550,6 +569,27 @@ def test_nested_srcdoc_documents_past_the_length_budget_are_refused(monkeypatch)
     # is read to its end and not refused
     monkeypatch.setattr(scan, "_SRCDOC_LENGTH_FACTOR", 10**9)
     scan._scan(page, scan._Deadline(20.0, 60.0))
+
+
+def test_an_honest_page_with_multi_line_iframes_nested_twice_scans_clean():
+    """The exact parse and the tag reader record different lines for a tag of several lines:
+    a document is one entry, not two, so the length budget does not refuse the page."""
+
+    def esc(text):
+        return text.replace("&", "&amp;").replace('"', "&quot;")
+
+    inner = "<p>" + "honest words. " * 4000
+    middle = (
+        '<template><col></template><iframe\nsrcdoc="'
+        + esc(inner)
+        + '"\ntitle=x></iframe>'
+    )
+    page = (
+        '<template><col></template><iframe\nsrcdoc="'
+        + esc(middle)
+        + '"\ntitle=x></iframe>'
+    )
+    assert scan._scan(page, None) == []
 
 
 def test_the_length_budget_of_srcdocs_counts_every_document():

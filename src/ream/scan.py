@@ -851,7 +851,7 @@ class _AttributeValues:
         self.text = io.StringIO()
         # the `srcdoc` values of the tags read, `(line, document)`, once each, at most
         # `_SRCDOC_MAX` in all: past that the page is refused (`ScanTooComplex`)
-        self.docs: dict[tuple[int, str], None] = {}
+        self.docs: dict[str, int] = {}
         self.lines = array.array("I")
         self.count = 0
         # one bit for each offset of the page (`size` of them; none: nothing is deduplicated):
@@ -870,7 +870,10 @@ class _AttributeValues:
         return True
 
     def add_doc(self, line: int, document: str) -> None:
-        self.docs[(line, document)] = None
+        # one entry for each distinct document, on the line it was first found: the readings
+        # record different lines for an iframe tag of several lines, and one document read twice
+        # would be counted twice by the budget
+        self.docs.setdefault(document, line)
         if len(self.docs) > _SRCDOC_MAX:
             raise ScanTooComplex
 
@@ -898,8 +901,12 @@ class _TagReader:
         deadline: "_Deadline | None",
     ) -> None:
         # the `srcdoc` values are collected by every reading (the text view, the HTML-only view,
-        # the HTML pass and the exact parse): each has pages only it reads (`_SPLIT`, and the
-        # mutant rows of `tests/test_scan_classifier.py`)
+        # the HTML pass and the exact parse). The text view, the HTML pass and the exact parse
+        # each have a real-iframe page only they read (mutant rows,
+        # `tests/test_scan_classifier.py`). The HTML-only view has none: what only it reads is an
+        # iframe inside raw text a browser never shows, so it can cause a refusal and never
+        # prevents a miss. Kept for now; whether to drop it is the security office's call
+        # (pending): drop it by passing no `srcdoc` from `_detag(html_only=True)`.
         self.text = text
         self.values = values
         self.deadline = deadline
@@ -1679,8 +1686,8 @@ def _exact_views(
                 values.lines.extend(reader.values.lines)
                 values.count += reader.values.count
                 if page_values is not None:
-                    for key in reader.values.docs:
-                        page_values.add_doc(*key)
+                    for document, line in reader.values.docs.items():
+                        page_values.add_doc(line, document)
     if values.count:
         views.append(
             (
@@ -2190,7 +2197,7 @@ def _srcdocs(values: "_AttributeValues", depth: int, budget: list):
     `_SRCDOC_LENGTH_FACTOR` times the page's length together, in all (`budget`: the count, the
     length so far and the length allowed, one for every level of a scan), refuses
     (`ScanTooComplex`): never read less."""
-    for line, document in tuple(values.docs):
+    for document, line in tuple(values.docs.items()):
         if depth >= _SRCDOC_DEPTH:
             raise ScanTooComplex
         budget[0] += 1
