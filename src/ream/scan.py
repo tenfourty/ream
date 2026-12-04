@@ -1757,6 +1757,10 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
     origin, start, end = length + 1, -1, -1  # nothing looked for yet
     ticks = 0
     for found in _TABLE_TAG.finditer(markup):
+        if "<" in markup[found.start() + 1 : found.end()]:
+            # a tag whose quoted value holds a `<` may be one that began inside a comment and runs
+            # past its end, over the real tags there; matches do not overlap, so read it as text
+            return True
         at = found.end()
         while True:
             ticks += 1

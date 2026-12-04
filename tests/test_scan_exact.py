@@ -561,6 +561,7 @@ FOSTER_AWS = {
     "after a comment holding a tag": f"<table><!-- <td> -->AKIA<tr><td>x</td></tr>{AWS[4:]}</table>",
     "in a template, with no table": f"<template><tr>AKIA<td>x</td>{AWS[4:]}</tr></template>",
     "after a comment the cache must not answer for": f'<p title="<tr><!--">AKIA<table><tr><td>x</td></tr><!--!><td>-->{AWS[4:]}</table>',
+    "after a tag that began in a comment and runs over the real ones": f'<table><tr><td>x</td><!-- <tr title=" --></tr>AKIA<tr><td>y</td></tr>{AWS[4:]}<tr><td class="a"></td></tr></table>',
     "with an uppercase tag": f"<TABLE>AKIA<TR><TD>x</TD></TR>{AWS[4:]}</TABLE>",
     "in a colgroup": f"<table><colgroup><col>AKIA<col></colgroup><tr><td>x</td></tr>{AWS[4:]}</table>",
 }
@@ -745,7 +746,7 @@ _FOSTER_PIECES = [
     "<!--", "-->", "<!-->", "<!--!>", "--!>", '<p title="<tr>">', '<a title="<!--">', "<b>", "</b>", "<div>",
     "</div>", "<select>", "</select>", "<option>", "<script>", "</script>", "<style>", "</style>",
     "<svg>", "</svg>", "<math>", "<textarea>", "</textarea>", "<tr/>", "<TR>", "<form>", "<input>",
-    "</>", "</3>", "<td title='>'>", "A", "A", "B", " ", "\n", "&nbsp;", "<", "<!x>", "<noscript>",
+    "</>", "</3>", "<td title='>'>", '<!-- <tr title="', "A", "A", "B", " ", "\n", "&nbsp;", "<", "<!x>", "<noscript>",
 ]  # fmt: skip
 
 
