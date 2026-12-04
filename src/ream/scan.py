@@ -40,7 +40,7 @@ body with nothing to strip gains nothing from a second pass.
 A tag is deleted whole, so an attribute value a browser shows (`<input value="-----BEGIN&#32;RSA
 PRIVATE KEY-----">`) is not in the text view. A THIRD view holds those values, decoded as the text
 view decodes, only for those the raw view does not already read as a browser does (a character
-reference or a non-ASCII character in them), each followed by U+001F, and a finding in it is
+reference, a `<` or a non-ASCII character in them), each followed by U+001F, and a finding in it is
 reported on the line of the tag the value was found in (`_AttributeValues`, `_ValueLines`). They are
 kept out of the text view because a tag is deleted to glue the text either side of it
 (`AKIA<b title="x">IOSFODNN7EXAMPLE` is one token); it costs about one byte of memory for each
@@ -76,9 +76,12 @@ NAMED LIMITS, what the guarantee does not reach:
     raw text a browser never shows (`<noembed>`, `<noframes>`, `<title><iframe srcdoc=...>`), so an
     honest page that holds iframe-like text there can be refused (never a miss: no real iframe
     needs it, `tests/test_scan_classifier.py`);
-  - the look-ahead after a placeholder (`password=xxxxxxxx <key>`, `_Ahead`) misses a base64url
-    key (`-` or `_`), a run under 32 characters that is not padded, and a key on the next line
-    (it ends at the line end);
+  - the look-ahead after a placeholder (`password=xxxxxxxx <key>`, `_Ahead`) misses: a base64url
+    key (`-` or `_`); an unpadded run under 32 characters; a run with more than three `/`; a hex
+    key after a digest word (`sha256`, `md5`, `hash`...); any key after a digest on the same line;
+    a key in a later tag's attribute value (`password=xxxxxxxx <input value="K">`, `title`, `alt`,
+    `href`); and a key after a line end, which is any source `\n` or `\r`, `\f`, `\v`, `\x1c`,
+    `\x85`, U+2028 or U+2029, even where a browser shows it on the same line;
   - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
   - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
     node of the DOM, and no scan of the page's text can see it).
@@ -989,7 +992,10 @@ class _TagReader:
         # `once`: a tag read by the tag reader itself (the same match from the same offset in
         # every reading); a tag read by the old rule inside what never closes is not
         if values is not None and (
-            "&" in tag or not tag.isascii() or _SRCDOC_WORD.search(tag)
+            "&" in tag
+            or not tag.isascii()
+            or "<" in tag[1:]
+            or _SRCDOC_WORD.search(tag)
         ):
             name = _TAG_NAME.match(tag, 1)
             if name and (not once or values.first(offset)):
@@ -1008,7 +1014,9 @@ class _TagReader:
                             _ATTR_NAME.match(value.group()).group(1)
                         )
                     )
-                    if word and (is_doc or "&" in word or not word.isascii()):
+                    if word and (
+                        is_doc or "&" in word or "<" in word or not word.isascii()
+                    ):
                         self.line += text.count("\n", self.position, offset)
                         self.position = offset
                         extra += raw.count("\n", done, start)
@@ -1020,7 +1028,7 @@ class _TagReader:
                             values.add_doc(
                                 self.line + extra, html.unescape(tag[start:end])
                             )
-                        if "&" in word or not word.isascii():
+                        if "&" in word or "<" in word or not word.isascii():
                             values.add(self.line + extra, word, deadline)
         return "\n" * raw.count("\n")
 
@@ -1126,7 +1134,7 @@ def _detag(
                     plain = 0
                     if (
                         values is None
-                        or not ("&" in tag or not tag.isascii())
+                        or not ("&" in tag or not tag.isascii() or "<" in tag[1:])
                         and not _srcdoc_word(tag)
                     ):
                         # nothing for the tag reader to add: only its newlines are kept
@@ -1488,7 +1496,10 @@ def _detag_html(
                 streak += 1
             if "=" in tag or "\n" in tag:
                 if values is None or not (
-                    "&" in tag or not tag.isascii() or _srcdoc_word(tag)
+                    "&" in tag
+                    or not tag.isascii()
+                    or "<" in tag[1:]
+                    or _srcdoc_word(tag)
                 ):
                     # nothing for the tag reader to add: only its newlines are kept
                     # counted in `text`, not in `tag` (see `_detag`)
@@ -2052,8 +2063,9 @@ def _value_after(text: str, start: int) -> str:
 # has one. A line ends at `\n`; in the RAW view (the only one where a tag is still in the text,
 # the others are read with tags deleted and entities decoded, so a `<` there is the page's own
 # text, as `&lt;-` is) also at a `<` that OPENS MARKUP, one followed by a letter, `/`, `!` or `?`
-# (the HTML tokenizer's tag-open rule; a `<` followed by anything else, as in `<- `, `< `, `<=`
-# or `<3`, is shown as text and does not end it); the text view deletes tags and glues the
+# (the HTML tokenizer's tag-open rule in the data state; a `<` followed by anything else, as in
+# `<- `, `< `, `<=` or `<3`, is shown as text and does not end it; a `<` inside a quoted attribute
+# value is text too, and such a value is read whole in the attribute view, `_TagReader.read`); the text view deletes tags and glues the
 # pieces, so a key split by one is read there. In the attribute view (and only there) U+001F
 # also ends it, as it separates the attribute values there. A run is tried only where it
 # starts (the look-behind), so a run is read once however it ends.
