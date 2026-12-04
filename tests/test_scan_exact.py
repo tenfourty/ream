@@ -338,3 +338,26 @@ def test_each_patch_changes_what_the_scan_finds(monkeypatch, patch):
     finally:
         htmltree._private = None  # the next parse builds the full set again
     assert with_all != without, f"patch {patch} changes nothing the scan finds"
+
+
+# ---- what the owner of a refused page reads ---------------------------------------------------
+
+
+def test_the_refusal_says_what_to_do_and_names_the_commonest_cause_first():
+    text = str(scan.ScanTooComplex())
+    assert "NOT saved" in text and "nothing was stored" in text
+    assert "retrying will not help" in text
+    # the commonest cause, before any other
+    first = text.index("<script>")
+    assert first < text.index("<svg>") and "after a <select>" in text
+    # the other kinds of markup, and each way out
+    for kind in ("<noscript>", "<template>", "CDATA", "srcdoc", "1 MiB"):
+        assert kind in text
+    for fix in (
+        "move inline scripts above the first <select>",
+        "split the page",
+        "SVGs",
+    ):
+        assert fix in text
+    assert _answer(scan.ScanTooComplex()).json()["code"] == "page_too_complex"
+    assert "code" not in _answer(scan.ScanTimeout()).json()

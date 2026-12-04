@@ -725,7 +725,13 @@ def _exchange(
                 {k.lower(): v for k, v in (exc.headers or {}).items()},
                 request.full_url,
             )
-            if exc.code in _ROLLING_STATUSES and attempt < _ROLLING_ATTEMPTS - 1:
+            if (
+                exc.code in _ROLLING_STATUSES
+                and attempt < _ROLLING_ATTEMPTS - 1
+                # the service's own refusal of a page it cannot check: the same page gets
+                # the same answer, so it is not a deploy to wait out
+                and (_json_object(raw) or {}).get("code") != "page_too_complex"
+            ):
                 # The service updates itself on every push, and while the new
                 # copy takes over the front door answers with its own error page
                 # -- measured 19 Sep 2026 at about a second of 502s, each

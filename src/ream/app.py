@@ -76,7 +76,11 @@ def _refuse_busy_scans(app: FastAPI) -> None:
     async def _on_scan_busy(_request: Request, exc: scanslots.ScanBusy):
         return JSONResponse(
             status_code=503,
-            content={"detail": str(exc)},
+            content=(
+                {"detail": str(exc), "code": exc.code}
+                if exc.code
+                else {"detail": str(exc)}
+            ),
             headers=(
                 {"Retry-After": str(exc.retry_after)}
                 if exc.retry_after is not None

@@ -2227,6 +2227,23 @@ class ScanTimeout(scanslots.ScanBusy):
         super().__init__(scanslots.TIMED_OUT)
 
 
+# What the owner of a refused page reads (HTTP detail, `ream publish`, the MCP tools): why, that
+# nothing was stored, that a retry changes nothing, and what to change. It names kinds of markup,
+# never page content. The commonest cause comes first (all three production refusals of 2-3 Dec).
+TOO_COMPLEX = (
+    "this page is too complex to check for secrets, so it was NOT saved and nothing was "
+    "stored; retrying will not help, the page has to be made simpler. "
+    "Some markup can only be checked by reading the whole page as a browser would, and that "
+    "reading is limited to pages under 1 MiB. The commonest cause: an inline <script> that "
+    "contains a '<' (a comparison, an HTML string) placed after a <select> anywhere earlier on "
+    "the page. Others: a <script>, <style>, <title>, <textarea>, <noscript> or <iframe> inside "
+    "an <svg>, <math>, <select>, <frameset> or <template>; a <noscript>; a CDATA section; an "
+    "iframe srcdoc, or many of them. To fix it: move inline scripts above the first <select> "
+    "(or load them as a separate file), or split the page into several pages of under 1 MiB, "
+    "or move large SVGs out of it, or drop the inline srcdoc and link the page instead."
+)
+
+
 class ScanTooComplex(scanslots.ScanBusy):
     """The page's markup is one the scan cannot read exactly within its bounds (a page that
     needs the exact path and is over its cap, or whose parse the bounds stopped): it was not
@@ -2236,12 +2253,10 @@ class ScanTooComplex(scanslots.ScanBusy):
     `Retry-After` (`app._refuse_busy_scans`), so no client retries it on its own."""
 
     retry_after = None
+    code = "page_too_complex"  # in the 503's body, so a client knows not to retry it
 
     def __init__(self) -> None:
-        super().__init__(
-            "the page is too complex to scan: retrying will not help, "
-            "it has to be made simpler"
-        )
+        super().__init__(TOO_COMPLEX)
 
 
 class ExactPathUnavailable(ScanTooComplex):

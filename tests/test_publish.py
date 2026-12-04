@@ -1022,3 +1022,30 @@ def test_the_concurrency_token_still_separates_two_versions_with_the_same_bytes(
         headers=headers,
     )
     assert stale.status_code == 409, "a write against the first revision was accepted"
+
+
+def _too_complex_page() -> str:
+    """A select, then 1.1 MiB, then an inline script with a `<`: the page the exact reading
+    must take and its 1 MiB cap refuses (synthetic)."""
+    return (
+        "<!doctype html><html><body><select><option>a</select>"
+        + "<p>x</p>" * 140000
+        + "<script>if(a<b){c()}</script></body></html>"
+    )
+
+
+def test_a_page_too_complex_to_check_is_refused_with_what_to_do(client, db):
+    token, _ = keys.mint(db, agent="seat")
+    response = client.post(
+        "/api/v1/pages",
+        json={"title": "Big", "body": _too_complex_page()},
+        headers=auth(token),
+    )
+    assert response.status_code == 503
+    assert "retry-after" not in response.headers
+    body = response.json()
+    assert body["code"] == "page_too_complex"
+    assert "NOT saved" in body["detail"]
+    assert "move inline scripts above the first <select>" in body["detail"]
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert not (listed if isinstance(listed, list) else listed.get("pages"))

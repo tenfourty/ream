@@ -75,6 +75,9 @@ class ScanBusy(Exception):
     """Every slot stayed taken for `WAIT_SECONDS`: the page was not read."""
 
     retry_after = RETRY_AFTER_SECONDS
+    code: str | None = (
+        None  # a machine word for the 503's body, where a refusal has one
+    )
 
     def __init__(self, message: str = BUSY) -> None:
         super().__init__(message)
