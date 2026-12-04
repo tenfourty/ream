@@ -4,11 +4,13 @@ hidden (p3-p6, round 3's mix, combo, combo2, vals and oldinv), a page for each h
 every bound (one row each: a refusal, never a pass, never the simple views alone), the slot a small
 page takes, and no `Retry-After` for what retrying cannot help."""
 
+import time
+
 import pytest
 
-from ream import scan, scanslots
+from ream import htmltree, scan, scanslots
 
-pytest.importorskip("html5lib")
+html5lib = pytest.importorskip("html5lib")
 
 AWS = "AKIA" + "IOSFODNN7EXAMPLE"
 H1, H2 = "-----BEGIN RSA ", "PRIVATE KEY-----"
@@ -536,3 +538,159 @@ def test_the_repro_shape_is_too_complex_whatever_stops_it(monkeypatch):
     with pytest.raises(scan.ScanTooComplex) as refused:
         scan.scan(page)
     assert refused.value.retry_after is None
+
+
+# ---- foster parenting (runcove-0cn27.285) ----------------------------------------------------
+#
+# A table moves the text it cannot hold to before the table, so the DOM joins pieces the source
+# separates. The tokenizer meets the text in source order, so only the tree (`_dom_texts`) joins
+# them. Each row is a page whose DOM shows the key whole and whose source never has it whole.
+
+BEARER = "Bearer abcdefghijklmnopqrstu"
+FOSTER_AWS = {
+    "directly in the table": f"<table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table>",
+    "in a row, between cells": f"<table><tr>AKIA<td>x</td>{AWS[4:]}</tr></table>",
+    "in a tbody": f"<table><tbody>AKIA<tr><td>x</td></tr>{AWS[4:]}</tbody></table>",
+    "in a thead": f"<table><thead>AKIA<tr><th>x</th></tr>{AWS[4:]}</thead></table>",
+    "in a nested table": f"<table><tr><td><table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table></td></tr></table>",
+    "with the formatting open outside": f"<b><table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table></b>",
+    "in formatting inside the table": f"<table><b>AKIA</b><tr><td>x</td></tr><i>{AWS[4:]}</i></table>",
+    "with the formatting left open": f"<table><b>AKIA<tr><td>x</td></tr>{AWS[4:]}</table>",
+    "after a select in a cell": f"<table>AKIA<tr><td><select><option>q</select></td></tr>{AWS[4:]}</table>",
+    "after a comment and an ignored end tag": f"<table><!-- c --></div>AKIA<tr><td>x</td></tr><!-- d -->{AWS[4:]}</table>",
+    "after a comment holding a tag": f"<table><!-- <td> -->AKIA<tr><td>x</td></tr>{AWS[4:]}</table>",
+    "with an uppercase tag": f"<TABLE>AKIA<TR><TD>x</TD></TR>{AWS[4:]}</TABLE>",
+    "in a colgroup": f"<table><colgroup><col>AKIA<col></colgroup><tr><td>x</td></tr>{AWS[4:]}</table>",
+}
+FOSTER_HEADER = {
+    "a header in the table": f"<table>{H1}<tr><td>x</td></tr>{H2}</table>",
+    "a header in a tbody": f"<table><tbody>{H1}<tr><td>x</td></tr>{H2}</tbody></table>",
+    "a header in a nested table": f"<table><tr><td><table>{H1}<tr><td>x</td></tr>{H2}</table></td></tr></table>",
+}
+FOSTER_FIELD = {  # a WireGuard `PrivateKey = ...` line, the name apart from its equals sign
+    "PrivateKey": "<table>PrivateKey<tr><td>x</td></tr>= FAKEBASE64KEYDATA</table>",
+    "PrivateKey in a tbody": "<table><tbody>PrivateKey<tr><td>x</td></tr>=FAKEBASE64KEYDATA</tbody></table>",
+    "PresharedKey": "<table>PresharedKey <tr><td>x</td></tr>= FAKEBASE64KEYDATA</table>",
+}
+FOSTER_BEARER = {  # a header-shaped secret: the scheme apart from its token
+    "bearer in the table": f"<table>Bearer<tr><td>x</td></tr> {BEARER[7:]}</table>",
+    "bearer in a tbody": f"<table><tbody>Bearer<tr><td>x</td></tr> {BEARER[7:]}</tbody></table>",
+    "bearer in a nested table": f"<table><tr><td><table>Bearer<tr><td>x</td></tr> {BEARER[7:]}</table></td></tr></table>",
+}
+FOSTER_PAGES = {
+    **{k: (p, {"aws_access_key_id"}) for k, p in FOSTER_AWS.items()},
+    **{k: (p, HEADER) for k, p in FOSTER_HEADER.items()},
+    **{
+        k: (p, {"preshared_key_field" if "Preshared" in k else "private_key_field"})
+        for k, p in FOSTER_FIELD.items()
+    },
+    **{k: (p, {"bearer_token"}) for k, p in FOSTER_BEARER.items()},
+}
+
+
+@pytest.mark.parametrize("page, shapes", FOSTER_PAGES.values(), ids=list(FOSTER_PAGES))
+def test_a_key_or_header_a_table_foster_parents_together_is_found(page, shapes):
+    assert shapes <= _shapes(page), page
+
+
+@pytest.mark.parametrize("page, shapes", FOSTER_PAGES.values(), ids=list(FOSTER_PAGES))
+def test_each_foster_row_is_missed_without_the_foster_reading(
+    monkeypatch, page, shapes
+):
+    # the rows test the fix: with the page not taken for one that may foster, they are missed
+    monkeypatch.setattr(scan, "_may_foster", lambda markup, deadline: False)
+    assert not shapes <= _shapes(page), page
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<table><tr><td>hello</td><td>AKIA</td></tr><tr><td>world</td></tr></table>",
+        "<table>hello<tr><td>x</td></tr>world</table>",
+        "<table><caption>Report</caption><tr><th>a</th></tr><tr><td>b</td></tr></table>text after",
+        "<table><tr><td>a</td></tr></table><table>fostered words<tr><td>b</td></tr></table>",
+        "<p>Bearer</p><table><tr><td>x</td></tr></table><p> token words</p>",
+        "<table><b>bold</b><tr><td>x</td></tr><i>italic</i></table>",
+        "<table><!-- note --><tr><td>x</td></tr>\n</table>",
+    ],
+)
+def test_an_innocent_table_with_text_is_still_allowed(page):
+    assert _shapes(page) == set(), page
+
+
+@pytest.mark.parametrize(
+    "page, fosters",
+    [
+        ("<p>no table</p>", False),
+        ("<table><tr><td>a</td><td>b</td></tr></table>", False),
+        ("<table>\n  <tr>\n <td>a</td>\n</tr>\n</table>\n<p>after</p>", False),
+        ("<table><!-- c --><tr><td>a</td></tr><!----></table><div>x</div>", False),
+        ("<table><tr><td>a</td></tr></table>text", False),  # after `</table>`: not its
+        ("<table><tr><td>a</td></tr><!-- never closed", False),
+        (
+            "<table><tr><td>a</td></tr><script>1</script></table>",
+            True,
+        ),  # ends back in it
+        ("<table><tr><td>a</td></tr><style>a{}</style></table>", True),
+        ("<table><tr><td>a</td></tr><template></template>A</table>", True),
+        ("<table><tr><td>a</td></tr><!-- a <tr>A -->", True),  # over-read, never under
+        ('<table><tr title="<td>">A</tr></table>', True),
+        ("<table><tr><td>a</td></tr><!-->A</table>", True),
+        ("<table><tr><td>a</td></tr><!--->A</table>", True),
+        ("<table><tr><td>a</td></tr><!-- c --!>A</table>", True),
+        ("<table><tr><td>a</td></tr></>A</table>", True),
+        ("<table><tr><td>a</td></tr></3 x>A</table>", True),
+        ("<table>A<tr><td>a</td></tr></table>", True),
+        ("<table><tr><td>a</td>A</tr></table>", True),
+        ("<table><tr><td>a</td></td>\nA</tr></table>", True),
+        ("<table><tr></td> </p>A<td>a</td></tr></table>", True),
+        ("<table><tr><td>a</td></tr><b>x</b></table>", True),
+        ("<table><tr><td>a</td></tr><p>x</p></table>", True),
+        ("<table><tr><td>a</td></tr><select></select></table>", True),
+        ("<table><caption>a</caption>A</table>", True),
+        ("<table><tr><td>a</td></tr><!-- c -->A</table>", True),
+        ("<table><tr><td>a</td></tr><!-- c --><!-- d -->A</table>", True),
+        ("<table><tr><td>a</td></tr>&amp;</table>", True),
+        ("<table><tr><td>a</td></tr><3</table>", True),
+        ("<TABLE><TR><TD>a</TD></TR>A</TABLE>", True),
+    ],
+)
+def test_which_pages_may_foster(page, fosters):
+    assert scan._may_foster(page, None) is fosters
+
+
+def test_a_page_that_cannot_foster_never_takes_the_exact_path(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("the exact path was taken")
+
+    monkeypatch.setattr(scan, "_exact_views", refuse)
+    rows = "".join(f"<tr><td>cell {i}</td><td>{i}</td></tr>" for i in range(2000))
+    assert scan._scan(f"<table>{rows}</table><p>after</p>", None) == []
+
+
+def test_many_unclosed_comments_after_table_tags_are_read_in_linear_time():
+    page = "<table>" + "<tr><!--" * 30_000
+    started = time.thread_time()
+    assert scan._may_foster(page, None) is False
+    assert time.thread_time() - started < 2
+
+
+def test_the_dom_walk_reads_the_clock():
+    root = html5lib.HTMLParser(namespaceHTMLElements=False).parse("<p>x</p>" * 10_000)
+    late = scan._Deadline(0.0, 100.0)
+    with pytest.raises(scan.ScanCpuTimeout):
+        scan._dom_texts(root, late)
+
+
+def test_a_page_that_may_foster_past_the_input_cap_is_refused(monkeypatch):
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", 100)
+    page = "<table>A<tr><td>x</td></tr></table>" + "<p>filler</p>" * 20
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)
+
+
+def test_a_foster_page_past_the_node_cap_is_refused(monkeypatch):
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 20)
+    page = "<table>A" + "<tr><td>x</td></tr>" * 50 + "</table>"
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)

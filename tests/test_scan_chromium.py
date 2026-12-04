@@ -12,7 +12,7 @@ attribute value apart. Where a fake key is in that text, the scan finds it or re
 The corpus is `tests/test_scan_oracle.py`'s seeded generator, a row for each context that changes
 tokenizing (`tests/test_scan_classifier.py::_SPLIT`: textarea, title, xmp, plaintext, noscript,
 template, svg and math foreign content with style and CDATA, an iframe's srcdoc, an unclosed
-comment, a stray `</`), and foster parenting as a known miss: `xfail(strict=True)`, runcove-0cn27.285.
+comment, a stray `</`), and foster parenting (a table moving text, runcove-0cn27.285: `FOSTER`).
 Text that a script or a stylesheet assembles is a named limit of the scan and not in the corpus.
 
 It runs on every change, in the browser step of `.forgejo/workflows/ci.yml` and `sec.yml`, with
@@ -35,6 +35,7 @@ from ream import devtools, rendercore, scan, scanslots, thumbs
 html5lib = pytest.importorskip("html5lib")
 
 from test_scan_classifier import _SPLIT
+from test_scan_exact import FOSTER_PAGES
 from test_scan_oracle import _dom_text, _pages
 
 AWS = "AKIA" + "IOSFODNN7EXAMPLE"
@@ -42,9 +43,12 @@ H1, H2 = "-----BEGIN RSA ", "PRIVATE KEY-----"
 HEADER = {"private_key_header", "rsa_private_key_header"}
 
 # runcove-0cn27.285: a table's foster parenting puts text before the table, so the DOM joins
-# what the source separates. Here "AKIA" and "IOSFODNN7EXAMPLE" are fostered side by side.
+# what the source separates. The rows are `test_scan_exact.py`'s: the AWS key, the private-key
+# header (only these two are looked for in a DOM here) in each place a table fosters text.
 FOSTER = {
-    "foster parenting": f"<table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table>",
+    name: page
+    for name, (page, shapes) in FOSTER_PAGES.items()
+    if shapes <= {"aws_access_key_id"} | HEADER
 }
 
 _NEEDS_BROWSER = pytest.mark.skipif(
@@ -334,18 +338,19 @@ def test_a_key_split_across_each_tokenizing_context_chromium_shows_is_found_or_r
 
 @_NEEDS_BROWSER
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="foster parenting: runcove-0cn27.285 (a named limit of the scan)",
-)
-@pytest.mark.parametrize("page", FOSTER.values(), ids=list(FOSTER))
-def test_foster_parenting_is_a_known_miss(chromium, page):
-    # Not "or refused": a miss is the point. When .285 is fixed this passes, strict xfail
-    # fails the run, and the row moves to the corpus above.
-    shown = chromium.shown(page)
-    assert any(AWS in s for s in shown), shown  # Chromium does show the key
-    assert _missed(page, shown) is None
+def test_a_key_a_table_foster_parents_together_chromium_shows_is_found(
+    chromium, request
+):
+    pages = list(FOSTER.values())
+    checked, missed = _compare(
+        pages,
+        chromium.shown,
+        _reporter(request, chromium.scripting),
+        [f"foster: {name}" for name in FOSTER],
+    )
+    # most rows show the key whole in Chromium's DOM; one it reads differently is not checked
+    assert checked >= len(pages) - 3, checked
+    assert not missed, missed
 
 
 # ---- no browser needed: the same comparison, html5lib standing in ---------------------------
@@ -366,12 +371,12 @@ def test_the_split_rows_show_their_key_to_html5lib_and_are_found_or_refused():
 
 
 @pytest.mark.parametrize("page", FOSTER.values(), ids=list(FOSTER))
-def test_the_foster_row_is_a_real_miss_the_comparison_sees(page):
+def test_the_foster_rows_show_their_key_to_html5lib_and_are_found(page):
     shown = _html5lib_shown(page)
-    assert any(AWS in s for s in shown), shown
+    assert any(AWS in s or H1 + H2 in s for s in shown), shown
     found = _outcome(page)
-    # a miss, not a refusal: that is what the strict xfail above stands for
-    assert found is not None and "aws_access_key_id" not in found
+    assert found is not None  # found, not refused: the rows are small
+    assert not _missed(page, shown)
 
 
 def test_the_comparison_reports_a_miss_when_the_scan_finds_nothing(monkeypatch):
