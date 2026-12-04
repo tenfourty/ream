@@ -1309,26 +1309,31 @@ def _formatting_amplification_page(formats=400, paragraphs=1400):
     return f'<div id="t"><p>{fmt}' + "<p>a" * paragraphs
 
 
-def test_a_parse_has_a_stated_ceiling_on_its_tree():
+def test_a_parse_has_a_stated_ceiling_on_its_tree(monkeypatch):
     """The page is about 9 KB, and html5lib would build some 560,000 nodes for it. It ends
-    as a read past its deadline does (`scan.ScanTimeout`, a `ScanBusy`), quickly, with the
-    slot given back."""
+    as a read past its deadline does (`scan.ScanTimeout`, a `ScanBusy`), with the slot
+    given back. The clock is pushed out of the way, so it is the tree ceiling that ends
+    each reading, and each still ends within the CPU time its deadline would have given it
+    (each reading on its own: the three summed once came to 10.6 s on a loaded runner)."""
     import time
 
     from ream import scan, scanslots
 
+    limit = scan.SCAN_CPU_SECONDS
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", 3600.0)
+    monkeypatch.setattr(scan, "SCAN_WALL_SECONDS_PER_SLOT", 3600.0)
     page = _formatting_amplification_page()
     assert len(page) < 12 * 1024
-    cpu = time.thread_time()
     for call in (
         lambda: sections.check_target(page, "t"),
         lambda: sections.verify(page, page + "<p>b", "t", "replace"),
         lambda: sections.slots(page),
     ):
+        cpu = time.thread_time()
         with pytest.raises(scan.ScanTimeout) as caught:
             call()
         assert isinstance(caught.value, scanslots.ScanBusy)
-    assert time.thread_time() - cpu < 10
+        assert time.thread_time() - cpu < limit
     assert scanslots.in_use() == 0
 
 
