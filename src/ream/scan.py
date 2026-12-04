@@ -1805,7 +1805,7 @@ def _exact_views(
 
     The parse takes a scan slot itself, whatever the page's size: it is the one reading that costs
     seconds and tens of megabytes of a small page. It is refused, never skipped, past its bounds:
-    over `EXACT_INPUT_MAX` characters in all its parses, past the clock or the node and attribute
+    over `EXACT_INPUT_MAX` characters in all its parses, past the node and attribute
     caps (`ScanTooComplex`: a page that can never fit, so no retry), past the clock (`ScanTimeout`, which a
     retry may help), or if html5lib raises anything at all (`ScanTooComplex`). None is a
     pass, and the simple views alone are never taken for the answer."""
@@ -2247,9 +2247,11 @@ TOO_COMPLEX = (
     "a quarter if it has both). The commonest cause: an inline <script> that contains a "
     "'<' (a comparison, an HTML string) placed after a <select> or <frameset> anywhere earlier "
     "on the page; a <style>, <title>, <textarea> or <iframe> with a '<' in it does the same. "
-    "Others: such an element inside an <svg> or <math>; an <svg> or <math> that contains a "
-    "<title>, <desc>, <foreignObject>, any HTML element or a stray end tag, anywhere before "
-    "such a script or style; a CDATA section inside an <svg>, "
+    "Others: an <svg> or <math> that contains a <title>, <desc>, <foreignObject>, <style>, "
+    "<script>, <textarea> or <iframe>, a MathML <mi>, <mo>, <mn>, <ms>, <mtext> or "
+    "<annotation-xml>, an HTML element such as <div>, <p>, <span>, <b>, <i> or <br>, or an "
+    "end tag of an element not open inside it, anywhere before such a script or style; "
+    "a CDATA section inside an <svg>, "
     "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; more than "
     "128 iframe srcdocs, or srcdocs nested more than three deep. To fix it: move inline "
     "scripts above the first <select> (or load them as a separate file), or split the page "

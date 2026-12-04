@@ -223,11 +223,68 @@ def test_an_svg_with_a_title_puts_a_later_script_with_a_lt_on_the_exact_path(
     scan._scan(plain, None)  # no title: the one-pass reading decides it, no cap applies
 
 
-def test_the_refusal_text_names_an_svg_with_a_title_and_the_like():
+# What the refusal text names as breaking an svg's or math's island, one row each: placed
+# before a script with a `<` the page needs the exact reading, placed after it, it does not.
+_BREAKERS = {
+    "svg title": "<svg><title>t</title></svg>",
+    "svg desc": "<svg><desc>t</desc></svg>",
+    "svg foreignObject": "<svg><foreignObject></foreignObject></svg>",
+    "svg style": "<svg><style>.a{fill:red}</style></svg>",
+    "svg script": "<svg><script></script></svg>",
+    "svg textarea": "<svg><textarea></textarea></svg>",
+    "svg iframe": "<svg><iframe></iframe></svg>",
+    "math mi": "<math><mi>x</mi></math>",
+    "math mo": "<math><mo>+</mo></math>",
+    "math mn": "<math><mn>1</mn></math>",
+    "math ms": "<math><ms>s</ms></math>",
+    "math mtext": "<math><mtext>t</mtext></math>",
+    "math annotation-xml": "<math><annotation-xml></annotation-xml></math>",
+    "svg div": "<svg><div></div></svg>",
+    "svg p": "<svg><p></p></svg>",
+    "svg span": "<svg><span></span></svg>",
+    "svg b": "<svg><b></b></svg>",
+    "svg i": "<svg><i></i></svg>",
+    "svg br": "<svg><br></svg>",
+    "an end tag not open inside it": "<svg></p></svg>",
+}
+
+
+@pytest.mark.parametrize("breaker", sorted(_BREAKERS))
+def test_each_named_island_breaker_before_a_script_needs_the_exact_reading(
+    monkeypatch, breaker
+):
+    markup = _BREAKERS[breaker]
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", 10)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(markup + _LATER_SCRIPT, None)
+    scan._scan(
+        _LATER_SCRIPT + markup, None
+    )  # after the script: the one-pass reading decides
+
+
+@pytest.mark.parametrize("quiet", ["<svg><a></a></svg>", "<svg><g><path/></g></svg>"])
+def test_an_svg_without_a_breaker_does_not_need_the_exact_reading(monkeypatch, quiet):
+    """Pins that the text does not say "any HTML element": an `<a>` in an svg breaks nothing."""
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", 10)
+    scan._scan(quiet + _LATER_SCRIPT, None)
+
+
+def test_the_refusal_text_names_the_island_breakers():
     text = str(scan.ScanTooComplex())
-    assert (
-        "<title>, <desc>, <foreignObject>, any HTML element or a stray end tag" in text
-    )
+    for name in (
+        "<title>",
+        "<desc>",
+        "<foreignObject>",
+        "<style>",
+        "<script>",
+        "<mi>",
+        "<annotation-xml>",
+        "<div>",
+        "<br>",
+        "end tag of an element not open",
+    ):
+        assert name in text
+    assert "any HTML element" not in text
 
 
 @pytest.mark.parametrize(
