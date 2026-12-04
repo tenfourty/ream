@@ -1701,14 +1701,14 @@ def _decode(
     return _dashes_as_hyphen(text_view, deadline)
 
 
-_TABLE_START = re.compile(r"<table", re.IGNORECASE | re.ASCII)
+_TABLE_START = re.compile(r"<(?:table|template)", re.IGNORECASE | re.ASCII)
 _TAG_END = r"(?:>|(?:" + _ATTR_PLAIN + r")*+[\t\n\f /]*+>)"
 _BREAK = r"(?=[\t\n\f\r />])"
-# the tags after which text is fostered: those that open a table, a section, a row, a column or a
-# caption, and those that end a cell, a row, a section, a column group or a caption (the `>` of a
+# the tags after which text is fostered: those that open a table, a section, a row or a column
+# (a caption holds its own text: only the tag that ends it is one), and those that end a cell, a row, a section, a column group or a caption (the `>` of a
 # tag read as the tokenizer reads it, quoted values and all)
 _TABLE_TAG = re.compile(
-    r"<(?:table|tbody|thead|tfoot|tr|colgroup|col|caption)"
+    r"<(?:table|tbody|thead|tfoot|tr|colgroup|col)"
     + _BREAK
     + _TAG_END
     + r"|</(?:td|th|tr|tbody|thead|tfoot|colgroup|caption)"
@@ -1717,9 +1717,10 @@ _TABLE_TAG = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 # what a table's insertion modes ignore and so leave it where it is: white space and the end tags
-# (the one that ends the table is not one, and `</>` and `</` with no letter are comments)
+# that are not a table's own (`</>` and `</` with no letter are comments). A table's own end tags
+# are left for `_TABLE_TAG` to find, which keeps the skip linear: no end tag is read twice
 _AFTER_TABLE_TAG = re.compile(
-    r"[ \t\n\f\r\x00]*+(?:</(?:(?!table"
+    r"[ \t\n\f\r\x00]*+(?:</(?:(?!(?:table|td|th|tr|tbody|thead|tfoot|colgroup|caption)"
     + _BREAK
     + r")[A-Za-z][^\t\n\f />]*+"
     + _TAG_END
@@ -1743,22 +1744,24 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
     is one too, and so is one in a comment). Text is fostered only while the insertion mode is a
     table's, and what leaves it there is such a tag, then white space, a comment or an ignored end
     tag. The `</table>` that ends a table is not one: what follows it is not the table's. One
-    pass; the end of a comment is looked for once for all the comments before it."""
+    pass: a table's own end tags are not skipped, so no tag is read twice, and the end of a comment
+    is looked for once for all the comments that begin before it ends; the clock is read every 256
+    steps."""
     if _TABLE_START.search(markup) is None:
         return False
     skip = _AFTER_TABLE_TAG.match
     not_fostered = _NOT_FOSTERED.match
     length = len(markup)
-    comment_end = (
-        -2
-    )  # where the next comment ends (-1: none to the page's end; -2: unknown)
+    # the last comment end looked for: searched from `origin`, found at `start`..`end` (-1: none
+    # to the page's end). It is the answer for any comment that begins between `origin` and `start`
+    origin, start, end = length + 1, -1, -1  # nothing looked for yet
     ticks = 0
     for found in _TABLE_TAG.finditer(markup):
-        ticks += 1
-        if not ticks & 0x1FFF:
-            _check_deadline(deadline)
         at = found.end()
         while True:
+            ticks += 1
+            if not ticks & 0xFF:
+                _check_deadline(deadline)
             at = skip(markup, at).end()
             if at >= length:
                 break
@@ -1766,17 +1769,20 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
                 return True  # text
             following = markup[at + 1 : at + 2]
             if following == "/":
-                break  # an end tag with no `>`: a comment to the end of the page
+                break  # a table's own end tag, or one with no `>`: left to the next match
             if markup.startswith("!--", at + 1):
                 if markup.startswith((">", "->"), at + 4):
                     at += 5 if markup[at + 4] == ">" else 6  # `<!-->` and `<!--->`
                     continue
-                if comment_end != -1 and comment_end < at + 4:
+                if not (origin <= at + 4 and (end == -1 or at + 4 <= start)):
                     found_end = _COMMENT_END.search(markup, at + 4)
-                    comment_end = found_end.end() if found_end else -1
-                if comment_end == -1:
+                    origin = at + 4
+                    start, end = (
+                        (found_end.start(), found_end.end()) if found_end else (-1, -1)
+                    )
+                if end == -1:
                     break
-                at = comment_end
+                at = end
                 continue
             if following.isascii() and following.isalpha():
                 if not_fostered(markup, at):
@@ -2409,7 +2415,9 @@ TOO_COMPLEX = (
     "<annotation-xml>, an HTML element such as <div>, <p>, <span>, <b>, <i> or <br>, or an "
     "end tag of an element not open inside it, anywhere before such a script or style; "
     "a CDATA section inside an <svg>, "
-    "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; more than "
+    "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; a <table> with "
+    "text or another element directly between its rows or cells (an &nbsp; between </td> and "
+    "<td>: put it inside a cell, or split the page); more than "
     "128 iframe srcdocs, or srcdocs nested more than three deep. To fix it: move inline "
     "scripts above the first <select> (or load them as a separate file), or split the page "
     "into several smaller pages, or move large SVGs out of it, or drop the inline srcdoc and "

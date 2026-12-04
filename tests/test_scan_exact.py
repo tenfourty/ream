@@ -559,6 +559,8 @@ FOSTER_AWS = {
     "after a select in a cell": f"<table>AKIA<tr><td><select><option>q</select></td></tr>{AWS[4:]}</table>",
     "after a comment and an ignored end tag": f"<table><!-- c --></div>AKIA<tr><td>x</td></tr><!-- d -->{AWS[4:]}</table>",
     "after a comment holding a tag": f"<table><!-- <td> -->AKIA<tr><td>x</td></tr>{AWS[4:]}</table>",
+    "in a template, with no table": f"<template><tr>AKIA<td>x</td>{AWS[4:]}</tr></template>",
+    "after a comment the cache must not answer for": f'<p title="<tr><!--">AKIA<table><tr><td>x</td></tr><!--!><td>-->{AWS[4:]}</table>',
     "with an uppercase tag": f"<TABLE>AKIA<TR><TD>x</TD></TR>{AWS[4:]}</TABLE>",
     "in a colgroup": f"<table><colgroup><col>AKIA<col></colgroup><tr><td>x</td></tr>{AWS[4:]}</table>",
 }
@@ -640,6 +642,15 @@ def test_an_innocent_table_with_text_is_still_allowed(page):
         ("<table><tr><td>a</td></tr><!-- c --!>A</table>", True),
         ("<table><tr><td>a</td></tr></>A</table>", True),
         ("<table><tr><td>a</td></tr></3 x>A</table>", True),
+        ("<template><tr>A<td>x</td></tr></template>", True),
+        (
+            "<table>\n<caption>Quarterly report</caption><tr><td>1</td></tr></table>",
+            False,
+        ),
+        ("<table><caption>A</caption><tr><td>1</td></tr></table>", False),
+        ("<table><tr><td>a</td></tr><!--x--><!--y-->\n</table><p>after</p>", False),
+        ("<table><tr><td>a</td></tr></tr></tr></table>", False),
+        ("<table><tr><td>a</td></tr><td>x</td>&nbsp;<td>y</td></table>", True),
         ("<table>A<tr><td>a</td></tr></table>", True),
         ("<table><tr><td>a</td>A</tr></table>", True),
         ("<table><tr><td>a</td></td>\nA</tr></table>", True),
@@ -694,3 +705,93 @@ def test_a_foster_page_past_the_node_cap_is_refused(monkeypatch):
     page = "<table>A" + "<tr><td>x</td></tr>" * 50 + "</table>"
     with pytest.raises(scan.ScanTooComplex):
         scan._scan(page, None)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        lambda: "<table>" + "</tr>" * 50_000,
+        lambda: "<table>" + "<!--x--></tr>" * 30_000,
+        lambda: "<table>" + "<tr><!--" * 30_000,
+        lambda: "<table>" + "<!--x-->" * 50_000,
+        lambda: "<table>" + "</div>" * 50_000,
+        lambda: "<table>" + "<tr></div>" * 30_000,
+    ],
+    ids=[
+        "end tags",
+        "comment and end tag",
+        "unclosed comments",
+        "comments",
+        "ignored end tags",
+        "rows",
+    ],
+)
+def test_the_foster_check_is_linear(page):
+    markup = page()
+    started = time.thread_time()
+    scan._may_foster(markup, None)
+    assert time.thread_time() - started < 2
+
+
+def test_the_foster_check_reads_the_clock_in_one_long_chain():
+    late = scan._Deadline(0.0, 100.0)
+    with pytest.raises(scan.ScanCpuTimeout):
+        scan._may_foster("<table>" + "<!--x-->" * 50_000, late)
+
+
+_FOSTER_PIECES = [
+    "<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "</th>", "<tbody>", "</tbody>",
+    "<thead>", "<tfoot>", "<caption>", "</caption>", "<colgroup>", "<col>", "<template>", "</template>",
+    "<!--", "-->", "<!-->", "<!--!>", "--!>", '<p title="<tr>">', '<a title="<!--">', "<b>", "</b>", "<div>",
+    "</div>", "<select>", "</select>", "<option>", "<script>", "</script>", "<style>", "</style>",
+    "<svg>", "</svg>", "<math>", "<textarea>", "</textarea>", "<tr/>", "<TR>", "<form>", "<input>",
+    "</>", "</3>", "<td title='>'>", "A", "A", "B", " ", "\n", "&nbsp;", "<", "<!x>", "<noscript>",
+]  # fmt: skip
+
+
+def _foster_pages(seed: int, count: int):
+    import random
+
+    rng = random.Random(seed)
+    for _ in range(count):
+        opener = rng.choice(
+            ["<table>", "<template>", "<table><tr>", "", "<table><tbody>"]
+        )
+        yield opener + "".join(
+            rng.choice(_FOSTER_PIECES) for _ in range(rng.randint(2, 14))
+        )
+
+
+def test_whenever_html5lib_fosters_text_the_check_says_so(monkeypatch):
+    """The differential test: a spy on html5lib's own foster branch (`insertText` of a tree builder
+    whose current node is a table's) over seeded generated pages, each parsed as the scan parses
+    (patched and stock): `_may_foster` is True for every page where text was fostered."""
+    from html5lib.treebuilders import base
+
+    fostered = []
+    original = base.TreeBuilder.insertText
+
+    def spy(self, data, parent=None):
+        if parent is None:
+            parent = self.openElements[-1]
+        if self.insertFromTable and parent.name in base.tableInsertModeElements:
+            fostered.append(data)
+        return original(self, data, parent)
+
+    monkeypatch.setattr(base.TreeBuilder, "insertText", spy)
+    checked = missed = 0
+    for page in _foster_pages(285, 2500):
+        for patched in (False, True):
+            fostered.clear()
+            deadline = scan._Deadline(0.3, 100.0)  # a page that loops is refused
+            try:
+                htmltree.parse(page, deadline, patched=patched)
+            except Exception:  # noqa: BLE001, S112  # a refusal of the scan: html5lib's own or a cap
+                continue
+            if any(piece.strip(" \t\n\f\r") for piece in fostered):
+                checked += 1
+                if not scan._may_foster(page, None):
+                    missed += 1
+                    print("missed:", repr(page), patched)
+    assert checked > 300, checked
+    assert missed == 0

@@ -49,6 +49,8 @@ FOSTER = {
     name: page
     for name, (page, shapes) in FOSTER_PAGES.items()
     if shapes <= {"aws_access_key_id"} | HEADER
+    and "template"
+    not in name  # html5lib fosters out of a template: more than a browser joins
 }
 
 _NEEDS_BROWSER = pytest.mark.skipif(

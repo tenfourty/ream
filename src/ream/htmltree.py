@@ -41,8 +41,10 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
      spec does and the default reads them as html5lib does; a caller that must find what either
      shows parses twice.
 
-Not patched, and so a limit of this parse (the scan names them in its own docstring): foster
-parenting (a separate item, runcove-0cn27.285), `<template for>` and fragment parsing.
+Not patched, and so a limit of this parse (the scan names them in its own docstring): `<template for>`
+and fragment parsing. Foster parenting is html5lib's own: it fosters text in a template to the
+outer table, or to the root when there is none (`openElements[0]`), which joins more than Chromium
+does and is harmless to the scan (an over-read; the scan reads the tree, `scan._dom_texts`).
 """
 
 from __future__ import annotations
