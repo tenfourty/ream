@@ -1027,28 +1027,39 @@ def _detag_old(text: str, deadline: "_Deadline | None" = None) -> str:
     return "".join(parts)
 
 
+# The script data states of the HTML tokenizer (WHATWG 13.2.5.4, .15-.31), read from one forward pass
+# over the four things that change them. The states are 0 plain, 1 escaped, 2 double-escaped;
+# the delimiter after a tag name is a tab, line feed, form feed, space, `/` or `>`:
+#   - `<!--`: from the plain state, the escaped state (the escape start states read `<!`, `-`, `-`);
+#     where `>` follows it at once (`<!-->`), or only more `-` and then `>` (`<!--->`), the tokenizer
+#     is in the escaped dash dash state and that `>` returns it to the plain state: no escape.
+#     Read in the escaped or the double-escaped state, the same `-`, `-`, `>` end it too;
+#   - `-->`, any number of `-` over one, then `>`: in either escaped state, the plain state;
+#   - `<script` + a delimiter: from the escaped state, the double-escaped state (the double escape
+#     start state needs the delimiter straight after the name; `<script1` is no start);
+#   - `</script` + a delimiter: plain or escaped, the script ends there; double-escaped, the
+#     escaped state again.
 _SCRIPT_TOKEN = re.compile(
-    r"<!--|-->|</?script(?=[\t\n\f />])", re.IGNORECASE | re.ASCII
+    r"<!--|-{2,}>|</?script(?=[\t\n\f />])", re.IGNORECASE | re.ASCII
 )
+_DASHES_THEN_GT = re.compile(r"-*>")
 
 
 def _script_end(markup: str, start: int, deadline: "_Deadline | None" = None) -> int:
     """Where the script whose content starts at `start` ends in `markup`: the offset of its
-    `</script`, or the end of the page. The tokenizer's script states, from one forward pass over
-    the four things that change them: `<!--` (from the plain state: the escaped state, unless
-    `>` or `->` follows it at once, which leaves it again), `-->` (back to the plain state),
-    `<script` (escaped: the double-escaped state) and `</script` (plain or escaped: the end;
-    double-escaped: back to escaped), the name ending at a space, `/` or `>`. The clocks are read
-    at each of them."""
-    state = 0  # 0 plain, 1 escaped, 2 double-escaped
+    `</script`, or the end of the page, by the tokenizer's script states (see `_SCRIPT_TOKEN`).
+    The clocks are read every 8192 tokens."""
+    state = 0
     for ticks, found in enumerate(_SCRIPT_TOKEN.finditer(markup, start), 1):
         if not ticks & 0x1FFF:
             _check_deadline(deadline)
-        piece = found.group()
+        piece = found[0]
         if piece == "<!--":
-            if state == 0 and not markup.startswith((">", "->"), found.end()):
+            if _DASHES_THEN_GT.match(markup, found.end()):
+                state = 0
+            elif state == 0:
                 state = 1
-        elif piece == "-->":
+        elif piece[0] == "-":
             state = 0
         elif piece[1] == "/":
             if state != 2:
