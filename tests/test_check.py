@@ -259,3 +259,22 @@ def test_a_page_that_needs_html5lib_is_not_checked_here_and_not_called_too_compl
     err = capsys.readouterr().err
     assert "not checked" in err and "the server reads it" in err
     assert "too complex" not in err and "simpler" not in err
+
+
+def test_a_plain_key_on_a_page_needing_html5lib_is_reported_before_not_checked(
+    tmp_path, capsys, monkeypatch
+):
+    """What the simpler readings found is said first, so the author is not sent to publish
+    a page that is refused for a key already seen."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "html5lib", None)
+    page = (
+        '<svg viewBox="0 0 24 24"><title>Open</title><path d="M3 3h18v18H3z"/></svg>'
+        "<p>-----BEGIN RSA PRIVATE KEY-----</p>"
+        "<script>for (let i = 0; i < 3; i++) {}</script>"
+    )
+    assert client.main(["--check", _write(tmp_path, page)]) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert "REFUSES" in err[0] and "private_key_header" in err[0], err
+    assert "not checked" in err[-1]

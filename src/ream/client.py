@@ -1683,9 +1683,19 @@ def _check_page(file_path: str) -> int:
     # that page is "not checked here", not refused -- the server reads it.
     from ream import scan, scanslots
 
+    def _report(found_list) -> None:
+        for found in found_list:
+            print(
+                f"{file_path}:{found.line}: {found.shape} -- the service REFUSES a page "
+                "carrying something shaped like a secret; remove or reword that line",
+                file=sys.stderr,
+            )
+
     try:
         secrets_found = scan.scan(body)
     except scan.ExactPathUnavailable as exc:
+        # what the simpler readings already found is said first: a plain key is a refusal here too
+        _report(exc.findings)
         print(f"{file_path}: not checked for secrets here -- {exc}", file=sys.stderr)
         return 1
     except (
@@ -1696,12 +1706,7 @@ def _check_page(file_path: str) -> int:
             file=sys.stderr,
         )
         return 1
-    for found in secrets_found:
-        print(
-            f"{file_path}:{found.line}: {found.shape} -- the service REFUSES a page "
-            "carrying something shaped like a secret; remove or reword that line",
-            file=sys.stderr,
-        )
+    _report(secrets_found)
     for warning in findings:
         print(
             f"{file_path}:{warning.line}: {warning.shape} -- {warning.hint}",
