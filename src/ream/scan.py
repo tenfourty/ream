@@ -48,6 +48,11 @@ character of such values (measured below the page's own size on an 8 MiB page of
 on a page with none. Where a tag ends is read as a browser reads it, quoted attribute values and
 comments included (`_HTML_TAG`).
 
+Beyond those three, the page is read again where a browser's tokenizer state depends on the element
+it is in (foreign content, a select, a noscript, CDATA, a commented script): the old-rule view and
+the per-element view (`_detag_browser`) are described, with what each guarantees, beside the tag
+reader below. The views are scanned one at a time (`_views`, `_scan`), each freed before the next.
+
 Findings are bounded: at most `_MAX_LINES_PER_SHAPE` distinct lines are kept
 per shape and at most `_MAX_FINDINGS_TOTAL` overall, with (shape, line)
 de-duplicated across both views. Before this bound existed, a single dense
@@ -195,19 +200,35 @@ _PLACEHOLDER = re.compile(
 # `<!‐‐ x>` (look-alike dashes) is a bogus comment, not a comment, as in a browser.
 # The content of `<script>`, `<style>`, `<textarea>`, `<title>` and the like is read as text up to
 # its own end tag, but the states a browser adds to that (a script's double-escaped state, no raw
-# text inside `<svg>`, `<math>`, `<select>`, `<noscript>`, CDATA only in foreign content) are NOT
-# modelled. So the page is read in four views, and every view is scanned; each can only ADD a
-# match to the others:
+# text inside `<svg>`, `<math>`, `<select>`, CDATA only in foreign content, a noscript that is raw
+# text only when scripts run) change with the ELEMENT the tokenizer is in, so no one reading of the
+# whole page has them right. So the page is read in several views, every one scanned, and each can
+# only ADD a match to the others (`_views`; `tests/test_scan_browser.py` holds that against three
+# earlier commits). What each GUARANTEES:
 #   - the raw view (no tag deleted);
-#   - the text view above (raw-text elements and CDATA sections honoured: right when no such
-#     foreign state is in play);
+#   - the text view above (raw-text elements and CDATA sections honoured: right when no foreign
+#     state is in play);
 #   - the HTML-only view (`_detag(html_only=True)`): the same tag reader with NO raw-text
 #     handling and `<![CDATA[` a bogus comment ending at the first `>`, which is what a browser
 #     does inside `<svg>`, `<math>` or `<select>`, or in HTML content for CDATA. Whatever a
 #     raw-text element or CDATA section hides from the text view, this view reads as markup;
-#   - the old-rule view (`_detag_old`: `_OLD_TAG` alone, decoded with only the SIX invisible
-#     characters 51f8d54 knew: U+00AD, U+200B-U+200D, U+2060, U+FEFF). It guarantees what that
-#     commit found on a page, including a key followed by a character the wider list now strips.
+#   - the old-rule view (`_detag_old`: `_OLD_TAG` alone), decoded twice, once with only the SIX
+#     invisible characters 51f8d54 knew (U+00AD, U+200B-U+200D, U+2060, U+FEFF) and once with the
+#     full list. It guarantees what that commit found on a page, including a key followed by a
+#     character the wider list now strips;
+#   - the per-element view (`_detag_browser`), made where `_BROWSER_TRIGGER` says the page has
+#     foreign content, a select, a noscript, CDATA or a commented script: one linear pass with a
+#     small model of the tree builder's stack (see its docstring). It reads what a browser shows
+#     where the model is right; where it is approximate (implied end tags, the adoption agency,
+#     foster parenting, select in a table, Chromium's depth limit of 512) it hides nothing the
+#     other views show. Made once for each setting of whether scripts run (when the page has a
+#     noscript) and which select the browser has (when it has a select), so at most four times;
+#   - the attribute values (`_attribute_view`), decoded as text is, from every reading above.
+# Each view is built, scanned for every shape and freed before the next (`_scan`), so the peak
+# memory is one view; the lines and the count of real matches of each shape carry across views in
+# this order, and a view equal to one scanned is skipped. Past `_MAX_FOREIGN_DEPTH` open foreign
+# elements the scan is refused with `ScanTimeout`, never read as clean. The decode set of each
+# view is in `_views`: a pair of a reader and a decode set an earlier commit used is used still.
 _NAME = r"/?[A-Za-z][^\t\n\f />]*+"
 _ATTR_SRC = (
     r"[\t\n\f /]*+[^\t\n\f />][^\t\n\f />=]*+[\t\n\f ]*+"
