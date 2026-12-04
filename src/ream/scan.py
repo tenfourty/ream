@@ -2010,7 +2010,36 @@ def _views(
             True,
         )
         del markup
-    del raw_view
+    # the per-element reading, once for each setting of the two things a page cannot say: whether
+    # scripts run (a noscript is raw text, or not) and which select the browser has (the legacy
+    # one ignores every tag in it, the relaxed one does not)
+    probe = _markup_view(text, deadline)
+    if _BROWSER_TRIGGER.search(probe) or (
+        _SCRIPT_OPEN.search(probe) and _COMMENT_OPEN.search(probe)
+    ):
+        scriptings = (True, False) if _NOSCRIPT_OPEN.search(probe) else (True,)
+        selects = (False, True) if _SELECT_OPEN.search(probe) else (False,)
+        probe = ""
+        for scripting in scriptings:
+            for legacy in selects:
+                markup = _markup_view(text, deadline)
+                yield (
+                    _decode(
+                        _detag_browser(
+                            raw_view,
+                            markup,
+                            values,
+                            deadline,
+                            legacy_select=legacy,
+                            scripting=scripting,
+                        ),
+                        deadline,
+                    ),
+                    csp.Lines,
+                    True,
+                )
+                del markup
+    del probe, raw_view
     attributes = _attribute_view(values, deadline)
     if attributes is not None:
         view, lines = attributes
