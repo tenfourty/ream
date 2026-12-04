@@ -1126,8 +1126,9 @@ def _script_end(markup: str, start: int, deadline: "_Deadline | None" = None) ->
     double-escaped: back to escaped), the name ending at a space, `/` or `>`. The clocks are read
     at each of them."""
     state = 0  # 0 plain, 1 escaped, 2 double-escaped
-    for found in _SCRIPT_TOKEN.finditer(markup, start):
-        _check_deadline(deadline)
+    for ticks, found in enumerate(_SCRIPT_TOKEN.finditer(markup, start), 1):
+        if not ticks & 0x1FFF:
+            _check_deadline(deadline)
         piece = found.group()
         if piece == "<!--":
             if state == 0 and not markup.startswith((">", "->"), found.end()):
@@ -1154,6 +1155,15 @@ _ATTR_NAMED = re.compile(
 )
 
 
+_NAME_END = re.compile(r"[^\t\n\f />]*+")
+
+
+def _tag_name(tag: str, at: int) -> str:
+    """The lowercased name of the tag `tag`, which starts at `at` (after `<` or `</`)."""
+    name = tag[at : _NAME_END.match(tag, at + 1).end()]
+    return name.lower() if name.isascii() else name.translate(_ASCII_LOWER)
+
+
 def _attribute_pairs(tag: str) -> "Iterator[tuple[str, str]]":
     name = _TAG_NAME.match(tag, 1)
     for found in _ATTR_NAMED.finditer(tag, name.end() if name else 1):
@@ -1167,12 +1177,34 @@ def _self_closing(tag: str) -> bool:
     value is part of the value."""
     if not tag.endswith("/>"):
         return False
+    if "=" not in tag:  # no value, so no `/` that ends one
+        return True
     name = _TAG_NAME.match(tag, 1)
     last = name.end() if name else 1
     for found in _ATTR.finditer(tag, last):
         last = found.end()
     return "/" in tag[last:-1]
 
+
+# Runs of tags that change nothing the model keeps, taken in one step instead of one by one: no
+# attribute (so no value to read, no newline), a name that opens no raw-text element, select,
+# svg or math. In HTML with nothing open: any such start or end tag. In svg or MathML with no
+# integration point open: only a self-closing tag that is no breakout (it opens nothing).
+_NOT_HTML_SPECIAL = (
+    r"(?!(?:svg|math|select|script|style|textarea|title|xmp|iframe|noembed|noframes"
+    r"|noscript|plaintext)[\t\n\f />])"
+)
+_NOT_BREAKOUT = r"(?!(?:font|" + "|".join(sorted(_BREAKOUT)) + r")[\t\n\f />])"
+_PLAIN_HTML_TAG = r"</?" + _NOT_HTML_SPECIAL + r"[A-Za-z][^\t\n\f />=<]*+>"
+_PLAIN_FOREIGN_TAG = r"<" + _NOT_BREAKOUT + r"[A-Za-z][^\t\n\f />=<]*+/>"
+_HTML_RUN = re.compile(
+    r"(?:[^<]*+(?:" + _PLAIN_HTML_TAG + r"))++", re.IGNORECASE | re.ASCII
+)
+_HTML_RUN_TAG = re.compile(_PLAIN_HTML_TAG, re.IGNORECASE | re.ASCII)
+_FOREIGN_RUN = re.compile(
+    r"(?:[^<]*+(?:" + _PLAIN_FOREIGN_TAG + r"))++", re.IGNORECASE | re.ASCII
+)
+_FOREIGN_RUN_TAG = re.compile(_PLAIN_FOREIGN_TAG, re.IGNORECASE | re.ASCII)
 
 _K_SVG, _K_MATH, _K_SVG_IP, _K_TIP, _K_ANN_IP, _K_ANN, _K_HTML = range(7)
 _K_NON_IP = (_K_SVG, _K_MATH, _K_ANN)  # foreign, and not an integration point
@@ -1291,10 +1323,10 @@ def _detag_browser(
                 second = tag[2:3]
                 if not (second.isascii() and second.isalpha()):
                     continue  # `</>` and a bogus comment
-                name = tag[2 : _TAG_NAME.match(tag, 1).end()].translate(_ASCII_LOWER)
+                name = _tag_name(tag, 2)
                 is_end = True
             elif first.isascii() and first.isalpha():
-                name = tag[1 : _TAG_NAME.match(tag, 1).end()].translate(_ASCII_LOWER)
+                name = _tag_name(tag, 1)
                 is_end = False
             else:
                 continue  # a comment or a bogus comment
@@ -1407,6 +1439,20 @@ def _detag_browser(
                 at = end
                 restart = True
                 break
+            if not in_select:
+                if not kinds:
+                    run, run_tag = _HTML_RUN, _HTML_RUN_TAG
+                elif kinds[-1] in (_K_SVG, _K_MATH):
+                    run, run_tag = _FOREIGN_RUN, _FOREIGN_RUN_TAG
+                else:
+                    continue
+                taken = run.match(markup, end)
+                # only where `text` reads as `markup` does (its line ends are the same)
+                if taken and markup[end : taken.end()] == text[end : taken.end()]:
+                    out.append(run_tag.sub("", text[end : taken.end()]))
+                    copied = at = taken.end()
+                    restart = True
+                    break
     out.append(text[copied:])
     return "".join(out)
 
