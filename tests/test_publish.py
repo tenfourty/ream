@@ -1030,7 +1030,7 @@ def _too_complex_page() -> str:
     """A select, then 1.1 MiB, then an inline script with a `<`: the page the exact reading
     must take and its 1 MiB cap refuses (synthetic)."""
     return (
-        "<!doctype html><html><body><select><option>a</select>"
+        "<!doctype html><html><body><select><input></select>"
         + "<p>x</p>" * 140000
         + "<script>if(a<b){c()}</script></body></html>"
     )
@@ -1061,7 +1061,7 @@ def test_a_page_past_the_tree_caps_is_refused_as_too_complex_not_retried(
     monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 50)
     token, _ = keys.mint(db, agent="seat")
     page = (
-        "<!doctype html><html><body><select></select><script>a<b</script>"
+        "<!doctype html><html><body><select><input></select><script>a<b</script>"
         + "<i>" * 100
         + "</body></html>"
     )
@@ -1113,7 +1113,7 @@ def _forms_too_complex_page() -> str:
     """A select, then a tag of 5000 attributes with a `>` in a quote before them: a page the
     forms reader gives up on (synthetic; the secret scan reads it fine)."""
     return (
-        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        '<!doctype html><html><body><select><input></select><img a=">" '
         + " ".join(f"b{i}" for i in range(5000))
         + "></body></html>"
     )

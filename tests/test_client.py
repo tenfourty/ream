@@ -1994,7 +1994,7 @@ def test_a_page_too_complex_to_check_prints_what_to_do_and_is_not_retried(
     path, _token = key_file
     page = tmp_path / "page.html"
     page.write_text(
-        "<!doctype html><html><body><select><option>a</select>"
+        "<!doctype html><html><body><select><input></select>"
         + "<p>x</p>" * 140000
         + "<script>if(a<b){c()}</script></body></html>"
     )
@@ -2022,7 +2022,7 @@ def test_a_page_whose_forms_cannot_be_read_prints_what_to_do_and_is_not_retried(
     assert rc == 0
     published = json.loads(capsys.readouterr().out.strip())
     page.write_text(
-        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        '<!doctype html><html><body><select><input></select><img a=">" '
         + " ".join(f"b{i}" for i in range(5000))
         + "></body></html>"
     )

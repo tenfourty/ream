@@ -488,7 +488,9 @@ def test_the_refusal_says_what_to_do_and_names_the_commonest_cause_first():
     assert "retrying will not help" in text
     # the commonest cause, before any other
     first = text.index("<script>")
-    assert first < text.index("<svg>") and "after a <select>" in text
+    assert first < text.index("<svg>") and "after a <frameset>" in text
+    assert "anything but <option> and <optgroup> or is never closed" in text
+    assert "anywhere earlier" not in text
     # the other kinds of markup, and each way out
     for kind in ("<noscript>", "<template>", "CDATA", "srcdoc", "1 MiB"):
         assert kind in text

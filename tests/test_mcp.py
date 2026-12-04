@@ -2020,7 +2020,7 @@ def test_a_page_too_complex_to_check_is_a_tool_error_with_what_to_do(
     client, on, token, db
 ):
     page = (
-        "<!doctype html><html><body><select><option>a</select>"
+        "<!doctype html><html><body><select><input></select>"
         + "<p>"
         + "x" * 1_100_000
         + "</p>"
@@ -2049,7 +2049,7 @@ def test_a_page_whose_forms_cannot_be_read_is_a_tool_error_with_what_to_do(
     client, on, token, db
 ):
     page = (
-        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        '<!doctype html><html><body><select><input></select><img a=">" '
         + " ".join(f"b{i}" for i in range(5000))
         + "></body></html>"
     )
