@@ -3099,8 +3099,21 @@ def test_a_key_after_a_placeholder_in_a_quoted_value_with_a_less_than_is_refused
     [
         'password=xxxxxxxx <input value="@K">',
         "password=xxxxxxxx\f@K",
+        '<p title="password=xxxxxxxx <b" data-x="@K">',
+        "<!-- password=xxxxxxxx <b @K -->",
+        "<?x password=xxxxxxxx <b @K>",
+        "password=xxxxxxxx\x1d@K",
+        "password=xxxxxxxx\x1e@K",
     ],
-    ids=["later-tag-value", "form-feed"],
+    ids=[
+        "later-tag-value",
+        "form-feed",
+        "same-tag-later-attribute",
+        "comment",
+        "bogus-comment",
+        "group-separator",
+        "record-separator",
+    ],
 )
 def test_named_limits_of_the_look_ahead_stay_clean(body):
     # NAMED LIMITS (module docstring): the look-ahead ends at a real tag and at any line end, so

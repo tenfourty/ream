@@ -80,8 +80,14 @@ NAMED LIMITS, what the guarantee does not reach:
     key (`-` or `_`); an unpadded run under 32 characters; a run with more than three `/`; a hex
     key after a digest word (`sha256`, `md5`, `hash`...); any key after a digest on the same line;
     a key in a later tag's attribute value (`password=xxxxxxxx <input value="K">`, `title`, `alt`,
-    `href`); and a key after a line end, which is any source `\n` or `\r`, `\f`, `\v`, `\x1c`,
-    `\x85`, U+2028 or U+2029, even where a browser shows it on the same line;
+    `href`); a key in a later attribute of the SAME tag after a `<letter` in the first value
+    (`<p title="password=xxxxxxxx <b" data-x="K">`); a key in a comment or bogus comment after a
+    `<letter` (`<!-- password=xxxxxxxx <b K -->`, `<?x password=xxxxxxxx <b K>`); and a key after
+    a line end, which is any source `\n`, `\r`, `\f`, `\v`, `\x1c`, `\x1d`, `\x1e`, `\x85`,
+    U+2028 or U+2029 (all of `_OTHER_LINE_ENDS`), even where a browser shows it on the same line.
+    The look-ahead also costs CPU: a page dense with attribute values that hold a `<` takes up to
+    about twice the CPU it did before, and the densest under the 8 MiB body cap are refused at the
+    CPU limit (`ScanTimeout`, failing closed);
   - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
   - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
     node of the DOM, and no scan of the page's text can see it).
@@ -1056,7 +1062,7 @@ def _detag(
     For the same reason an attribute value is never put back into the text
     (`AKIA<b title="x">IOSFODNN7EXAMPLE` must stay one token). With `values`, each
     attribute value that the raw view does not already read as the browser does -- one
-    with a character reference or a non-ASCII character in it -- is added to it, with its
+    with a character reference, a non-ASCII character or a `<` in it -- is added to it, with its
     line, for `_attribute_view` to read as a view of its own.
     """
     # `markup` is what tags are READ in: `text` with only the line ends and spaces an HTML
@@ -1495,6 +1501,7 @@ def _detag_html(
             else:
                 streak += 1
             if "=" in tag or "\n" in tag:
+                # this gate must stay in step with `_TagReader.read` and `_detag` (tests cover both)
                 if values is None or not (
                     "&" in tag
                     or not tag.isascii()
