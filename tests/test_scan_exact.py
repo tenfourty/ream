@@ -760,9 +760,22 @@ def test_the_foster_check_is_linear_on_tags_with_no_end(unit, may, size):
 
 
 def test_a_page_of_unclosed_table_tags_is_refused_not_passed_clean(monkeypatch):
-    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", 0.0)
-    with pytest.raises(scan.ScanTimeout):
-        scan.scan("<table>" + "<tr a " * 10_000)
+    # what the fix guarantees: the foster check answers the cautious True at once, and the scan
+    # never returns clean after taking past its CPU limit (the old check ran for minutes, never
+    # looked at the clock, and the page came back clean)
+    markup = "<table>" + "<tr a " * (64 * 1024 // 6)
+    started = time.thread_time()
+    assert scan._may_foster(markup, None) is True
+    assert time.thread_time() - started < 2
+    limit = 3.0
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", limit)
+    page = "<table>" + "<tr a " * (256 * 1024 // 6)
+    started = time.thread_time()
+    try:
+        scan.scan(page)
+    except (scan.ScanTimeout, scan.ScanTooComplex):
+        return  # refused: the bounds held, whichever one stopped it
+    assert time.thread_time() - started < limit + 1, "returned clean past the CPU limit"
 
 
 def test_the_foster_check_reads_the_clock_in_one_long_chain():

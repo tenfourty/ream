@@ -66,9 +66,10 @@ html5lib's tokens (`tests/test_scan_classifier.py`), html5lib's text against the
 
 NAMED LIMITS, what the guarantee does not reach:
   - foster parenting is read, not a limit: a page where a table's structure tag is followed by text
-    or a start tag that is not the table's own (`_may_foster`) takes the exact path and is also
-    read as html5lib's finished tree gives its text, in DOM order (`_dom_texts`), which is what a
-    browser joins (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`; runcove-0cn27.285,
+    or a start tag that is not the table's own, or a table tag has no `>` (`_may_foster`), takes the
+    exact path and is also read as html5lib's finished tree gives its text, in DOM order
+    (`_dom_texts`), which is what a browser joins
+    (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`; runcove-0cn27.285,
     `tests/test_scan_exact.py`, `tests/test_scan_chromium.py`);
   - the hidden-element split: a key a hidden element (`<style>`, `<script>`, a `display:none`
     one) cuts in two (`-----BEGIN RSA <style>x</style>PRIVATE KEY-----`) is read as two runs on a
@@ -2434,7 +2435,8 @@ TOO_COMPLEX = (
     "a CDATA section inside an <svg>, "
     "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; a <table> with "
     "text or another element directly between its rows or cells (an &nbsp; between </td> and "
-    "<td>: put it inside a cell, or split the page); more than "
+    "<td>: put it inside a cell, or split the page), or a table tag with no '>' (a quote left "
+    "open); more than "
     "128 iframe srcdocs, or srcdocs nested more than three deep. To fix it: move inline "
     "scripts above the first <select> (or load them as a separate file), or split the page "
     "into several smaller pages, or move large SVGs out of it, or drop the inline srcdoc and "
