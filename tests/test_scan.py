@@ -3038,3 +3038,45 @@ def test_third_one_look_ahead_over_a_long_line_looks_at_the_clock(monkeypatch):
     ahead = scan._Ahead(scan._Deadline(0.0, 100.0))
     with pytest.raises(scan.ScanTimeout):
         ahead.key_after(body, 17)
+
+
+# --- the look-ahead after a placeholder: entities, separators, digest words (runcove-0cn27.277) ---
+
+_FRESH_KEY = "".join(chr(65 + (i * 7) % 26) + str(i % 10) for i in range(22)) + "="
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "password=xxxxxxxx &lt;- the real one: <code>@K</code>",
+        "password=xxxxxxxx &lt;- the real one: @K",
+        "password=xxxxxxxx &lt;b&gt; <code>@K</code>",
+        "<p>password=xxxxxxxx &#60;- the real one:</p><code>@K</code>",
+        "password=xxxxxxxx \x1f @K",
+        "password=xxxxxxxx sha1 password=xxxxxxxx " + "0123456789abcdef" * 2,
+    ],
+)
+def test_a_key_after_a_placeholder_is_refused_past_an_escaped_angle_or_a_stray_separator(
+    body,
+):
+    assert scan.scan(body.replace("@K", _FRESH_KEY)) != []
+
+
+def test_a_digest_after_a_placeholder_and_a_tag_is_still_allowed():
+    assert scan.scan("password=xxxxxxxx sha1 " + "0123456789abcdef" * 2) == []
+    assert scan.scan("password=xxxxxxxx <b>sha256</b> " + "0123456789abcdef" * 4) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "password=xxxxxxxx " + "sha1 " * 51_000 + "0123456789abcdef" * 2,
+        ("password=xxxxxxxx sha1 " * 11_000) + "0123456789abcdef" * 2,
+    ],
+    ids=["words", "placeholders-and-words"],
+)
+def test_the_digest_word_look_ahead_is_linear_at_the_size_cap(body):
+    assert len(body) < 256 * 1024
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 3.0

@@ -2046,11 +2046,20 @@ def _value_after(text: str, start: int) -> str:
 
 # What a placeholder must not be followed by, on its own line, to excuse the field: a run that
 # looks like a key (`_Ahead`), as `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>`
-# has one. A line ends at `\n`, at U+001F (which separates the attribute values of the attribute
-# view) and at `<` (a tag is markup, not the value's text; the text view deletes tags and glues
-# the pieces, so a key split by one is read there). A run is tried only where it starts (the
-# look-behind), so a run is read once however it ends.
-_KEY_AHEAD = re.compile(r"[\n<\x1f]|(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}")
+# has one. A line ends at `\n`; in the RAW view (the only one where a `<` is a tag, the others
+# are read with tags deleted and entities decoded, so a `<` there is the page's own text, as
+# `&lt;-` is) also at `<` (a tag is markup, not the value's text; the text view deletes tags and
+# glues the pieces, so a key split by one is read there); and in the attribute view (and only
+# there) at U+001F, which separates the attribute values there. A run is tried only where it
+# starts (the look-behind), so a run is read once however it ends.
+_KEY_RUN = r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}"
+_KEY_AHEADS = {
+    (tags, sep): re.compile(
+        "[\n" + ("<" if tags else "") + ("\x1f" if sep else "") + "]|" + _KEY_RUN
+    )
+    for tags in (False, True)
+    for sep in (False, True)
+}
 _HEX = re.compile(r"[0-9A-Fa-f]+")
 # The gap of a `key_field_secret` match ends in `public key` or `peer` (and nothing but
 # punctuation after it): the value is the other side's public key. A name that only mentions
@@ -2078,21 +2087,31 @@ class _Ahead:
     placeholder. Every search steps over text once (`position` only moves forward), and the
     loop looks at the clock."""
 
-    __slots__ = ("deadline", "from_", "hit", "key")
+    __slots__ = ("deadline", "from_", "hit", "key", "last_word", "pattern")
 
-    def __init__(self, deadline: "_Deadline | None" = None) -> None:
+    def __init__(
+        self,
+        deadline: "_Deadline | None" = None,
+        tags: bool = False,
+        separators: bool = False,
+    ) -> None:
         self.deadline = deadline
+        self.pattern = _KEY_AHEADS[(tags, separators)]
         self.from_ = 0
         self.hit = -1
         self.key = False
+        # a hex run decided by its digest words: where the LAST word before it starts (-1: none)
+        self.last_word = -1
 
     def key_after(self, text: str, start: int) -> bool:
         if self.from_ <= start <= self.hit:
-            return self.key
+            # past the last digest word before the run, a start reads the run as a key
+            return self.key or (self.last_word >= 0 and self.last_word < start)
         position = start
+        self.last_word = -1
         while True:
             _check_deadline(self.deadline)
-            found = _KEY_AHEAD.search(text, position)
+            found = self.pattern.search(text, position)
             if found is None:
                 self.hit, self.key = len(text), False
                 break
@@ -2106,14 +2125,16 @@ class _Ahead:
                     position = found.end()
                     continue
                 if _HEX.fullmatch(run):
-                    word = _DIGEST_WORD.search(text, position, found.start())
-                    if word is not None:
-                        self.hit, self.key = word.start(), False
+                    for word in _DIGEST_WORD.finditer(text, position, found.start()):
+                        self.last_word = word.start()
+                    if self.last_word >= 0:
+                        # a digest for every start up to its last word, a key after it
+                        self.hit, self.key = found.start(), False
                         break
             self.hit, self.key = found.start(), True
             break
         self.from_ = start
-        return self.key
+        return self.key or (self.last_word >= 0 and self.last_word < start)
 
 
 def _is_placeholder(
@@ -2292,6 +2313,8 @@ def _search_view(
     lines_of: Callable[[str], Any],
     result: _ShapeResult,
     deadline: "_Deadline | None" = None,
+    raw: bool = False,
+    attributes: bool = False,
 ) -> None:
     """Search one view for one shape, adding to `result`.
 
@@ -2305,7 +2328,8 @@ def _search_view(
     # offset order, so each counter makes one forward pass over its view.
     counter = lines_of(view)
     search_text = lowered if needs_lowered else view
-    ahead = _Ahead(deadline)
+    # a `<` ends the look-ahead only in the raw view, U+001F only in the attribute view
+    ahead = _Ahead(deadline, raw, attributes)
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
         if _is_placeholder(name, match, view, ahead):
@@ -2625,7 +2649,7 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
 
 
 def _read_views(text, deadline, shapes, results, scanned) -> None:
-    for view, lines_of, dedupe in _views(text, deadline):
+    for index, (view, lines_of, dedupe) in enumerate(_views(text, deadline)):
         if dedupe:
             # a view equal to one scanned is dropped at once: one scan less
             identity = (len(view), hash(view))
@@ -2648,6 +2672,8 @@ def _read_views(text, deadline, shapes, results, scanned) -> None:
                     lines_of,
                     result,
                     deadline,
+                    raw=index == 0,
+                    attributes=not dedupe,
                 )
         del view, lowered  # not held while the next view is made
         if results and all(result.done for result in results):
