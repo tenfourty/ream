@@ -297,3 +297,38 @@ def test_busy_and_timeout_keep_retry_after(exc):
     answer = _answer(exc)
     assert answer.status_code == 503
     assert answer.headers["retry-after"] == str(scanslots.RETRY_AFTER_SECONDS)
+
+
+# ---- every patch of `htmltree` changes what the scan finds ------------------------------------
+# One page for each numbered patch (the docstring of `htmltree`): the key is found in one of the
+# two readings only, with every patch and with that one patch left out (`htmltree._SKIP`), so
+# no patch is carried by a tree-level test alone. (Where the patch keeps an element open the
+# CDATA is a section, and the key in `_CA` is split by markup there.)
+_CA = '<![CDATA[>AKIA<i x=">"><style><i x="]]></style>IOSFODNN7EXAMPLE">'
+PATCH_PAGES = {
+    1: "<span><main><svg></span>" + _CA,
+    2: "<search><div><math><svg></svg></search>" + _CA,
+    3: "<ruby><rb><rt><svg></rb>" + _CA,
+    4: "<svg></p><noscript><command>" + _CA,
+    5: "<search><template><frameset><div><head><br><body>" + _CA,
+    6: "</select><summary></svg><desc><math></p>" + _CA,
+    7: "<select><source></template><frameset><a>"
+    + _CA
+    + "<frameset><template><command>",
+}
+
+
+@pytest.mark.parametrize("patch", sorted(PATCH_PAGES))
+def test_each_patch_changes_what_the_scan_finds(monkeypatch, patch):
+    from ream import htmltree
+
+    page = PATCH_PAGES[patch]
+    monkeypatch.setattr(htmltree, "_private", None)
+    try:
+        with_all = "aws_access_key_id" in _shapes(page)
+        monkeypatch.setattr(htmltree, "_SKIP", frozenset([patch]))
+        htmltree._private = None
+        without = "aws_access_key_id" in _shapes(page)
+    finally:
+        htmltree._private = None  # the next parse builds the full set again
+    assert with_all != without, f"patch {patch} changes nothing the scan finds"

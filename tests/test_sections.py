@@ -1338,17 +1338,17 @@ def test_the_tree_ceiling_is_the_named_constant(monkeypatch):
     assert sections.MAX_TREE_NODES == 150_000
     page = '<div id="t">' + "<p>a</p>" * 50
     sections._parse(page, sections._deadline())
-    monkeypatch.setattr(sections, "MAX_TREE_NODES", 40)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_NODES", 40)
     with pytest.raises(scan.ScanTimeout):
         sections._parse(page, sections._deadline())
-    monkeypatch.setattr(sections, "MAX_TREE_NODES", 60)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_NODES", 60)
     sections._parse(page, sections._deadline())
 
 
 def test_comments_and_copies_count_toward_the_tree_ceiling(monkeypatch):
     from ream import scan
 
-    monkeypatch.setattr(sections, "MAX_TREE_NODES", 100)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_NODES", 100)
     with pytest.raises(scan.ScanTimeout):
         sections._parse('<div id="t">' + "<!--c-->" * 200, sections._deadline())
     # the adoption agency's copies of formatting elements are nodes too
@@ -1410,10 +1410,10 @@ def test_the_attribute_ceiling_is_the_named_constant(monkeypatch):
     sections._parse(page, deadline)
     used = deadline.attrs
     assert used >= 3
-    monkeypatch.setattr(sections, "MAX_TREE_ATTRS", used - 1)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_ATTRS", used - 1)
     with pytest.raises(scan.ScanTimeout):
         sections._parse(page, sections._deadline())
-    monkeypatch.setattr(sections, "MAX_TREE_ATTRS", used)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_ATTRS", used)
     sections._parse(page, sections._deadline())
 
 
@@ -1426,11 +1426,11 @@ def test_verify_gets_one_budget_for_both_of_its_parses(monkeypatch):
     deadline = sections._deadline()
     sections._parse(page, deadline)
     one = deadline.nodes
-    monkeypatch.setattr(sections, "MAX_TREE_NODES", one + 5)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_NODES", one + 5)
     sections.check_target(page, "t")
     with pytest.raises(scan.ScanTimeout):
         sections.verify(page, page.replace("b</p>", "c</p>", 1), "u", "replace")
-    monkeypatch.setattr(sections, "MAX_TREE_NODES", 2 * one + 5)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_NODES", 2 * one + 5)
     sections.verify(page, page.replace("b</p>", "c</p>", 1), "u", "replace")
 
 
@@ -1439,7 +1439,7 @@ def test_a_refused_tree_is_collected_before_the_slot_is_given_back(monkeypatch):
 
     from ream import scan
 
-    monkeypatch.setattr(sections, "MAX_TREE_NODES", 100)
+    monkeypatch.setattr(sections.htmltree, "MAX_TREE_NODES", 100)
     gc.collect()
     gc.disable()
     try:

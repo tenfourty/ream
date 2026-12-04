@@ -1,7 +1,9 @@
-"""The per-element reading of a page (removed in round 4: see tests/test_scan_classifier.py): a header or key hidden from every
-whole-page view by markup a browser removes, where the browser's tokenizer state changes with the
-element it is in (raw text in HTML but not in svg, CDATA a section only in foreign content,
-integration points, breakouts, a script's escaped states, a select, a noscript)."""
+"""Pages whose key or header a browser's reading hides from every whole-page view, where the
+tokenizer state changes with the element it is in (raw text in HTML but not in svg, CDATA a
+section only in foreign content, integration points, breakouts, a script's escaped states, a
+select, a noscript), as rows; and the superset test against earlier commits. The independent
+readings are `tests/test_scan_classifier.py` and `tests/test_scan_exact.py`; the html5lib text
+oracle is `tests/test_scan_oracle.py`."""
 
 import importlib.util
 import random
@@ -217,52 +219,6 @@ def test_the_scanner_finds_whatever_an_earlier_commit_found():
             before = {f.shape for f in ref._scan(page, None)}
             if not before <= now:
                 missed.append((page, sorted(before - now)))
-    assert not missed, missed[:5]
-
-
-# the differential test: what html5lib shows as text or as an attribute value is found
-html5lib = pytest.importorskip("html5lib")
-_HIDE = {"script", "style", "title", "textarea", "head", "template", "iframe", "noembed",
-         "noframes", "xmp", "select", "noscript"}  # fmt: skip
-_PIECES = ["<svg>", "<math>", "<style>", "</style>", "<xmp>", "<![CDATA[", "]]>", "<g x=\"",
-           "</xmp>", "<foreignObject>", "<p>", "<title>", "</title>", "<select>", "<textarea>",
-           "</textarea>", '">', "<i>", "</i>", "<!--", "-->", H1, H2, "AKIA", "IOSFODNN7EXAMPLE",
-           "<a title=\"", "&#73;"]  # fmt: skip
-
-
-def _dom_strings(page: str) -> str:
-    parsed = html5lib.HTMLParser(namespaceHTMLElements=False).parse(page)
-    out: list[str] = []
-
-    def walk(node) -> None:
-        tag = node.tag.split("}")[-1] if isinstance(node.tag, str) else None
-        if tag is None or tag in _HIDE:
-            out.append(node.tail or "")
-            return
-        out.append(node.text or "")
-        out.extend(node.attrib.values())
-        out.append("\x1f")
-        for child in node:
-            walk(child)
-        out.append(node.tail or "")
-
-    body = parsed.find("body")
-    if body is not None:
-        walk(body)
-    return "".join(out)
-
-
-def test_what_html5lib_shows_is_found():
-    rnd = random.Random(277)
-    missed = []
-    for _ in range(1500):
-        page = "".join(rnd.choice(_PIECES) for _ in range(rnd.randint(2, 12)))
-        shown = _dom_strings(page)
-        found = _shapes(page)
-        if "AKIAIOSFODNN7EXAMPLE" in shown and "aws_access_key_id" not in found:
-            missed.append(page)
-        if "-----BEGIN RSA PRIVATE KEY-----" in shown and not HEADER <= found:
-            missed.append(page)
     assert not missed, missed[:5]
 
 

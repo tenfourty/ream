@@ -14,7 +14,7 @@ def _plain(page: str, **kwargs) -> str:
     import re
     import xml.etree.ElementTree as ET
 
-    tree = htmltree.parse(page, scan._Deadline(10.0, 30.0), **kwargs)
+    tree = htmltree.parse(page, scan._Deadline(10.0, 30.0), patched=True, **kwargs)
     out = ET.tostring(tree.find("body"), encoding="unicode", method="html")
     return re.sub(r' xmlns:\w+="[^"]*"|ns0:', "", out)
 
@@ -126,3 +126,68 @@ def test_the_node_cap_ends_the_parse_as_a_timeout(monkeypatch):
     monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 20)
     with pytest.raises(scan.ScanTimeout):
         htmltree.parse("<p>" * 100, scan._Deadline(10.0, 30.0))
+
+
+def test_stock_html5lib_is_unchanged_after_our_parse():
+    """The patches are our own copy: after a patched parse (every patch exercised), an
+    unpatched `html5lib.HTMLParser`, a stock `htmltree.parse` and html5lib's module names
+    read pages as html5lib 1.1 does."""
+    import html5lib
+    import html5lib.html5parser as hp
+    import html5lib.treebuilders.base as tb
+
+    pages = [
+        "<template><p>a</template>b",  # 5
+        "<dialog>x<p>y",  # 2
+        "<svg></br>q",  # 6
+        "<select><b>x</b></select>y",  # 7
+        "<command>z<isindex>",  # 4
+        "<details><svg></details>k",  # 1
+        "<ruby><rb>a<rtc>b",  # 3
+    ]
+
+    def serial(parser):
+        import xml.etree.ElementTree as ET
+
+        return [
+            ET.tostring(parser.parse(p), encoding="unicode", method="html")
+            for p in pages
+        ]
+
+    stock_before = serial(
+        hp.HTMLParser(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        )
+    )
+    names_before = (hp.specialElements, dict(tb.listElementsMap))
+    methods = (
+        hp.HTMLParser.reset,
+        hp.HTMLParser.resetInsertionMode,
+        tb.TreeBuilder.generateImpliedEndTags,
+        tb.TreeBuilder.elementInScope,
+    )
+    for p in pages:
+        _plain(p)
+        _plain(p, relaxed_select=True)
+    assert (hp.specialElements, dict(tb.listElementsMap)) == names_before
+    assert (
+        hp.HTMLParser.reset,
+        hp.HTMLParser.resetInsertionMode,
+        tb.TreeBuilder.generateImpliedEndTags,
+        tb.TreeBuilder.elementInScope,
+    ) == methods
+    assert ("http://www.w3.org/1999/xhtml", "template") not in hp.specialElements
+    assert not hasattr(hp.HTMLParser(), "_templateModes")
+    after = serial(
+        hp.HTMLParser(
+            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
+        )
+    )
+    assert after == stock_before
+    # the stock parse of htmltree itself (the section readings') is unpatched too
+    stock = htmltree.parse("<p>a<dialog>b", scan._Deadline(10.0, 30.0))
+    assert (
+        stock.find("body/p/dialog") is not None
+    )  # html5lib: nested; patched: a sibling
+    patched = htmltree.parse("<p>a<dialog>b", scan._Deadline(10.0, 30.0), patched=True)
+    assert patched.find("body/p/dialog") is None

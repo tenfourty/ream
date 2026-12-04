@@ -10,8 +10,9 @@ caller maps them (`sections._html5lib_refusal`; the scan refuses the page on any
 
 html5lib 1.1 is a pinned dependency and reads some pages differently from the WHATWG parsing
 spec (the copy in use: 13.2.6.4.7 "in body" and the sections named below). Where the difference
-changes how a page tokenizes or what is on the tree, it is patched here, once, at import
-(`_install`), each patch with its spec section and a test in `tests/test_htmltree.py`:
+changes how a page tokenizes or what is on the tree, it is patched here, in our own copy of html5lib's insertion modes, tree builder and parser
+(`parse(patched=True)`; html5lib's module, and any `HTMLParser` of anyone else's, is never
+changed), each patch with its spec section and a test in `tests/test_htmltree.py`:
 
   1. special elements (13.2.4.2 and the list in 13.2.4.3): the spec adds `details`, `dir`,
      `figcaption`, `hgroup`, `keygen`, `main`, `search`, `source`, `summary`, `template` and
@@ -308,188 +309,281 @@ _RESET_NAMES = frozenset(
 )
 
 _lock = threading.Lock()
-_installed = False
+_private: dict | None = None
+# The patch numbers (docstring) left out of the next copy of the insertion modes. Only
+# `tests/test_scan_exact.py` sets it, to show that every patch changes what the scan finds.
+_SKIP: frozenset[int] = frozenset()
 
 
 def _is_template(tree, node) -> bool:
     return node.name == "template" and node.namespace == tree.defaultNamespace
 
 
-def _install() -> None:
-    """Patch html5lib (idempotent; once per process, before the first parse)."""
-    global _installed
-    with _lock:
-        if _installed:
-            return
-        _patch()
-        _installed = True
-
-
-def _patch() -> None:
-    from html5lib import _utils, html5parser
-    from html5lib.constants import specialElements
+def _scoped_maps():
+    """`treebuilders.base.listElementsMap` with `template` a boundary of every scope (13.2.4.2),
+    as our own copy: the module's is not touched."""
     from html5lib.treebuilders import base
 
-    phases = html5parser.getPhases(False)
+    return {
+        variant: (
+            (frozenset(scope) | {(_HTML, "template")}, invert)
+            if variant != "select" and 5 not in _SKIP
+            else (scope, invert)
+        )
+        for variant, (scope, invert) in base.listElementsMap.items()
+    }
+
+
+def _implied(self, exclude=None):
+    names = self.openElements
+    while names and names[-1].name in _IMPLIED and names[-1].name != exclude:
+        names.pop()
+
+
+def _tree_class(base_tree):
+    """`base_tree` (html5lib's etree builder class) with the patched implied end tags and scopes
+    (items 3 and 5); a subclass, so html5lib's own class is as it was."""
+    maps = _scoped_maps()
+
+    class _Tree(base_tree):
+        if 3 not in _SKIP:
+            generateImpliedEndTags = _implied
+
+        def elementInScope(self, target, variant=None):
+            if hasattr(target, "nameTuple"):
+                exact, key = True, target
+            else:
+                exact, key = False, (_HTML, target)
+            listed, invert = maps[variant]
+            for node in reversed(self.openElements):
+                if exact and node == key:
+                    return True
+                if not exact and node.nameTuple == key:
+                    return True
+                if invert ^ (node.nameTuple in listed):
+                    return False
+            raise AssertionError("html5lib: the stack ends at html")
+
+    return _Tree
+
+
+def _private_phases() -> dict:
+    """html5lib's insertion-mode classes as our own copies, patched (once per process). They are
+    made by running html5lib's `getPhases` function again over a copy of its module's names
+    (the one that differs is `specialElements`), so nothing html5lib itself, or anyone else's
+    `HTMLParser`, uses is changed: `tests/test_htmltree.py::test_stock_html5lib_is_unchanged`."""
+    global _private
+    with _lock:
+        if _private is None:
+            _private = _patch()
+        return _private
+
+
+def _patch() -> dict:
+    import types
+
+    from html5lib import _utils, html5parser
+    from html5lib.constants import specialElements
+
+    # `getPhases` is memoized; its own function is the one closure cell that is a function
+    original = next(
+        c.cell_contents
+        for c in html5parser.getPhases.__closure__
+        if isinstance(c.cell_contents, types.FunctionType)
+    )
+    special = set(specialElements)
+    if 1 not in _SKIP:
+        special = {
+            t for t in special if t[0] != _HTML or t[1] not in _SPECIAL_REMOVED.split()
+        }
+        special |= {(_HTML, n) for n in _SPECIAL_ADDED.split()}
+    special.add((_HTML, RELAXED_SELECT))  # item 7
+    names = dict(html5parser.__dict__, specialElements=frozenset(special))
+    private = types.FunctionType(
+        original.__code__, names, original.__name__, original.__defaults__
+    )
+    phases = private(False)
     body, head, table = phases["inBody"], phases["inHead"], phases["inTable"]
     foreign = phases["inForeignContent"]
     phase_base = body.__bases__[0]
-    Marker = base.Marker
 
     def handlers(cls, which):
-        return vars(cls)[which]  # the class's own MethodDispatcher, edited in place
+        return cls.__dict__[which]  # the class's own MethodDispatcher, edited in place
 
     start, end = handlers(body, "startTagHandler"), handlers(body, "endTagHandler")
 
-    # 1. special elements (13.2.4.2)
-    special = {
-        t
-        for t in specialElements
-        if t[0] != _HTML or t[1] not in _SPECIAL_REMOVED.split()
-    }
-    special |= {(_HTML, n) for n in _SPECIAL_ADDED.split()}
-    html5parser.specialElements = frozenset(special)
-
     # 2. dialog and search close a p; `</search>` is a block end tag
-    start["dialog"] = start["search"] = body.startTagCloseP
-    end["search"] = body.endTagBlock
+    if 2 not in _SKIP:
+        start["dialog"] = start["search"] = body.startTagCloseP
+        end["search"] = body.endTagBlock
 
     # 3. rb, rtc, rp, rt, and the implied end tags
-    def start_rb_rtc(self, token):
-        if self.tree.elementInScope("ruby"):
-            self.tree.generateImpliedEndTags()
-        self.tree.insertElement(token)
+    if 3 not in _SKIP:
 
-    def start_rp_rt(self, token):
-        if self.tree.elementInScope("ruby"):
-            self.tree.generateImpliedEndTags(exclude="rtc")
-        self.tree.insertElement(token)
+        def start_rb_rtc(self, token):
+            if self.tree.elementInScope("ruby"):
+                self.tree.generateImpliedEndTags()
+            self.tree.insertElement(token)
 
-    start["rb"] = start["rtc"] = start_rb_rtc
-    start["rp"] = start["rt"] = start_rp_rt
+        def start_rp_rt(self, token):
+            if self.tree.elementInScope("ruby"):
+                self.tree.generateImpliedEndTags(exclude="rtc")
+            self.tree.insertElement(token)
 
-    def implied(self, exclude=None):
-        names = self.openElements
-        while names and names[-1].name in _IMPLIED and names[-1].name != exclude:
-            names.pop()
-
-    base.TreeBuilder.generateImpliedEndTags = implied
+        start["rb"] = start["rtc"] = start_rb_rtc
+        start["rp"] = start["rt"] = start_rp_rt
 
     # 4. `command` and `isindex` are ordinary elements
-    for name in ("command", "isindex"):
-        dict.pop(start, name, None)
-    dict.pop(handlers(head, "startTagHandler"), "command", None)
-    handlers(head, "startTagHandler")["base"] = head.startTagBaseLinkCommand
-    for name in ("basefont", "bgsound", "link"):
-        handlers(head, "startTagHandler")[name] = head.startTagBaseLinkCommand
+    if 4 not in _SKIP:
+        for name in ("command", "isindex"):
+            dict.pop(start, name, None)
+        dict.pop(handlers(head, "startTagHandler"), "command", None)
+        handlers(head, "startTagHandler")["base"] = head.startTagBaseLinkCommand
+        for name in ("basefont", "bgsound", "link"):
+            handlers(head, "startTagHandler")[name] = head.startTagBaseLinkCommand
 
     # 5. template
-    def scoped(names):
-        return frozenset(names) | {(_HTML, "template")}
+    if 5 not in _SKIP:
 
-    for variant in (None, "button", "list", "table"):
-        scope, invert = base.listElementsMap[variant]
-        base.listElementsMap[variant] = (scoped(scope), invert)
-
-    def template_start(self, token):
-        parser = self.parser
-        self.tree.insertElement(token)
-        self.tree.activeFormattingElements.append(Marker)
-        parser.framesetOK = False
-        parser.phase = parser.phases["inTemplate"]
-        parser._templateModes.append("inTemplate")
-
-    def template_end(self, token):
-        tree, parser = self.tree, self.parser
-        if not any(_is_template(tree, node) for node in tree.openElements):
-            return
-        while tree.openElements[-1].name in _IMPLIED_THOROUGH:
-            tree.openElements.pop()
-        while not _is_template(tree, tree.openElements.pop()):
-            pass
-        tree.clearActiveFormattingElements()
-        if parser._templateModes:
-            parser._templateModes.pop()
-        parser.resetInsertionMode()
-
-    start["template"] = template_start
-    end["template"] = template_end
-    handlers(head, "startTagHandler")["template"] = template_start
-    handlers(head, "endTagHandler")["template"] = template_end
-    handlers(table, "startTagHandler")["template"] = table.startTagStyleScript
-
-    class InTemplatePhase(phase_base):
-        __slots__ = ()
-
-        def processEOF(self):
-            pass
-
-        def processCharacters(self, token):
-            return self.parser.phases["inBody"].processCharacters(token)
-
-        def processSpaceCharacters(self, token):
-            return self.parser.phases["inBody"].processSpaceCharacters(token)
-
-        def processComment(self, token):
-            return self.parser.phases["inBody"].processComment(token)
-
-        def startTagHtml(self, token):
-            return self.parser.phases["inBody"].processStartTag(token)
-
-        def startTagInHead(self, token):
-            return self.parser.phases["inHead"].processStartTag(token)
-
-        def startTagSwitch(self, token):
-            return self._switch(_TEMPLATE_SWITCH.get(token["name"], "inBody"), token)
-
-        def _switch(self, mode, token):
+        def template_start(self, token):
             parser = self.parser
+            self.tree.insertElement(token)
+            self.tree.activeFormattingElements.append(None)
+            parser.framesetOK = False
+            parser.phase = parser.phases["inTemplate"]
+            parser._templateModes.append("inTemplate")
+
+        def template_end(self, token):
+            tree, parser = self.tree, self.parser
+            if not any(_is_template(tree, node) for node in tree.openElements):
+                return
+            while tree.openElements[-1].name in _IMPLIED_THOROUGH:
+                tree.openElements.pop()
+            while not _is_template(tree, tree.openElements.pop()):
+                pass
+            tree.clearActiveFormattingElements()
             if parser._templateModes:
-                parser._templateModes[-1] = mode
-            parser.phase = parser.phases[mode]
-            return token
+                parser._templateModes.pop()
+            parser.resetInsertionMode()
 
-        def endTagTemplate(self, token):
-            template_end(self, token)
+        start["template"] = template_start
+        end["template"] = template_end
+        handlers(head, "startTagHandler")["template"] = template_start
+        handlers(head, "endTagHandler")["template"] = template_end
+        handlers(table, "startTagHandler")["template"] = table.startTagStyleScript
 
-        def endTagOther(self, token):
-            self.parser.parseError("unexpected-end-tag", {"name": token["name"]})
+        class InTemplatePhase(phase_base):
+            __slots__ = ()
 
-        startTagHandler = _utils.MethodDispatcher(
-            [("html", startTagHtml), (tuple(_IN_HEAD), startTagInHead)]
+            def processEOF(self):
+                pass
+
+            def processCharacters(self, token):
+                return self.parser.phases["inBody"].processCharacters(token)
+
+            def processSpaceCharacters(self, token):
+                return self.parser.phases["inBody"].processSpaceCharacters(token)
+
+            def processComment(self, token):
+                return self.parser.phases["inBody"].processComment(token)
+
+            def startTagHtml(self, token):
+                return self.parser.phases["inBody"].processStartTag(token)
+
+            def startTagInHead(self, token):
+                return self.parser.phases["inHead"].processStartTag(token)
+
+            def startTagSwitch(self, token):
+                return self._switch(
+                    _TEMPLATE_SWITCH.get(token["name"], "inBody"), token
+                )
+
+            def _switch(self, mode, token):
+                parser = self.parser
+                if parser._templateModes:
+                    parser._templateModes[-1] = mode
+                parser.phase = parser.phases[mode]
+                return token
+
+            def endTagTemplate(self, token):
+                template_end(self, token)
+
+            def endTagOther(self, token):
+                self.parser.parseError("unexpected-end-tag", {"name": token["name"]})
+
+            startTagHandler = _utils.MethodDispatcher(
+                [("html", startTagHtml), (tuple(_IN_HEAD), startTagInHead)]
+            )
+            startTagHandler.default = startTagSwitch
+            endTagHandler = _utils.MethodDispatcher([("template", endTagTemplate)])
+            endTagHandler.default = endTagOther
+
+        phases["inTemplate"] = InTemplatePhase
+
+        # "clear the stack back to a table / table body / table row context" also stops at a
+        # template (13.2.6.4.9, .13, .14)
+        def clearing(stops):
+            def clear(self):
+                stack = self.tree.openElements
+                while stack[-1].name not in stops:
+                    stack.pop()
+
+            return clear
+
+        table.clearStackToTableContext = clearing(("table", "html", "template"))
+        phases["inTableBody"].clearStackToTableBodyContext = clearing(
+            ("tbody", "tfoot", "thead", "html", "template")
         )
-        startTagHandler.default = startTagSwitch
-        endTagHandler = _utils.MethodDispatcher([("template", endTagTemplate)])
-        endTagHandler.default = endTagOther
+        phases["inRow"].clearStackToTableRowContext = clearing(
+            ("tr", "html", "template")
+        )
 
-    phases["inTemplate"] = InTemplatePhase
+    # 6. foreign content: `</br>` and `</p>`
+    if 6 not in _SKIP:
+        original_end = foreign.processEndTag
 
-    # "clear the stack back to a table / table body / table row context" also stops at a
-    # template (13.2.6.4.9, .13, .14)
-    def clearing(cls, name, stops):
-        def clear(self):
-            stack = self.tree.openElements
-            while stack[-1].name not in stops:
-                stack.pop()
+        def foreign_end_tag(self, token):
+            if token["name"] in ("br", "p"):
+                parser, tree = self.parser, self.tree
+                self.parser.parseError("unexpected-end-tag", {"name": token["name"]})
+                while (
+                    tree.openElements[-1].namespace != tree.defaultNamespace
+                    and not parser.isHTMLIntegrationPoint(tree.openElements[-1])
+                    and not parser.isMathMLTextIntegrationPoint(tree.openElements[-1])
+                ):
+                    tree.openElements.pop()
+                return parser.phase.processEndTag(token)
+            return original_end(self, token)
 
-        setattr(cls, name, clear)
+        foreign.processEndTag = foreign_end_tag
 
-    clearing(table, "clearStackToTableContext", ("table", "html", "template"))
-    clearing(
-        phases["inTableBody"],
-        "clearStackToTableBodyContext",
-        ("tbody", "tfoot", "thead", "html", "template"),
-    )
-    clearing(phases["inRow"], "clearStackToTableRowContext", ("tr", "html", "template"))
+    # 7. the select of the current spec (`parse(relaxed_select=True)` gives the tree builder this
+    if 7 not in _SKIP:
+        # name for `select`)
+        def start_relaxed_select(self, token):
+            tree = self.tree
+            if tree.elementInScope(RELAXED_SELECT):
+                while tree.openElements.pop().name != RELAXED_SELECT:
+                    pass
+                return
+            tree.reconstructActiveFormattingElements()
+            tree.insertElement(token)
+            self.parser.framesetOK = False
 
-    original_reset = html5parser.HTMLParser.reset
-    original_mode = html5parser.HTMLParser.resetInsertionMode
+        start[RELAXED_SELECT] = start_relaxed_select
+        end[RELAXED_SELECT] = body.endTagBlock
+    return phases
+
+
+class _PatchedParserMixin:
+    """The parser's two methods of the template modes' stack and the insertion-mode reset
+    (13.2.4.1), over html5lib's (`super()`)."""
 
     def reset(self):
-        original_reset(self)
+        super().reset()
         self._templateModes = []
 
-    def reset_insertion_mode(self):
+    def resetInsertionMode(self):
         tree = self.tree
         for node in reversed(tree.openElements):
             if node.namespace != tree.defaultNamespace:
@@ -508,45 +602,7 @@ def _patch() -> None:
             ahead = tree.headPointer is not None
             self.phase = self.phases["afterHead" if ahead else "beforeHead"]
             return
-        original_mode(self)
-
-    html5parser.HTMLParser.reset = reset
-    html5parser.HTMLParser.resetInsertionMode = reset_insertion_mode
-
-    # 6. foreign content: `</br>` and `</p>`
-    original_end = foreign.processEndTag
-
-    def foreign_end_tag(self, token):
-        if token["name"] in ("br", "p"):
-            parser, tree = self.parser, self.tree
-            self.parser.parseError("unexpected-end-tag", {"name": token["name"]})
-            while (
-                tree.openElements[-1].namespace != tree.defaultNamespace
-                and not parser.isHTMLIntegrationPoint(tree.openElements[-1])
-                and not parser.isMathMLTextIntegrationPoint(tree.openElements[-1])
-            ):
-                tree.openElements.pop()
-            return parser.phase.processEndTag(token)
-        return original_end(self, token)
-
-    foreign.processEndTag = foreign_end_tag
-
-    # 7. the select of the current spec (`parse(relaxed_select=True)` gives the tree builder this
-    # name for `select`)
-    def start_relaxed_select(self, token):
-        tree = self.tree
-        if tree.elementInScope(RELAXED_SELECT):
-            while tree.openElements.pop().name != RELAXED_SELECT:
-                pass
-            return
-        tree.reconstructActiveFormattingElements()
-        tree.insertElement(token)
-        self.parser.framesetOK = False
-
-    start[RELAXED_SELECT] = start_relaxed_select
-    end[RELAXED_SELECT] = body.endTagBlock
-    special_with = set(html5parser.specialElements) | {(_HTML, RELAXED_SELECT)}
-    html5parser.specialElements = frozenset(special_with)
+        super().resetInsertionMode()
 
 
 # ---- the parse --------------------------------------------------------------------------------
@@ -559,20 +615,35 @@ def parse(
     scripting: bool = False,
     relaxed_select: bool = False,
     on_token=None,
+    patched: bool = False,
 ):
-    """`body` read by html5lib (patched, see the docstring), stopped past `deadline` (there is no
-    parse without one) by `scan.ScanTimeout`, and past `MAX_TREE_NODES` nodes or
-    `MAX_TREE_ATTRS` attribute entries, summed over the parses that share `deadline`, by the
-    same. The size of `body` is the caller's to bound (it differs: a section reading, the scan's
-    exact path). `scripting` is whether scripts run (it makes `noscript` raw text);
-    `on_token(token, tokenizer)` is called for every token the tokenizer makes, before the tree builder
-    sees it (`relaxed_select`: see the docstring, item 7). html5lib's own exceptions are not
-    caught here."""
-    _install()
+    """`body` read by html5lib (stock, or with `patched` our own copy of its insertion modes with
+    the patches of the docstring: html5lib itself is never changed), stopped past `deadline` (there is no
+        parse without one) by `scan.ScanTimeout`, and past `MAX_TREE_NODES` nodes or
+        `MAX_TREE_ATTRS` attribute entries, summed over the parses that share `deadline`, by the
+        same. The size of `body` is the caller's to bound (it differs: a section reading, the scan's
+        exact path). `scripting` is whether scripts run (it makes `noscript` raw text);
+        `on_token(token, tokenizer)` is called for every token the tokenizer makes, before the tree builder
+        sees it (`relaxed_select`: see the docstring, item 7). html5lib's own exceptions are not
+        caught here."""
     import html5lib
     from html5lib import html5parser
 
-    class _Parser(html5parser.HTMLParser):
+    parser_base = html5parser.HTMLParser
+    tree_class = html5lib.getTreeBuilder("etree")
+    if patched:
+        parser_base = type("_Patched", (_PatchedParserMixin, parser_base), {})
+        tree_class = _tree_class(tree_class)
+
+    class _Parser(parser_base):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if patched:
+                self.phases = {
+                    name: cls(self, self.tree)
+                    for name, cls in _private_phases().items()
+                }
+
         def mainLoop(self):
             _watch(self.tokenizer, deadline, on_token, relaxed_select)
             _counted(self.tree, deadline)
@@ -586,9 +657,9 @@ def parse(
 
     capped = False
     try:
-        tree = _Parser(
-            tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
-        ).parse(body, scripting=scripting)
+        tree = _Parser(tree=tree_class, namespaceHTMLElements=False).parse(
+            body, scripting=scripting
+        )
     except _TreeCap:
         capped = True
     if capped:

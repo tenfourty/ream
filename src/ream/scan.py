@@ -1571,6 +1571,7 @@ def _exact_views(
                         scripting=scripting,
                         relaxed_select=relaxed,
                         on_token=reader,
+                        patched=True,
                     )
                 except scanslots.ScanBusy:
                     raise  # the clock or the caps: a refusal as it is
