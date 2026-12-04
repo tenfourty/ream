@@ -296,6 +296,9 @@ def _batches(count: int, size: int):
 
 @_NEEDS_BROWSER
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
+# 300 pages in one browser: 80-115 s a batch on a loaded runner (sec run 118275), past
+# the job's 120 s per-test limit; the batch keeps its own, wider bound.
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize("batch", range(5))
 def test_what_chromium_shows_is_found_or_the_page_refused(chromium, batch, request):
     pages = _batches(1500, 300)[batch]
