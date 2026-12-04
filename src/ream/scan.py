@@ -72,6 +72,10 @@ NAMED LIMITS, what the guarantee does not reach:
     one) cuts in two (`-----BEGIN RSA <style>x</style>PRIVATE KEY-----`) is read as two runs on a
     page that needs neither the HTML pass nor the exact path, and joined only on one that does
     (the comment at `_NEVER_SHOWN`);
+  - the HTML-only view's `srcdoc` collection is a deliberate over-read: it reads an iframe inside
+    raw text a browser never shows (`<noembed>`, `<noframes>`, `<title><iframe srcdoc=...>`), so an
+    honest page that holds iframe-like text there can be refused (never a miss: no real iframe
+    needs it, `tests/test_scan_classifier.py`);
   - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
   - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
     node of the DOM, and no scan of the page's text can see it).
@@ -905,8 +909,8 @@ class _TagReader:
         # each have a real-iframe page only they read (mutant rows,
         # `tests/test_scan_classifier.py`). The HTML-only view has none: what only it reads is an
         # iframe inside raw text a browser never shows, so it can cause a refusal and never
-        # prevents a miss. Kept for now; whether to drop it is the security office's call
-        # (pending): drop it by passing no `srcdoc` from `_detag(html_only=True)`.
+        # prevents a miss: a deliberate over-read (NAMED LIMITS), pinned by
+        # `test_the_html_only_view_is_a_deliberate_over_read_no_real_iframe_needs`.
         self.text = text
         self.values = values
         self.deadline = deadline

@@ -508,40 +508,44 @@ def _found(page):
 
 _ONLY_CAUGHT_BY = {
     "text view": "iframe srcdoc split by an escaped tag",
-    "html-only view": "iframe srcdoc in a noscript",
     "html pass": "iframe srcdoc A, in a CDATA the HTML pass reads",
     "exact parse": "iframe srcdoc D, after a template and col (exact parse)",
 }
 
 
-# The HTML-only view's collection has no row: what only it reads is an iframe inside raw text a
-# browser never shows (noembed, noframes, script, title), so it can cause a refusal and never
-# prevents a miss. Kept for now; the security office's answer on dropping it is pending. When it
-# is dropped, delete this case and the collection in `_detag(html_only=True)`; if it is kept, the
-# xfail stays as the record that no real-iframe row isolates it.
-_NO_ROW = pytest.mark.xfail(
-    strict=True, reason="the HTML-only view reads only iframes a browser never shows"
-)
-
-
-@pytest.mark.parametrize(
-    "reading",
-    [
-        pytest.param(r, marks=_NO_ROW) if r == "html-only view" else r
-        for r in _SUPPRESSED
-    ],
-)
+@pytest.mark.parametrize("reading", list(_ONLY_CAUGHT_BY))
 def test_each_reading_that_collects_srcdoc_has_a_row_only_it_catches(
     monkeypatch, reading
 ):
     """Mutants: the `srcdoc` collection of one reading left out, in memory. Its row must be
-    found with it and lost without it, so the reading is not dead weight. The HTML pass and the
-    exact parse see a real iframe where the CDATA and quotes of the page are read differently by
-    the simpler readings; the HTML-only view has no such row (see `_NO_ROW`)."""
+    found with it and lost without it: a row for each reading that can catch a real iframe the
+    others miss. The HTML-only view is not one (below): it is a deliberate over-read."""
     row = _SPLIT[_ONLY_CAUGHT_BY[reading]]
     assert _found(row)
     _suppressing_docs(monkeypatch, reading)
     assert not _found(row)
+
+
+_IFRAME_ROWS = [name for name in _SPLIT if name.startswith("iframe srcdoc")]
+
+
+def test_the_html_only_view_is_a_deliberate_over_read_no_real_iframe_needs():
+    """What only the HTML-only view reads is an iframe inside raw text a browser never shows
+    (a refusal of an honest page at worst, never a miss). Pinned: with its `srcdoc` collection
+    off, every row holding a real iframe with a key is still found, a row in the context of each
+    other reading among them; and the pin can fail: with the HTML pass's collection off as well,
+    row A is lost (the HTML-only view alone does not stand in for it)."""
+    import pytest as _pytest
+
+    assert set(_ONLY_CAUGHT_BY.values()) <= set(_IFRAME_ROWS)
+    with _pytest.MonkeyPatch.context() as patch:
+        _suppressing_docs(patch, "html-only view")
+        lost = [name for name in _IFRAME_ROWS if not _found(_SPLIT[name])]
+    assert lost == []
+    with _pytest.MonkeyPatch.context() as patch:
+        _suppressing_docs(patch, "html-only view")
+        _suppressing_docs(patch, "html pass")
+        assert not _found(_SPLIT[_ONLY_CAUGHT_BY["html pass"]])
 
 
 def _nested(levels, filler):
