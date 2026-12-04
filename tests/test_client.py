@@ -1970,3 +1970,55 @@ def test_preview_escapes_script_errors_and_findings(tmp_path, monkeypatch, capsy
     err = capsys.readouterr().err
     assert err.count(_SHOWN) == 2
     _assert_only_escaped(err, "script error: ", "preview: render check, ", "no preview")
+
+
+def test_a_page_too_complex_to_check_prints_what_to_do_and_is_not_retried(
+    live, key_file, tmp_path, capsys, monkeypatch
+):
+    slept = []
+    monkeypatch.setattr(client.time, "sleep", slept.append)
+    path, _token = key_file
+    page = tmp_path / "page.html"
+    page.write_text(
+        "<!doctype html><html><body><select><option>a</select>"
+        + "<p>x</p>" * 140000
+        + "<script>if(a<b){c()}</script></body></html>"
+    )
+    rc = client.main(
+        ["--key-file", str(path), str(page), "--title", "Big", "--comments", "off"]
+    )
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "503" in err and "NOT saved" in err
+    assert "move inline scripts above the first <select>" in err
+    assert slept == []  # the same page gets the same answer: no waiting out a "deploy"
+
+
+def test_a_page_whose_forms_cannot_be_read_prints_what_to_do_and_is_not_retried(
+    live, key_file, tmp_path, capsys, monkeypatch
+):
+    slept = []
+    monkeypatch.setattr(client.time, "sleep", slept.append)
+    path, _token = key_file
+    page = tmp_path / "page.html"
+    page.write_text("<!doctype html><body>hi</body></html>")
+    rc = client.main(
+        ["--key-file", str(path), str(page), "--title", "T", "--comments", "off"]
+    )
+    assert rc == 0
+    published = json.loads(capsys.readouterr().out.strip())
+    page.write_text(
+        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        + " ".join(f"b{i}" for i in range(5000))
+        + "></body></html>"
+    )
+    for args in (
+        [str(page), "--title", "Big", "--comments", "off"],
+        [str(page), "--update", published["id"]],
+    ):
+        rc = client.main(["--key-file", str(path), *args])
+        err = capsys.readouterr().err
+        assert rc == 1
+        assert "422" in err and "NOT saved" in err and "too complex" in err
+        assert "split the page" in err
+    assert slept == []

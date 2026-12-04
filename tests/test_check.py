@@ -241,3 +241,40 @@ def test_a_scan_that_could_not_finish_is_one_line_and_not_a_pass(
     lines = captured.err.strip().splitlines()
     assert len(lines) == 1 and "not checked" in lines[0]
     assert "Traceback" not in captured.err
+
+
+def test_a_page_that_needs_html5lib_is_not_checked_here_and_not_called_too_complex(
+    tmp_path, capsys, monkeypatch
+):
+    """The agent tool has no html5lib (the `server` extra). A page that needs the exact reading
+    is not refused as too complex, which the server would not do: it is "not checked here"."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "html5lib", None)
+    page = (
+        '<svg viewBox="0 0 24 24"><title>Open</title><path d="M3 3h18v18H3z"/></svg>'
+        "<p>Status: green.</p><script>for (let i = 0; i < 3; i++) {}</script>"
+    )
+    assert client.main(["--check", _write(tmp_path, page)]) == 1
+    err = capsys.readouterr().err
+    assert "not checked" in err and "the server reads it" in err
+    assert "too complex" not in err and "simpler" not in err
+
+
+def test_a_plain_key_on_a_page_needing_html5lib_is_reported_before_not_checked(
+    tmp_path, capsys, monkeypatch
+):
+    """What the simpler readings found is said first, so the author is not sent to publish
+    a page that is refused for a key already seen."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "html5lib", None)
+    page = (
+        '<svg viewBox="0 0 24 24"><title>Open</title><path d="M3 3h18v18H3z"/></svg>'
+        "<p>-----BEGIN RSA PRIVATE KEY-----</p>"
+        "<script>for (let i = 0; i < 3; i++) {}</script>"
+    )
+    assert client.main(["--check", _write(tmp_path, page)]) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert "REFUSES" in err[0] and "private_key_header" in err[0], err
+    assert "not checked" in err[-1]

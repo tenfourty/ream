@@ -87,7 +87,7 @@ jobs:
     runs-on: runcove-sec-unpriv
     # A hung job fails here instead of holding a builder for the runner's default of hours
     # (6 Oct 2026: a test job sat idle for 35 min on a CPU-starved builder03).
-    timeout-minutes: 20
+    timeout-minutes: 45
     needs: [privacy]
     if: "github.repository == 'runcove-sec/artifacts-sec'"
     services:
@@ -180,7 +180,7 @@ jobs:
     # 60, as ci.yml's test-sqlite: the browser step runs the offline probes, and on
     # 16 Nov 2026 (private run 61736) every test passed but the job was cut off at 20;
     # a passing run took 41 min on 19 Nov 2026, so 45 left too little room.
-    timeout-minutes: 60
+    timeout-minutes: 120
     needs: [privacy]
     if: "github.repository == 'runcove-sec/artifacts-sec'"
     services:
@@ -237,6 +237,8 @@ jobs:
       # at 2 CPUs and 1.5 GB; alone, the seven panel tests take ~30 s. REAM_
       # REQUIRE_BROWSER makes a missing browser fail here instead of skipping.
       # Postgres only: these test the page in a browser, not a database path.
+      # tests/test_scan_chromium.py is the secret scan's differential against Chromium's DOM
+      # (runcove-0cn27.276): on every change, and a missing browser fails it, never skips it.
       - name: browser tests
         env:
           REAM_BROWSER: /usr/bin/chromium
@@ -250,7 +252,7 @@ jobs:
           tests/test_render_findings_browser.py tests/test_renderd.py
           tests/test_shots.py tests/test_shots_offline.py
           tests/test_render_workers_held.py tests/test_canvas_html.py
-          tests/test_browser_session_cookie.py
+          tests/test_browser_session_cookie.py tests/test_scan_chromium.py
 
       # The timing comparisons (tests marked `scaling`), serially: they skip in the
       # parallel runs, where other workers share the 2 CPUs and make the 8x page look

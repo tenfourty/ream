@@ -725,7 +725,13 @@ def _exchange(
                 {k.lower(): v for k, v in (exc.headers or {}).items()},
                 request.full_url,
             )
-            if exc.code in _ROLLING_STATUSES and attempt < _ROLLING_ATTEMPTS - 1:
+            if (
+                exc.code in _ROLLING_STATUSES
+                and attempt < _ROLLING_ATTEMPTS - 1
+                # the service's own refusal of a page it cannot check: the same page gets
+                # the same answer, so it is not a deploy to wait out
+                and (_json_object(raw) or {}).get("code") != "page_too_complex"
+            ):
                 # The service updates itself on every push, and while the new
                 # copy takes over the front door answers with its own error page
                 # -- measured 19 Sep 2026 at about a second of 502s, each
@@ -1678,10 +1684,26 @@ def _check_page(file_path: str) -> int:
     # outside agent's page passed --check and was then refused on publish with
     # a 422: this ran only the CSP half, never the scan that actually refuses.
     # Same module, same shapes file, so it cannot disagree with the service.
-    from ream import scan, scanslots  # stdlib-only; imported here to keep startup light
+    # imported here to keep startup light. The scan is stdlib-only except for the exact reading
+    # of a page the one pass cannot decide, which needs html5lib (the `server` extra): without it
+    # that page is "not checked here", not refused -- the server reads it.
+    from ream import scan, scanslots
+
+    def _report(found_list) -> None:
+        for found in found_list:
+            print(
+                f"{file_path}:{found.line}: {found.shape} -- the service REFUSES a page "
+                "carrying something shaped like a secret; remove or reword that line",
+                file=sys.stderr,
+            )
 
     try:
         secrets_found = scan.scan(body)
+    except scan.ExactPathUnavailable as exc:
+        # what the simpler readings already found is said first: a plain key is a refusal here too
+        _report(exc.findings)
+        print(f"{file_path}: not checked for secrets here -- {exc}", file=sys.stderr)
+        return 1
     except (
         scanslots.ScanBusy
     ) as exc:  # also `scan.ScanTimeout`: not scanned, so not clean
@@ -1690,12 +1712,7 @@ def _check_page(file_path: str) -> int:
             file=sys.stderr,
         )
         return 1
-    for found in secrets_found:
-        print(
-            f"{file_path}:{found.line}: {found.shape} -- the service REFUSES a page "
-            "carrying something shaped like a secret; remove or reword that line",
-            file=sys.stderr,
-        )
+    _report(secrets_found)
     for warning in findings:
         print(
             f"{file_path}:{warning.line}: {warning.shape} -- {warning.hint}",

@@ -67,6 +67,17 @@ MAX_MAXLENGTH = 10_000
 # nest two or three deep.
 MAX_NESTING = 64
 
+# What the owner of a page whose forms cannot be read gets (the 422's detail, `ream publish`, the
+# MCP tools): why, that nothing was stored, that a retry changes nothing, and what to change. It
+# names kinds of markup, never page content.
+TOO_COMPLEX_TO_READ = (
+    "this page is too complex to read for its forms, so it was NOT saved and nothing was "
+    "stored; retrying will not help, the page has to be made simpler. A tag on it is too long "
+    "or has too many attributes, or the page has too many elements to read in time. To fix it: "
+    "split the page into several pages, or cut the number of elements, and the attributes and "
+    "length of any one tag."
+)
+
 # A cheap test before any parse: most pages have no control at all.
 _MAYBE = re.compile(
     r"data-artifact-form|<(?:input|textarea|select|button)\b", re.IGNORECASE
@@ -614,8 +625,7 @@ def parse(body: str) -> Parsed:
         # A page whose forms cannot be read is refused like one whose forms cannot be
         # stored, never published with forms nothing reads.
         raise FormRefused(
-            "a tag on this page is too long or has too many attributes, or the page"
-            " takes too long to read, for its forms to be read: nothing was stored",
+            TOO_COMPLEX_TO_READ,
             line=walk.getpos()[0],
         ) from None
     return Parsed([_build_form(f) for f in walk.forms], walk.stray_line)

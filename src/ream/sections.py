@@ -19,8 +19,6 @@ element is not an element, and a regex cannot tell.
 from __future__ import annotations
 
 import contextlib
-import functools
-import gc
 import hashlib
 import logging
 import os
@@ -28,7 +26,7 @@ import re
 import traceback
 from dataclasses import dataclass
 
-from ream import scan, scanslots, settings
+from ream import htmltree, scan, scanslots, settings
 from ream.htmlbound import BoundedParser, Budget, TooComplex, is_digit_limit, unescape
 
 _log = logging.getLogger("ream.sections")
@@ -536,191 +534,14 @@ def _deadline() -> scan._Deadline:
     return scan._Deadline(scan.SCAN_CPU_SECONDS, wall)
 
 
-# How many of html5lib's tokenizer steps (and tokens and queued errors) go by between
-# two looks at the clock. A step is one call of a tokenizer state (a run of characters,
-# not a token): a start tag of 60,000 attributes is one token but some 180,000 steps, and
-# html5lib compares each new attribute name with every earlier one inside it, so only a
-# check between steps can stop it. Each step's own work is bounded by the page cap (one
-# comparison loop or one string join over at most SECTION_PAGE_MAX). Two things a step
-# could queue without bound: the input stream's per-character error list, switched off
-# (`_watch`); and the tokenizer's own queue (one error per NUL inside CDATA, say),
-# whose items `__iter__` counts toward the same look as it yields them. The tree
-# builder's work for ONE token is the third, and a token can cost much: html5lib's rebuild
-# of the active formatting elements tested every stale entry against the whole stack of
-# open elements, and `elementInScope` walks that stack up to 12 times for one `</h1>`.
-# So the clock is looked at after every token the tokenizer yields, in `_reconstruct`
-# (a set lookup instead of the list scans) and before every `elementInScope`. Work
-# between two looks is then one call of html5lib's own tree code over at most the page
-# cap: the longest gap measured is under half a second of CPU (0.40 s, from a
-# garbage-collection pass after the parse; 0.23 s inside the parse), over pages of 60,000 to 140,000 open
-# elements built to stress each path (`</h1>`, `</p>`, `</y>`, `<li>`, `</body>`,
-# foster parenting, adoption agency, formatting rebuild:
-# `tests/test_sections.py::test_the_clock_is_looked_at_often_inside_the_tree_work`). Not every
-# list walk of html5lib's tree builder has a look of its own (the adoption agency's
-# `index` calls, an unmatched end tag's walk): each runs once or a bounded few times per
-# token, over the stack, and the per-token look bounds the rest.
-_CHECK_EVERY = 64
-
-# What one slot's section readings may build, in tree nodes and in attribute entries, counted
-# together over every parse the slot makes (`verify` parses twice and keeps the first tree).
-# Neither the page cap nor the clock bounds it: html5lib re-opens every stale formatting
-# element at each paragraph, so a few hundred distinct `<b x=i>` tags and a thousand `<p>`
-# build hundreds of thousands of nodes from 9 KB (560,000 nodes, 496 MB peak), and each
-# re-opened element copies its whole attribute dictionary, so a few wide tags do the same
-# with entries. A node is an element or a comment; an entry is one attribute of an element,
-# charged where the tree builder sets it and where it copies it (`_counted`: the rebuild's
-# and the adoption agency's copies are counted too). No real page is near either: the
-# pages agents update run 40-140 KB with one element to 30 bytes or more (about 17,000 nodes
-# and 65,000 entries at the 512 KB cap), and the stress pages below (up to 140,000 open
-# elements) stay under them. Past either the reading ends as it does past its deadline:
-# `scan.ScanTimeout`.
-MAX_TREE_NODES = 150_000
-MAX_TREE_ATTRS = 300_000
-
-
-@functools.cache
-def _watched_class():
-    from html5lib import _tokenizer
-
-    class _WatchedTokenizer(_tokenizer.HTMLTokenizer):
-        # html5lib's loop reads `self.state` once per step and calls it, so reading it
-        # is the one place every step passes through. Assigning it is unchanged.
-        @property
-        def state(self):
-            self._tick()
-            return self._state
-
-        @state.setter
-        def state(self, value) -> None:
-            self._state = value
-
-        def _tick(self) -> None:
-            self._steps += 1
-            if not self._steps % _CHECK_EVERY:
-                scan._check_deadline(self._deadline)
-
-        def __iter__(self):
-            # Every token and every parse error that comes out counts as a step and is
-            # followed by a look at the clock (the tree work for one token can be long), so a
-            # queue that one step filled is drained under the clock as well.
-            for item in super().__iter__():
-                self._tick()
-                scan._check_deadline(self._deadline)
-                yield item
-
-    return _WatchedTokenizer
-
-
-def _reconstruct(tree, deadline):
-    """html5lib's `reconstructActiveFormattingElements` with the same result, but one pass
-    over the open elements to build a set of them (its own tests every stale entry against
-    the list: entries x open elements per call, minutes on a page under the cap), and a
-    look at the clock on each call and every `_CHECK_EVERY` entries it re-opens."""
-    from html5lib.treebuilders.base import Marker
-
-    active = tree.activeFormattingElements
-    if not active:
-        return
-    scan._check_deadline(deadline)
-    marker = Marker
-    i = len(active) - 1
-    entry = active[i]
-    if entry is marker or entry in tree.openElements:
-        return
-    open_ids = {id(e) for e in tree.openElements}
-    while entry is not marker and id(entry) not in open_ids:
-        if i == 0:
-            i = -1
-            break
-        i -= 1
-        entry = active[i]
-        if not i % _CHECK_EVERY:
-            scan._check_deadline(deadline)
-    while True:
-        i += 1
-        entry = active[i]
-        clone = entry.cloneNode()
-        element = tree.insertElement(
-            {
-                "type": "StartTag",
-                "name": clone.name,
-                "namespace": clone.namespace,
-                "data": clone.attributes,
-            }
-        )
-        active[i] = element
-        if element == active[-1]:
-            break
-        if not i % _CHECK_EVERY:
-            scan._check_deadline(deadline)
-
-
-def _in_scope(tree, deadline, original, *args, **kwargs):
-    """`elementInScope`, after a look at the clock: html5lib calls it several times for one
-    token (12 for each `</h1>`), each walking the whole stack of open elements."""
-    scan._check_deadline(deadline)
-    return original(*args, **kwargs)
-
-
-def _watch(tokenizer, deadline) -> None:
-    """Make `tokenizer` (html5lib's) ask about `deadline` every `_CHECK_EVERY` steps.
-    Done by changing its class, because html5lib makes the tokenizer itself and offers
-    no way to give it another. Also stops the input stream from queueing one parse error
-    per control character (`reportCharacterErrors`): a page of 500,000 of them queued as
-    many errors inside one step, drained in quadratic time. Nothing here reads parse
-    errors, so the tree is the same (`tests/test_sections.py`)."""
-    watched = _watched_class()
-    if not isinstance(tokenizer, watched):
-        tokenizer.__class__ = watched
-        # What was assigned to `state` so far is in the instance; the property reads `_state`.
-        tokenizer._state = tokenizer.__dict__.pop("state")
-    tokenizer._steps = 0
-    tokenizer._deadline = deadline
-    tokenizer.stream.reportCharacterErrors = None
-
-
-class _TreeCap(Exception):
-    """The tree passed its node or attribute limit (private: `_parse` turns it into
-    `scan.ScanTimeout` once the half-built tree is out of reach)."""
-
-
-def _counted(tree, deadline) -> None:
-    """Make `tree`'s element and comment classes charge `deadline` (the slot's budget, so
-    both parses of a `verify` share it) for each node, and the element class for each
-    attribute entry set or copied, ending the parse with `_TreeCap` past the limits.
-    Subclasses, so the copies that `cloneNode` makes (it builds `type(self)`) are charged too."""
-
-    def charge(nodes: int, attrs: int) -> None:
-        deadline.nodes += nodes
-        deadline.attrs += attrs
-        if deadline.nodes > MAX_TREE_NODES or deadline.attrs > MAX_TREE_ATTRS:
-            raise _TreeCap
-
-    class Comment(tree.commentClass):
-        def __init__(self, *args, **kwargs):
-            charge(1, 0)
-            super().__init__(*args, **kwargs)
-
-    base = tree.elementClass
-
-    class Element(base):
-        def __init__(self, *args, **kwargs):
-            charge(1, 0)
-            super().__init__(*args, **kwargs)
-
-        def _set_attributes(self, attributes):
-            charge(0, len(attributes) if attributes else 0)
-            base.attributes.fset(self, attributes)
-
-        attributes = property(base.attributes.fget, _set_attributes)
-
-        def cloneNode(self):
-            # copies the dictionary without the setter
-            charge(0, len(self._element.attrib))
-            return super().cloneNode()
-
-    tree.elementClass = Element
-    tree.commentClass = Comment
+# The bounded parse itself (the clock looks, the node and attribute caps, html5lib's patches)
+# is `htmltree`, shared with the secret scan's exact path; `_parse` is this module's way into
+# it: the page cap and the refusals a section reading answers.
+_CHECK_EVERY = htmltree._CHECK_EVERY
+MAX_TREE_NODES = htmltree.MAX_TREE_NODES
+MAX_TREE_ATTRS = htmltree.MAX_TREE_ATTRS
+_watch = htmltree._watch
+_reconstruct = htmltree._reconstruct
 
 
 def _parse(body: str, deadline: scan._Deadline):
@@ -736,29 +557,9 @@ def _parse(body: str, deadline: scan._Deadline):
             f"pages up to {SECTION_PAGE_MAX // 1024} KB -- read or republish the "
             "whole page instead"
         )
-    import html5lib
-    from html5lib import html5parser
-
-    class _Parser(html5parser.HTMLParser):
-        def mainLoop(self):
-            _watch(self.tokenizer, deadline)
-            _counted(self.tree, deadline)
-            self.tree.reconstructActiveFormattingElements = functools.partial(
-                _reconstruct, self.tree, deadline
-            )
-            self.tree.elementInScope = functools.partial(
-                _in_scope, self.tree, deadline, self.tree.elementInScope
-            )
-            super().mainLoop()
-
-    capped = False
     try:
         with _html5lib_refusal():
-            tree = _Parser(
-                tree=html5lib.getTreeBuilder("etree"), namespaceHTMLElements=False
-            ).parse(body)
-    except _TreeCap:
-        capped = True
+            return htmltree.parse(body, deadline)
     except ValueError as exc:
         # html5lib reads a decimal reference with `int()`, which refuses over 4300
         # digits (`sys.get_int_max_str_digits()`): a page it cannot read, not a 500.
@@ -766,14 +567,6 @@ def _parse(body: str, deadline: scan._Deadline):
         if not is_digit_limit(exc):
             raise
         raise _too_complex() from None
-    if capped:
-        # Out of the except block the half-built tree is unreferenced, but its nodes point at
-        # each other, so it stays allocated until the cyclic collector runs: run it before
-        # the slot is given back.
-        gc.collect()
-        raise scan.ScanTimeout from None
-    scan._check_deadline(deadline)
-    return tree
 
 
 def _render(root, deadline) -> str:

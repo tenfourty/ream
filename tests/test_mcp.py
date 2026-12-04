@@ -2014,3 +2014,58 @@ def test_a_section_update_answers_its_page_url_bare(client, on, token, db):
     assert not error, out
     assert out["id"] == page and out["page_url"] == store.page_url_for(page)
     assert out["next"] == mcp_tools._NEXT_UPDATE
+
+
+def test_a_page_too_complex_to_check_is_a_tool_error_with_what_to_do(
+    client, on, token, db
+):
+    page = (
+        "<!doctype html><html><body><select><option>a</select>"
+        + "<p>"
+        + "x" * 1_100_000
+        + "</p>"
+        + "<script>if(a<b){c()}</script></body></html>"
+    )
+    for tool, args in (
+        ("publish_page", {"title": "Big", "body": page}),
+        ("update_page", None),
+    ):
+        if args is None:
+            made = tool_ok(
+                client, token, "publish_page", title="t", body=PAGE.format(1)
+            )
+            args = {
+                "page_id": made["id"],
+                "body": page,
+                "expected_revision": made["revision"],
+            }
+        error, text = call_tool(client, token, tool, **args)
+        assert error
+        assert "NOT saved" in text and "nothing was stored" in text
+        assert "move inline scripts above the first <select>" in text
+
+
+def test_a_page_whose_forms_cannot_be_read_is_a_tool_error_with_what_to_do(
+    client, on, token, db
+):
+    page = (
+        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        + " ".join(f"b{i}" for i in range(5000))
+        + "></body></html>"
+    )
+    made = tool_ok(client, token, "publish_page", title="t", body=PAGE.format(1))
+    for tool, args in (
+        ("publish_page", {"title": "Big", "body": page}),
+        (
+            "update_page",
+            {
+                "page_id": made["id"],
+                "body": page,
+                "expected_revision": made["revision"],
+            },
+        ),
+    ):
+        error, text = call_tool(client, token, tool, **args)
+        assert error
+        assert "too complex" in text and "NOT saved" in text
+        assert "retrying will not help" in text and "split the page" in text

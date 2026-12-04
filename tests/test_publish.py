@@ -1022,3 +1022,124 @@ def test_the_concurrency_token_still_separates_two_versions_with_the_same_bytes(
         headers=headers,
     )
     assert stale.status_code == 409, "a write against the first revision was accepted"
+
+
+def _too_complex_page() -> str:
+    """A select, then 1.1 MiB, then an inline script with a `<`: the page the exact reading
+    must take and its 1 MiB cap refuses (synthetic)."""
+    return (
+        "<!doctype html><html><body><select><option>a</select>"
+        + "<p>x</p>" * 140000
+        + "<script>if(a<b){c()}</script></body></html>"
+    )
+
+
+def test_a_page_too_complex_to_check_is_refused_with_what_to_do(client, db):
+    token, _ = keys.mint(db, agent="seat")
+    response = client.post(
+        "/api/v1/pages",
+        json={"title": "Big", "body": _too_complex_page()},
+        headers=auth(token),
+    )
+    assert response.status_code == 503
+    assert "retry-after" not in response.headers
+    body = response.json()
+    assert body["code"] == "page_too_complex"
+    assert "NOT saved" in body["detail"]
+    assert "move inline scripts above the first <select>" in body["detail"]
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert not (listed if isinstance(listed, list) else listed.get("pages"))
+
+
+def test_a_page_past_the_tree_caps_is_refused_as_too_complex_not_retried(
+    client, db, monkeypatch
+):
+    from ream import htmltree
+
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 50)
+    token, _ = keys.mint(db, agent="seat")
+    page = (
+        "<!doctype html><html><body><select></select><script>a<b</script>"
+        + "<i>" * 100
+        + "</body></html>"
+    )
+    response = client.post(
+        "/api/v1/pages", json={"title": "Big", "body": page}, headers=auth(token)
+    )
+    assert response.status_code == 503
+    assert "retry-after" not in response.headers
+    assert response.json()["code"] == "page_too_complex"
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert not (listed if isinstance(listed, list) else listed.get("pages"))
+
+
+def test_a_page_whose_exact_reading_runs_out_of_cpu_is_refused_as_too_complex(
+    client, db, monkeypatch
+):
+    """The thread's CPU clock firing inside the exact parse: 503 `page_too_complex`, no
+    Retry-After (a retry takes as long again); stored nothing."""
+    from ream import htmltree, scan
+
+    real = htmltree.parse
+    seen = []
+
+    def parse(body, deadline, **kwargs):
+        deadline.cpu_until = float(
+            "-inf"
+        )  # the simple views have passed; it runs out here
+        try:
+            return real(body, deadline, **kwargs)
+        except scan.ScanTimeout as exc:
+            seen.append(type(exc))
+            raise
+
+    monkeypatch.setattr(htmltree, "parse", parse)
+    token, _ = keys.mint(db, agent="seat")
+    page = "<!doctype html><html><body><svg><desc></svg><style>a<b x=</style></body></html>"
+    response = client.post(
+        "/api/v1/pages", json={"title": "Slow", "body": page}, headers=auth(token)
+    )
+    assert seen == [scan.ScanCpuTimeout]
+    assert response.status_code == 503
+    assert "retry-after" not in response.headers
+    assert response.json()["code"] == "page_too_complex"
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert not (listed if isinstance(listed, list) else listed.get("pages"))
+
+
+def _forms_too_complex_page() -> str:
+    """A select, then a tag of 5000 attributes with a `>` in a quote before them: a page the
+    forms reader gives up on (synthetic; the secret scan reads it fine)."""
+    return (
+        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        + " ".join(f"b{i}" for i in range(5000))
+        + "></body></html>"
+    )
+
+
+def test_a_page_whose_forms_cannot_be_read_is_refused_with_what_to_do(client, db):
+    token, _ = keys.mint(db, agent="seat")
+    made = _make(client, token)
+    for response in (
+        client.post(
+            "/api/v1/pages",
+            json={"title": "Big", "body": _forms_too_complex_page()},
+            headers=auth(token),
+        ),
+        client.patch(
+            f"/api/v1/pages/{made['id']}",
+            json={
+                "body": _forms_too_complex_page(),
+                "expected_revision": made["revision"],
+            },
+            headers=auth(token),
+        ),
+    ):
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert detail["field"] == "body"
+        assert "too complex" in detail["detail"] and "NOT saved" in detail["detail"]
+        assert "retrying will not help" in detail["detail"]
+        assert "split the page" in detail["detail"]
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert len(listed if isinstance(listed, list) else listed["pages"]) == 1

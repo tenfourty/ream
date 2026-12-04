@@ -1,0 +1,538 @@
+"""The exact path of the scan (`scan._exact_views`): a page the one-pass reading cannot decide is
+read as a bounded html5lib parse reads it, or refused. Held here: the pages earlier rounds found
+hidden (p3-p6, round 3's mix, combo, combo2, vals and oldinv), a page for each html5lib patch,
+every bound (one row each: a refusal, never a pass, never the simple views alone), the slot a small
+page takes, and no `Retry-After` for what retrying cannot help."""
+
+import pytest
+
+from ream import scan, scanslots
+
+pytest.importorskip("html5lib")
+
+AWS = "AKIA" + "IOSFODNN7EXAMPLE"
+H1, H2 = "-----BEGIN RSA ", "PRIVATE KEY-----"
+HEADER = {"private_key_header", "rsa_private_key_header"}
+CORE_H = f'<![CDATA[>{H1}<i x=">"><style><i x="]]></style>{H2}">'
+CORE_A = '<![CDATA[>AKIA<i x=">"><style><i x="]]></style>IOSFODNN7EXAMPLE">'
+VALUE = "AKIA&#73;OSFODNN7EXAMPLE"
+# the exact path is for a page the tree decides: an island broken by a `desc`, then a style
+# holding a `<`
+UNDECIDED = '<svg><desc></svg><style>a<b x="</style>' + AWS
+
+
+def _shapes(page: str) -> set[str]:
+    return {f.shape for f in scan._scan(page, None)}
+
+
+def _found(page: str) -> None:
+    assert "aws_access_key_id" in _shapes(page), page
+
+
+def _found_header(page: str) -> None:
+    assert HEADER <= _shapes(page), page
+
+
+# ---- the pages of rounds 3 and 4 --------------------------------------------------------------
+
+P3 = [  # an HTML element inside an HTML integration point, then CDATA
+    "<svg><title><body>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></title></svg>",
+    "<svg><title><td>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></title></svg>",
+    "<math><style><mi><body>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></mi></style></math>",
+    "<svg><foreignObject><body>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></foreignObject></svg>",
+]
+P4 = [  # the html stack outside foreign content (p, h1, dd, a opened and closed in it)
+    "<svg><title><p><div></div>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></title></svg>",
+    "<svg><title><h1><h2></h2>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></title></svg>",
+    "<svg><title><dd><dt></dt>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></title></svg>",
+    "<svg><title><a><a></a>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></title></svg>",
+    "<svg><foreignObject><p><div></div>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></foreignObject></svg>",
+]
+P5 = [  # an end tag that matches no open island element
+    "<div><svg></div>" + CORE_A,
+    "<b><svg></b>" + CORE_A,
+    "<span><math></span>" + CORE_A,
+    "<p><svg><g></p>" + CORE_A,
+]
+P6 = [  # `<!-->` in a script's double-escaped state
+    "<script><!--<script><!--></script>" + CORE_A,
+    "<script><!--<script>-->x</script>" + CORE_A,
+]
+MIX = [  # CDATA read as a bogus comment, and a raw-text element
+    f'<![CDATA[>AKIA<i x=">"><{e}><i x="]]></{e}>IOSFODNN7EXAMPLE">'
+    for e in ("style", "title", "textarea")
+]
+COMBO = [  # CDATA a section in svg, and a name that is not raw text there
+    f'<svg><text><![CDATA[{H1}]]><{e}><g x="</{e}>">{H2}</g></{e}></text></svg>'
+    for e in ("xmp", "style")
+]
+VALS = [  # attribute values the tokenizer decodes
+    f'<svg><style><a title="{VALUE}">x</a>',
+    f'<select><xmp></select><a title="{VALUE}">x</a>',
+    f'<![CDATA[><a title="{VALUE}">x</a>]]>',
+]
+
+
+@pytest.mark.parametrize("page", P3 + P4[:5] + P5 + P6 + MIX + VALS)
+def test_what_earlier_rounds_found_hidden_is_found(page):
+    _found(page)
+
+
+@pytest.mark.parametrize("page", COMBO)
+def test_cdata_in_svg_then_a_non_raw_element(page):
+    _found_header(page)
+
+
+def test_a_header_in_an_attribute_inside_svg_style():
+    _found_header('<svg><style><a title="-----BEGIN RSA PRIVATE&#32;KEY-----">x</a>')
+    _found_header(CORE_H)
+
+
+def test_a_character_the_old_rule_did_not_know_is_still_removed():
+    _found('<![CDATA[>AKIA<style><i x="]]></style>⁢IOSFODNN7EXAMPLE">')
+
+
+def test_a_key_in_an_unmatched_end_tag_with_the_wrong_element_is_not_invented():
+    # `<span>` then `</b>` in an svg title: CDATA there is a comment in html, so no key
+    page = "<svg><title><span></b>AKIA<![CDATA[IOSFODNN7EXAMPLE]]></title></svg>"
+    assert "aws_access_key_id" not in _shapes(page)
+
+
+def test_a_reference_is_decoded_once():
+    # `&amp;#73;` is the text `&#73;`, not `I`
+    assert "aws_access_key_id" not in _shapes(
+        '<svg><desc></svg><style>a<b x="</style><p>AKIA&amp;#73;OSFODNN7EXAMPLE</p>'
+    )
+
+
+def test_the_line_of_a_finding_is_the_line_it_is_on():
+    page = "\n\n" + UNDECIDED.replace(AWS, "\n\n" + AWS)
+    lines = {f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"}
+    assert lines == {5}
+
+
+# ---- a page for each patch of html5lib (`htmltree`) --------------------------------------------
+
+
+def test_a_special_element_stops_an_end_tag_so_the_svg_stays_open_and_cdata_is_a_section():
+    # `</svg>` cannot close the svg through `details` (special in the spec, not in html5lib 1.1)
+    page = "<div><svg><desc><details></svg><svg><![CDATA[AKIA]]>IOSFODNN7EXAMPLE</svg>"
+    _found(page)
+
+
+def test_a_search_closes_a_p_so_a_foreign_end_tag_is_read_in_the_right_place():
+    _found("<p><search>AKIA<svg><desc></svg><![CDATA[IOS]]>FODNN7EXAMPLE")
+
+
+def test_a_template_scope_and_end_tag():
+    _found("<div><template><svg><desc></template>AKIA<![CDATA[IOS]]>FODNN7EXAMPLE")
+
+
+def test_an_end_br_in_svg_leaves_it_before_cdata():
+    _found("<svg></br>AKIA<![CDATA[IOS]]>FODNN7EXAMPLE")
+
+
+def test_a_select_read_as_html5lib_and_as_the_current_spec_are_both_read():
+    # in the legacy select the `<style>` is ignored (its text is text), in the current one it is
+    # an element: the key is whole in one reading and in the other
+    _found("<select>AKIA<style>IOS</style>FODNN7EXAMPLE")
+    _found("<select><option>AKIA<style>x</style>IOSFODNN7EXAMPLE</select>")
+
+
+def test_scripts_on_and_off_are_both_read():
+    _found("<svg><desc></svg><noscript>AKIA<b>IOSFODNN7EXAMPLE</b></noscript>")
+    _found('<svg><desc></svg><noscript><b x="a">AKIA</b>IOS</noscript>FODNN7EXAMPLE')
+
+
+# ---- the bounds: a refusal, one row each --------------------------------------------------------
+
+
+def test_over_the_input_cap_the_page_is_refused(monkeypatch):
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", len(UNDECIDED) - 1)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(UNDECIDED, None)
+
+
+def test_the_input_cap_counts_every_parse(monkeypatch):
+    page = "<noscript><select>" + UNDECIDED  # four parses of the page
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", len(page) * 3)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", len(page) * 4)
+    scan._scan(page, None)
+
+
+def test_the_node_cap_is_a_refusal(monkeypatch):
+    from ream import htmltree
+
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 3)
+    with pytest.raises(scanslots.ScanBusy):
+        scan._scan(UNDECIDED, None)
+
+
+def test_a_cap_refusal_is_too_complex_not_a_timeout(monkeypatch):
+    """The node and attribute caps end a parse that no retry will fit: `ScanTooComplex` (no
+    `Retry-After`, code `page_too_complex`), never `ScanTimeout`. The clock stays a timeout."""
+    from ream import htmltree
+
+    page = "<select></select><script>a<b</script>" + "<i>" * 40
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 20)
+    with pytest.raises(scan.ScanTooComplex) as nodes:
+        scan._scan(page, None)
+    assert not isinstance(nodes.value, scan.ScanTimeout)
+    assert nodes.value.retry_after is None
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 150_000)
+    monkeypatch.setattr(htmltree, "MAX_TREE_ATTRS", 1)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page.replace("<i>", "<i a=1 b=2>"), None)
+    monkeypatch.setattr(htmltree, "MAX_TREE_ATTRS", 300_000)
+    scan._scan(page, None)  # the same page under the real caps is read
+    with pytest.raises(scan.ScanTimeout):  # and the clock is still a timeout
+        scan._scan(page, scan._Deadline(-1.0, -1.0))
+
+
+def test_the_attribute_cap_is_a_refusal(monkeypatch):
+    from ream import htmltree
+
+    monkeypatch.setattr(htmltree, "MAX_TREE_ATTRS", 1)
+    page = '<svg><desc></svg><style>a<b x="</style><p a=1 b=2 c=3>' + AWS
+    with pytest.raises(scanslots.ScanBusy):
+        scan._scan(page, None)
+
+
+def test_the_clock_is_a_refusal():
+    with pytest.raises(scan.ScanTimeout):
+        scan._scan(UNDECIDED, scan._Deadline(-1.0, -1.0))
+
+
+# an svg holding a title breaks its island, so the rest of the page is read by the tree: a later
+# script with a `<` then needs the exact reading and its 1 MiB cap
+_SVG_TITLE = "<svg><title>icon</title></svg>"
+_LATER_SCRIPT = "<script>if(a<b){}</script>"
+
+
+def test_an_svg_with_a_title_puts_a_later_script_with_a_lt_on_the_exact_path(
+    monkeypatch,
+):
+    filler = "<p>x</p>" * 20
+    page = _SVG_TITLE + filler + _LATER_SCRIPT
+    plain = "<svg></svg>" + filler + _LATER_SCRIPT
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", len(plain) - 1)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)
+    scan._scan(plain, None)  # no title: the one-pass reading decides it, no cap applies
+
+
+# What the refusal text names as breaking an svg's or math's island, one row each: placed
+# before a script with a `<` the page needs the exact reading, placed after it, it does not.
+_BREAKERS = {
+    "svg title": "<svg><title>t</title></svg>",
+    "svg desc": "<svg><desc>t</desc></svg>",
+    "svg foreignObject": "<svg><foreignObject></foreignObject></svg>",
+    "svg style": "<svg><style>.a{fill:red}</style></svg>",
+    "svg script": "<svg><script></script></svg>",
+    "svg textarea": "<svg><textarea></textarea></svg>",
+    "svg iframe": "<svg><iframe></iframe></svg>",
+    "math mi": "<math><mi>x</mi></math>",
+    "math mo": "<math><mo>+</mo></math>",
+    "math mn": "<math><mn>1</mn></math>",
+    "math ms": "<math><ms>s</ms></math>",
+    "math mtext": "<math><mtext>t</mtext></math>",
+    "math annotation-xml": "<math><annotation-xml></annotation-xml></math>",
+    "svg div": "<svg><div></div></svg>",
+    "svg p": "<svg><p></p></svg>",
+    "svg span": "<svg><span></span></svg>",
+    "svg b": "<svg><b></b></svg>",
+    "svg i": "<svg><i></i></svg>",
+    "svg br": "<svg><br></svg>",
+    "an end tag not open inside it": "<svg></p></svg>",
+}
+
+
+@pytest.mark.parametrize("breaker", sorted(_BREAKERS))
+def test_each_named_island_breaker_before_a_script_needs_the_exact_reading(
+    monkeypatch, breaker
+):
+    markup = _BREAKERS[breaker]
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", 10)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(markup + _LATER_SCRIPT, None)
+    scan._scan(
+        _LATER_SCRIPT + markup, None
+    )  # after the script: the one-pass reading decides
+
+
+@pytest.mark.parametrize("quiet", ["<svg><a></a></svg>", "<svg><g><path/></g></svg>"])
+def test_an_svg_without_a_breaker_does_not_need_the_exact_reading(monkeypatch, quiet):
+    """Pins that the text does not say "any HTML element": an `<a>` in an svg breaks nothing."""
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", 10)
+    scan._scan(quiet + _LATER_SCRIPT, None)
+
+
+def test_the_refusal_text_names_the_island_breakers():
+    text = str(scan.ScanTooComplex())
+    for name in (
+        "<title>",
+        "<desc>",
+        "<foreignObject>",
+        "<style>",
+        "<script>",
+        "<mi>",
+        "<annotation-xml>",
+        "<div>",
+        "<br>",
+        "end tag of an element not open",
+    ):
+        assert name in text
+    assert "any HTML element" not in text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        AssertionError("x"),
+        ValueError("x"),
+        RecursionError(),
+        KeyError("x"),
+        MemoryError(),
+    ],
+)
+def test_any_html5lib_exception_is_a_refusal_never_the_simple_views(monkeypatch, error):
+    from ream import htmltree
+
+    def broken(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(htmltree, "parse", broken)
+    # the key is plain in the page: the simple views would find it, and are not the answer
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(UNDECIDED, None)
+
+
+def test_a_page_html5lib_asserts_on_is_a_refusal():
+    # a foreign `select` under an HTML integration point, then a table (`sections`' own case)
+    page = "<svg><foreignObject><svg><select><table>" + "<style>a<b x='</style>" + AWS
+    try:
+        scan._scan(page, None)
+    except scanslots.ScanBusy:
+        return
+    # not every html5lib raises on it: the page is then found
+    assert "aws_access_key_id" in _shapes(page)
+
+
+def test_the_refusal_is_not_retryable_but_the_clock_is():
+    assert scan.ScanTooComplex.retry_after is None
+    assert scan.ScanTimeout.retry_after == scanslots.RETRY_AFTER_SECONDS
+
+
+# ---- the slot -------------------------------------------------------------------------------
+
+
+def test_the_exact_path_takes_a_slot_even_for_a_small_page(monkeypatch):
+    sizes = []
+    real = scanslots.slot
+
+    def recording(size):
+        sizes.append(size)
+        return real(size)
+
+    monkeypatch.setattr(scanslots, "slot", recording)
+    assert len(UNDECIDED) < scanslots.SMALL_PAGE
+    scan.scan(UNDECIDED)
+    assert any(size > scanslots.SMALL_PAGE for size in sizes)
+
+
+def test_a_page_the_one_pass_decides_takes_no_second_slot(monkeypatch):
+    sizes = []
+    real = scanslots.slot
+
+    def recording(size):
+        sizes.append(size)
+        return real(size)
+
+    monkeypatch.setattr(scanslots, "slot", recording)
+    scan.scan("<p>" + AWS)
+    assert all(size <= scanslots.SMALL_PAGE for size in sizes)
+
+
+def test_a_busy_server_refuses_the_exact_path(monkeypatch):
+    import contextlib
+
+    @contextlib.contextmanager
+    def busy(size):
+        if size > scanslots.SMALL_PAGE:
+            raise scanslots.ScanBusy
+        yield
+
+    monkeypatch.setattr(scanslots, "slot", busy)
+    with pytest.raises(scanslots.ScanBusy):
+        scan.scan(UNDECIDED)
+
+
+# ---- no Retry-After for a page that retrying cannot help --------------------------------------
+
+
+def _answer(exc):
+    from fastapi import FastAPI
+    from starlette.testclient import TestClient
+
+    from ream import app as app_module
+
+    app = FastAPI()
+    app_module._refuse_busy_scans(app)
+
+    @app.get("/")
+    def route():
+        raise exc
+
+    return TestClient(app).get("/")
+
+
+def test_too_complex_answers_503_without_retry_after():
+    answer = _answer(scan.ScanTooComplex())
+    assert answer.status_code == 503
+    assert "retry-after" not in answer.headers
+    assert "retrying will not help" in answer.json()["detail"]
+
+
+@pytest.mark.parametrize("exc", [scan.ScanTimeout(), scanslots.ScanBusy()])
+def test_busy_and_timeout_keep_retry_after(exc):
+    answer = _answer(exc)
+    assert answer.status_code == 503
+    assert answer.headers["retry-after"] == str(scanslots.RETRY_AFTER_SECONDS)
+
+
+# ---- every patch of `htmltree` changes what the scan finds ------------------------------------
+# One page for each numbered patch (the docstring of `htmltree`): the key is found in one of the
+# two readings only, with every patch and with that one patch left out (`htmltree._SKIP`), so
+# no patch is carried by a tree-level test alone. (Where the patch keeps an element open the
+# CDATA is a section, and the key in `_CA` is split by markup there.)
+_CA = '<![CDATA[>AKIA<i x=">"><style><i x="]]></style>IOSFODNN7EXAMPLE">'
+# patch 8: the textarea is ignored (a template is current in a column group), so the style
+# split key below reads as one (13.2.6.4.12)
+_KS = "<style><!--</style>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----<style>--></style>"
+PATCH_PAGES = {
+    1: "<span><main><svg></span>" + _CA,
+    2: "<search><div><math><svg></svg></search>" + _CA,
+    3: "<ruby><rb><rt><svg></rb>" + _CA,
+    4: "<svg></p><noscript><command>" + _CA,
+    5: "<search><template><frameset><div><head><br><body>" + _CA,
+    6: "</select><summary></svg><desc><math></p>" + _CA,
+    7: "<select><source></template><frameset><a>"
+    + _CA
+    + "<frameset><template><command>",
+    8: "<svg><![CDATA[x]]></svg><p>x<template><col><textarea></template>" + _KS,
+}
+_PATCH_SHAPE = {8: "rsa_private_key_header"}
+
+
+@pytest.mark.parametrize("patch", sorted(PATCH_PAGES))
+def test_each_patch_changes_what_the_scan_finds(monkeypatch, patch):
+    from ream import htmltree
+
+    page = PATCH_PAGES[patch]
+    monkeypatch.setattr(htmltree, "_private", None)
+    try:
+        shape = _PATCH_SHAPE.get(patch, "aws_access_key_id")
+        with_all = shape in _shapes(page)
+        monkeypatch.setattr(htmltree, "_SKIP", frozenset([patch]))
+        htmltree._private = None
+        without = shape in _shapes(page)
+    finally:
+        htmltree._private = None  # the next parse builds the full set again
+    assert with_all != without, f"patch {patch} changes nothing the scan finds"
+
+
+# ---- what the owner of a refused page reads ---------------------------------------------------
+
+
+def test_the_refusal_says_what_to_do_and_names_the_commonest_cause_first():
+    text = str(scan.ScanTooComplex())
+    assert "NOT saved" in text and "nothing was stored" in text
+    assert "retrying will not help" in text
+    # the commonest cause, before any other
+    first = text.index("<script>")
+    assert first < text.index("<svg>") and "after a <select>" in text
+    # the other kinds of markup, and each way out
+    for kind in ("<noscript>", "<template>", "CDATA", "srcdoc", "1 MiB"):
+        assert kind in text
+    for fix in (
+        "move inline scripts above the first <select>",
+        "split the page",
+        "SVGs",
+    ):
+        assert fix in text
+    assert _answer(scan.ScanTooComplex()).json()["code"] == "page_too_complex"
+    assert "code" not in _answer(scan.ScanTimeout()).json()
+
+
+# ---- the CPU clock inside the exact reading: too complex; the wall backstop: a timeout --------
+
+
+def _clock_fires_in_the_parse(monkeypatch, which):
+    """Make `which` ("cpu_until" or "wall_until") run out at the first check INSIDE the exact
+    parse (the simple views have passed by then); returns what the parse did, to prove it."""
+    from ream import htmltree
+
+    real = htmltree.parse
+    seen = {"called": 0, "raised": None}
+
+    def parse(body, deadline, **kwargs):
+        seen["called"] += 1
+        setattr(deadline, which, float("-inf"))
+        try:
+            return real(body, deadline, **kwargs)
+        except scan.ScanTimeout as exc:
+            seen["raised"] = type(exc)
+            raise
+
+    monkeypatch.setattr(htmltree, "parse", parse)
+    return seen
+
+
+def test_the_cpu_clock_inside_the_exact_parse_is_too_complex(monkeypatch):
+    seen = _clock_fires_in_the_parse(monkeypatch, "cpu_until")
+    with pytest.raises(scan.ScanTooComplex) as refused:
+        scan._scan(UNDECIDED, scan._Deadline(60.0, 600.0))
+    assert seen["called"] == 1 and seen["raised"] is scan.ScanCpuTimeout
+    assert refused.value.retry_after is None
+    assert not isinstance(refused.value, scan.ScanTimeout)
+
+
+def test_the_wall_backstop_inside_the_exact_parse_is_still_a_timeout(monkeypatch):
+    seen = _clock_fires_in_the_parse(monkeypatch, "wall_until")
+    with pytest.raises(scan.ScanTimeout) as refused:
+        scan._scan(UNDECIDED, scan._Deadline(60.0, 600.0))
+    assert seen["called"] == 1 and seen["raised"] is scan.ScanTimeout
+    assert not isinstance(refused.value, scan.ScanCpuTimeout)
+    assert refused.value.retry_after == scanslots.RETRY_AFTER_SECONDS
+
+
+def test_the_cpu_clock_before_the_exact_reading_stays_a_timeout():
+    """In the simple views, the exact reading has not begun: the old answer, with Retry-After."""
+    with pytest.raises(scan.ScanTimeout) as refused:
+        scan._scan(UNDECIDED, scan._Deadline(-1.0, 600.0))
+    assert type(refused.value) is scan.ScanCpuTimeout
+    assert refused.value.retry_after == scanslots.RETRY_AFTER_SECONDS
+
+
+def test_the_slot_is_given_back_after_a_cpu_refusal(monkeypatch):
+    _clock_fires_in_the_parse(monkeypatch, "cpu_until")
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(UNDECIDED, scan._Deadline(60.0, 600.0))
+    assert scanslots.in_use() == 0  # the slot went back with the refusal
+    monkeypatch.undo()
+    scan._scan(UNDECIDED, None)  # a following scan takes a slot and finishes
+
+
+def test_the_repro_shape_is_too_complex_whatever_stops_it(monkeypatch):
+    """A select, a script with a `<`, then very many `<i>` (the shape that made 160,000 of them
+    a retried timeout), through the public `scan.scan`: stopped by the node cap, here lowered so
+    it runs fast, or by the CPU clock; either way too complex, never a timeout to retry."""
+    from ream import htmltree
+
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 1_000)
+    page = "<select></select><script>a<b</script>" + "<i>" * 5_000
+    with pytest.raises(scan.ScanTooComplex) as refused:
+        scan.scan(page)
+    assert refused.value.retry_after is None
