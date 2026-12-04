@@ -1073,6 +1073,40 @@ def test_a_page_past_the_tree_caps_is_refused_as_too_complex_not_retried(
     assert not (listed if isinstance(listed, list) else listed.get("pages"))
 
 
+def test_a_page_whose_exact_reading_runs_out_of_cpu_is_refused_as_too_complex(
+    client, db, monkeypatch
+):
+    """The thread's CPU clock firing inside the exact parse: 503 `page_too_complex`, no
+    Retry-After (a retry takes as long again); stored nothing."""
+    from ream import htmltree, scan
+
+    real = htmltree.parse
+    seen = []
+
+    def parse(body, deadline, **kwargs):
+        deadline.cpu_until = float(
+            "-inf"
+        )  # the simple views have passed; it runs out here
+        try:
+            return real(body, deadline, **kwargs)
+        except scan.ScanTimeout as exc:
+            seen.append(type(exc))
+            raise
+
+    monkeypatch.setattr(htmltree, "parse", parse)
+    token, _ = keys.mint(db, agent="seat")
+    page = "<!doctype html><html><body><svg><desc></svg><style>a<b x=</style></body></html>"
+    response = client.post(
+        "/api/v1/pages", json={"title": "Slow", "body": page}, headers=auth(token)
+    )
+    assert seen == [scan.ScanCpuTimeout]
+    assert response.status_code == 503
+    assert "retry-after" not in response.headers
+    assert response.json()["code"] == "page_too_complex"
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert not (listed if isinstance(listed, list) else listed.get("pages"))
+
+
 def _forms_too_complex_page() -> str:
     """A select, then a tag of 5000 attributes with a `>` in a quote before them: a page the
     forms reader gives up on (synthetic; the secret scan reads it fine)."""

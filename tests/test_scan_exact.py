@@ -464,3 +464,75 @@ def test_the_refusal_says_what_to_do_and_names_the_commonest_cause_first():
         assert fix in text
     assert _answer(scan.ScanTooComplex()).json()["code"] == "page_too_complex"
     assert "code" not in _answer(scan.ScanTimeout()).json()
+
+
+# ---- the CPU clock inside the exact reading: too complex; the wall backstop: a timeout --------
+
+
+def _clock_fires_in_the_parse(monkeypatch, which):
+    """Make `which` ("cpu_until" or "wall_until") run out at the first check INSIDE the exact
+    parse (the simple views have passed by then); returns what the parse did, to prove it."""
+    from ream import htmltree
+
+    real = htmltree.parse
+    seen = {"called": 0, "raised": None}
+
+    def parse(body, deadline, **kwargs):
+        seen["called"] += 1
+        setattr(deadline, which, float("-inf"))
+        try:
+            return real(body, deadline, **kwargs)
+        except scan.ScanTimeout as exc:
+            seen["raised"] = type(exc)
+            raise
+
+    monkeypatch.setattr(htmltree, "parse", parse)
+    return seen
+
+
+def test_the_cpu_clock_inside_the_exact_parse_is_too_complex(monkeypatch):
+    seen = _clock_fires_in_the_parse(monkeypatch, "cpu_until")
+    with pytest.raises(scan.ScanTooComplex) as refused:
+        scan._scan(UNDECIDED, scan._Deadline(60.0, 600.0))
+    assert seen["called"] == 1 and seen["raised"] is scan.ScanCpuTimeout
+    assert refused.value.retry_after is None
+    assert not isinstance(refused.value, scan.ScanTimeout)
+
+
+def test_the_wall_backstop_inside_the_exact_parse_is_still_a_timeout(monkeypatch):
+    seen = _clock_fires_in_the_parse(monkeypatch, "wall_until")
+    with pytest.raises(scan.ScanTimeout) as refused:
+        scan._scan(UNDECIDED, scan._Deadline(60.0, 600.0))
+    assert seen["called"] == 1 and seen["raised"] is scan.ScanTimeout
+    assert not isinstance(refused.value, scan.ScanCpuTimeout)
+    assert refused.value.retry_after == scanslots.RETRY_AFTER_SECONDS
+
+
+def test_the_cpu_clock_before_the_exact_reading_stays_a_timeout():
+    """In the simple views, the exact reading has not begun: the old answer, with Retry-After."""
+    with pytest.raises(scan.ScanTimeout) as refused:
+        scan._scan(UNDECIDED, scan._Deadline(-1.0, 600.0))
+    assert type(refused.value) is scan.ScanCpuTimeout
+    assert refused.value.retry_after == scanslots.RETRY_AFTER_SECONDS
+
+
+def test_the_slot_is_given_back_after_a_cpu_refusal(monkeypatch):
+    _clock_fires_in_the_parse(monkeypatch, "cpu_until")
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(UNDECIDED, scan._Deadline(60.0, 600.0))
+    assert scanslots.in_use() == 0  # the slot went back with the refusal
+    monkeypatch.undo()
+    scan._scan(UNDECIDED, None)  # a following scan takes a slot and finishes
+
+
+def test_the_repro_shape_is_too_complex_whatever_stops_it(monkeypatch):
+    """A select, a script with a `<`, then very many `<i>` (the shape that made 160,000 of them
+    a retried timeout), through the public `scan.scan`: stopped by the node cap, here lowered so
+    it runs fast, or by the CPU clock; either way too complex, never a timeout to retry."""
+    from ream import htmltree
+
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 1_000)
+    page = "<select></select><script>a<b</script>" + "<i>" * 5_000
+    with pytest.raises(scan.ScanTooComplex) as refused:
+        scan.scan(page)
+    assert refused.value.retry_after is None

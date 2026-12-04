@@ -1806,8 +1806,8 @@ def _exact_views(
     The parse takes a scan slot itself, whatever the page's size: it is the one reading that costs
     seconds and tens of megabytes of a small page. It is refused, never skipped, past its bounds:
     over `EXACT_INPUT_MAX` characters in all its parses, past the node and attribute
-    caps (`ScanTooComplex`: a page that can never fit, so no retry), past the clock (`ScanTimeout`, which a
-    retry may help), or if html5lib raises anything at all (`ScanTooComplex`). None is a
+    caps or the thread's CPU clock (`ScanTooComplex`: a page that can never fit, so no retry), past the
+    wall backstop (`ScanTimeout`, which measures contention, so a retry may help), or if html5lib raises anything at all (`ScanTooComplex`). None is a
     pass, and the simple views alone are never taken for the answer."""
     from ream import htmltree
 
@@ -1823,47 +1823,57 @@ def _exact_views(
     views: list[tuple[str, Callable[[str], Any], bool]] = []
     seen: set[str] = set()
     values = _AttributeValues()
-    with scanslots.slot(scanslots.SMALL_PAGE + 1):  # ScanBusy goes up: a busy server
-        for scripting in scripting_variants:
-            for relaxed in select_variants:
-                reader = _TokenViews(seen)
-                try:
-                    htmltree.parse(
-                        markup,
-                        deadline,
-                        scripting=scripting,
-                        relaxed_select=relaxed,
-                        on_token=reader,
-                        patched=True,
-                    )
-                except htmltree.TreeCapExceeded:
-                    # the node or attribute cap: the page cannot fit however often it is tried
-                    raise ScanTooComplex from None
-                except scanslots.ScanBusy:
-                    raise  # the clock, or a busy server: a refusal as it is
-                except ImportError as exc:
-                    if (exc.name or "").split(".")[0] == "html5lib":
-                        raise ExactPathUnavailable from None
-                    raise ScanTooComplex from None
-                except Exception:  # noqa: BLE001  # html5lib's own: an AssertionError, a ValueError ...
-                    raise ScanTooComplex from None
-                for text_view in reader.texts():
-                    views.append((_post_decode(text_view, deadline), csp.Lines, True))
-                # one list of values for all the parses: a value is held once
-                values.text.write(reader.values.text.getvalue())
-                values.lines.extend(reader.values.lines)
-                values.count += reader.values.count
-                if page_values is not None:
-                    for document, line in reader.values.docs.items():
-                        page_values.add_doc(line, document)
-    if values.count:
-        views.append(
-            (
-                _post_decode(values.text.getvalue(), deadline),
-                lambda text, lines=values.lines: _ValueLines(text, lines),
-                False,
+    try:
+        with scanslots.slot(
+            scanslots.SMALL_PAGE + 1
+        ):  # ScanBusy goes up: a busy server
+            for scripting in scripting_variants:
+                for relaxed in select_variants:
+                    reader = _TokenViews(seen)
+                    try:
+                        htmltree.parse(
+                            markup,
+                            deadline,
+                            scripting=scripting,
+                            relaxed_select=relaxed,
+                            on_token=reader,
+                            patched=True,
+                        )
+                    except htmltree.TreeCapExceeded:
+                        # the node or attribute cap: the page cannot fit however often it is tried
+                        raise ScanTooComplex from None
+                    except scanslots.ScanBusy:
+                        raise  # the clock, or a busy server: a refusal as it is
+                    except ImportError as exc:
+                        if (exc.name or "").split(".")[0] == "html5lib":
+                            raise ExactPathUnavailable from None
+                        raise ScanTooComplex from None
+                    except Exception:  # noqa: BLE001  # html5lib's own: an AssertionError, a ValueError ...
+                        raise ScanTooComplex from None
+                    for text_view in reader.texts():
+                        views.append(
+                            (_post_decode(text_view, deadline), csp.Lines, True)
+                        )
+                    # one list of values for all the parses: a value is held once
+                    values.text.write(reader.values.text.getvalue())
+                    values.lines.extend(reader.values.lines)
+                    values.count += reader.values.count
+                    if page_values is not None:
+                        for document, line in reader.values.docs.items():
+                            page_values.add_doc(line, document)
+        if values.count:
+            views.append(
+                (
+                    _post_decode(values.text.getvalue(), deadline),
+                    lambda text, lines=values.lines: _ValueLines(text, lines),
+                    False,
+                )
             )
-        )
+    except ScanCpuTimeout:
+        # the thread's CPU clock ran out in the exact reading: the page's own work, not a busy
+        # server, so a retry takes as long again. (The wall backstop stays a `ScanTimeout`, which
+        # a retry may help; the clock firing before the exact reading, in the simple views, too.)
+        raise ScanTooComplex from None
     return views
 
 
@@ -2236,6 +2246,13 @@ class ScanTimeout(scanslots.ScanBusy):
         super().__init__(scanslots.TIMED_OUT)
 
 
+class ScanCpuTimeout(ScanTimeout):
+    """The thread's CPU clock (`SCAN_CPU_SECONDS`) ran out, as opposed to the wall backstop: the
+    work was the page's own, not contention. A `ScanTimeout` for every caller that does not tell it
+    apart (the simple views, the section readings: 503 with `Retry-After`); `_exact_views` turns
+    it into `ScanTooComplex`, since a page whose exact reading takes that long will take it again."""
+
+
 # What the owner of a refused page reads (HTTP detail, `ream publish`, the MCP tools): why, that
 # nothing was stored, that a retry changes nothing, and what to change. It names kinds of markup,
 # never page content. The commonest cause comes first (all three production refusals of 2-3 Dec).
@@ -2244,7 +2261,7 @@ TOO_COMPLEX = (
     "stored; retrying will not help, the page has to be made simpler. "
     "Some markup can only be checked by reading the whole page as a browser would, and that "
     "reading is limited to about 1 MiB (half that if the page has a <select> or a <noscript>, "
-    "a quarter if it has both). The commonest cause: an inline <script> that contains a "
+    "a quarter if it has both), and a page that takes too long to check is refused too. The commonest cause: an inline <script> that contains a "
     "'<' (a comparison, an HTML string) placed after a <select> or <frameset> anywhere earlier "
     "on the page; a <style>, <title>, <textarea> or <iframe> with a '<' in it does the same. "
     "Others: an <svg> or <math> that contains a <title>, <desc>, <foreignObject>, <style>, "
@@ -2306,11 +2323,12 @@ class _Deadline:
 
 
 def _check_deadline(deadline: _Deadline | None) -> None:
-    if deadline is not None and (
-        time.thread_time() > deadline.cpu_until
-        or time.monotonic() > deadline.wall_until
-    ):
-        raise ScanTimeout
+    if deadline is None:
+        return
+    if time.thread_time() > deadline.cpu_until:
+        raise ScanCpuTimeout  # the page's own work: `_exact_views` tells this one apart
+    if time.monotonic() > deadline.wall_until:
+        raise ScanTimeout  # the backstop, which measures contention: a retry may help
 
 
 def scan(text: str) -> list[Finding]:
