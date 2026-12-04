@@ -1197,8 +1197,8 @@ def _detag_html(
     deadline: "_Deadline | None",
     *,
     scripting: bool,
-) -> tuple[str, bool]:
-    """`(view, needs_exact)`: `text` read once by HTML rules (see the comment above): tags and
+) -> "tuple[tuple[str, str, str], bool]":
+    """`(views, needs_exact)`, `views` the three readings of `_raw_text_readings`: `text` read once by HTML rules (see the comment above): tags and
     comments deleted with their newlines kept, the content of a raw-text element kept as text,
     what never closes dropped to the end of the page, as a browser drops it. `scripting` is
     whether scripts run (it decides whether `<noscript>` is raw text). `needs_exact` True means
@@ -1208,7 +1208,7 @@ def _detag_html(
         markup = text
     read = _TagReader(text, values, deadline).read
     lower = _ASCII_LOWER
-    out: list[str] = []
+    out: list = []
     copied = at = ticks = 0
     mode = 0
     stack: list[str] = []
@@ -1229,7 +1229,11 @@ def _detag_html(
                 if "\n" in markup[start:end]:
                     out.append("\n" * text.count("\n", start, end))
                 if mode and markup.startswith("<![CDATA[", start):
-                    return "", True  # CDATA outside HTML content: never benign
+                    return (
+                        "",
+                        "",
+                        "",
+                    ), True  # CDATA outside HTML content: never benign
                 continue
             tag = found.group()
             name = found.group("name")
@@ -1263,7 +1267,7 @@ def _detag_html(
                     else:
                         closing = _RAW_TEXT_END[name].search(markup, end)
                         stop = closing.start() if closing else len(markup)
-                    out.append(text[end:stop])
+                    out.append((name, text[end:stop]))
                     copied = at = stop
                     restart = True
                     break
@@ -1280,9 +1284,37 @@ def _detag_html(
                 if following >= 0 and not (
                     name != "plaintext" and _RAW_TEXT_END[name].match(markup, following)
                 ):
-                    return "", True
+                    return ("", "", ""), True
+                # no tag inside: its text, taken out of the run so a reading can leave it out
+                stop = following if following >= 0 else len(markup)
+                out.append((name, text[end:stop]))
+                copied = at = stop
+                restart = True
+                break
     out.append(text[copied:])
-    return "".join(out), False
+    return _raw_text_readings(out), False
+
+
+def _raw_text_readings(out: list) -> "tuple[str, str, str]":
+    """The three readings of what `_detag_html` collected (strings, and `(name, content)` for
+    a raw-text element's content): all of it; without the content of the elements a browser
+    never shows (`_NEVER_SHOWN`); and without every raw-text element's (`_SHOWN_RAW` too). What
+    is left out keeps its newlines. The same string where nothing was left out."""
+    if not any(isinstance(item, tuple) for item in out):
+        whole = "".join(out)
+        return whole, whole, whole
+    kinds = (frozenset(), _NEVER_SHOWN, _NEVER_SHOWN | _SHOWN_RAW)
+    views = []
+    for hidden in kinds:
+        views.append(
+            "".join(
+                item
+                if isinstance(item, str)
+                else (item[1] if item[0] not in hidden else "\n" * item[1].count("\n"))
+                for item in out
+            )
+        )
+    return views[0], views[1], views[2]
 
 
 # `html.unescape`'s own charref regex places no limit on how many decimal
@@ -1414,6 +1446,151 @@ def _decode(
         text_view = invisible.sub("", text_view)
     text_view = _other_spaces_as_space(text_view, deadline, _TEXT_VIEW_SPACES)
     return _dashes_as_hyphen(text_view, deadline)
+
+
+_SELECT_START = re.compile(r"<select", re.IGNORECASE | re.ASCII)
+# The exact path's input cap: the sum, over its parses, of the characters it hands html5lib. A
+# parse reads about 4.6 s and 94 MiB per MiB (`sections.SECTION_PAGE_MAX`), and a page may need up
+# to four parses (scripts on and off, the legacy select and the current spec's).
+EXACT_INPUT_MAX = 1024 * 1024
+
+
+def _post_decode(
+    text: str, deadline: "_Deadline | None", invisible: "re.Pattern" = _INVISIBLE_RE
+) -> str:
+    """What `_decode` does after `html.unescape`: the tokenizer of the exact path has already
+    decoded every reference, and a second unescape would read `&amp;#65;` as `A`."""
+    if not text.isascii():
+        text = invisible.sub("", text)
+    text = _other_spaces_as_space(text, deadline, _TEXT_VIEW_SPACES)
+    return _dashes_as_hyphen(text, deadline)
+
+
+# What a browser does not show of the elements whose content is raw text or RCDATA, and what it
+# shows as a control or as it is written (`_TokenViews`): the text of a page read three ways is
+# found if it is found in any, so a key split by a hidden element (`AKIA<style>x</style>IOS...`)
+# and one split by a shown one (`AKIA<textarea>x</textarea>IOS...`) are each joined.
+_NEVER_SHOWN = frozenset(
+    [
+        "style",
+        "script",
+        "title",
+        "noscript",
+        "noembed",
+        "noframes",
+        "iframe",
+        "template",
+    ]
+)
+_SHOWN_RAW = frozenset(["textarea", "xmp", "plaintext"])
+
+
+class _TokenViews:
+    """What html5lib's tokenizer made of a page, as views: the text of its character tokens
+    joined in order and padded with newlines to the line each began on, three ways (all of it;
+    without the content of the elements a browser never shows; without every raw-text
+    element's), and the attribute values of its start tags (`htmltree.parse`'s `on_token`).
+    The tokenizer has decoded the references. The line is read from the tokenizer's position, so
+    a newline written as a reference (`&#10;`) can put later text a line or so down."""
+
+    __slots__ = ("chars", "newlines", "seen", "values")
+
+    def __init__(self, seen: set) -> None:
+        self.chars: list[list[str]] = [[], [], []]
+        self.newlines = [0, 0, 0]
+        self.values = _AttributeValues()
+        self.seen = seen  # the values of every parse of the page, so each is held once
+
+    def __call__(self, token: dict, tokenizer) -> None:
+        kind = token["type"]
+        if kind == 1 or kind == 2:  # Characters, SpaceCharacters
+            data = token["data"]
+            open_elements = tokenizer.parser.tree.openElements
+            name = open_elements[-1].name if open_elements else ""
+            keep = (
+                True,
+                name not in _NEVER_SHOWN,
+                name not in _NEVER_SHOWN | _SHOWN_RAW,
+            )
+            start = tokenizer.stream.position()[0] - data.count("\n")
+            for index in range(3):
+                if keep[index]:
+                    pad = start - 1 - self.newlines[index]
+                    if pad > 0:
+                        self.chars[index].append("\n" * pad)
+                        self.newlines[index] += pad
+                    self.chars[index].append(data)
+                    self.newlines[index] += data.count("\n")
+        elif kind == 3 and token["data"]:  # StartTag
+            line = tokenizer.stream.position()[0]
+            for value in token["data"].values():
+                if value and value not in self.seen:
+                    self.seen.add(value)
+                    self.values.add(line, value, None)
+
+    def texts(self) -> "list[str]":
+        return ["".join(chars) for chars in self.chars]
+
+
+def _exact_views(
+    text: str, markup: str, deadline: "_Deadline | None"
+) -> "list[tuple[str, Callable[[str], Any], bool]]":
+    """The page as a bounded html5lib parse reads it (`htmltree`), for a page the one-pass reading
+    cannot decide (`_detag_html`'s `needs_exact`): `(view, line counter, dedupe)` for the text of the
+    character tokens (three ways, `_TokenViews`), for each way the page can be read (scripts on and off if it has a
+    `<noscript`; `select` as html5lib reads it and as the current spec does, `htmltree`'s item 7,
+    if it has a `<select`), and one for the attribute values of the start tags.
+
+    The parse takes a scan slot itself, whatever the page's size: it is the one reading that costs
+    seconds and tens of megabytes of a small page. It is refused, never skipped, past its bounds:
+    over `EXACT_INPUT_MAX` characters in all its parses, past the clock or the node and attribute
+    caps (`ScanTimeout`), or if html5lib raises anything at all (`ScanTooComplex`). Neither is a
+    pass, and the simple views alone are never taken for the answer."""
+    from ream import htmltree
+
+    scripting_variants = (True, False) if _NOSCRIPT_START.search(markup) else (True,)
+    select_variants = (False, True) if _SELECT_START.search(markup) else (False,)
+    if len(markup) * len(scripting_variants) * len(select_variants) > EXACT_INPUT_MAX:
+        raise ScanTooComplex
+    if deadline is None:
+        deadline = _Deadline(
+            SCAN_CPU_SECONDS,
+            SCAN_WALL_SECONDS_PER_SLOT * settings.current().scan_slot_count(),
+        )
+    views: list[tuple[str, Callable[[str], Any], bool]] = []
+    seen: set[str] = set()
+    values = _AttributeValues()
+    with scanslots.slot(scanslots.SMALL_PAGE + 1):  # ScanBusy goes up: a busy server
+        for scripting in scripting_variants:
+            for relaxed in select_variants:
+                reader = _TokenViews(seen)
+                try:
+                    htmltree.parse(
+                        markup,
+                        deadline,
+                        scripting=scripting,
+                        relaxed_select=relaxed,
+                        on_token=reader,
+                    )
+                except scanslots.ScanBusy:
+                    raise  # the clock or the caps: a refusal as it is
+                except Exception:  # noqa: BLE001  # html5lib's own: an AssertionError, a ValueError ...
+                    raise ScanTooComplex from None
+                for text_view in reader.texts():
+                    views.append((_post_decode(text_view, deadline), csp.Lines, True))
+                # one list of values for all the parses: a value is held once
+                values.text.write(reader.values.text.getvalue())
+                values.lines.extend(reader.values.lines)
+                values.count += reader.values.count
+    if values.count:
+        views.append(
+            (
+                _post_decode(values.text.getvalue(), deadline),
+                lambda text, lines=values.lines: _ValueLines(text, lines),
+                False,
+            )
+        )
+    return views
 
 
 def _text_view(
@@ -1790,7 +1967,10 @@ class ScanTooComplex(scanslots.ScanBusy):
     needs the exact path and is over its cap, or whose parse the bounds stopped): it was not
     fully scanned. A `ScanBusy`, so every caller refuses it as a scan that did not run (503,
     nothing stored), with its own words: retrying the same page will NOT help, however often. It
-    must never be read as a pass."""
+    must never be read as a pass. It has no `retry_after`: a caller answers 503 without a
+    `Retry-After` (`app._refuse_busy_scans`), so no client retries it on its own."""
+
+    retry_after = None
 
     def __init__(self) -> None:
         super().__init__(
@@ -1902,15 +2082,20 @@ def _views(
     if _html_pass_needed(markup):
         # one reading by HTML rules with the foreign and select states classified; scripts
         # running or not only when the page has a `<noscript`
+        exact = False
         for scripting in (True, False) if _NOSCRIPT_START.search(markup) else (True,):
-            view, needs_exact = _detag_html(
+            views, needs_exact = _detag_html(
                 raw_view, markup, values, deadline, scripting=scripting
             )
             if needs_exact:
-                # the exact path (a bounded parse) is not built yet: refuse, never pass
-                raise ScanTooComplex
-            yield _decode(view, deadline), csp.Lines, True
-            del view
+                exact = True
+                break
+            for view in views:
+                yield _decode(view, deadline), csp.Lines, True
+            del view, views
+        if exact:
+            # the tree decides how the page tokenizes: read it as html5lib does, or refuse
+            yield from _exact_views(text, markup, deadline)
     del markup
     del raw_view
     attributes = _attribute_view(values, deadline)

@@ -25,7 +25,8 @@ HAZARD = '<style>a<b x="</style>'
 
 
 def _read(page: str, scripting: bool = True) -> tuple[str, bool]:
-    return scan._detag_html(page, page, None, None, scripting=scripting)
+    views, needs_exact = scan._detag_html(page, page, None, None, scripting=scripting)
+    return views[0], needs_exact
 
 
 def _needs_exact(page: str, scripting: bool = True) -> bool:
@@ -300,12 +301,10 @@ def test_the_html_pass_runs_only_where_the_other_readings_cannot_decide(page, ne
     assert scan._html_pass_needed(page) is needed
 
 
-def test_a_page_the_classifier_cannot_decide_is_refused_not_passed():
+def test_a_page_the_classifier_cannot_decide_goes_to_the_exact_path():
     page = "<svg><desc></svg>" + HAZARD + AWS
-    with pytest.raises(scan.ScanTooComplex) as raised:
-        scan._scan(page, None)
-    assert isinstance(raised.value, ScanBusy)
-    assert "retrying will not help" in str(raised.value)
+    assert _needs_exact(page)
+    assert "aws_access_key_id" in {f.shape for f in scan._scan(page, None)}
 
 
 def test_a_page_the_classifier_can_decide_is_scanned():
@@ -315,8 +314,7 @@ def test_a_page_the_classifier_can_decide_is_scanned():
 
 # ---- a fake key split across each context that changes tokenizing -------------------------
 # (security condition 2). Each page, read by a conforming parser, has the key as text in order;
-# it is found or the page is refused. Where the exact path does not exist yet the second is what
-# happens: a refusal, never a pass.
+# it is found or the page is refused. The exact path (`tests/test_scan_exact.py`) finds what the one pass cannot decide.
 
 _SPLIT = {
     "textarea": "AKIA<textarea>IOS</textarea>FODNN7EXAMPLE",

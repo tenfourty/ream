@@ -77,7 +77,11 @@ def _refuse_busy_scans(app: FastAPI) -> None:
         return JSONResponse(
             status_code=503,
             content={"detail": str(exc)},
-            headers={"Retry-After": str(exc.retry_after)},
+            headers=(
+                {"Retry-After": str(exc.retry_after)}
+                if exc.retry_after is not None
+                else None
+            ),
         )
 
 
