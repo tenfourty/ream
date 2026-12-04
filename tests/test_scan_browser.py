@@ -297,3 +297,35 @@ def test_an_unquoted_value_ending_in_a_quote_and_slash_leaves_the_element_open()
     # `<g x=a"/>` opens a g in svg; the style inside it is still foreign, so not raw text
     page = f'<svg><g x=a"/><style><i x="</style>{H1}{H2}'
     _hidden_header(page)
+
+
+_VARIANT_TOKENS = [
+    "<svg>", "</svg>", "<math>", "</math>", "<g>", "</g>", "<select>", "</select>",
+    "<option>", "<noscript>", "</noscript>", "<NoScript>", "<div>", "</div>", "<p>",
+    "</p>", "<foreignObject>", "</foreignObject>", "<script>", "</script>", "<style>",
+    "</style>", "<!--", "-->", "<![CDATA[", "]]>", '<b a="x">', "text ", "\n",
+    "<font color=1>", "<input>", "<textarea>", "</textarea>", "<template>",
+    "<plaintext>", "<br>", "</br>", "<mi>", "</mi>", "<title>", "</title>", "&amp;", "<",
+    ">", '<annotation-xml encoding="text/html">', "</annotation-xml>", "<desc>",
+]  # fmt: skip
+
+
+def test_a_reading_that_takes_the_main_ones_output_equals_the_full_reading():
+    """The readings with the other settings take the first one's output where the two are in
+    the state of nothing open at the same tag end (`_GroundMarks`): the same string as reading
+    the whole page, for random pages built of the tokens that change the state."""
+    rng = random.Random(276)
+    for _ in range(1500):
+        page = "".join(rng.choice(_VARIANT_TOKENS) for _ in range(rng.randint(1, 60)))
+        markup = scan._markup_view(page)
+
+        def read(page=page, markup=markup, **kwargs):
+            values = scan._AttributeValues(len(page))
+            return scan._detag_browser(page, markup, values, None, **kwargs)
+
+        marks = scan._GroundMarks()
+        assert read(marks=marks) == read()
+        for scripting, legacy in ((False, False), (False, True), (True, True)):
+            full = read(scripting=scripting, legacy_select=legacy)
+            taken = read(scripting=scripting, legacy_select=legacy, base=marks)
+            assert taken == full, (page, scripting, legacy)

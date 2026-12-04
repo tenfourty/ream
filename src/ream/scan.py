@@ -78,9 +78,11 @@ import io
 import re
 import string
 import time
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib import resources
+from itertools import accumulate
 from typing import Any
 
 from ream import csp, scanslots, settings
@@ -314,6 +316,22 @@ _SCRIPT_OPEN = re.compile(r"<script", re.IGNORECASE | re.ASCII)
 _COMMENT_OPEN = re.compile(r"<!--")
 _NOSCRIPT_OPEN = re.compile(r"<noscript", re.IGNORECASE | re.ASCII)
 _SELECT_OPEN = re.compile(r"<select", re.IGNORECASE | re.ASCII)
+_NOSCRIPT_OR_SELECT = re.compile(r"<(?:noscript|select)", re.IGNORECASE | re.ASCII)
+
+
+class _GroundMarks:
+    """What `_detag_browser` keeps of a reading for the readings made with other settings: the
+    tag ends where nothing was open (`pos`), the length of the output at each (`offs`), and the
+    output (`view`)."""
+
+    __slots__ = ("offs", "pos", "view")
+
+    def __init__(self) -> None:
+        self.pos: list[int] = []
+        self.offs: list[int] = []
+        self.view = ""
+
+
 # A start tag with one of these names, inside foreign content, ends it: the open foreign elements
 # are closed up to an integration point or an HTML element and the tag is read as HTML (`<font>`
 # only with a `color`, `face` or `size` attribute; `</br>` and `</p>` end it too).
@@ -1251,6 +1269,8 @@ def _detag_browser(
     *,
     legacy_select: bool = False,
     scripting: bool = True,
+    marks: "_GroundMarks | None" = None,
+    base: "_GroundMarks | None" = None,
 ) -> str:
     """A tag-free view of `text` read element by element, as a browser reads it: what the
     other views cannot be, because the tokenizer's state changes with the element it is in.
@@ -1275,8 +1295,50 @@ def _detag_browser(
     A tag that never closes is dropped, as a browser drops it at the end of the page. The
     content of a CDATA section is kept as it is. The values of every attribute read go to
     `values`. The model is approximate where the tree builder is (implied end tags, the adoption
-    agency, foster parenting), and what it gets wrong hides nothing the other views show."""
+    agency, foster parenting), and what it gets wrong hides nothing the other views show.
+
+    `marks` and `base` make the two settings cheap. The reading with the default settings is made
+    with `marks`, which records every tag end where no element is open and the output made so
+    far is exactly the page up to it (the one state the reading has when nothing is open). A
+    reading with other settings, made with that as `base`, differs from it only from a start tag
+    its settings read differently (`<noscript` when scripting is off, `<select` when the select
+    is the legacy one): where it is, too, in that one state at a tag end the base was in, the two
+    read the rest alike up to the next such start tag, so it takes the base's output as far as
+    the last such tag end before that start tag instead of reading it again. A page where the
+    two never meet again (everything inside an `<svg>`) is read in full, as before."""
     reader = _TagReader(text, values, deadline).read
+    marks_pos: list[int] = [0]
+    marks_idx: list[int] = [0]
+    if base is not None:
+        trigger = (
+            _NOSCRIPT_OR_SELECT
+            if not scripting and legacy_select
+            else _NOSCRIPT_OPEN
+            if not scripting
+            else _SELECT_OPEN
+        )
+        base_pos = base.pos
+        base_offs = base.offs
+        base_view = base.view
+        next_trigger = -1
+
+    def jump_from(end: int) -> int:
+        # where the base's output can be taken up to, from the tag end `end` where the base
+        # is in the same state: the last tag end of the base not past the next start tag this
+        # reading reads differently; `end` itself when it has none to take
+        nonlocal next_trigger
+        place = bisect_left(base_pos, end)
+        if place == len(base_pos) or base_pos[place] != end:
+            return end
+        if next_trigger < end:
+            found = trigger.search(markup, end)
+            next_trigger = found.start() if found else len(markup)
+        last = bisect_right(base_pos, next_trigger) - 1
+        if last <= place:
+            return end
+        out.append(base_view[base_offs[place] : base_offs[last]])
+        return base_pos[last]
+
     names: list[str] = []
     kinds: list[int] = []
     html_idx: list[int] = []  # the indices of the HTML entries, bottom to top
@@ -1324,6 +1386,8 @@ def _detag_browser(
     in_select = False
     pattern = _BROWSER_TAG_NO_CDATA
     restart = True
+    if base is not None:
+        copied = at = jump_from(0)
     while restart:
         restart = False
         ticks += 1
@@ -1477,6 +1541,17 @@ def _detag_browser(
                 if kinds and kinds[-1] != _K_HTML
                 else _BROWSER_TAG_NO_CDATA
             )
+            if not kinds and not in_select and copied == end:
+                if marks is not None:
+                    marks_pos.append(end)
+                    marks_idx.append(len(out))
+                elif base is not None:
+                    taken_to = jump_from(end)
+                    if taken_to != end:
+                        copied = at = taken_to
+                        pattern = _BROWSER_TAG_NO_CDATA  # as with nothing open
+                        restart = True
+                        break
             if now is not pattern:
                 pattern = now
                 at = end
@@ -1497,6 +1572,12 @@ def _detag_browser(
                     restart = True
                     break
     out.append(text[copied:])
+    if marks is not None:
+        lengths = array.array("q", accumulate(map(len, out)))
+        marks.pos = marks_pos
+        marks.offs = [lengths[i - 1] if i else 0 for i in marks_idx]
+        marks.view = "".join(out)
+        return marks.view
     return "".join(out)
 
 
@@ -2109,6 +2190,7 @@ def _views(
         scriptings = (True, False) if _NOSCRIPT_OPEN.search(probe) else (True,)
         selects = (False, True) if _SELECT_OPEN.search(probe) else (False,)
         probe = ""
+        marks = _GroundMarks()
         for scripting in scriptings:
             for legacy in selects:
                 markup = _markup_view(text, deadline)
@@ -2121,6 +2203,8 @@ def _views(
                             deadline,
                             legacy_select=legacy,
                             scripting=scripting,
+                            marks=None if marks.pos else marks,
+                            base=marks if marks.pos else None,
                         ),
                         deadline,
                     ),
