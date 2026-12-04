@@ -2028,16 +2028,31 @@ def _value_after(text: str, start: int) -> str:
 
 
 # What a placeholder must not be followed by, on its own line, to excuse the field: a run that
-# looks like a key (32 or more base64 characters, or 20 or more ending in the `=` padding), as
-# `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>` has one. `\n` ends the line.
-_KEY_AHEAD = re.compile(r"[A-Za-z0-9+/]{32,}|[A-Za-z0-9+/]{20,}={1,2}|\n")
+# looks like a key (`_key_like`), as `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>`
+# has one. A line ends at `\n`, at U+001F (which separates the attribute values of the attribute
+# view) and at `<` (a tag is markup, not the value's text; the text view deletes tags and glues
+# the pieces, so a key split by one is read there). A run is tried only where it starts (the
+# look-behind), so a run is read once however it ends.
+_KEY_AHEAD = re.compile(r"[\n<\x1f]|(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}")
+_HEX = re.compile(r"[0-9A-Fa-f]+")
+_PUBLIC_OR_PEER = re.compile(r"public|peer", re.IGNORECASE)
+
+
+def _key_like(run: str) -> bool:
+    """Whether a run of base64 characters (and padding) after a placeholder is a key, not a path
+    (more than three `/`), a digest (pure hex, no padding) or a word: 32 or more characters, or 20 or more
+    with the `=` padding."""
+    core = run.rstrip("=")
+    if run.count("/") > 3 or (core == run and _HEX.fullmatch(core)):
+        return False
+    return len(core) >= 32 or len(core) < len(run)
 
 
 class _Ahead:
     """Whether a key-like run follows an offset on its line, for the placeholders of ONE view.
-    `finditer` visits matches in increasing order, so the first hit found is reused for every
-    later start before it, and a line of a placeholder flood is read once, not once per
-    placeholder."""
+    `finditer` visits matches in increasing order, so the answer found is reused for every
+    later start before where it was decided, and a line of a placeholder flood is read once, not
+    once per placeholder."""
 
     __slots__ = ("from_", "hit", "key")
 
@@ -2047,11 +2062,22 @@ class _Ahead:
         self.key = False
 
     def key_after(self, text: str, start: int) -> bool:
-        if not self.from_ <= start <= self.hit:
-            found = _KEY_AHEAD.search(text, start)
-            self.from_ = start
-            self.hit = found.start() if found else len(text)
-            self.key = found is not None and found.group() != "\n"
+        if self.from_ <= start <= self.hit:
+            return self.key
+        position = start
+        while True:
+            found = _KEY_AHEAD.search(text, position)
+            if found is None:
+                self.hit, self.key = len(text), False
+                break
+            if len(found.group()) == 1:  # a line end
+                self.hit, self.key = found.start(), False
+                break
+            if _key_like(found.group()):
+                self.hit, self.key = found.start(), True
+                break
+            position = found.end()
+        self.from_ = start
         return self.key
 
 
@@ -2069,6 +2095,9 @@ def _is_placeholder(
     VALUE read back for classification must keep its original case and
     content, not the lowered stand-in used only to locate it.
     """
+    if shape == "key_field_secret":
+        # the key after a gap that says `public` or `peer` is the other side's public key
+        return _PUBLIC_OR_PEER.search(match.group("gap")) is not None
     named = match.groupdict().get("value")
     if named is not None:
         value = named.strip(" \t\r\n'\"")

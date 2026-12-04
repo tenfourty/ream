@@ -2838,3 +2838,71 @@ def test_the_key_field_shapes_stay_linear_on_a_long_line(body):
     start = time.thread_time()
     scan.scan(body)
     assert time.thread_time() - start < 0.2, body[:30]
+
+
+# --- the review of the first fix (runcove-0cn27.277) ---
+
+_K = "A" * 43 + "="
+_P = "Ab" * 21 + "Q="  # a fake public key
+_SHA256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+_REVIEW_REFUSED = [
+    "<table>\n  <tr>\n    <td>PrivateKey</td>\n    <td>@K</td>\n  </tr>\n</table>",
+    "<dl>\n  <dt>PrivateKey</dt>\n  <dd>@K</dd>\n</dl>",
+    '{\n  "PrivateKey":\n    "@K"\n}',
+    '{\n  "private_key": "@K"\n}',
+    "<p>Private  Key: @K</p>",
+    "<p>Private\n  Key = @K</p>",
+    "<p>Preshared  Key: @K</p>",
+    "<p>Preshared\n  Key = @K</p>",
+    "<p>Private\n  Key ＝ @K</p>",
+    "password=REDACTED,@K",
+    "<p>password=&lt;your-password&gt; @K</p>",
+    "[Interface]\nPrivateKey = xxxxxxxx @K\n[Peer]\nPublicKey = @P",
+    "PrivateKey = ${WG_KEY} @K\nPublicKey = @P",
+    "PrivateKey = xxxxxxxx  # see /usr/local/share/doc @K",
+]
+
+
+@pytest.mark.parametrize("body", _REVIEW_REFUSED)
+def test_review_a_key_is_refused_across_lines_and_in_spaced_names(body):
+    assert scan.scan(body.replace("@K", _K).replace("@P", _P)) != []
+
+
+_REVIEW_ALLOWED = [
+    "[Interface]\nPrivateKey = xxxxxxxx\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = @P",
+    "PrivateKey = &lt;your-key&gt;\nPublicKey = @P",
+    '<input placeholder="password=&lt;your-password&gt;">'
+    + "<p>text</p>\n" * 40
+    + '<a href="/docs/configuration/secrets/management/overview?a=1&amp;b=2">x</a>',
+    '<abbr title="PrivateKey &amp; PublicKey">x</abbr><p>text</p>\n<code title="@P&amp;">y</code>',
+    "wg set wg0 listen-port 51820 private-key /path/to/private-key peer @P allowed-ips 10.0.0.0/24",
+    '{"private_key": "${WG_KEY}", "public_key": "@P"}',
+    "| PrivateKey | <your-key> | PublicKey | @P |",
+    'PrivateKey = &lt;your-key&gt;\n<script integrity="sha384-'
+    + "Ab" * 30
+    + '"></script>',
+    'PrivateKey = &lt;your-key&gt; <img src="data:image/png;base64,'
+    + "iVBOR" * 20
+    + '">',
+    "PrivateKey = xxxxxxxx  # see /usr/local/share/doc/wireguard/examples",
+    "PrivateKey = xxxxxxxx  # see /usr/local/share/doc/wireguard/examples/",
+    "password=&lt;pw&gt; the digest of the file is " + _SHA256,
+    "password=xxxxxxxx the digest of the file is " + _SHA256,
+]
+
+
+@pytest.mark.parametrize("body", _REVIEW_ALLOWED)
+def test_review_a_placeholder_and_a_public_key_or_markup_are_allowed(body):
+    assert scan.scan(body.replace("@P", _P)) == []
+
+
+def test_review_the_look_ahead_is_linear_in_runs_of_almost_a_key():
+    body = "password=xxxxxxxx " * 7 + ("A" * 31 + ".<b></b>") * 8_000
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 1.0
+    base = "password=xxxxxxxx " * 7 + ("A" * 31 + ".") * 8_000
+    start = time.thread_time()
+    scan.scan(base)
+    assert time.thread_time() - start < 1.0
