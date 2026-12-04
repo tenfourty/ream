@@ -775,12 +775,26 @@ class _AttributeValues:
     a page may hold many hundreds of thousands: a list of strings and tuples cost several
     times the page in memory."""
 
-    __slots__ = ("count", "lines", "text")
+    __slots__ = ("count", "lines", "seen", "text")
 
-    def __init__(self) -> None:
+    def __init__(self, size: int = 0) -> None:
         self.text = io.StringIO()
         self.lines = array.array("I")
         self.count = 0
+        # one bit for each offset of the page (`size` of them; none: nothing is deduplicated):
+        # the tags already read, so a tag that two readings of the page both read adds its
+        # values once, not once for each reading
+        self.seen = bytearray(size // 8 + 1) if size else bytearray()
+
+    def first(self, at: int) -> bool:
+        """True the first time it is asked about the tag that starts at offset `at`."""
+        if not self.seen:
+            return True
+        byte, bit = at >> 3, 1 << (at & 7)
+        if self.seen[byte] & bit:
+            return False
+        self.seen[byte] |= bit
+        return True
 
     def add(self, line: int, word: str, deadline: "_Deadline | None") -> None:
         # a literal separator is made a space, so the separator only ever ends a value
@@ -838,13 +852,19 @@ def _detag(
         if not ticks & 0x1FFF:
             _check_deadline(deadline)
 
-    def _tag(raw: str, tag: str, offset: int) -> str:
+    def _tag(raw: str, tag: str, offset: int, once: bool = False) -> str:
         nonlocal position, line
         # An attribute value is read as the text view reads text, references unescaped, so a
         # value refused here (`href="/a?by=x&amp;key=y"`, `title="Bearer&nbsp;abc..."`) is one the
         # same words in a paragraph are refused for too (`tests/test_scan.py`): consistent, if
         # strict, never a rule only attributes meet.
-        if values is not None and ("&" in tag or not tag.isascii()):
+        # `once`: a tag read by the tag reader itself (the same match from the same offset in
+        # every reading); a tag read by the old rule inside what never closes is not
+        if (
+            values is not None
+            and ("&" in tag or not tag.isascii())
+            and (not once or values.first(offset))
+        ):
             name = _TAG_NAME.match(tag, 1)
             if name:
                 done = extra = (
@@ -901,7 +921,7 @@ def _detag(
                 out.append(text[copied:start])
                 copied = end
                 if "=" in tag:
-                    out.append(_tag(text[start:end], tag, start))
+                    out.append(_tag(text[start:end], tag, start, True))
                 elif "\n" in tag:
                     out.append("\n" * text.count("\n", start, end))
                 if not html_only and tag[1:2] in _RAW_FIRST:
@@ -1526,25 +1546,25 @@ def _views(
     raw_view = _dashes_as_hyphen(
         _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
     )
-    values = _AttributeValues()
+    values = _AttributeValues(len(text))
     # the HTML-only view differs from the text view only where a raw-text start tag or a CDATA
     # opener is on the page: with none, it would be the same string, so it is not made
     html_only = _RAW_OR_CDATA.search(_markup_view(text, deadline)) is not None
     yield raw_view, csp.Lines, True
-    markup = _markup_view(
-        text, deadline
-    )  # made as needed, never held while a view is scanned
+    # made as needed, never held while a view is scanned
+    markup = _markup_view(text, deadline)
     yield _text_view(raw_view, deadline, values, markup), csp.Lines, True
     del markup  # made again below if needed: not held while the views are scanned
-    yield (
-        _decode(_detag_old(raw_view, deadline), deadline, _INVISIBLE_OLD_RE),
-        csp.Lines,
-        True,
-    )
+    # the old rule, decoded with the six invisible characters 51f8d54 knew and with the full
+    # list: each pair of a reader and a decode set a reference commit used is used here
+    old_rule = _detag_old(raw_view, deadline)
+    yield _decode(old_rule, deadline, _INVISIBLE_OLD_RE), csp.Lines, True
+    yield _decode(old_rule, deadline), csp.Lines, True
+    del old_rule
     if html_only:
         markup = _markup_view(text, deadline)
         yield (
-            _decode(_detag(raw_view, None, deadline, markup, True), deadline),
+            _decode(_detag(raw_view, values, deadline, markup, True), deadline),
             csp.Lines,
             True,
         )
