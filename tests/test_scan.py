@@ -9,6 +9,8 @@ from ream import scan
 
 FAKE_AWS = "AKIA" + "IOSFODNN7EXAMPLE"
 FAKE_PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----"
+# the bech32 alphabet written out twice, 58 characters of it: a fake age identity body
+_AGE_BODY = ("QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L" * 2)[:58]
 
 
 def test_clean_body_has_no_findings():
@@ -250,7 +252,7 @@ def test_the_packaged_shapes_file_passes_every_load_time_guard():
     assert [name for name, _ in scan.parse_shapes(text)] == [
         name for name, _ in scan.SHAPES
     ]
-    assert len(scan.SHAPES) == 27  # +1 Slack token, 24 Sep 2026 (homelab-ij8.2)
+    assert len(scan.SHAPES) == 28  # +1 age identity, runcove-0cn27.279
 
 
 # --- performance: each view is scanned once per shape, not once per line
@@ -383,6 +385,10 @@ SHAPE_FIXTURES: dict[str, tuple[str, str]] = {
     "mcp_refresh_token": (
         "const t = 'rmr_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';",
         "rmr_ alone, too short to be a token",
+    ),
+    "age_secret_key": (
+        "AGE-SECRET-KEY-1" + _AGE_BODY,
+        "an age identity starts with AGE-SECRET-KEY-1",
     ),
     "private_key_header": (
         "-----BEGIN DSA PRIVATE KEY-----\nFAKE\n-----END DSA PRIVATE KEY-----",
@@ -2695,3 +2701,165 @@ def test_tags_are_read_without_the_dash_rewrite_and_without_raw_text_in_the_html
     cdata = "<![CDATA[a>b]]>"
     assert scan._detag(cdata, None, None, cdata, True) == "b]]>"
     assert scan._detag(cdata, None, None, cdata) == "a>b"
+
+
+# --- age identities (runcove-0cn27.279): AGE-SECRET-KEY-1 and the post-quantum
+# AGE-SECRET-KEY-PQ-1, then 58 bech32 characters, either case ---------------
+
+_AGE_KEY = "AGE-SECRET-KEY-1" + _AGE_BODY
+_AGE_PQ_KEY = "AGE-SECRET-KEY-PQ-1" + _AGE_BODY
+
+
+def _age_shapes(body):
+    return [f.shape for f in scan.scan(body) if f.shape == "age_secret_key"]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [_AGE_KEY, _AGE_PQ_KEY],
+    ids=["classic", "post-quantum"],
+)
+@pytest.mark.parametrize(
+    "case",
+    [str, str.lower, str.title],
+    ids=["upper", "lower", "mixed"],
+)
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{k}",
+        "key: {k}\n",
+        "<p>{k}</p>",
+        "<pre>{k}</pre>",
+        "<pre>\n# created: 2026-12-01T10:00:00Z\n# public key: age1fake\n{k}\n</pre>",
+        '<a title="{k}">x</a>',
+        "<div data-note='{k}'></div>",
+        "<code>{k}</code>",
+    ],
+    ids=[
+        "bare",
+        "line",
+        "p",
+        "pre",
+        "keygen output",
+        "attribute",
+        "single quotes",
+        "code",
+    ],
+)
+def test_an_age_identity_is_refused_in_either_case_wherever_the_page_puts_it(
+    key, case, template
+):
+    assert _age_shapes(template.format(k=case(key))) == ["age_secret_key"]
+
+
+@pytest.mark.parametrize(
+    "key", [_AGE_KEY, _AGE_PQ_KEY], ids=["classic", "post-quantum"]
+)
+@pytest.mark.parametrize(
+    "joiner",
+    ["<b></b>", "<wbr>", "<span class=x></span>", "<!-- x -->", "&shy;", "\u200b"],
+    ids=["empty b", "wbr", "empty span", "comment", "soft hyphen", "zero-width space"],
+)
+@pytest.mark.parametrize("at", [8, 16, 30, 40, 70])
+def test_an_age_identity_split_by_markup_or_an_invisible_is_still_refused(
+    key, joiner, at
+):
+    body = f"<p>{key[:at]}{joiner}{key[at:]}</p>"
+    assert _age_shapes(body) == ["age_secret_key"]
+
+
+@pytest.mark.parametrize(
+    "encode",
+    [
+        lambda k: k.replace("-", "&#45;"),
+        lambda k: k.replace("-", "&#x2d;").replace("Q", "&#81;"),
+        lambda k: k.replace("S", "&#83;").replace("1", "&#49;"),
+        lambda k: "&#65;GE-SECRET-KEY-1" + k[16:],
+        lambda k: k[:30] + "&#x51;" + k[31:],
+    ],
+    ids=[
+        "hyphens",
+        "hex hyphens and Q",
+        "S and 1",
+        "first letter",
+        "one body character",
+    ],
+)
+def test_an_entity_encoded_age_identity_is_refused(encode):
+    assert _age_shapes(f"<p>{encode(_AGE_KEY)}</p>") == ["age_secret_key"]
+    assert _age_shapes(f'<a title="{encode(_AGE_KEY)}">x</a>') == ["age_secret_key"]
+
+
+def test_an_age_identity_after_a_line_break_is_refused_with_its_line():
+    body = f"line one\nline two\n<p>the key\n{_AGE_KEY}</p>\n"
+    assert scan.scan(body) == [scan.Finding(shape="age_secret_key", line=4)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "an age identity starts with AGE-SECRET-KEY-1",
+        "<p>an age identity starts with <code>AGE-SECRET-KEY-1</code>.</p>",
+        "post-quantum ones start with AGE-SECRET-KEY-PQ-1",
+        "AGE-SECRET-KEY-1" + _AGE_BODY[:57],
+        "AGE-SECRET-KEY-PQ-1" + _AGE_BODY[:57],
+        "AGE-SECRET-KEY-1" + _AGE_BODY[:20] + " " + _AGE_BODY[20:],
+        "AGE-SECRET-KEY-" + _AGE_BODY,
+        "AGE-SECRET-KEY-2" + _AGE_BODY,
+        "AGE-SECRET-KEY-1" + "B" + _AGE_BODY[1:],
+        "AGE-SECRET-KEY-1" + "I" + _AGE_BODY[1:],
+        "AGE-SECRET-KEY-1" + "O" + _AGE_BODY[1:],
+        "AGE-SECRET-KEY-1" + "1" + _AGE_BODY[1:],
+        "age1" + _AGE_BODY.lower(),
+        "age1pq1" + _AGE_BODY.lower(),
+        "# public key: age1" + "q" * 58,
+        "AGE-PLUGIN-YUBIKEY-1" + _AGE_BODY,
+    ],
+    ids=[
+        "prefix in prose",
+        "prefix in a code tag",
+        "post-quantum prefix in prose",
+        "classic body one short",
+        "post-quantum body one short",
+        "body split by a space",
+        "no 1",
+        "wrong digit",
+        "b in the body",
+        "i in the body",
+        "o in the body",
+        "1 in the body",
+        "public recipient",
+        "post-quantum public recipient",
+        "public key line",
+        "plugin identity",
+    ],
+)
+def test_an_age_identity_look_alike_is_not_refused(body):
+    assert _age_shapes(body) == []
+
+
+def test_an_age_identity_inside_a_longer_run_is_still_refused():
+    # no trailing boundary: the first 58 characters are the key, whatever follows
+    assert _age_shapes("AGE-SECRET-KEY-1" + _AGE_BODY + "QQQQ") == ["age_secret_key"]
+    assert _age_shapes("xAGE-SECRET-KEY-1" + _AGE_BODY) == ["age_secret_key"]
+
+
+def test_an_adversarial_line_of_age_prefixes_and_bech32_runs_scans_quickly():
+    for body in (
+        "AGE-SECRET-KEY-1" * 3_125,
+        "AGE-SECRET-KEY-PQ-1" * 2_632,
+        "AGE-SECRET-KEY-1" + "q" * 50_000,
+        "AGE-SECRET-KEY-1"
+        + "Q" * 57
+        + "-"
+        + ("AGE-SECRET-KEY-1" + "Q" * 57 + "-") * 700,
+        ("AGE-SECRET-KEY-1" + _AGE_BODY[:57] + " ") * 800,
+        "AGE-SECRET-KEY-PQ-" * 2_800 + "q" * 50_000,
+        "<b>" + "AGE-SECRET-KEY-1" + "<i>q</i>" * 6_000,
+        "<p>AGE-SECRET-KEY-1" + "q" * 57 + "</p>\n" * 10_000,
+    ):
+        assert len(body) >= 45_000
+        start = time.thread_time()
+        scan.scan(body)
+        assert time.thread_time() - start < 5, body[:30]
