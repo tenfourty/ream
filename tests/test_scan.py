@@ -1740,6 +1740,39 @@ def test_a_page_of_newlines_is_scanned_in_no_list():
     assert peak < 40 * 1024 * 1024, "no per-line list is made"
 
 
+def test_an_age_key_prefix_before_a_page_of_newlines_is_scanned_in_little_memory():
+    import tracemalloc
+
+    # the gap before each body character is possessive: a plain `*` saved a backtrack point
+    # per repeat (about 1 GB for 8 MiB of newlines after the prefix)
+    body = "AGE-SECRET-KEY-1" + "\n" * (8 * 1024 * 1024 - 40) + "-"
+    tracemalloc.start()
+    try:
+        findings = scan.scan(body)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert [f for f in findings if f.shape == "age_secret_key"] == []
+    assert peak < 40 * 1024 * 1024, f"peak {peak / 2**20:.0f} MiB"
+
+
+def test_an_age_key_prefix_before_a_page_of_encoded_newlines_is_matched_in_little_memory():
+    import tracemalloc
+
+    # The shape itself, on the raw text: `scan.scan` decodes `&#10;` at several seconds a
+    # MiB, and under tracemalloc that runs into its own CPU bound before it reaches the shape.
+    shape = dict(scan.SHAPES)["age_secret_key"]
+    body = "age-secret-key-1" + "&#10;" * (8 * 1024 * 1024 // 5 - 40) + "-"
+    tracemalloc.start()
+    try:
+        found = shape.search(body)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found is None
+    assert peak < 40 * 1024 * 1024, f"peak {peak / 2**20:.0f} MiB"
+
+
 @pytest.mark.scaling
 def test_the_one_line_ending_view_of_a_big_non_ascii_page_is_fast():
     """A table-driven `translate` took over a second on an 8 MiB page holding one
@@ -2985,7 +3018,10 @@ def test_an_age_identity_spread_over_lines_and_tags_is_refused(
     assert _age_shapes(body) == ["age_secret_key"], repr(body)
 
 
-@pytest.mark.parametrize("brk", ["&#x0a", "&#10"])
+@pytest.mark.parametrize(
+    "brk",
+    ["&#x0a", "&#10", "&#13", "&#x0d", "&#13&#10;", "&#x0d&#x0a;"],
+)
 @pytest.mark.parametrize(
     ("key", "prefix_len"),
     [(_AGE_KEY, len("AGE-SECRET-KEY-1")), (_AGE_PQ_KEY, len("AGE-SECRET-KEY-PQ-1"))],
