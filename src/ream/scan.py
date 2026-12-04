@@ -1085,6 +1085,206 @@ def _self_closing(tag: str) -> bool:
     return "/" in tag[last:-1]
 
 
+# What the tree builder changes about HOW A PAGE IS TOKENIZED is two things: whether `<![CDATA[`
+# is a section (only where the adjusted current node is foreign) and whether a raw-text start tag
+# switches the tokenizer (`_RAW_TEXT`: not in foreign content, not in a select, not in a
+# frameset; `noscript` only when scripts run). A raw-text element whose content holds no `<` up
+# to its own end tag is tokenized the same whether it switches or not: it is BENIGN. Before the
+# first `<svg>` or `<math>` every one of those decisions is fixed by the tag's name, so
+# `_detag_html` reads the page once by HTML rules and keeps a mode:
+#   - HTML (0): exact;
+#   - ISLAND (1): from an `<svg>` or `<math>` to the end tag that closes it. While the island
+#     holds only foreign elements it provably ends there and leaves the HTML state as it was.
+#     It stops being provable (becomes DEPENDENT) at the first of: a raw-text name, an
+#     integration point name (`_INTEGRATION_POINTS`), a name that breaks out of foreign content
+#     (`_BREAKOUT`, WHATWG 13.2.6.5) or any `font`, `select` or `frameset`, `</br>` or `</p>`, an
+#     end tag that matches no open island element, or `<![CDATA[`. The names are lower-cased as
+#     the tokenizer does (ASCII only);
+#   - DEPENDENT (2): from there, or from the first `<select>` or `<frameset>` (where a raw-text
+#     start tag is ignored), to the end of the page. The page is read as HTML still, and every
+#     raw-text start tag there must be benign, and no `<![CDATA[` may occur, or the page needs the
+#     exact path (`needs_exact`: a real parse; until it is built, `_views` refuses the page).
+_BREAKOUT = frozenset(
+    [
+        "b",
+        "big",
+        "blockquote",
+        "body",
+        "br",
+        "center",
+        "code",
+        "dd",
+        "div",
+        "dl",
+        "dt",
+        "em",
+        "embed",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "hr",
+        "i",
+        "img",
+        "li",
+        "listing",
+        "menu",
+        "meta",
+        "nobr",
+        "ol",
+        "p",
+        "pre",
+        "ruby",
+        "s",
+        "small",
+        "span",
+        "strong",
+        "strike",
+        "sub",
+        "sup",
+        "table",
+        "tt",
+        "u",
+        "ul",
+        "var",
+    ]
+)
+_INTEGRATION_POINTS = frozenset(
+    [
+        "foreignobject",
+        "desc",
+        "title",
+        "annotation-xml",
+        "mi",
+        "mo",
+        "mn",
+        "ms",
+        "mtext",
+    ]
+)
+_ISLAND_BREAKS = (
+    _BREAKOUT
+    | _INTEGRATION_POINTS
+    | frozenset(_RAW_TEXT)
+    | {"font", "select", "frameset"}
+)
+_FOREIGN_ROOTS = frozenset(("svg", "math"))
+_DEPENDENT_ROOTS = frozenset(("select", "frameset"))
+_ISLAND_OPENER = re.compile(r"<(?:svg|math|select|frameset)", re.IGNORECASE | re.ASCII)
+_NOSCRIPT_START = re.compile(r"<noscript", re.IGNORECASE | re.ASCII)
+_SCRIPT_START = re.compile(r"<script", re.IGNORECASE | re.ASCII)
+
+
+def _html_pass_needed(markup: str) -> bool:
+    """Whether the page has what the other readings cannot decide alone: a CDATA opener, a
+    `<noscript`, a script and a `<!--` (the double-escaped state), or an `<svg>`, `<math>`,
+    `<select>` or `<frameset>` with a raw-text start tag or a CDATA opener after it."""
+    if "<![CDATA[" in markup or _NOSCRIPT_START.search(markup):
+        return True
+    if "<!--" in markup and _SCRIPT_START.search(markup):
+        return True
+    opener = _ISLAND_OPENER.search(markup)
+    return opener is not None and _RAW_OR_CDATA.search(markup, opener.end()) is not None
+
+
+def _detag_html(
+    text: str,
+    markup: "str | None",
+    values: "_AttributeValues | None",
+    deadline: "_Deadline | None",
+    *,
+    scripting: bool,
+) -> tuple[str, bool]:
+    """`(view, needs_exact)`: `text` read once by HTML rules (see the comment above): tags and
+    comments deleted with their newlines kept, the content of a raw-text element kept as text,
+    what never closes dropped to the end of the page, as a browser drops it. `scripting` is
+    whether scripts run (it decides whether `<noscript>` is raw text). `needs_exact` True means
+    the classifier cannot say the tree does not matter, and the view is empty: the caller must
+    take the exact path or refuse the page, never read the view."""
+    if markup is None or len(markup) != len(text):
+        markup = text
+    read = _TagReader(text, values, deadline).read
+    lower = _ASCII_LOWER
+    out: list[str] = []
+    copied = at = ticks = 0
+    mode = 0
+    stack: list[str] = []
+    restart = True
+    while restart:
+        restart = False
+        for found in _BROWSER_TAG_NO_CDATA.finditer(markup, at):
+            ticks += 1
+            if not ticks & 0x1FFF:
+                _check_deadline(deadline)
+            start, end = found.span()
+            out.append(text[copied:start])
+            copied = end
+            kind = found.lastgroup
+            if kind != "name":
+                # a comment, a bogus comment, `</>`, or something that never closes: dropped
+                # (`rest`, `tag_rest`: to the end of the page, which is where `end` is)
+                if "\n" in markup[start:end]:
+                    out.append("\n" * text.count("\n", start, end))
+                if mode and markup.startswith("<![CDATA[", start):
+                    return "", True  # CDATA outside HTML content: never benign
+                continue
+            tag = found.group()
+            name = found.group("name")
+            if "=" in tag or "\n" in tag:
+                out.append(read(text[start:end], tag, start, True))
+            if name[0] == "/":
+                if mode == 1:
+                    name = name[1:].translate(lower)
+                    for depth in range(len(stack) - 1, -1, -1):
+                        if stack[depth] == name:
+                            del stack[depth:]
+                            if not stack:
+                                mode = 0
+                            break
+                    else:
+                        mode = 2
+                continue
+            name = name.translate(lower)
+            if mode == 1 and name in _ISLAND_BREAKS:
+                mode = 2
+            if mode == 1:
+                if not _self_closing(tag):
+                    stack.append(name)
+                continue
+            raw = name in _RAW_TEXT and (scripting or name != "noscript")
+            if mode == 0:
+                if raw:
+                    # its content is text to the tokenizer, up to its own end tag
+                    if name == "script":
+                        stop = _script_end(markup, end, deadline)
+                    else:
+                        closing = _RAW_TEXT_END[name].search(markup, end)
+                        stop = closing.start() if closing else len(markup)
+                    out.append(text[end:stop])
+                    copied = at = stop
+                    restart = True
+                    break
+                if name in _FOREIGN_ROOTS:
+                    if not _self_closing(tag):
+                        mode = 1
+                        stack = [name]
+                elif name in _DEPENDENT_ROOTS:
+                    mode = 2
+            elif raw:
+                # benign: no `<` before its own end tag (or the end of the page), so the
+                # tokenizer reads the same text whether the start tag switches it or not
+                following = markup.find("<", end)
+                if following >= 0 and not (
+                    name != "plaintext" and _RAW_TEXT_END[name].match(markup, following)
+                ):
+                    return "", True
+    out.append(text[copied:])
+    return "".join(out), False
+
+
 # `html.unescape`'s own charref regex places no limit on how many decimal
 # digits can follow `&#`, and CPython's int(str) conversion refuses one past
 # a few thousand digits (its integer-string conversion limit) -- a numeric
@@ -1585,6 +1785,20 @@ class ScanTimeout(scanslots.ScanBusy):
         super().__init__(scanslots.TIMED_OUT)
 
 
+class ScanTooComplex(scanslots.ScanBusy):
+    """The page's markup is one the scan cannot read exactly within its bounds (a page that
+    needs the exact path and is over its cap, or whose parse the bounds stopped): it was not
+    fully scanned. A `ScanBusy`, so every caller refuses it as a scan that did not run (503,
+    nothing stored), with its own words: retrying the same page will NOT help, however often. It
+    must never be read as a pass."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the page is too complex to scan: retrying will not help, "
+            "it has to be made simpler"
+        )
+
+
 class _Deadline:
     """The two limits of one scan: the scanning thread's CPU clock and, as a backstop, the
     wall clock. Made when the scan holds its slot (or has none, for a small page)."""
@@ -1684,6 +1898,20 @@ def _views(
             True,
         )
         del markup
+    markup = _markup_view(text, deadline)
+    if _html_pass_needed(markup):
+        # one reading by HTML rules with the foreign and select states classified; scripts
+        # running or not only when the page has a `<noscript`
+        for scripting in (True, False) if _NOSCRIPT_START.search(markup) else (True,):
+            view, needs_exact = _detag_html(
+                raw_view, markup, values, deadline, scripting=scripting
+            )
+            if needs_exact:
+                # the exact path (a bounded parse) is not built yet: refuse, never pass
+                raise ScanTooComplex
+            yield _decode(view, deadline), csp.Lines, True
+            del view
+    del markup
     del raw_view
     attributes = _attribute_view(values, deadline)
     if attributes is not None:

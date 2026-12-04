@@ -1,0 +1,349 @@
+"""The one-pass HTML reading with its three-mode classifier (`scan._detag_html`).
+
+It reads a page by HTML rules and says whether the tree builder can change how the page is
+tokenized (`needs_exact`) or provably cannot. Held here:
+  - where it says the tree does not matter, its text equals the text of html5lib's character
+    tokens (5,000 seeded adversarial pages, no `&`);
+  - a unit row for every rule that takes an island of foreign content, or a select, out of
+    what it can prove (and a control for each that leaves it in);
+  - for every context that changes tokenizing, a page that splits a fake key across it is found
+    or the page is refused (`scan.ScanBusy`), never passed."""
+
+import random
+
+import pytest
+
+from ream import scan
+from ream.scanslots import ScanBusy
+
+AWS = "AKIA" + "IOSFODNN7EXAMPLE"
+H1, H2 = "-----BEGIN RSA ", "PRIVATE KEY-----"
+# something after the page's first part that only a real parse could place: a style whose content
+# holds a `<` that is not its end tag. Read as HTML it is a raw-text element holding `<b x="`;
+# if the page is in foreign content or a select, it is a tag.
+HAZARD = '<style>a<b x="</style>'
+
+
+def _read(page: str, scripting: bool = True) -> tuple[str, bool]:
+    return scan._detag_html(page, page, None, None, scripting=scripting)
+
+
+def _needs_exact(page: str, scripting: bool = True) -> bool:
+    return _read(page, scripting)[1]
+
+
+# ---- the generator and the oracle ------------------------------------------------------------
+
+_TOKENS = [
+    "<svg>", "</svg>", "<math>", "</math>", "<g>", "</g>", "<style>", "</style>",
+    "<title>", "</title>", "<textarea>", "</textarea>", "<script>", "</script>",
+    "<!--", "-->", "<![CDATA[", "]]>", "<select>", "</select>", "<noscript>",
+    "</noscript>", "<xmp>", "</xmp>", "<plaintext>", "<iframe>", "</iframe>",
+    "<noembed>", "<noframes>", "</noframes>", "<frameset>", "<p>", "</p>", "<br>",
+    "</br>", "<font>", "<desc>", "</desc>", "<foreignObject>", "</foreignObject>",
+    "<template>", "</template>", "<div>", "</div>", "<span a='x'>", "<b ", "<", "</",
+    ">", "abc", "KEY", "\n", " ", '"', "'", "<!-->", "<?x>", "<table>", "<tr>",
+    "<td>", "<a/>", "<svg/>", "<style/>", "<mi>", "<annotation-xml>", "<a b=", "<!x>",
+    "<script ", "--", "-", "</ ", "=", "/",
+]  # fmt: skip
+
+
+def _page(rng: random.Random) -> str:
+    return "".join(rng.choice(_TOKENS) for _ in range(rng.randint(2, 14)))
+
+
+@pytest.fixture
+def html5lib_text(monkeypatch):
+    """A function from a page and the scripting flag to the text of html5lib's character
+    tokens, newlines removed (the view keeps those of what it deletes), or None where html5lib
+    gives up on the page (an AssertionError of its own)."""
+    html5lib = pytest.importorskip("html5lib")
+    from html5lib import _tokenizer
+    from html5lib.constants import tokenTypes
+
+    seen: list[str] = []
+    original = _tokenizer.HTMLTokenizer.__iter__
+
+    def recording(self):
+        for token in original(self):
+            if token["type"] in (
+                tokenTypes["Characters"],
+                tokenTypes["SpaceCharacters"],
+            ):
+                seen.append(token["data"])
+            yield token
+
+    monkeypatch.setattr(_tokenizer.HTMLTokenizer, "__iter__", recording)
+
+    def text_of(page: str, scripting: bool) -> str | None:
+        seen.clear()
+        try:
+            html5lib.HTMLParser().parse(page, scripting=scripting)
+        except AssertionError:
+            return None
+        return "".join("".join(seen).split("\n"))
+
+    return text_of
+
+
+def test_independent_reading_equals_html5lib_tokens(html5lib_text):
+    rng = random.Random(2754)
+    classified = 0
+    for _ in range(5000):
+        page = _page(rng)
+        assert "&" not in page
+        for scripting in (True, False):
+            view, needs_exact = _read(page, scripting)
+            if needs_exact:
+                assert view == ""
+                continue
+            want = html5lib_text(page, scripting)
+            if want is None:
+                continue
+            classified += 1
+            assert "".join(view.split("\n")) == want, (page, scripting)
+    # not vacuous: most of what the generator makes is classified, not sent to the exact path
+    assert classified > 5000
+
+
+# ---- the island-breaking rules ---------------------------------------------------------------
+
+_CLOSED = [
+    "<svg></svg>",
+    "<svg><g><path d='1'></path><g/></g></svg>",
+    "<math><mrow><mfrac></mfrac></mrow></math>",
+    "<svg><svg><g></g></svg></svg>",
+    "<svg/>",
+    "<svg><G></g></SVG>",
+]
+
+
+@pytest.mark.parametrize("island", _CLOSED)
+def test_an_island_that_breaks_no_rule_closes_and_leaves_html_state(island):
+    # after it the page is HTML again: the hazard is a raw-text element, read exactly
+    assert not _needs_exact(island + HAZARD)
+    view = _read(island + "x" + HAZARD)[0]
+    assert view == 'xa<b x="'
+
+
+_BREAKERS = {
+    "raw text: script": "<svg><script>",
+    "raw text: style": "<svg><style>",
+    "raw text: textarea": "<math><textarea>",
+    "raw text: title": "<svg><title>",
+    "raw text: xmp": "<svg><xmp>",
+    "raw text: iframe": "<svg><iframe>",
+    "raw text: noembed": "<svg><noembed>",
+    "raw text: noframes": "<svg><noframes>",
+    "raw text: noscript": "<svg><noscript>",
+    "raw text: plaintext": "<svg><plaintext>",
+    "integration point: foreignObject": "<svg><foreignObject>",
+    "integration point: desc": "<svg><desc>",
+    "integration point: annotation-xml": "<math><annotation-xml>",
+    "integration point: mi": "<math><mi>",
+    "integration point: mo": "<math><mo>",
+    "integration point: mn": "<math><mn>",
+    "integration point: ms": "<math><ms>",
+    "integration point: mtext": "<math><mtext>",
+    "breakout: p": "<svg><p>",
+    "breakout: div": "<svg><div>",
+    "breakout: span": "<svg><span>",
+    "breakout: table": "<svg><table>",
+    "breakout: h1": "<svg><h1>",
+    "breakout: br": "<svg><br>",
+    "breakout: img": "<svg><img>",
+    "breakout: head": "<svg><head>",
+    "any font": "<svg><font>",
+    "select": "<svg><select>",
+    "frameset": "<svg><frameset>",
+    "an end tag matching no open element": "<svg><g></p></g>",
+    "</br>": "<svg></br>",
+    "</p>": "<svg></p>",
+    "an end tag for an element already closed": "<svg><g></g></g>",
+    "an HTML end tag": "<svg></div>",
+}
+
+
+@pytest.mark.parametrize("opening", _BREAKERS.values(), ids=list(_BREAKERS))
+def test_each_island_breaking_rule_sends_what_follows_to_the_exact_path(opening):
+    # the island is closed straight after, so only the rule (not an open island) is why
+    closer = "</svg>" if "<svg>" in opening else "</math>"
+    assert _needs_exact(opening + closer + HAZARD)
+
+
+def test_cdata_in_an_island_is_never_benign():
+    assert _needs_exact("<svg><![CDATA[x]]></svg>")
+    assert _needs_exact("<svg><g><![CDATA[x]]></g></svg>")
+
+
+def test_cdata_in_html_is_a_bogus_comment_and_needs_nothing():
+    view, needs_exact = _read("a<![CDATA[x>b<c>]]>d")
+    assert not needs_exact
+    assert view == "ab]]>d"
+
+
+# ---- the dependent mode, benign and not ------------------------------------------------------
+
+_RAW_TEXT_NAMES = [
+    "script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes",
+    "noscript", "plaintext",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("name", _RAW_TEXT_NAMES)
+def test_a_raw_text_start_tag_after_the_island_broke_is_benign_only_without_a_lt(name):
+    closing = "" if name == "plaintext" else f"</{name}>"
+    base = "<svg><desc></svg>"
+    assert not _needs_exact(f"{base}<{name}>abc{closing}tail")
+    assert _needs_exact(f"{base}<{name}>a<b>c{closing}")
+    assert _needs_exact(f"{base}<{name}>abc<!--{closing}")
+    assert _needs_exact(f"{base}<{name}>abc<![CDATA[{closing}")
+
+
+def test_benign_end_tag_must_be_this_elements_own():
+    base = "<select>"
+    assert _needs_exact(f"{base}<style>a</title>b</style>")
+    assert not _needs_exact(f"{base}<style>a</STYLE >b")
+    assert not _needs_exact(f"{base}<style>a</style/>b")
+    assert _needs_exact(f"{base}<style>a</styles>b</style>")
+
+
+def test_noscript_is_a_decision_only_when_scripts_run():
+    page = "<select><noscript>a<b>c</noscript>"
+    assert _needs_exact(page, scripting=True)
+    assert not _needs_exact(page, scripting=False)
+
+
+# ---- the select region (and the frameset the tree ignores raw text in) ----------------------
+
+
+def test_a_select_is_dependent_to_the_end_of_the_page():
+    assert _needs_exact("<select>" + HAZARD)
+    assert _needs_exact(
+        "<select></select>" + HAZARD
+    )  # to the page's end, not `</select>`
+    assert _needs_exact("<p><select><option>a</option></select><i>" + HAZARD)
+    assert not _needs_exact("<select><option>a</option></select><style>ab</style>")
+    assert _needs_exact("<SELECT>" + HAZARD)
+
+
+def test_a_frameset_is_dependent_to_the_end_of_the_page():
+    assert _needs_exact("<frameset>" + HAZARD)
+    assert not _needs_exact("<frameset><style>ab</style>")
+
+
+def test_cdata_after_a_select_is_never_benign():
+    assert _needs_exact("<select><![CDATA[x]]>")
+
+
+def test_a_page_with_nothing_foreign_has_exact_html_reading():
+    assert not _needs_exact(HAZARD)
+    assert not _needs_exact("<p>a</p><script>b<!--c<script>d</script>e-->f</script>g")
+
+
+# ---- the view -------------------------------------------------------------------------------
+
+
+def test_the_view_deletes_tags_and_comments_and_keeps_newlines_and_raw_text():
+    page = 'a<b\nx="1\n2">b<!-- c\n -->d<title>e<f</title>g<script>if (a<b)</script>'
+    view, needs_exact = _read(page)
+    assert not needs_exact
+    assert view == "a\n\n" + "b\nd" + "e<f" + "g" + "if (a<b)"
+
+
+def test_what_never_closes_is_dropped_to_the_end():
+    assert _read("a<b c='d")[0] == "a"
+    assert _read("a<!-- b\nc")[0] == "a\n"
+    assert _read("a<b>c</>d")[0] == "acd"
+
+
+def test_a_script_ends_by_the_tokenizers_states():
+    assert _read("<script><!--<script></script>x</script>y")[0] == (
+        "<!--<script></script>x" + "y"
+    )
+
+
+def test_attribute_values_are_collected():
+    values = scan._AttributeValues(100)
+    page = '<a href="AKIA&#73;x">'
+    scan._detag_html(page, page, values, None, scripting=True)
+    assert values.count == 1
+
+
+def test_the_clocks_are_read_on_a_page_of_many_tags():
+    page = "<b>" * 20000
+    with pytest.raises(scan.ScanTimeout):
+        scan._detag_html(page, page, None, scan._Deadline(-1.0, -1.0), scripting=True)
+
+
+# ---- the trigger, and the refusal -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("page", "needed"),
+    [
+        ("<p>plain</p><script>a<b</script>", False),
+        ("<svg><path/></svg>", False),
+        ("<svg><path/></svg><p>x</p>", False),
+        ("<svg><title>t</title></svg>", True),
+        ("<select><option>a</select><style>x</style>", True),
+        ("<frameset><noframes>", True),
+        ("<noscript>x</noscript>", True),
+        ("<NOSCRIPT>x", True),
+        ("<script>a</script><!-- b -->", True),
+        ("<!-- b --><p>no script</p>", False),
+        ("x<![CDATA[y]]>", True),
+        ("<style>a</style><svg></svg>", False),
+    ],
+)
+def test_the_html_pass_runs_only_where_the_other_readings_cannot_decide(page, needed):
+    assert scan._html_pass_needed(page) is needed
+
+
+def test_a_page_the_classifier_cannot_decide_is_refused_not_passed():
+    page = "<svg><desc></svg>" + HAZARD + AWS
+    with pytest.raises(scan.ScanTooComplex) as raised:
+        scan._scan(page, None)
+    assert isinstance(raised.value, ScanBusy)
+    assert "retrying will not help" in str(raised.value)
+
+
+def test_a_page_the_classifier_can_decide_is_scanned():
+    page = "<svg><g></g></svg><style>x</style>" + AWS
+    assert "aws_access_key_id" in {f.shape for f in scan._scan(page, None)}
+
+
+# ---- a fake key split across each context that changes tokenizing -------------------------
+# (security condition 2). Each page, read by a conforming parser, has the key as text in order;
+# it is found or the page is refused. Where the exact path does not exist yet the second is what
+# happens: a refusal, never a pass.
+
+_SPLIT = {
+    "textarea": "AKIA<textarea>IOS</textarea>FODNN7EXAMPLE",
+    "title": "AKIA<title>IOS</title>FODNN7EXAMPLE",
+    "xmp": "AKIA<xmp>IOS</xmp>FODNN7EXAMPLE",
+    "plaintext": "<b>AKIA</b><plaintext>IOSFODNN7EXAMPLE",
+    "iframe": "AKIA<iframe>IOS</iframe>FODNN7EXAMPLE",
+    "noscript": "AKIA<noscript>IOS</noscript>FODNN7EXAMPLE",
+    "template": "AKIA<template>IOS</template>FODNN7EXAMPLE",
+    "svg style": "AKIA<svg><style>IOS</style></svg>FODNN7EXAMPLE",
+    "svg style then html": "AKIA<svg><style>IOS</style></svg><style></style>FODNN7EXAMPLE",
+    "math and CDATA": "AKIA<math><![CDATA[IOS]]>FODNN7</math>EXAMPLE",
+    "CDATA as a bogus comment": "<![CDATA[>AKIA<i x='>'><textarea>IOS</textarea>FODNN7EXAMPLE",
+    "style then xmp in svg": 'AKIA<style><i x="</style><svg><xmp><g x="</xmp>">IOSFODNN7EXAMPLE">',
+    "iframe srcdoc": '<iframe srcdoc="AKIAIOSF&#79;DNN7EXAMPLE"></iframe>',
+    "comment closed between": "AKIA<!-- c -->IOSFODNN7EXAMPLE",
+    "comment unclosed after": "AKIAIOSFODNN7EXAMPLE<!--",
+    "empty end tag": "AKIA</>IOSFODNN7EXAMPLE",
+    "stray end tag": "AKIAIOSFODNN7</ x>EXAMPLE",
+    "select then style": "<select>AKIA<style>IOS</style>FODNN7EXAMPLE",
+}
+
+
+@pytest.mark.parametrize("page", _SPLIT.values(), ids=list(_SPLIT))
+def test_a_key_split_across_a_context_is_found_or_the_page_refused(page):
+    try:
+        shapes = {f.shape for f in scan._scan(page, None)}
+    except ScanBusy:
+        return
+    assert "aws_access_key_id" in shapes, page
