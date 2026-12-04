@@ -89,8 +89,9 @@ _CHECK_EVERY = 64
 # and the adoption agency's copies are counted too). No real page is near either: the
 # pages agents update run 40-140 KB with one element to 30 bytes or more (about 17,000 nodes
 # and 65,000 entries at the 512 KB cap), and the stress pages below (up to 140,000 open
-# elements) stay under them. Past either the reading ends as it does past its deadline:
-# `scan.ScanTimeout`.
+# elements) stay under them. Past either the reading ends with `TreeCapExceeded`, a
+# `scan.ScanTimeout` (the section readings answer it as the deadline's); the scan's exact path
+# refuses it as `scan.ScanTooComplex`, since the same page will not fit on a retry.
 MAX_TREE_NODES = 150_000
 MAX_TREE_ATTRS = 300_000
 
@@ -210,9 +211,16 @@ def _watch(tokenizer, deadline, on_token=None, rename_select=False) -> None:
     tokenizer.stream.reportCharacterErrors = None
 
 
+class TreeCapExceeded(scan.ScanTimeout):
+    """The parse passed its node or attribute limit: a `scan.ScanTimeout` for every caller
+    that does not tell it apart (the section readings: 503 with `Retry-After`, as documented).
+    The scan's exact path (`scan._exact_views`) does, and turns it into `scan.ScanTooComplex`:
+    a page that cannot fit its caps will not fit on a retry."""
+
+
 class _TreeCap(Exception):
-    """The tree passed its node or attribute limit (private: `_parse` turns it into
-    `scan.ScanTimeout` once the half-built tree is out of reach)."""
+    """The tree passed its node or attribute limit (private: `parse` turns it into
+    `TreeCapExceeded` once the half-built tree is out of reach)."""
 
 
 def _counted(tree, deadline) -> None:
@@ -676,8 +684,8 @@ def parse(
     """`body` read by html5lib (stock, or with `patched` our own copy of its insertion modes with
     the patches of the docstring: html5lib itself is never changed), stopped past `deadline` (there is no
         parse without one) by `scan.ScanTimeout`, and past `MAX_TREE_NODES` nodes or
-        `MAX_TREE_ATTRS` attribute entries, summed over the parses that share `deadline`, by the
-        same. The size of `body` is the caller's to bound (it differs: a section reading, the scan's
+        `MAX_TREE_ATTRS` attribute entries, summed over the parses that share `deadline`, by
+        `TreeCapExceeded` (a `scan.ScanTimeout`; the scan's exact path tells it apart). The size of `body` is the caller's to bound (it differs: a section reading, the scan's
         exact path). `scripting` is whether scripts run (it makes `noscript` raw text);
         `on_token(token, tokenizer)` is called for every token the tokenizer makes, before the tree builder
         sees it (`relaxed_select`: see the docstring, item 7). html5lib's own exceptions are not
@@ -723,6 +731,6 @@ def parse(
         # each other, so it stays allocated until the cyclic collector runs: run it before
         # the slot is given back.
         gc.collect()
-        raise scan.ScanTimeout from None
+        raise TreeCapExceeded from None
     scan._check_deadline(deadline)
     return tree

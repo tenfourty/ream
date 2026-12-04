@@ -170,6 +170,27 @@ def test_the_node_cap_is_a_refusal(monkeypatch):
         scan._scan(UNDECIDED, None)
 
 
+def test_a_cap_refusal_is_too_complex_not_a_timeout(monkeypatch):
+    """The node and attribute caps end a parse that no retry will fit: `ScanTooComplex` (no
+    `Retry-After`, code `page_too_complex`), never `ScanTimeout`. The clock stays a timeout."""
+    from ream import htmltree
+
+    page = "<select></select><script>a<b</script>" + "<i>" * 40
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 20)
+    with pytest.raises(scan.ScanTooComplex) as nodes:
+        scan._scan(page, None)
+    assert not isinstance(nodes.value, scan.ScanTimeout)
+    assert nodes.value.retry_after is None
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 150_000)
+    monkeypatch.setattr(htmltree, "MAX_TREE_ATTRS", 1)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page.replace("<i>", "<i a=1 b=2>"), None)
+    monkeypatch.setattr(htmltree, "MAX_TREE_ATTRS", 300_000)
+    scan._scan(page, None)  # the same page under the real caps is read
+    with pytest.raises(scan.ScanTimeout):  # and the clock is still a timeout
+        scan._scan(page, scan._Deadline(-1.0, -1.0))
+
+
 def test_the_attribute_cap_is_a_refusal(monkeypatch):
     from ream import htmltree
 
@@ -182,6 +203,31 @@ def test_the_attribute_cap_is_a_refusal(monkeypatch):
 def test_the_clock_is_a_refusal():
     with pytest.raises(scan.ScanTimeout):
         scan._scan(UNDECIDED, scan._Deadline(-1.0, -1.0))
+
+
+# an svg holding a title breaks its island, so the rest of the page is read by the tree: a later
+# script with a `<` then needs the exact reading and its 1 MiB cap
+_SVG_TITLE = "<svg><title>icon</title></svg>"
+_LATER_SCRIPT = "<script>if(a<b){}</script>"
+
+
+def test_an_svg_with_a_title_puts_a_later_script_with_a_lt_on_the_exact_path(
+    monkeypatch,
+):
+    filler = "<p>x</p>" * 20
+    page = _SVG_TITLE + filler + _LATER_SCRIPT
+    plain = "<svg></svg>" + filler + _LATER_SCRIPT
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", len(plain) - 1)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)
+    scan._scan(plain, None)  # no title: the one-pass reading decides it, no cap applies
+
+
+def test_the_refusal_text_names_an_svg_with_a_title_and_the_like():
+    text = str(scan.ScanTooComplex())
+    assert (
+        "<title>, <desc>, <foreignObject>, any HTML element or a stray end tag" in text
+    )
 
 
 @pytest.mark.parametrize(

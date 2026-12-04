@@ -1806,7 +1806,8 @@ def _exact_views(
     The parse takes a scan slot itself, whatever the page's size: it is the one reading that costs
     seconds and tens of megabytes of a small page. It is refused, never skipped, past its bounds:
     over `EXACT_INPUT_MAX` characters in all its parses, past the clock or the node and attribute
-    caps (`ScanTimeout`), or if html5lib raises anything at all (`ScanTooComplex`). Neither is a
+    caps (`ScanTooComplex`: a page that can never fit, so no retry), past the clock (`ScanTimeout`, which a
+    retry may help), or if html5lib raises anything at all (`ScanTooComplex`). None is a
     pass, and the simple views alone are never taken for the answer."""
     from ream import htmltree
 
@@ -1835,8 +1836,11 @@ def _exact_views(
                         on_token=reader,
                         patched=True,
                     )
+                except htmltree.TreeCapExceeded:
+                    # the node or attribute cap: the page cannot fit however often it is tried
+                    raise ScanTooComplex from None
                 except scanslots.ScanBusy:
-                    raise  # the clock or the caps: a refusal as it is
+                    raise  # the clock, or a busy server: a refusal as it is
                 except ImportError as exc:
                     if (exc.name or "").split(".")[0] == "html5lib":
                         raise ExactPathUnavailable from None
@@ -2243,7 +2247,9 @@ TOO_COMPLEX = (
     "a quarter if it has both). The commonest cause: an inline <script> that contains a "
     "'<' (a comparison, an HTML string) placed after a <select> or <frameset> anywhere earlier "
     "on the page; a <style>, <title>, <textarea> or <iframe> with a '<' in it does the same. "
-    "Others: such an element inside an <svg> or <math>; a CDATA section inside an <svg>, "
+    "Others: such an element inside an <svg> or <math>; an <svg> or <math> that contains a "
+    "<title>, <desc>, <foreignObject>, any HTML element or a stray end tag, anywhere before "
+    "such a script or style; a CDATA section inside an <svg>, "
     "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; more than "
     "128 iframe srcdocs, or srcdocs nested more than three deep. To fix it: move inline "
     "scripts above the first <select> (or load them as a separate file), or split the page "

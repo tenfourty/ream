@@ -1051,6 +1051,28 @@ def test_a_page_too_complex_to_check_is_refused_with_what_to_do(client, db):
     assert not (listed if isinstance(listed, list) else listed.get("pages"))
 
 
+def test_a_page_past_the_tree_caps_is_refused_as_too_complex_not_retried(
+    client, db, monkeypatch
+):
+    from ream import htmltree
+
+    monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 50)
+    token, _ = keys.mint(db, agent="seat")
+    page = (
+        "<!doctype html><html><body><select></select><script>a<b</script>"
+        + "<i>" * 100
+        + "</body></html>"
+    )
+    response = client.post(
+        "/api/v1/pages", json={"title": "Big", "body": page}, headers=auth(token)
+    )
+    assert response.status_code == 503
+    assert "retry-after" not in response.headers
+    assert response.json()["code"] == "page_too_complex"
+    listed = client.get("/api/v1/pages", headers=auth(token)).json()
+    assert not (listed if isinstance(listed, list) else listed.get("pages"))
+
+
 def _forms_too_complex_page() -> str:
     """A select, then a tag of 5000 attributes with a `>` in a quote before them: a page the
     forms reader gives up on (synthetic; the secret scan reads it fine)."""
