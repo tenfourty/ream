@@ -48,10 +48,30 @@ character of such values (measured below the page's own size on an 8 MiB page of
 on a page with none. Where a tag ends is read as a browser reads it, quoted attribute values and
 comments included (`_HTML_TAG`).
 
-Beyond those three, the page is read again where a browser's tokenizer state depends on the element
-it is in (foreign content, a select, a noscript, CDATA, a commented script): the old-rule view and
-the per-element view (`_detag_browser`) are described, with what each guarantees, beside the tag
-reader below. The views are scanned one at a time (`_views`, `_scan`), each freed before the next.
+THE GUARANTEE (runcove-0cn27.276, round 4): text a conforming HTML parser puts in the DOM of the
+page is found by the scan, or the page is refused. "Text" is what a reader sees or copies and a
+script reads: every text node in DOM order, joined across elements with nothing between them
+(`AKIA<b>IOS</b>FODNN7EXAMPLE` is one key), the content of `title`, `textarea`, `select`, `script`,
+`style`, `template` and `noscript` included, and each attribute value. Where a browser's
+tokenizer state depends on the element it is in (foreign content, a select, a noscript, CDATA, a
+commented script), the page is read once by HTML rules and classified (`_detag_html`): where that
+reading provably equals the tree's, it is used; where the tree decides how the page tokenizes, the
+page is read as a bounded html5lib parse reads it (`_exact_views`, `htmltree`), or refused with
+`ScanTooComplex`. Every bound fails closed: past the parse cap, the node, attribute or CPU caps,
+or on any html5lib exception, the page is refused, never read as clean and never judged by the
+simple views alone. The guarantee is checked three ways: an independent reading against
+html5lib's tokens (`tests/test_scan_classifier.py`), html5lib's text against the scan
+(`tests/test_scan_oracle.py`), and Chromium's DOM against the scan with scripting on and off
+(`tests/test_scan_chromium.py`, run in CI on every change).
+
+NAMED LIMITS, what the guarantee does not reach:
+  - foster parenting: a `table` makes a parser move text to before it, so the DOM joins what the
+    source separates (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`). A known miss,
+    runcove-0cn27.285 (an `xfail(strict=True)` row in `tests/test_scan_chromium.py`);
+  - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
+  - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
+    node of the DOM, and no scan of the page's text can see it).
+The scan reads what is in the page, not what the page computes.
 
 Findings are bounded: at most `_MAX_LINES_PER_SHAPE` distinct lines are kept
 per shape and at most `_MAX_FINDINGS_TOTAL` overall, with (shape, line)
@@ -201,34 +221,43 @@ _PLACEHOLDER = re.compile(
 # The content of `<script>`, `<style>`, `<textarea>`, `<title>` and the like is read as text up to
 # its own end tag, but the states a browser adds to that (a script's double-escaped state, no raw
 # text inside `<svg>`, `<math>`, `<select>`, CDATA only in foreign content, a noscript that is raw
-# text only when scripts run) change with the ELEMENT the tokenizer is in, so no one reading of the
-# whole page has them right. So the page is read in several views, every one scanned, and each can
-# only ADD a match to the others (`_views`; `tests/test_scan_browser.py` holds that against three
-# earlier commits). What each GUARANTEES:
+# text only when scripts run) change with the ELEMENT the tokenizer is in. The tree affects
+# tokenizing in two ways only: whether `<![CDATA[` is a section (only when the adjusted current
+# node is foreign), and whether a raw-text start tag switches the tokenizer. So the page is read in
+# several views, every one scanned, and each can only ADD a match to the others (`_views`;
+# `tests/test_scan_browser.py` holds that against three earlier commits). What each GUARANTEES:
 #   - the raw view (no tag deleted);
 #   - the text view above (raw-text elements and CDATA sections honoured: right when no foreign
 #     state is in play);
 #   - the HTML-only view (`_detag(html_only=True)`): the same tag reader with NO raw-text
-#     handling and `<![CDATA[` a bogus comment ending at the first `>`, which is what a browser
-#     does inside `<svg>`, `<math>` or `<select>`, or in HTML content for CDATA. Whatever a
-#     raw-text element or CDATA section hides from the text view, this view reads as markup;
+#     handling and `<![CDATA[` a bogus comment ending at the first `>`;
 #   - the old-rule view (`_detag_old`: `_OLD_TAG` alone), decoded twice, once with only the SIX
 #     invisible characters 51f8d54 knew (U+00AD, U+200B-U+200D, U+2060, U+FEFF) and once with the
-#     full list. It guarantees what that commit found on a page, including a key followed by a
-#     character the wider list now strips;
-#   - the per-element view (`_detag_browser`), made where `_BROWSER_TRIGGER` says the page has
-#     foreign content, a select, a noscript, CDATA or a commented script: one linear pass with a
-#     small model of the tree builder's stack (see its docstring). It reads what a browser shows
-#     where the model is right; where it is approximate (implied end tags, the adoption agency,
-#     foster parenting, select in a table, Chromium's depth limit of 512) it hides nothing the
-#     other views show. Made once for each setting of whether scripts run (when the page has a
-#     noscript) and which select the browser has (when it has a select), so at most four times;
+#     full list: what that commit found on a page;
+#   - the HTML-rules view (`_detag_html`), made only where `_html_pass_needed` says the page has a
+#     CDATA opener, a noscript, a script with `<!--`, or an `<svg>`/`<math>`/`<select>` followed by
+#     a raw-text name. One linear pass with the tokenizer's states (a script's by `_script_end`,
+#     the spec's), in three modes: HTML (exact); an island, `<svg>` or `<math>` to the end tag that
+#     closes it, which provably leaves HTML state untouched if it holds no CDATA, no raw-text name,
+#     no integration point, no breakout or `<font>`, no `</br>`/`</p>` and no end tag that matches
+#     no open island element; and dependent, from the first island that breaks those rules, or the
+#     first `<select>`, to the end of the page, where every decision must be benign (a raw-text
+#     element whose content has no `<` up to its end tag tokenizes the same either way). Anything
+#     else is `needs_exact`;
+#   - the exact views (`_exact_views`), for what the pass cannot decide: the character tokens and
+#     the attribute values of a bounded html5lib parse (`htmltree`, with its listed spec patches),
+#     once for each setting of scripting (when there is a `<noscript`) and each select reading
+#     (when there is a `<select`). The path takes a scan slot itself, even for a page of
+#     `SMALL_PAGE` or less. Its input is capped (`EXACT_INPUT_MAX`, 1 MiB across all its parses);
+#     over the cap, or past the clock or the node and attribute caps, or on any html5lib
+#     exception, the page is refused (`ScanTooComplex`, `ScanTimeout`), never passed;
 #   - the attribute values (`_attribute_view`), decoded as text is, from every reading above.
 # Each view is built, scanned for every shape and freed before the next (`_scan`), so the peak
 # memory is one view; the lines and the count of real matches of each shape carry across views in
-# this order, and a view equal to one scanned is skipped. Past `_MAX_FOREIGN_DEPTH` open foreign
-# elements the scan is refused with `ScanTimeout`, never read as clean. The decode set of each
-# view is in `_views`: a pair of a reader and a decode set an earlier commit used is used still.
+# this order, and a view equal to one scanned is skipped. The decode set of each view is in
+# `_views`: a pair of a reader and a decode set an earlier commit used is used still.
+# LIMITS of all of this (the docstring): foster parenting (runcove-0cn27.285), text a script or a
+# stylesheet assembles, and CSS `content:`.
 _NAME = r"/?[A-Za-z][^\t\n\f />]*+"
 _ATTR_SRC = (
     r"[\t\n\f /]*+[^\t\n\f />][^\t\n\f />=]*+[\t\n\f ]*+"
@@ -259,7 +288,7 @@ if (
 ):  # the CDATA alternative was not found
     raise RuntimeError("scan: the tag reader has no CDATA alternative to drop")
 # The same two readings with the tag's name in a group of its own (`name`, a leading `/` for an end
-# tag), for `_detag_browser`, which needs it for every tag: no second match to find it. Then
+# tag), for `_detag_html`, which needs it for every tag: no second match to find it. Then
 # `lastgroup` is `name` for a tag and None for `</>`, a comment and a bogus comment.
 _NAMED_NAME = "(?P<name>" + _NAME + ")"
 _BROWSER_TAG = re.compile(_HTML_TAG.pattern.replace(_NAME, _NAMED_NAME, 1))
