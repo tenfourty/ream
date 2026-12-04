@@ -295,6 +295,9 @@ def test_the_clocks_are_read_on_a_page_of_many_tags():
         ("<!-- b --><p>no script</p>", False),
         ("x<![CDATA[y]]>", True),
         ("<style>a</style><svg></svg>", False),
+        ("<template><p>x</template>", False),
+        ("<p>x<template><col><textarea></template>", True),  # 13.2.6.4.12 ignores the textarea
+        ("<COL><TEMPLATE>", False),
     ],
 )
 def test_the_html_pass_runs_only_where_the_other_readings_cannot_decide(page, needed):
@@ -334,6 +337,8 @@ _SPLIT = {
     "comment unclosed after": "AKIAIOSFODNN7EXAMPLE<!--",
     "empty end tag": "AKIA</>IOSFODNN7EXAMPLE",
     "stray end tag": "AKIAIOSFODNN7</ x>EXAMPLE",
+    "template col textarea": "<p>x<template><col><textarea></template>"
+    '<style><!--</style>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----<style>--></style>',
     "select then style": "<select>AKIA<style>IOS</style>FODNN7EXAMPLE",
 }
 
@@ -344,4 +349,4 @@ def test_a_key_split_across_a_context_is_found_or_the_page_refused(page):
         shapes = {f.shape for f in scan._scan(page, None)}
     except ScanBusy:
         return
-    assert "aws_access_key_id" in shapes, page
+    assert shapes & {"aws_access_key_id", "private_key_header"}, page

@@ -26,8 +26,11 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
   5. `template`: its start tag in body, head and table, its end tag, the stack of template
      insertion modes and the "in template" mode (13.2.6.4.7, 13.2.6.4.4, 13.2.6.4.18), and
      `template` as a scope boundary (13.2.4.2; `treebuilders.base.listElementsMap`). Not done: a
-     template with a `for` attribute (its insertion target), a template in a column group or after
-     the head element, and the fragment case;
+     template with a `for` attribute (its insertion target), a template after the head element,
+     and the fragment case;
+  8. "in column group" (13.2.6.4.12): with a template as the current node a token that is not
+     `col`, `html`, `template` or a comment or space is ignored (html5lib pops the template and
+     reads it in the table), a template start or end tag goes through "in head";
   6. foreign content, an end tag `br` or `p` (13.2.6.5): pop foreign elements to an HTML or
      integration-point node, then handle the token by the current HTML insertion mode (html5lib
      looks for a foreign element of that name first);
@@ -572,6 +575,53 @@ def _patch() -> dict:
 
         start[RELAXED_SELECT] = start_relaxed_select
         end[RELAXED_SELECT] = body.endTagBlock
+
+    # 8. "in column group" (13.2.6.4.12): with a template as the current node (`<template><col>`)
+    # the mode stays, an "anything else" token is IGNORED (html5lib pops the template and reads
+    # the token "in table"), and a template start or end tag goes through "in head". This is the
+    # one mode where a raw-text start tag (`<textarea>`, `<title>`, `<style>`...) is ignored
+    # outside a select or a frameset (`scan._html_pass_needed` sends such a page here)
+    if 8 not in _SKIP and 5 not in _SKIP:
+        group = phases["inColumnGroup"]
+
+        def is_group(self):
+            node = self.tree.openElements[-1]
+            return node.name == "colgroup" and node.namespace == self.tree.defaultNamespace
+
+        def group_eof(self):
+            if is_group(self):
+                self.tree.openElements.pop()
+                self.parser.phase = self.parser.phases["inTable"]
+                return True
+            return self.parser.phases["inBody"].processEOF()
+
+        def group_other(self, token):
+            if not is_group(self):
+                self.parser.parseError("unexpected-token-in-column-group")
+                return None
+            self.tree.openElements.pop()
+            self.parser.phase = self.parser.phases["inTable"]
+            return token
+
+        def group_end_colgroup(self, token):
+            group_other(self, token)
+
+        def group_in_head(self, token):
+            return self.parser.phases["inHead"].processStartTag(token)
+
+        def group_end_template(self, token):
+            return template_end(self, token)
+
+        group.processEOF = group_eof
+        group.processCharacters = group_other
+        group.startTagOther = group_other
+        group.endTagOther = group_other
+        group.endTagColgroup = group_end_colgroup
+        handlers(group, "endTagHandler")["colgroup"] = group_end_colgroup
+        handlers(group, "startTagHandler")["template"] = group_in_head
+        handlers(group, "endTagHandler")["template"] = group_end_template
+        handlers(group, "startTagHandler").default = group_other
+        handlers(group, "endTagHandler").default = group_other
     return phases
 
 

@@ -305,6 +305,9 @@ def test_busy_and_timeout_keep_retry_after(exc):
 # no patch is carried by a tree-level test alone. (Where the patch keeps an element open the
 # CDATA is a section, and the key in `_CA` is split by markup there.)
 _CA = '<![CDATA[>AKIA<i x=">"><style><i x="]]></style>IOSFODNN7EXAMPLE">'
+# patch 8: the textarea is ignored (a template is current in a column group), so the style
+# split key below reads as one (13.2.6.4.12)
+_KS = "<style><!--</style>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----<style>--></style>"
 PATCH_PAGES = {
     1: "<span><main><svg></span>" + _CA,
     2: "<search><div><math><svg></svg></search>" + _CA,
@@ -315,7 +318,9 @@ PATCH_PAGES = {
     7: "<select><source></template><frameset><a>"
     + _CA
     + "<frameset><template><command>",
+    8: "<svg><![CDATA[x]]></svg><p>x<template><col><textarea></template>" + _KS,
 }
+_PATCH_SHAPE = {8: "rsa_private_key_header"}
 
 
 @pytest.mark.parametrize("patch", sorted(PATCH_PAGES))
@@ -325,10 +330,11 @@ def test_each_patch_changes_what_the_scan_finds(monkeypatch, patch):
     page = PATCH_PAGES[patch]
     monkeypatch.setattr(htmltree, "_private", None)
     try:
-        with_all = "aws_access_key_id" in _shapes(page)
+        shape = _PATCH_SHAPE.get(patch, "aws_access_key_id")
+        with_all = shape in _shapes(page)
         monkeypatch.setattr(htmltree, "_SKIP", frozenset([patch]))
         htmltree._private = None
-        without = "aws_access_key_id" in _shapes(page)
+        without = shape in _shapes(page)
     finally:
         htmltree._private = None  # the next parse builds the full set again
     assert with_all != without, f"patch {patch} changes nothing the scan finds"

@@ -191,3 +191,21 @@ def test_stock_html5lib_is_unchanged_after_our_parse():
     )  # html5lib: nested; patched: a sibling
     patched = htmltree.parse("<p>a<dialog>b", scan._Deadline(10.0, 30.0), patched=True)
     assert patched.find("body/p/dialog") is None
+
+
+def test_a_column_group_with_a_template_current_ignores_a_raw_text_start_tag():
+    # 13.2.6.4.12: `<textarea>` is ignored, so what follows is markup, not RCDATA.
+    # html5lib alone popped the template and read the textarea in the table.
+    got = _plain("<p>x<template><col><textarea></template><b>y</b>")
+    assert "<textarea" not in got and "<b>y</b>" in got, got
+
+
+def test_a_column_group_passes_template_tags_to_the_head_rules():
+    assert _plain("<p>x<template><col><template><i>a</i></template><col></template>b") == (
+        "<body><p>x<template><col><template><i>a</i></template><col></template>b</p></body>"
+    )
+
+
+def test_a_column_group_with_a_colgroup_current_still_reads_the_token_in_the_table():
+    got = _plain("<table><colgroup><col><td>a</td></table>")
+    assert "<td>a</td>" in got, got
