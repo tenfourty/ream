@@ -2881,14 +2881,18 @@ def _split_at(key, prefix_len, at, brk):
 @pytest.mark.parametrize(
     ("at", "brk"),
     [
+        (0, "\n"),
         (1, "\n"),
         (29, "\n"),
         (57, "\n"),
+        # the CRLF rows pass because the raw view reads CR and CRLF as "\n" before the
+        # shape runs (scan._one_line_ending), not because the shape names a CR
         (1, "\r\n"),
         (29, "\r\n"),
         (57, "\r\n"),
     ],
     ids=[
+        "right after the prefix",
         "after first",
         "mid body",
         "before last",
@@ -2930,6 +2934,102 @@ def test_an_age_identity_split_by_a_line_break_reports_the_line_it_starts_on():
     assert scan.scan(f"one\ntwo\n{key}\n") == [
         scan.Finding(shape="age_secret_key", line=3)
     ]
+
+
+_ENCODED_BREAKS = [
+    "&#10;",
+    "&#010;",
+    "&#0000010;",
+    "&#x0a;",
+    "&#xA;",
+    "&#x000A;",
+    "&NewLine;",
+    "&newline;",
+    "&NEWLINE;",
+    "&#13;&#10;",
+    "&#x0d;&#x0a;",
+    "&#13;\n",
+]
+
+
+@pytest.mark.parametrize("brk", _ENCODED_BREAKS)
+@pytest.mark.parametrize("at", [0, 1, 29, 57])
+@pytest.mark.parametrize(
+    ("key", "prefix_len"),
+    [(_AGE_KEY, len("AGE-SECRET-KEY-1")), (_AGE_PQ_KEY, len("AGE-SECRET-KEY-PQ-1"))],
+    ids=["classic", "post-quantum"],
+)
+def test_an_age_identity_split_by_an_encoded_line_break_is_refused(
+    key, prefix_len, at, brk
+):
+    split = _split_at(key, prefix_len, at, brk)
+    for body in (f"<pre>{split}</pre>", f'<a title="{split}">x</a>', split.lower()):
+        assert _age_shapes(body) == ["age_secret_key"], body
+
+
+@pytest.mark.parametrize(
+    "brk",
+    [
+        "\n    ",
+        "\n\t",
+        " \n",
+        "\t\n",
+        "  \n  ",
+        " \t \n \t ",
+        " &#10;  ",
+        "&NewLine;\t",
+    ],
+)
+def test_an_age_identity_split_by_a_break_with_blanks_around_it_is_refused(brk):
+    for at in (0, 20):
+        body = _split_at(_AGE_KEY, len("AGE-SECRET-KEY-1"), at, brk)
+        assert _age_shapes(body) == ["age_secret_key"], repr(body)
+
+
+@pytest.mark.parametrize(
+    "brk",
+    [
+        "\n \n",
+        "\n\t\n",
+        "&#10;&#10;",
+        "&#13;&#10;&#13;&#10;",
+        "&#10",
+        "&#x0a",
+        "&NewLine",
+        "&#1000;",
+        "&#x0ab;",
+        "&NewLines;",
+        " ",
+    ],
+)
+def test_an_age_body_with_two_breaks_or_a_malformed_one_is_not_the_shape(brk):
+    # (an encoded break next to a real one is not a row: the text view reads the encoded one as
+    # a space, so `&#10;\n` is one break with a blank before it there, and is refused)
+    for at in (0, 29):
+        body = _split_at(_AGE_KEY, len("AGE-SECRET-KEY-1"), at, brk)
+        assert _age_shapes(body) == [], repr(body)
+
+
+def test_a_break_inside_the_age_prefix_is_a_named_limit_not_read():
+    assert _age_shapes("AGE-SECRET-\nKEY-1" + _AGE_BODY) == []
+
+
+def test_a_worst_case_for_the_age_shape_is_scanned_in_linear_time():
+    # many prefixes, each followed by 57 body characters with a break and blanks between every
+    # one, then a non-body character: every start reads to its end and fails, so a repeat with
+    # two ways to match would blow up here. Over several MB; the bound is generous on purpose.
+    unit = "AGE-SECRET-KEY-1" + " \n ".join("Q" * 57) + "-"
+    body = unit * (4_000_000 // len(unit) + 1)
+    assert len(body) >= 4_000_000
+    start = time.thread_time()
+    assert _age_shapes(body) == []
+    assert time.thread_time() - start < 60
+    # the same shape with encoded breaks
+    unit = "AGE-SECRET-KEY-1" + " &#x0a; ".join("Q" * 57) + "-"
+    body = unit * (4_000_000 // len(unit) + 1)
+    start = time.thread_time()
+    assert _age_shapes(body) == []
+    assert time.thread_time() - start < 60
 
 
 def test_a_long_run_of_line_breaks_after_an_age_prefix_is_scanned_in_linear_time():
