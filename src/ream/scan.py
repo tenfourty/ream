@@ -1219,7 +1219,9 @@ def _template_then_col(markup: str) -> bool:
     """Whether the page has a `<template` and a `<col` after it: the page may sit in the "in
     column group" mode with a template current, which only a parse reads (`htmltree`'s item 8)."""
     template = _TEMPLATE_START.search(markup)
-    return template is not None and _COL_START.search(markup, template.end()) is not None
+    return (
+        template is not None and _COL_START.search(markup, template.end()) is not None
+    )
 
 
 def _html_pass_needed(markup: str) -> bool:
@@ -2094,8 +2096,50 @@ def _markup_view(text: str, deadline: "_Deadline | None" = None) -> str:
     return view
 
 
+# An iframe's `srcdoc` value is a document of its own, rendered and read as a page: its tags split
+# a header no reading of the outer page joins. Found by name wherever it stands (a superset of
+# the attributes of real iframes: more is read, never less; a quote never closed runs to the end of
+# the page, as in a browser, so no try is repeated over the same tail), its references decoded, and read by
+# `_views` as a page, at most `_SRCDOC_DEPTH` documents deep (a deeper one is refused).
+_SRCDOC = re.compile(
+    r"srcdoc[\t\n\f\r /]*=[\t\n\f\r ]*(?:\"([^\"]*)(?:\"|\Z)|'([^']*)(?:'|\Z)|([^\t\n\f\r >\"']*))",
+    re.IGNORECASE | re.ASCII,
+)
+_SRCDOC_DEPTH = 3
+
+
+class _Shifted:
+    """`csp.Lines` of a nested document, its lines counted from the line its iframe is on."""
+
+    __slots__ = ("base", "inner")
+
+    def __init__(self, inner: "csp.Lines", base: int) -> None:
+        self.inner = inner
+        self.base = base
+
+    def of(self, offset: int) -> int:
+        return self.base + self.inner.of(offset) - 1
+
+
+def _srcdocs(text: str, depth: int, deadline: "_Deadline | None"):
+    """`(line, document)` for each `srcdoc` value of `text`. A page nested deeper than
+    `_SRCDOC_DEPTH` refuses (`ScanTooComplex`): never read less."""
+    line = 1
+    last = 0
+    for ticks, found in enumerate(_SRCDOC.finditer(text), 1):
+        if not ticks & 0xFFF:
+            _check_deadline(deadline)
+        if depth >= _SRCDOC_DEPTH:
+            raise ScanTooComplex
+        line += text.count("\n", last, found.start())
+        last = found.start()
+        value = next(g for g in found.groups() if g is not None)
+        if value:
+            yield line, html.unescape(value)
+
+
 def _views(
-    text: str, deadline: "_Deadline | None" = None
+    text: str, deadline: "_Deadline | None" = None, depth: int = 0
 ) -> "Iterator[tuple[str, Callable[[str], Any], bool]]":
     """The views of `text`, one at a time, each as `(view, line counter, dedupe)`: a view is built
     when asked for, so the caller can scan it and let it go before the next one is made (the
@@ -2134,7 +2178,11 @@ def _views(
         # running or not only when the page has a `<noscript`
         exact = _template_then_col(markup)
         for scripting in (
-            () if exact else (True, False) if _NOSCRIPT_START.search(markup) else (True,)
+            ()
+            if exact
+            else (True, False)
+            if _NOSCRIPT_START.search(markup)
+            else (True,)
         ):
             views, needs_exact = _detag_html(
                 raw_view, markup, values, deadline, scripting=scripting
@@ -2154,6 +2202,13 @@ def _views(
     if attributes is not None:
         view, lines = attributes
         yield view, lambda text: _ValueLines(text, lines), False
+    for line, document in _srcdocs(text, depth, deadline):
+        for view, lines_of, dedupe in _views(document, deadline, depth + 1):
+            yield (
+                view,
+                lambda t, f=lines_of, base=line: _Shifted(f(t), base),
+                dedupe,
+            )
 
 
 def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:

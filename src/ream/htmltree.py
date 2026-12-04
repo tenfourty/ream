@@ -586,7 +586,9 @@ def _patch() -> dict:
 
         def is_group(self):
             node = self.tree.openElements[-1]
-            return node.name == "colgroup" and node.namespace == self.tree.defaultNamespace
+            return (
+                node.name == "colgroup" and node.namespace == self.tree.defaultNamespace
+            )
 
         def group_eof(self):
             if is_group(self):

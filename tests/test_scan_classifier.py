@@ -296,7 +296,10 @@ def test_the_clocks_are_read_on_a_page_of_many_tags():
         ("x<![CDATA[y]]>", True),
         ("<style>a</style><svg></svg>", False),
         ("<template><p>x</template>", False),
-        ("<p>x<template><col><textarea></template>", True),  # 13.2.6.4.12 ignores the textarea
+        (
+            "<p>x<template><col><textarea></template>",
+            True,
+        ),  # 13.2.6.4.12 ignores the textarea
         ("<COL><TEMPLATE>", False),
     ],
 )
@@ -332,13 +335,18 @@ _SPLIT = {
     "math and CDATA": "AKIA<math><![CDATA[IOS]]>FODNN7</math>EXAMPLE",
     "CDATA as a bogus comment": "<![CDATA[>AKIA<i x='>'><textarea>IOS</textarea>FODNN7EXAMPLE",
     "style then xmp in svg": 'AKIA<style><i x="</style><svg><xmp><g x="</xmp>">IOSFODNN7EXAMPLE">',
+    "iframe srcdoc split by a quoted-gt tag": "<iframe srcdoc='-----BEGIN RSA "
+    '<b title=">"></b>PRIVATE KEY-----\'></iframe>',
+    "iframe srcdoc split by an escaped tag": '<iframe srcdoc="-----BEGIN RSA &lt;b title=&quot;'
+    '&gt;&quot;&gt;&lt;/b&gt;PRIVATE KEY-----"></iframe>',
+    "iframe srcdoc split by a comment": "<iframe srcdoc='-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----'></iframe>",
     "iframe srcdoc": '<iframe srcdoc="AKIAIOSF&#79;DNN7EXAMPLE"></iframe>',
     "comment closed between": "AKIA<!-- c -->IOSFODNN7EXAMPLE",
     "comment unclosed after": "AKIAIOSFODNN7EXAMPLE<!--",
     "empty end tag": "AKIA</>IOSFODNN7EXAMPLE",
     "stray end tag": "AKIAIOSFODNN7</ x>EXAMPLE",
     "template col textarea": "<p>x<template><col><textarea></template>"
-    '<style><!--</style>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----<style>--></style>',
+    "<style><!--</style>-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----<style>--></style>",
     "select then style": "<select>AKIA<style>IOS</style>FODNN7EXAMPLE",
 }
 
@@ -350,3 +358,24 @@ def test_a_key_split_across_a_context_is_found_or_the_page_refused(page):
     except ScanBusy:
         return
     assert shapes & {"aws_access_key_id", "private_key_header"}, page
+
+
+def test_a_srcdoc_found_past_the_depth_is_refused_and_a_line_is_the_iframes():
+    page = "x"
+    for _ in range(scan._SRCDOC_DEPTH + 1):
+        escaped = page.replace("&", "&amp;").replace('"', "&quot;")
+        page = f'<iframe srcdoc="{escaped}">'
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)
+    page = (
+        "a\nb\n<iframe srcdoc='-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----'></iframe>"
+    )
+    assert {f.line for f in scan._scan(page, None)} == {3}
+
+
+def test_unclosed_srcdoc_quotes_cost_linear_time():
+    import time
+
+    t = time.thread_time()
+    scan._scan('srcdoc="' * 30_000, scan._Deadline(20.0, 60.0))
+    assert time.thread_time() - t < 6.0

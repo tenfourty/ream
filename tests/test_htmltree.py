@@ -201,7 +201,9 @@ def test_a_column_group_with_a_template_current_ignores_a_raw_text_start_tag():
 
 
 def test_a_column_group_passes_template_tags_to_the_head_rules():
-    assert _plain("<p>x<template><col><template><i>a</i></template><col></template>b") == (
+    assert _plain(
+        "<p>x<template><col><template><i>a</i></template><col></template>b"
+    ) == (
         "<body><p>x<template><col><template><i>a</i></template><col></template>b</p></body>"
     )
 
