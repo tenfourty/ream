@@ -79,7 +79,7 @@ as do the `ARTIFACTS_*` settings, and `/api/v1/artifacts` answers exactly as
 `/api/v1/pages` does (the same handlers, so a POST to either works).
 
 ```bash
-ream publish page.html --title "My page"
+ream publish page.html --title "My page" --comments on   # a NEW page needs --comments on|off
 ream publish page.html --update <id>   # after editing page.html
 ream publish --list
 ```
@@ -89,10 +89,10 @@ Where the key comes from, in the order to prefer:
 ```bash
 # A vault hands it over on a descriptor; no cleartext copy exists. Where keys are
 # vaulted, a wrapper does it (here `artifacts-key`, with your seat's name):
-ARTIFACTS_SEAT=<seat> artifacts-key -- ream publish page.html --title "My page"
+ARTIFACTS_SEAT=<seat> artifacts-key -- ream publish page.html --title "My page" --comments on
 
 # Or any store of your own that can open one:
-ream publish --key-fd 3 page.html --title "My page" 3< <(pass show artifacts/key)
+ream publish --key-fd 3 page.html --title "My page" --comments on 3< <(pass show artifacts/key)
 
 # Or a file, mode 600 -- it refuses anything looser:
 REAM_KEY_FILE=~/.config/artifacts/key ream publish --list

@@ -2088,7 +2088,9 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Publish a page to Ream, update it, list and "
             "fetch pages. Also run as `ream publish`; this older command name "
-            "still works."
+            "still works. A NEW page needs --comments on|off (ream publish FILE "
+            "--title T --comments on|off): the service refuses one without it. An "
+            "update (FILE --update ID) does not."
         ),
     )
     parser.add_argument(
@@ -2280,12 +2282,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--comments",
         choices=("on", "off"),
         help=(
-            "whether commenting starts on or off for a reader of the page. Will be required when"
-            " FILE publishes a NEW page: pass it now in every script, because a NEW page"
-            " without it will soon be refused. Off for a page a script redraws or a status"
-            " board: no pill on selected words, and the reader can still turn commenting"
-            " on for that page. With FILE --update ID it changes the setting; with"
-            " --update ID alone it changes only the setting."
+            "whether commenting starts on or off for a reader of the page. REQUIRED when"
+            " FILE publishes a NEW page: without it the service refuses the page (422)."
+            " An update of an existing page (FILE --update ID) does not need it. Off for a"
+            " page a script redraws or a status board: no pill on selected words, and the"
+            " reader can still turn commenting on for that page. With FILE --update ID it"
+            " changes the setting; with --update ID alone it changes only the setting."
         ),
     )
     shelf.add_argument("--pin", metavar="ID", help="pin a page to the front")
@@ -2947,7 +2949,7 @@ def main(argv: list[str] | None = None) -> int:
             _report_render(published["id"], key)
             return 0
         print(
-            "usage: artifacts-publish FILE --title TITLE"
+            "usage: artifacts-publish FILE --title TITLE --comments on|off"
             " [--folder SLUG [--folder-title NAME]] [--closed-to-agents]"
             " [--readers A,B]"
             " | FILE --update ID [--title TITLE] [--folder SLUG | --no-folder]"

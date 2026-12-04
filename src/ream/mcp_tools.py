@@ -1356,8 +1356,8 @@ _COMMENTS = {
     "description": (
         "Whether commenting starts on or off for a reader of the page. Off for a page a script "
         "redraws or a status board: no pill on selected words, and the reader can turn it on "
-        "for that page. Say it on every new page: it is coming to be required for a new page "
-        "(refused without it), so pass it now; optional on an update."
+        "for that page. REQUIRED for a new page (publish_page refuses one without it); "
+        "not needed on an update of an existing page."
     ),
 }
 
