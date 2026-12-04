@@ -476,8 +476,11 @@ def refusal_hint(shapes) -> str:
 #     the spec's), in three modes: HTML (exact); an island, `<svg>` or `<math>` to the end tag that
 #     closes it, which provably leaves HTML state untouched if it holds no CDATA, no raw-text name,
 #     no integration point, no breakout or `<font>`, no `</br>`/`</p>` and no end tag that matches
-#     no open island element; and dependent, from the first island that breaks those rules, or the
-#     first `<select>`, to the end of the page, where every decision must be benign (a raw-text
+#     no open island element; a `<select>` up to its first `</select>`, when every tag between is
+#     an `option` or `optgroup` one and no `<template` is earlier (`_SELECT_CHILDREN`, with the
+#     proof: HTML state again after it); and dependent, from the first island that breaks those
+#     rules, or the first `<select>` that does not read that way, to the end of the page, where
+#     every decision must be benign (a raw-text
 #     element whose content has no `<` up to its end tag tokenizes the same either way). Anything
 #     else is `needs_exact`;
 #   - the exact views (`_exact_views`), for what the pass cannot decide: the character tokens and
@@ -1528,8 +1531,11 @@ def _self_closing(tag: str) -> bool:
 #     (`_BREAKOUT`, WHATWG 13.2.6.5) or any `font`, `select` or `frameset`, `</br>` or `</p>`, an
 #     end tag that matches no open island element, or `<![CDATA[`. The names are lower-cased as
 #     the tokenizer does (ASCII only);
-#   - DEPENDENT (2): from there, or from the first `<select>` or `<frameset>` (where a raw-text
-#     start tag is ignored), to the end of the page. The page is read as HTML still, and every
+#   - SELECT (3): from a `<select>` met in HTML state to its first `</select>`, while every tag
+#     is an `option` or `optgroup` one (`_SELECT_CHILDREN`, proof there); `</select>` gives HTML
+#     state back, any other tag or a `<template` earlier makes it DEPENDENT;
+#   - DEPENDENT (2): from there, or from a `<select>` that is not provable or a `<frameset>` (where
+#     a raw-text start tag is ignored), to the end of the page. The page is read as HTML still, and every
 #     raw-text start tag there must be benign, and no `<![CDATA[` may occur, or the page needs the
 #     exact path (`needs_exact`: a real parse; until it is built, `_views` refuses the page).
 _BREAKOUT = frozenset(
@@ -1600,6 +1606,30 @@ _ISLAND_BREAKS = (
     | {"font", "select", "frameset"}
 )
 _FOREIGN_ROOTS = frozenset(("svg", "math"))
+# The select reading of `_detag_html` (mode 3). From a `<select` start tag met in HTML state to
+# the first `</select>` end tag, every tag must be an `option` or `optgroup` tag (start or end);
+# any other tag (a nested or second `select`, `input`, `keygen`, `textarea`, a `div`, a raw-text
+# name, `template`, `svg`, `math`, a `frameset`, anything) ends the reading at once and the page
+# is in the state that never ends (mode 2), as it was for every select before. Comments, bogus
+# comments and `<![CDATA[` (which asks for the exact path, as in every non-HTML mode) are read by
+# the same tag reader whatever the tree, so a `</select>` in a comment, an attribute, a script or
+# a textarea is never seen as a close (a script or textarea is a tag that leaves the reading).
+# Why `</select>` provably restores the state the other readings assume, under the legacy
+# "in select" insertion mode and under the customizable-select parsing alike: (1) no tag in
+# the reading is one a tokenizer reacts to (no raw-text start tag, no `svg`/`math`, and the
+# tokenizer reads `<![CDATA[` as a bogus comment because the select, an HTML element, is the
+# adjusted current node), so every parser tokenizes the whole run the same way, and the tag reader
+# reads it as the HTML-state reader does; (2) both parsers treat `option`/`optgroup` start and
+# end tags there as tree edits only, and both close the select at `</select>` (pop to the select,
+# reset the insertion mode from the stack of open elements), leaving the stack as it was before
+# the `<select>` (the select and the options it held are gone; formatting elements it
+# reconstructed stay, and they are HTML elements that no tokenizer decision reads), so the
+# insertion mode is the one before it; (3) the select start tag always opens a select where the
+# state is HTML (not in a foreign island, which is mode 1 and breaks to mode 2 at a `select`;
+# not in a frameset, which is mode 2 for good), so the `</select>` has one to close. A template
+# before the select is the one tree state that reset reads other than by the open elements'
+# names, so a page with one leaves the select to mode 2.
+_SELECT_CHILDREN = frozenset(("option", "optgroup"))
 _DEPENDENT_ROOTS = frozenset(("select", "frameset"))
 _ISLAND_OPENER = re.compile(r"<(?:svg|math|select|frameset)", re.IGNORECASE | re.ASCII)
 _NOSCRIPT_START = re.compile(r"<noscript", re.IGNORECASE | re.ASCII)
@@ -1660,6 +1690,7 @@ def _detag_html(
     copied = at = ticks = 0
     mode = 0
     stack: list[str] = []
+    template_at = -1  # where the first `<template` is (read at the first select)
     restart = True
     pattern = _BROWSER_TAG_NO_CDATA
     runs = False  # read with the patterns that take a run of plain tags as one match
@@ -1674,7 +1705,7 @@ def _detag_html(
                 runs = True
             wanted = (
                 _BROWSER_TAG_NO_CDATA
-                if mode == 1 or not runs
+                if mode & 1 or not runs  # 1 an island, 3 a select
                 else _BROWSER_RUN0_TAG_NO_CDATA
                 if mode == 0
                 else _BROWSER_RUN2_TAG_NO_CDATA
@@ -1720,7 +1751,7 @@ def _detag_html(
                 continue
             tag = found.group()
             name = found.group(found.lastindex)  # the `name` group closes last
-            if "=" in tag or "\n" in tag or mode == 1:
+            if "=" in tag or "\n" in tag or mode & 1:
                 streak = 0
             else:
                 streak += 1
@@ -1750,6 +1781,15 @@ def _detag_html(
                             break
                     else:
                         mode = 2
+                elif mode == 3:
+                    # a select's close: the only end tag that ends the select reading; the
+                    # end tags of its two kinds of children change nothing; any other
+                    # end tag is where the reading stops being provable
+                    name = name[1:].translate(lower)
+                    if name == "select":
+                        mode = 0
+                    elif name not in _SELECT_CHILDREN:
+                        mode = 2
                 continue
             name = name.lower() if name.isascii() else name.translate(lower)
             if mode == 1 and name in _ISLAND_BREAKS:
@@ -1758,6 +1798,10 @@ def _detag_html(
                 if not _self_closing(tag):
                     stack.append(name)
                 continue
+            if mode == 3:
+                if name in _SELECT_CHILDREN:
+                    continue  # no raw-text switch, no tree change a tokenizer reads
+                mode = 2  # anything else: the parsers differ, so every decision must be benign
             raw = name in _RAW_TEXT and (scripting or name != "noscript")
             if mode == 0:
                 if raw:
@@ -1779,6 +1823,17 @@ def _detag_html(
                     if not _self_closing(tag):
                         mode = 1
                         stack = [name]
+                elif name == "select":
+                    # Select reading (mode 3): holds only `option`/`optgroup` tags up to the
+                    # first `</select>`, then HTML state again (see the comment at
+                    # `_SELECT_CHILDREN`). A page with a `<template` before the select is
+                    # not read that way.
+                    if template_at < 0:
+                        found_template = _TEMPLATE_START.search(markup)
+                        template_at = (
+                            found_template.start() if found_template else len(markup)
+                        )
+                    mode = 2 if template_at < start else 3
                 elif name in _DEPENDENT_ROOTS:
                     mode = 2
             elif raw:

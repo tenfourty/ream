@@ -179,7 +179,7 @@ def test_a_cap_refusal_is_too_complex_not_a_timeout(monkeypatch):
     firing inside the exact parse is too complex too (see the tests of that clock below)."""
     from ream import htmltree
 
-    page = "<select></select><script>a<b</script>" + "<i>" * 40
+    page = "<select><input></select><script>a<b</script>" + "<i>" * 40
     monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 20)
     with pytest.raises(scan.ScanTooComplex) as nodes:
         scan._scan(page, None)
@@ -568,7 +568,7 @@ def test_the_repro_shape_is_too_complex_whatever_stops_it(monkeypatch):
     from ream import htmltree
 
     monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 1_000)
-    page = "<select></select><script>a<b</script>" + "<i>" * 5_000
+    page = "<select><input></select><script>a<b</script>" + "<i>" * 5_000
     with pytest.raises(scan.ScanTooComplex) as refused:
         scan.scan(page)
     assert refused.value.retry_after is None
