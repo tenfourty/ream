@@ -265,6 +265,125 @@ _RAW_TEXT_END = {
 }
 _RAW_TEXT_END["plaintext"] = re.compile(r"(?!)")  # never ends
 
+# What the per-element reading (`_detag_browser`, below) knows of the tree builder: only what
+# changes how the tokenizer reads what follows. The stack it keeps holds the foreign elements
+# (`<svg>`, `<math>` and what is opened in them) and, while one is open, the HTML elements opened
+# in its integration points; outside foreign content no stack is kept.
+# The page has a reading of its own only where one of these is on it: foreign content (svg,
+# math), a select (its tags are ignored), a noscript (raw text, or not, by whether scripts run),
+# CDATA (a section in foreign content, a bogus comment in HTML), or a script holding `<!--`
+# (the escaped and double-escaped states).
+_BROWSER_TRIGGER = re.compile(
+    r"<(?:svg|math|select|noscript)|<!\[CDATA\[", re.IGNORECASE | re.ASCII
+)
+_SCRIPT_OPEN = re.compile(r"<script", re.IGNORECASE | re.ASCII)
+_COMMENT_OPEN = re.compile(r"<!--")
+_NOSCRIPT_OPEN = re.compile(r"<noscript", re.IGNORECASE | re.ASCII)
+_SELECT_OPEN = re.compile(r"<select", re.IGNORECASE | re.ASCII)
+# A start tag with one of these names, inside foreign content, ends it: the open foreign elements
+# are closed up to an integration point or an HTML element and the tag is read as HTML (`<font>`
+# only with a `color`, `face` or `size` attribute; `</br>` and `</p>` end it too).
+_BREAKOUT = frozenset(
+    [
+        "b",
+        "big",
+        "blockquote",
+        "body",
+        "br",
+        "center",
+        "code",
+        "dd",
+        "div",
+        "dl",
+        "dt",
+        "em",
+        "embed",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "hr",
+        "i",
+        "img",
+        "li",
+        "listing",
+        "menu",
+        "meta",
+        "nobr",
+        "ol",
+        "p",
+        "pre",
+        "ruby",
+        "s",
+        "small",
+        "span",
+        "strong",
+        "strike",
+        "sub",
+        "sup",
+        "table",
+        "tt",
+        "u",
+        "ul",
+        "var",
+    ]
+)
+_FONT_BREAKOUT_ATTRS = frozenset(("color", "face", "size"))
+# Where HTML is read inside svg (an HTML integration point), and where MathML text is
+_SVG_IP = frozenset(("foreignobject", "desc", "title"))
+_MATH_TIP = frozenset(("mi", "mo", "mn", "ms", "mtext"))
+_ANNOTATION_ENCODINGS = frozenset(("text/html", "application/xhtml+xml"))
+# HTML elements that take no end tag, so are never open
+_VOID_ELEMENTS = frozenset(
+    [
+        "area",
+        "base",
+        "basefont",
+        "bgsound",
+        "br",
+        "col",
+        "embed",
+        "frame",
+        "hr",
+        "img",
+        "input",
+        "keygen",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    ]
+)
+# An element of these names that opens beside an open one of the same name closes it
+_CLOSED_BY_SIBLING = frozenset(
+    [
+        "p",
+        "li",
+        "dd",
+        "dt",
+        "option",
+        "optgroup",
+        "tr",
+        "td",
+        "th",
+        "tbody",
+        "thead",
+        "tfoot",
+        "rb",
+        "rt",
+        "rp",
+        "rtc",
+    ]
+)
+# More open elements than this at once in foreign content: the page is refused, as `sections`
+# refuses a tree past its node cap (`ScanTimeout`: not fully scanned, never "clean").
+_MAX_FOREIGN_DEPTH = 4096
+
 # Characters a font draws nothing for, between or inside the words of a header or a token:
 # the soft hyphen and the zero-width family a syntax highlighter or a line-wrap hint inserts
 # (`AKIA<soft-hyphen>IOSFODNN7EXAMPLE`, `AKIA&shy;...` once unescaped), and the rest of
