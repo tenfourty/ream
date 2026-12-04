@@ -1626,6 +1626,10 @@ def _exact_views(
                     )
                 except scanslots.ScanBusy:
                     raise  # the clock or the caps: a refusal as it is
+                except ImportError as exc:
+                    if (exc.name or "").split(".")[0] == "html5lib":
+                        raise ExactPathUnavailable from None
+                    raise ScanTooComplex from None
                 except Exception:  # noqa: BLE001  # html5lib's own: an AssertionError, a ValueError ...
                     raise ScanTooComplex from None
                 for text_view in reader.texts():
@@ -2028,6 +2032,20 @@ class ScanTooComplex(scanslots.ScanBusy):
         super().__init__(
             "the page is too complex to scan: retrying will not help, "
             "it has to be made simpler"
+        )
+
+
+class ExactPathUnavailable(ScanTooComplex):
+    """html5lib is not installed (an agent tool without the `server` extra), so a page that needs
+    the exact path cannot be read HERE. Not a verdict on the page: the server, which has html5lib,
+    reads it. Still a `ScanTooComplex`, so a server that somehow lacks it refuses the page like
+    any scan that did not run; only the command-line tool says it differently."""
+
+    def __init__(self) -> None:
+        Exception.__init__(
+            self,
+            "not checked here: this page needs the exact reading, which needs html5lib "
+            "(the `server` extra), and the server reads it",
         )
 
 

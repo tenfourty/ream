@@ -1678,10 +1678,16 @@ def _check_page(file_path: str) -> int:
     # outside agent's page passed --check and was then refused on publish with
     # a 422: this ran only the CSP half, never the scan that actually refuses.
     # Same module, same shapes file, so it cannot disagree with the service.
-    from ream import scan, scanslots  # stdlib-only; imported here to keep startup light
+    # imported here to keep startup light. The scan is stdlib-only except for the exact reading
+    # of a page the one pass cannot decide, which needs html5lib (the `server` extra): without it
+    # that page is "not checked here", not refused -- the server reads it.
+    from ream import scan, scanslots
 
     try:
         secrets_found = scan.scan(body)
+    except scan.ExactPathUnavailable as exc:
+        print(f"{file_path}: not checked for secrets here -- {exc}", file=sys.stderr)
+        return 1
     except (
         scanslots.ScanBusy
     ) as exc:  # also `scan.ScanTimeout`: not scanned, so not clean
