@@ -2863,3 +2863,79 @@ def test_an_adversarial_line_of_age_prefixes_and_bech32_runs_scans_quickly():
         start = time.thread_time()
         scan.scan(body)
         assert time.thread_time() - start < 5, body[:30]
+
+
+# --- an age identity whose body is wrapped by one line break (runcove-0cn27.279) --
+
+
+def _split_at(key, prefix_len, at, brk):
+    cut = prefix_len + at
+    return key[:cut] + brk + key[cut:]
+
+
+@pytest.mark.parametrize(
+    ("key", "prefix_len"),
+    [(_AGE_KEY, len("AGE-SECRET-KEY-1")), (_AGE_PQ_KEY, len("AGE-SECRET-KEY-PQ-1"))],
+    ids=["classic", "post-quantum"],
+)
+@pytest.mark.parametrize(
+    ("at", "brk"),
+    [
+        (1, "\n"),
+        (29, "\n"),
+        (57, "\n"),
+        (1, "\r\n"),
+        (29, "\r\n"),
+        (57, "\r\n"),
+    ],
+    ids=[
+        "after first",
+        "mid body",
+        "before last",
+        "crlf after first",
+        "crlf mid body",
+        "crlf before last",
+    ],
+)
+def test_an_age_identity_split_by_a_line_break_in_its_body_is_refused(
+    key, prefix_len, at, brk
+):
+    body = f"<pre>{_split_at(key, prefix_len, at, brk)}</pre>"
+    assert _age_shapes(body) == ["age_secret_key"]
+    assert _age_shapes(_split_at(key, prefix_len, at, brk).lower()) == [
+        "age_secret_key"
+    ]
+
+
+def test_an_age_identity_wrapped_at_every_character_is_refused():
+    wrapped = "AGE-SECRET-KEY-1" + "\n".join(_AGE_BODY)
+    assert _age_shapes(wrapped) == ["age_secret_key"]
+
+
+@pytest.mark.parametrize("brk", ["\n\n", "\r\n\r\n", "\n \n"])
+def test_an_age_body_with_a_blank_line_inside_it_is_not_the_shape(brk):
+    body = "AGE-SECRET-KEY-1" + _AGE_BODY[:29] + brk + _AGE_BODY[29:]
+    assert _age_shapes(body) == []
+
+
+def test_an_age_body_of_57_characters_is_not_the_shape_even_when_split():
+    short = _AGE_BODY[:57]
+    assert _age_shapes("AGE-SECRET-KEY-1" + short) == []
+    assert _age_shapes("AGE-SECRET-KEY-1" + short[:20] + "\n" + short[20:]) == []
+    assert _age_shapes("AGE-SECRET-KEY-PQ-1" + short[:20] + "\r\n" + short[20:]) == []
+
+
+def test_an_age_identity_split_by_a_line_break_reports_the_line_it_starts_on():
+    key = _split_at(_AGE_KEY, len("AGE-SECRET-KEY-1"), 10, "\n")
+    assert scan.scan(f"one\ntwo\n{key}\n") == [
+        scan.Finding(shape="age_secret_key", line=3)
+    ]
+
+
+def test_a_long_run_of_line_breaks_after_an_age_prefix_is_scanned_in_linear_time():
+    import time
+
+    body = "AGE-SECRET-KEY-1" + _AGE_BODY[:30] + "\n" * 200_000
+    start = time.perf_counter()
+    assert _age_shapes(body) == []
+    assert time.perf_counter() - start < 5
