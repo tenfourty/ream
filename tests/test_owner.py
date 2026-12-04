@@ -658,9 +658,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # the artifacts-decide help re-taken again on 2 Dec 2026 (review of the question wake: the wait help says answers, a reopened thread or a SET ASIDE line from the same moment are printed with it and the code is still 10); nothing else moved.
 # the artifacts-decide help re-taken on 2 Dec 2026 (`answers --question ID` and the wait help naming it, so an office can read a question his Claude asked); nothing else moved (the news entry 2026-12-02b is added in front of the tail).
 # skill.md re-taken on 2 Dec 2026: the question-wake sentence names `ream answers <page> --question <id>` instead of "read it through Ream"; agents.txt, agent.json and the help digests did not move.
+# agents.txt, skill.md and the artifacts-publish help re-taken on 4 Dec 2026: a new page needs `--comments on|off` (usage line, --help, and the onboarding text say it is required, no longer 'coming'); agent.json, the artifacts-decide help and the news tail did not move.
 GOLDEN = {
-    "agents.txt": "01c2cc77ac16ef0ea060f419f54117302c39fb5adaf8a801296c27e2ac9f45d5",
-    "skill.md": "728f1649a1b83b7674b95bf66c76602301bc5065bf162ab4e92cfdc55825cc86",
+    "agents.txt": "d9b698c15e25de5f31e88d7f129d87e177f4c265bd34fb9f837deecca88324d0",
+    "skill.md": "bf5831b7a83e2b995e97d61964d8c5414a7343582367155eaed21ef382437176",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -704,7 +705,7 @@ FOOTER = "<footer>Published from BABA through the homelab artifacts service.</fo
 NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these never move
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
-    "artifacts-publish": "f7f78c98416d108be369ad23d32a5c90d40d979148bc0263b3c700869f1360e6",
+    "artifacts-publish": "83db5a1c136332ac1c312a697a2ee81b55e3b25aa65e185e33c6c8028913ec8d",
     "artifacts-decide": "6844d9b65c953d5cbbfff3514ceb86cfb795d733510c17561de40ac2f436b471",
 }
 

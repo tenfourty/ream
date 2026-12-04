@@ -1444,6 +1444,20 @@ def test_the_top_usage_line_names_the_folder_flags(live, key_file, capsys):
     assert "--move ID" in err and "--folder SLUG" in err and "--folders" in err
 
 
+def test_the_usage_line_and_help_say_a_new_page_needs_comments(live, key_file, capsys):
+    path, _ = key_file
+    assert client.main(["--key-file", str(path)]) == 2
+    err = capsys.readouterr().err
+    assert "FILE --title TITLE --comments on|off" in err
+    with pytest.raises(SystemExit) as stop:
+        client.main(["--help"])
+    assert stop.value.code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "A NEW page needs --comments on|off" in out
+    assert "REQUIRED when FILE publishes a NEW page" in out
+    assert "does not need it" in out
+
+
 def test_move_folder_title_and_the_folder_rename_and_archive_flags(
     live, key_file, tmp_path, capsys
 ):
