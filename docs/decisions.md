@@ -1932,3 +1932,18 @@ homelab's `--grant-homelab-owner --confirm` run, read back (the account actually
 `runcove-sec`), and not before: until then the team lacks the account and the check refuses. Merging homelab
 #1310 alone does not add the account. Tests: the Owners rows of `sec-private-check.sh --selftest`, including a
 case look-alike (`Jeremy`) and a prefix look-alike (`homelab-maintainer2`), both refused.
+
+## The two secret-scan fixes of 2-3 Dec 2026 are released (4 Dec 2026)
+
+**Chosen:** the fix for keys written with other space characters (artifacts-sec #20) and the fix for header
+shapes with any spacing between their words (#21) are published now, once each was live in production on the
+hand-pinned private image and security had retested it there and passed it. Public `main` moved by a
+fast-forward to the private copy's `main`, which also carries #22 (the Owners-team change above). Production
+then returns to public images through the usual ream-homelab pin, merged by hand (runbook
+`docs/agent/runbooks/embargoed-fix.md`, step 6). Scan findings still under embargo stay private and follow
+the same path later; publishing these two does not reveal them.
+
+**Not chosen:** holding these two back to release them with the next scan fixes as one release, or keeping
+them private for now.
+
+**Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 4 Dec 2026.
