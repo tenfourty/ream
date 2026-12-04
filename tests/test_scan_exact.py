@@ -734,6 +734,37 @@ def test_the_foster_check_is_linear(page):
     assert time.thread_time() - started < 2
 
 
+@pytest.mark.parametrize("size", [64 * 1024, 256 * 1024], ids=["64k", "256k"])
+@pytest.mark.parametrize(
+    ("unit", "may"),
+    [
+        ("<tr a ", True),
+        ("<td a ", False),  # a cell's start tag opens nothing that fosters
+        ("<tbody a ", True),
+        ("<th a ", False),
+        ("<td a <tbody a <th a <tr a ", True),
+        ("</td a ", True),
+    ],
+    ids=["tr", "td", "tbody", "th", "mixed", "end tag"],
+)
+def test_the_foster_check_is_linear_on_tags_with_no_end(unit, may, size):
+    # a table tag with no `>` is read to the page's end: tried again from each such tag, that was
+    # quadratic (15 s of CPU at 64 KiB) and never looked at the clock, so the page came back clean
+    markup = "<table>" + unit * (size // len(unit))
+    started = time.thread_time()
+    result = scan._may_foster(markup, None)
+    assert time.thread_time() - started < 2
+    assert (
+        result is may
+    )  # a tag that fosters is never read as "cannot": the exact path decides
+
+
+def test_a_page_of_unclosed_table_tags_is_refused_not_passed_clean(monkeypatch):
+    monkeypatch.setattr(scan, "SCAN_CPU_SECONDS", 0.0)
+    with pytest.raises(scan.ScanTimeout):
+        scan.scan("<table>" + "<tr a " * 10_000)
+
+
 def test_the_foster_check_reads_the_clock_in_one_long_chain():
     late = scan._Deadline(0.0, 100.0)
     with pytest.raises(scan.ScanCpuTimeout):

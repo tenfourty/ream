@@ -1707,18 +1707,17 @@ _BREAK = r"(?=[\t\n\f\r />])"
 # the tags after which text is fostered: those that open a table, a section, a row or a column
 # (a caption holds its own text: only the tag that ends it is one), and those that end a cell, a row, a section, a column group or a caption (the `>` of a
 # tag read as the tokenizer reads it, quoted values and all)
-_TABLE_TAG = re.compile(
-    r"<(?:table|tbody|thead|tfoot|tr|colgroup|col)"
-    + _BREAK
-    + _TAG_END
-    + r"|</(?:td|th|tr|tbody|thead|tfoot|colgroup|caption)"
-    + _BREAK
-    + _TAG_END,
+_TABLE_OPEN = re.compile(
+    r"<(?:table|tbody|thead|tfoot|tr|colgroup|col)(?=[\t\n\f\r />])"
+    r"|</(?:td|th|tr|tbody|thead|tfoot|colgroup|caption)(?=[\t\n\f\r />])",
     re.IGNORECASE | re.ASCII,
 )
+# the rest of such a tag, read from the end of its name. It is tried once for each tag, and a tag
+# with no end is not searched past again (`_may_foster`): a failed try reads to the page's end
+_TABLE_TAG_REST = re.compile(_TAG_END, re.IGNORECASE | re.ASCII)
 # what a table's insertion modes ignore and so leave it where it is: white space and the end tags
 # that are not a table's own (`</>` and `</` with no letter are comments). A table's own end tags
-# are left for `_TABLE_TAG` to find, which keeps the skip linear: no end tag is read twice
+# are left for `_TABLE_OPEN` to find, which keeps the skip linear: no end tag is read twice
 _AFTER_TABLE_TAG = re.compile(
     r"[ \t\n\f\r\x00]*+(?:</(?:(?!(?:table|td|th|tr|tbody|thead|tfoot|colgroup|caption)"
     + _BREAK
@@ -1756,12 +1755,27 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
     # to the page's end). It is the answer for any comment that begins between `origin` and `start`
     origin, start, end = length + 1, -1, -1  # nothing looked for yet
     ticks = 0
-    for found in _TABLE_TAG.finditer(markup):
-        if "<" in markup[found.start() + 1 : found.end()]:
+    tag_end = _TABLE_TAG_REST.match
+    next_tag = _TABLE_OPEN.search
+    pos = 0
+    while True:
+        ticks += 1
+        if not ticks & 0xFF:
+            _check_deadline(deadline)
+        found = next_tag(markup, pos)
+        if found is None:
+            return False
+        closed = tag_end(markup, found.end())
+        if closed is None:
+            # a tag with no `>` after it: the tokenizer reads it to the page's end, unless it
+            # began inside a comment that ends first. Trying the next tag would read to the end
+            # again for each one (quadratic), so read it as text: the exact path decides
+            return True
+        if "<" in markup[found.start() + 1 : closed.end()]:
             # a tag whose quoted value holds a `<` may be one that began inside a comment and runs
             # past its end, over the real tags there; matches do not overlap, so read it as text
             return True
-        at = found.end()
+        at = pos = closed.end()
         while True:
             ticks += 1
             if not ticks & 0xFF:
@@ -1793,7 +1807,6 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
                     break
                 return True  # a start tag that is not the table's own
             return True  # `<` as text, or a `<!` or `<?` we do not read: over-read
-    return False
 
 
 _SELECT_START = re.compile(r"<select", re.IGNORECASE | re.ASCII)
