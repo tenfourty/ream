@@ -24,6 +24,7 @@ same comparison with html5lib's tree standing in for Chromium's, which checks th
 import base64
 import os
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -86,16 +87,40 @@ def _html5lib_shown(page: str) -> list[str]:
     return [text, *values]
 
 
-def _compare(pages, shown_of) -> tuple[int, list[tuple[str, str]]]:
-    """(how many pages showed a key, [(page, missed shape)])."""
+def _row_line(name: str, scripting: bool, page: str, shown: list[str]) -> str:
+    """One line for one row: its name, the scripting mode, whether the browser RENDERED a key (key
+    text is in what it shows) and what the scan did with the page: found (every key shown is
+    found), refused (`ScanBusy`, `ScanTimeout`, `ScanTooComplex`), missed (a key shown that is
+    not found) or n/a (no key shown, so nothing to find). Names and outcomes only: never the key
+    or any text of the page."""
+    rendered = any(AWS in s or H1 + H2 in s for s in shown)
+    if not rendered:
+        scan_says = "n/a"
+    elif _outcome(page) is None:
+        scan_says = "refused"
+    else:
+        scan_says = "missed" if _missed(page, shown) else "found"
+    return (
+        f"[chromium row] {name} scripting={'on' if scripting else 'off'} "
+        f"rendered={'yes' if rendered else 'no'} scan={scan_says}"
+    )
+
+
+def _compare(
+    pages, shown_of, report=None, names=None
+) -> tuple[int, list[tuple[str, str]]]:
+    """(how many pages showed a key, [(page, missed shape)]). With `report`, it is called with
+    one `_row_line`-style line for each page, named from `names` (same order as `pages`)."""
     checked, missed = 0, []
-    for page in pages:
+    for index, page in enumerate(pages):
         shown = shown_of(page)
         if any(AWS in s or H1 + H2 in s for s in shown):
             checked += 1
         gap = _missed(page, shown)
         if gap:
             missed.append((page, gap))
+        if report is not None:
+            report(names[index], page, shown)
     return checked, missed
 
 
@@ -248,6 +273,22 @@ def chromium(request):
         browser.close()
 
 
+def _reporter(request, scripting: bool):
+    """A function that writes one line per row to the terminal reporter, so it is in the CI log
+    without `-s` (a run with `-n0`, as the browser step is; with no reporter, as in an xdist
+    worker, it falls back to stderr). It writes only `_row_line`'s text."""
+
+    def report(name: str, page: str, shown: list[str]) -> None:
+        line = _row_line(name, scripting, page, shown)
+        terminal = request.config.pluginmanager.get_plugin("terminalreporter")
+        if terminal is not None:
+            terminal.write_line(line)
+        else:
+            print(line, file=sys.__stderr__, flush=True)
+
+    return report
+
+
 def _batches(count: int, size: int):
     pages = list(_pages(2762, count))
     return [pages[i : i + size] for i in range(0, count, size)]
@@ -256,9 +297,15 @@ def _batches(count: int, size: int):
 @_NEEDS_BROWSER
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
 @pytest.mark.parametrize("batch", range(5))
-def test_what_chromium_shows_is_found_or_the_page_refused(chromium, batch):
+def test_what_chromium_shows_is_found_or_the_page_refused(chromium, batch, request):
     pages = _batches(1500, 300)[batch]
-    checked, missed = _compare(pages, chromium.shown)
+    names = [f"generated batch {batch} row {i}" for i in range(len(pages))]
+    checked, missed = _compare(
+        pages,
+        chromium.shown,
+        _reporter(request, chromium.scripting),
+        names,
+    )
     # the generator gives html5lib 126-152 keys a batch, so Chromium has some to show
     assert checked > 30, checked
     assert not missed, (len(missed), missed[:5])
@@ -267,10 +314,15 @@ def test_what_chromium_shows_is_found_or_the_page_refused(chromium, batch):
 @_NEEDS_BROWSER
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
 def test_a_key_split_across_each_tokenizing_context_chromium_shows_is_found_or_refused(
-    chromium,
+    chromium, request
 ):
     pages = list(_SPLIT.values())
-    checked, missed = _compare(pages, chromium.shown)
+    checked, missed = _compare(
+        pages,
+        chromium.shown,
+        _reporter(request, chromium.scripting),
+        list(_SPLIT),
+    )
     # most of the rows put the key in the DOM text; a row whose parse hides it from
     # a reader (a comment between) shows none, and is not checked
     assert checked >= 8, checked
