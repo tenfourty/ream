@@ -322,6 +322,7 @@ def test_a_page_the_classifier_can_decide_is_scanned():
 # (security condition 2). Each page, read by a conforming parser, has the key as text in order;
 # it is found or the page is refused. The exact path (`tests/test_scan_exact.py`) finds what the one pass cannot decide.
 
+_I = '<iframe srcdoc="-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----"></iframe>'
 _SPLIT = {
     "textarea": "AKIA<textarea>IOS</textarea>FODNN7EXAMPLE",
     "title": "AKIA<title>IOS</title>FODNN7EXAMPLE",
@@ -359,6 +360,14 @@ _SPLIT = {
     # a real iframe the plain reading swallows in a textarea the browser ignores (13.2.6.4.12)
     "iframe srcdoc after an ignored textarea": "<p>x<template><col><textarea></template>"
     '<iframe srcdoc="-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----"></iframe></textarea>',
+    # an iframe only one reading sees: the CDATA and the quote are read differently by each
+    # real when scripts are off; the text view reads a noscript as raw text, the HTML-only view as tags
+    "iframe srcdoc in a noscript": f"<noscript>{_I}",
+    "iframe srcdoc A, in a CDATA the HTML pass reads": f"<![CDATA[x><title><x a='</title>{_I}'> ]]>",
+    "iframe srcdoc B, in svg": f"<svg><title><![CDATA[ > <x a=' ]]></svg>{_I}'>",
+    "iframe srcdoc C, in math": f"<math><style><![CDATA[ > <x a=' ]]></math>{_I}'>",
+    "iframe srcdoc D, after a template and col (exact parse)": f"<template><col></template><![CDATA[x><title><x a='</title>{_I}'> ]]>",
+    "iframe srcdoc F, in select": f"<select><![CDATA[x><textarea><x a='</textarea></select>{_I}'> ]]>",
     "iframe srcdoc": '<iframe srcdoc="AKIAIOSF&#79;DNN7EXAMPLE"></iframe>',
     "comment closed between": "AKIA<!-- c -->IOSFODNN7EXAMPLE",
     "comment unclosed after": "AKIAIOSFODNN7EXAMPLE<!--",
@@ -444,10 +453,11 @@ def test_srcdoc_documents_past_the_cap_are_refused_and_small_pages_stay_cheap():
         scan._scan(page, None)
 
 
-def _suppressing_docs(monkeypatch, html_only):
-    """The reading of `_detag` for the text view (`html_only` False) or the HTML-only view
-    (True) made to find no `srcdoc`, in memory: a mutant of the scan."""
-    original = scan._detag
+_SUPPRESSED = ("text view", "html-only view", "html pass", "exact parse")
+
+
+def _suppressing_docs(monkeypatch, reading):
+    """One reading made to find no `srcdoc`, in memory: a mutant of the scan."""
 
     class NoDocs:
         def __init__(self, values):
@@ -459,12 +469,31 @@ def _suppressing_docs(monkeypatch, html_only):
         def __getattr__(self, name):
             return getattr(self.values, name)
 
-    def mutant(text, values=None, deadline=None, markup=None, only=False):
-        if values is not None and bool(only) == html_only:
-            values = NoDocs(values)
-        return original(text, values, deadline, markup, only)
+    if reading in ("text view", "html-only view"):
+        original = scan._detag
 
-    monkeypatch.setattr(scan, "_detag", mutant)
+        def detag(text, values=None, deadline=None, markup=None, only=False):
+            if values is not None and bool(only) == (reading == "html-only view"):
+                values = NoDocs(values)
+            return original(text, values, deadline, markup, only)
+
+        monkeypatch.setattr(scan, "_detag", detag)
+    elif reading == "html pass":
+        original_html = scan._detag_html
+
+        def detag_html(text, markup, values, *args, **kwargs):
+            if values is not None:
+                values = NoDocs(values)
+            return original_html(text, markup, values, *args, **kwargs)
+
+        monkeypatch.setattr(scan, "_detag_html", detag_html)
+    else:
+        original_exact = scan._exact_views
+
+        def exact(text, markup, deadline, page_values=None):
+            return original_exact(text, markup, deadline)
+
+        monkeypatch.setattr(scan, "_exact_views", exact)
 
 
 def _found(page):
@@ -474,42 +503,56 @@ def _found(page):
     )
 
 
-_BY_TEXT_VIEW = "iframe srcdoc split by a comment"
-_BY_HTML_ONLY_VIEW = "iframe srcdoc after an ignored textarea"
+_ONLY_CAUGHT_BY = {
+    "text view": "iframe srcdoc split by a comment",
+    "html-only view": "iframe srcdoc in a noscript",
+    "html pass": "iframe srcdoc A, in a CDATA the HTML pass reads",
+    "exact parse": "iframe srcdoc D, after a template and col (exact parse)",
+}
 
 
-@pytest.mark.parametrize(
-    ("html_only", "row"), [(False, _BY_TEXT_VIEW), (True, _BY_HTML_ONLY_VIEW)]
-)
+@pytest.mark.parametrize("reading", _SUPPRESSED)
 def test_each_reading_that_collects_srcdoc_has_a_row_only_it_catches(
-    monkeypatch, html_only, row
+    monkeypatch, reading
 ):
-    """Mutants: the `srcdoc` collection of one reading left out, in memory. The row must be
-    found with it and lost without it. The HTML pass and the exact parse collect none: no page
-    found by either only (20000 random pages of the parts that change a tokenizing state)."""
-    assert _found(_SPLIT[row])
-    _suppressing_docs(monkeypatch, html_only)
-    assert not _found(_SPLIT[row])
+    """Mutants: the `srcdoc` collection of one reading left out, in memory. Its row must be
+    found with it and lost without it, so no reading is dead weight (found by this and no
+    other: the HTML pass and the exact parse see an iframe where the CDATA and quotes of the
+    page are read differently by the simpler readings)."""
+    row = _SPLIT[_ONLY_CAUGHT_BY[reading]]
+    assert _found(row)
+    _suppressing_docs(monkeypatch, reading)
+    assert not _found(row)
 
 
-def test_srcdoc_documents_past_the_length_budget_are_refused_and_nested_ones_stay_cheap():
-    import time
-
-    # each level holds the next in a raw-text element: 3 deep, a quarter of a MiB
-    inner = "<i>" + "x" * 200_000
-    for _ in range(3):
+def _nested(levels, filler):
+    """The review-6 form: each level is `<title><x srcdoc='</title><y srcdoc="INNER'">`, so two
+    documents the length of the page hold the next level."""
+    inner = "<i>" + filler
+    for _ in range(levels):
         inner = (
             "<title><x srcdoc='</title><y srcdoc=\""
             + inner.replace("&", "&amp;").replace('"', "&quot;")
-            + "\">'"
+            + "'\">"
         )
+    return inner
+
+
+def test_nested_srcdoc_documents_past_the_length_budget_are_refused(monkeypatch):
+    import time
+
+    page = _nested(3, "x" * 20_000)
     t = time.thread_time()
-    try:
-        scan._scan(inner, scan._Deadline(20.0, 60.0))
-    except scan.ScanTooComplex:
-        pass
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, scan._Deadline(20.0, 60.0))
     assert time.thread_time() - t < 1.0
-    # the budget itself: documents together longer than the length allowed refuse
+    # the wiring of `_views`, not only `_srcdocs`: with the factor made huge, the same page
+    # is read to its end and not refused
+    monkeypatch.setattr(scan, "_SRCDOC_LENGTH_FACTOR", 10**9)
+    scan._scan(page, scan._Deadline(20.0, 60.0))
+
+
+def test_the_length_budget_of_srcdocs_counts_every_document():
     budget = [0, 0, 10]
     values = scan._AttributeValues()
     values.add_doc(1, "x" * 11)

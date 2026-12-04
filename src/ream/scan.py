@@ -889,19 +889,17 @@ class _TagReader:
     `_AttributeValues`, with their lines (`read`), for `_detag`. Tags
     are given in increasing order of offset, so the lines are counted in one pass."""
 
-    __slots__ = ("deadline", "docs", "line", "position", "text", "values")
+    __slots__ = ("deadline", "line", "position", "text", "values")
 
     def __init__(
         self,
         text: str,
         values: "_AttributeValues | None",
         deadline: "_Deadline | None",
-        docs: bool = True,
     ) -> None:
-        # `docs`: also collect the `srcdoc` values. Only the two readings of `_detag` do: the
-        # HTML pass and the exact parse read no tag that one of them does not (tests/
-        # test_scan_classifier.py, the mutant rows), so a third copy would only cost time
-        self.docs = docs
+        # the `srcdoc` values are collected by every reading (the text view, the HTML-only view,
+        # the HTML pass and the exact parse): each has pages only it reads (`_SPLIT`, and the
+        # mutant rows of `tests/test_scan_classifier.py`)
         self.text = text
         self.values = values
         self.deadline = deadline
@@ -921,7 +919,7 @@ class _TagReader:
         # `once`: a tag read by the tag reader itself (the same match from the same offset in
         # every reading); a tag read by the old rule inside what never closes is not
         if values is not None and (
-            "&" in tag or not tag.isascii() or (self.docs and _SRCDOC_WORD.search(tag))
+            "&" in tag or not tag.isascii() or _SRCDOC_WORD.search(tag)
         ):
             name = _TAG_NAME.match(tag, 1)
             if name and (not once or values.first(offset)):
@@ -935,8 +933,7 @@ class _TagReader:
                     start, end = value.span(index)
                     word = raw[start:end]
                     is_doc = bool(
-                        self.docs
-                        and word
+                        word
                         and _SRCDOC_ATTR.fullmatch(
                             _ATTR_NAME.match(value.group()).group(1)
                         )
@@ -1290,7 +1287,7 @@ def _detag_html(
     take the exact path or refuse the page, never read the view."""
     if markup is None or len(markup) != len(text):
         markup = text
-    read = _TagReader(text, values, deadline, False).read
+    read = _TagReader(text, values, deadline).read
     lower = _ASCII_LOWER
     out: list = []
     copied = at = ticks = 0
@@ -1612,7 +1609,9 @@ class _TokenViews:
                     self.newlines[index] += data.count("\n")
         elif kind == 3 and token["data"]:  # StartTag
             line = tokenizer.stream.position()[0]
-            for value in token["data"].values():
+            for name, value in token["data"].items():
+                if name == "srcdoc" and value:
+                    self.values.add_doc(line, value)
                 if value and value not in self.seen:
                     self.seen.add(value)
                     self.values.add(line, value, None)
@@ -1625,6 +1624,7 @@ def _exact_views(
     text: str,
     markup: str,
     deadline: "_Deadline | None",
+    page_values: "_AttributeValues | None" = None,
 ) -> "list[tuple[str, Callable[[str], Any], bool]]":
     """The page as a bounded html5lib parse reads it (`htmltree`), for a page the one-pass reading
     cannot decide (`_detag_html`'s `needs_exact`): `(view, line counter, dedupe)` for the text of the
@@ -1678,6 +1678,9 @@ def _exact_views(
                 values.text.write(reader.values.text.getvalue())
                 values.lines.extend(reader.values.lines)
                 values.count += reader.values.count
+                if page_values is not None:
+                    for key in reader.values.docs:
+                        page_values.add_doc(*key)
     if values.count:
         views.append(
             (
@@ -2260,7 +2263,7 @@ def _views(
             del view, views
         if exact:
             # the tree decides how the page tokenizes: read it as html5lib does, or refuse
-            yield from _exact_views(text, markup, deadline)
+            yield from _exact_views(text, markup, deadline, values)
     del markup
     del raw_view
     attributes = _attribute_view(values, deadline)
