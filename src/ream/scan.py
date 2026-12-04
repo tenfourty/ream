@@ -889,14 +889,19 @@ class _TagReader:
     `_AttributeValues`, with their lines (`read`), for `_detag`. Tags
     are given in increasing order of offset, so the lines are counted in one pass."""
 
-    __slots__ = ("deadline", "line", "position", "text", "values")
+    __slots__ = ("deadline", "docs", "line", "position", "text", "values")
 
     def __init__(
         self,
         text: str,
         values: "_AttributeValues | None",
         deadline: "_Deadline | None",
+        docs: bool = True,
     ) -> None:
+        # `docs`: also collect the `srcdoc` values. Only the two readings of `_detag` do: the
+        # HTML pass and the exact parse read no tag that one of them does not (tests/
+        # test_scan_classifier.py, the mutant rows), so a third copy would only cost time
+        self.docs = docs
         self.text = text
         self.values = values
         self.deadline = deadline
@@ -916,7 +921,7 @@ class _TagReader:
         # `once`: a tag read by the tag reader itself (the same match from the same offset in
         # every reading); a tag read by the old rule inside what never closes is not
         if values is not None and (
-            "&" in tag or not tag.isascii() or _SRCDOC_WORD.search(tag)
+            "&" in tag or not tag.isascii() or (self.docs and _SRCDOC_WORD.search(tag))
         ):
             name = _TAG_NAME.match(tag, 1)
             if name and (not once or values.first(offset)):
@@ -930,7 +935,8 @@ class _TagReader:
                     start, end = value.span(index)
                     word = raw[start:end]
                     is_doc = bool(
-                        word
+                        self.docs
+                        and word
                         and _SRCDOC_ATTR.fullmatch(
                             _ATTR_NAME.match(value.group()).group(1)
                         )
@@ -941,7 +947,12 @@ class _TagReader:
                         extra += raw.count("\n", done, start)
                         done = start
                         if is_doc:
-                            values.add_doc(self.line + extra, html.unescape(word))
+                            # from the markup slice, not the rewritten view: a no-break space,
+                            # a vertical tab, U+2028 or a look-alike dash is itself in a
+                            # nested document, as in the browser
+                            values.add_doc(
+                                self.line + extra, html.unescape(tag[start:end])
+                            )
                         if "&" in word or not word.isascii():
                             values.add(self.line + extra, word, deadline)
         return "\n" * raw.count("\n")
@@ -1279,7 +1290,7 @@ def _detag_html(
     take the exact path or refuse the page, never read the view."""
     if markup is None or len(markup) != len(text):
         markup = text
-    read = _TagReader(text, values, deadline).read
+    read = _TagReader(text, values, deadline, False).read
     lower = _ASCII_LOWER
     out: list = []
     copied = at = ticks = 0
@@ -1601,9 +1612,7 @@ class _TokenViews:
                     self.newlines[index] += data.count("\n")
         elif kind == 3 and token["data"]:  # StartTag
             line = tokenizer.stream.position()[0]
-            for name, value in token["data"].items():
-                if name == "srcdoc" and value:
-                    self.values.add_doc(line, value)
+            for value in token["data"].values():
                 if value and value not in self.seen:
                     self.seen.add(value)
                     self.values.add(line, value, None)
@@ -1616,7 +1625,6 @@ def _exact_views(
     text: str,
     markup: str,
     deadline: "_Deadline | None",
-    page_values: "_AttributeValues | None" = None,
 ) -> "list[tuple[str, Callable[[str], Any], bool]]":
     """The page as a bounded html5lib parse reads it (`htmltree`), for a page the one-pass reading
     cannot decide (`_detag_html`'s `needs_exact`): `(view, line counter, dedupe)` for the text of the
@@ -1670,9 +1678,6 @@ def _exact_views(
                 values.text.write(reader.values.text.getvalue())
                 values.lines.extend(reader.values.lines)
                 values.count += reader.values.count
-                if page_values is not None:
-                    for key in reader.values.docs:
-                        page_values.add_doc(*key)
     if values.count:
         views.append(
             (
@@ -2153,13 +2158,14 @@ def _markup_view(text: str, deadline: "_Deadline | None" = None) -> str:
 
 # An iframe's `srcdoc` value is a document of its own, rendered and read as a page: its tags split
 # a header no reading of the outer page joins. The values are the attributes the tag readers
-# found (`_TagReader`, and the start tokens of the exact parse), never a search of the text: a
+# found (`_TagReader`, in the two readings of `_detag`), never a search of the text: a
 # `srcdoc="` in a title or in text is no attribute and must not shadow a real one. Each is
 # decoded, and read by `_views` as a page, at most `_SRCDOC_DEPTH` documents deep (a deeper one is
-# refused) and at most `_SRCDOC_MAX` documents in all (more is refused too: each is a full set of
+# refused) and at most `_SRCDOC_MAX` documents in all (more is refused too, as are documents of more than `_SRCDOC_LENGTH_FACTOR` times the page's length together: each is a full set of
 # views, so the count bounds what a page under `scanslots.SMALL_PAGE` may cost without a slot).
 _SRCDOC_DEPTH = 3
 _SRCDOC_MAX = 128
+_SRCDOC_LENGTH_FACTOR = 4
 
 
 class _Shifted:
@@ -2177,13 +2183,16 @@ class _Shifted:
 
 def _srcdocs(values: "_AttributeValues", depth: int, budget: list):
     """`(line, document)` for each `srcdoc` value found. A page nested deeper than
-    `_SRCDOC_DEPTH`, or holding more than `_SRCDOC_MAX` documents in all (`budget`, one
-    count shared by every level of a scan), refuses (`ScanTooComplex`): never read less."""
+    `_SRCDOC_DEPTH`, or holding more than `_SRCDOC_MAX` documents, or documents of more than
+    `_SRCDOC_LENGTH_FACTOR` times the page's length together, in all (`budget`: the count, the
+    length so far and the length allowed, one for every level of a scan), refuses
+    (`ScanTooComplex`): never read less."""
     for line, document in tuple(values.docs):
         if depth >= _SRCDOC_DEPTH:
             raise ScanTooComplex
         budget[0] += 1
-        if budget[0] > _SRCDOC_MAX:
+        budget[1] += len(document)
+        if budget[0] > _SRCDOC_MAX or budget[1] > budget[2]:
             raise ScanTooComplex
         if document:
             yield line, document
@@ -2204,7 +2213,7 @@ def _views(
         _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
     )
     if budget is None:
-        budget = [0]
+        budget = [0, 0, _SRCDOC_LENGTH_FACTOR * len(text)]
     values = _AttributeValues(len(text))
     # the HTML-only view differs from the text view only where a raw-text start tag or a CDATA
     # opener is on the page: with none, it would be the same string, so it is not made
@@ -2251,7 +2260,7 @@ def _views(
             del view, views
         if exact:
             # the tree decides how the page tokenizes: read it as html5lib does, or refuse
-            yield from _exact_views(text, markup, deadline, values)
+            yield from _exact_views(text, markup, deadline)
     del markup
     del raw_view
     attributes = _attribute_view(values, deadline)

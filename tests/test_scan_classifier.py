@@ -350,6 +350,15 @@ _SPLIT = {
     "colgroup with a template, then a key": "<noscript>x</noscript><table><colgroup><template>"
     "</template><col></colgroup><tr><td>1</td></tr></table>"
     "-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----",
+    # a srcdoc is read from the markup, not from the view that rewrites spaces and dashes: a
+    # no-break space, vertical tab, U+2028 or a look-alike dash in it is itself, as in a browser
+    "iframe srcdoc with a no-break space": "<iframe srcdoc=\"-----BEGIN RSA <b\u00a0<x='>PRIVATE KEY-----'>\"></iframe>",
+    "iframe srcdoc with a vertical tab": "<iframe srcdoc=\"-----BEGIN RSA <b\x0b<x='>PRIVATE KEY-----'>\"></iframe>",
+    "iframe srcdoc with U+2028": "<iframe srcdoc=\"-----BEGIN RSA <b\u2028<x='>PRIVATE KEY-----'>\"></iframe>",
+    "iframe srcdoc with look-alike dashes": '<iframe srcdoc="-----BEGIN RSA <!\u2010\u2010<a>PRIVATE KEY-----"></iframe>',
+    # a real iframe the plain reading swallows in a textarea the browser ignores (13.2.6.4.12)
+    "iframe srcdoc after an ignored textarea": "<p>x<template><col><textarea></template>"
+    '<iframe srcdoc="-----BEGIN RSA <!-- a>b -->PRIVATE KEY-----"></iframe></textarea>',
     "iframe srcdoc": '<iframe srcdoc="AKIAIOSF&#79;DNN7EXAMPLE"></iframe>',
     "comment closed between": "AKIA<!-- c -->IOSFODNN7EXAMPLE",
     "comment unclosed after": "AKIAIOSFODNN7EXAMPLE<!--",
@@ -433,6 +442,79 @@ def test_srcdoc_documents_past_the_cap_are_refused_and_small_pages_stay_cheap():
     )
     with pytest.raises(scan.ScanTooComplex):
         scan._scan(page, None)
+
+
+def _suppressing_docs(monkeypatch, html_only):
+    """The reading of `_detag` for the text view (`html_only` False) or the HTML-only view
+    (True) made to find no `srcdoc`, in memory: a mutant of the scan."""
+    original = scan._detag
+
+    class NoDocs:
+        def __init__(self, values):
+            self.values = values
+
+        def add_doc(self, *args):
+            pass
+
+        def __getattr__(self, name):
+            return getattr(self.values, name)
+
+    def mutant(text, values=None, deadline=None, markup=None, only=False):
+        if values is not None and bool(only) == html_only:
+            values = NoDocs(values)
+        return original(text, values, deadline, markup, only)
+
+    monkeypatch.setattr(scan, "_detag", mutant)
+
+
+def _found(page):
+    return bool(
+        {f.shape for f in scan._scan(page, None)}
+        & {"aws_access_key_id", "private_key_header"}
+    )
+
+
+_BY_TEXT_VIEW = "iframe srcdoc split by a comment"
+_BY_HTML_ONLY_VIEW = "iframe srcdoc after an ignored textarea"
+
+
+@pytest.mark.parametrize(
+    ("html_only", "row"), [(False, _BY_TEXT_VIEW), (True, _BY_HTML_ONLY_VIEW)]
+)
+def test_each_reading_that_collects_srcdoc_has_a_row_only_it_catches(
+    monkeypatch, html_only, row
+):
+    """Mutants: the `srcdoc` collection of one reading left out, in memory. The row must be
+    found with it and lost without it. The HTML pass and the exact parse collect none: no page
+    found by either only (20000 random pages of the parts that change a tokenizing state)."""
+    assert _found(_SPLIT[row])
+    _suppressing_docs(monkeypatch, html_only)
+    assert not _found(_SPLIT[row])
+
+
+def test_srcdoc_documents_past_the_length_budget_are_refused_and_nested_ones_stay_cheap():
+    import time
+
+    # each level holds the next in a raw-text element: 3 deep, a quarter of a MiB
+    inner = "<i>" + "x" * 200_000
+    for _ in range(3):
+        inner = (
+            "<title><x srcdoc='</title><y srcdoc=\""
+            + inner.replace("&", "&amp;").replace('"', "&quot;")
+            + "\">'"
+        )
+    t = time.thread_time()
+    try:
+        scan._scan(inner, scan._Deadline(20.0, 60.0))
+    except scan.ScanTooComplex:
+        pass
+    assert time.thread_time() - t < 1.0
+    # the budget itself: documents together longer than the length allowed refuse
+    budget = [0, 0, 10]
+    values = scan._AttributeValues()
+    values.add_doc(1, "x" * 11)
+    with pytest.raises(scan.ScanTooComplex):
+        list(scan._srcdocs(values, 0, budget))
 
 
 _MISSED_BY_51F8D54 = [
