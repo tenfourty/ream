@@ -85,8 +85,8 @@ NAMED LIMITS, what the guarantee does not reach:
     `<letter` (`<!-- password=xxxxxxxx <b K -->`, `<?x password=xxxxxxxx <b K>`); and a key after
     a line end, which is any source `\n`, `\r`, `\f`, `\v`, `\x1c`, `\x1d`, `\x1e`, `\x85`,
     U+2028 or U+2029 (all of `_OTHER_LINE_ENDS`), even where a browser shows it on the same line.
-    The look-ahead also costs CPU: a page dense with attribute values that hold a `<` takes up to
-    about twice the CPU it did before, and the densest under the 8 MiB body cap are refused at the
+    The look-ahead also costs CPU: a page dense with attribute values that hold a `<` takes
+    1.5 to 4.5 times the CPU it did before (measured 4 Dec 2026), and the densest under the 8 MiB body cap are refused at the
     CPU limit (`ScanTimeout`, failing closed);
   - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
   - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
