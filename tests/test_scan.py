@@ -2914,13 +2914,14 @@ def test_an_age_identity_wrapped_at_every_character_is_refused():
     assert _age_shapes(wrapped) == ["age_secret_key"]
 
 
-@pytest.mark.parametrize("brk", ["\n\n", "\r\n\r\n", "\n \n"])
-def test_an_age_body_with_a_blank_line_inside_it_is_not_the_shape(brk):
-    # NOTE: probed after the blanks-only change, these three are STILL not refused: two real
-    # line breaks are two breaks, and a real "\n" is not a blank in any text view (only
-    # references and tags become blanks there). Over-refusing them would also be acceptable.
-    body = "AGE-SECRET-KEY-1" + _AGE_BODY[:29] + brk + _AGE_BODY[29:]
-    assert _age_shapes(body) == []
+@pytest.mark.parametrize("brk", ["\n\n", "\r\n\r\n", "\n \n", "\n\t\n"])
+def test_an_age_body_with_a_blank_line_inside_it_is_refused(brk):
+    # Was "not the shape". A gap is now any run of blanks, real line breaks and encoded breaks,
+    # because a key spread over tags (`\n<br>\n`, `</p>\n\n<p>`) reaches the shape with blank
+    # lines in it. Over-refusing key-shaped text costs nothing.
+    for at in (0, 29):
+        body = "AGE-SECRET-KEY-1" + _AGE_BODY[:at] + brk + _AGE_BODY[at:]
+        assert _age_shapes(body) == ["age_secret_key"], repr(body)
 
 
 _BLANK_GAPS = [
@@ -2956,6 +2957,56 @@ def test_an_age_identity_spread_over_blanks_or_tags_is_refused(
     assert _age_shapes(body) == ["age_secret_key"], repr(body)
 
 
+_TAG_GAPS = [
+    "\n<br>\n",
+    "\n<br/>\n  ",
+    "<br>\n\n",
+    "\n<span>\n",
+    "\n</span>\n<span>",
+    "\n<!-- x -->\n",
+    "\n<wbr>\n",
+    "</p>\n\n<p>",
+    "</div>\n\n<div>",
+]
+
+
+@pytest.mark.parametrize("gap", _TAG_GAPS)
+@pytest.mark.parametrize("at", [0, 29])
+@pytest.mark.parametrize("wrap", ["{k}", "<pre>{k}</pre>"], ids=["bare", "pre"])
+@pytest.mark.parametrize(
+    ("key", "prefix_len"),
+    [(_AGE_KEY, len("AGE-SECRET-KEY-1")), (_AGE_PQ_KEY, len("AGE-SECRET-KEY-PQ-1"))],
+    ids=["classic", "post-quantum"],
+)
+def test_an_age_identity_spread_over_lines_and_tags_is_refused(
+    key, prefix_len, at, gap, wrap
+):
+    body = wrap.format(k=_split_at(key, prefix_len, at, gap))
+    assert _age_shapes(body) == ["age_secret_key"], repr(body)
+
+
+@pytest.mark.parametrize("brk", ["&#x0a", "&#10"])
+@pytest.mark.parametrize(
+    ("key", "prefix_len"),
+    [(_AGE_KEY, len("AGE-SECRET-KEY-1")), (_AGE_PQ_KEY, len("AGE-SECRET-KEY-PQ-1"))],
+    ids=["classic", "post-quantum"],
+)
+def test_an_unterminated_break_inside_an_html_comment_is_still_refused(
+    key, prefix_len, brk
+):
+    # pins the lookahead after the numeric breaks: with `;` only, this row is not refused
+    body = (
+        "<!--"
+        + key[:prefix_len]
+        + _AGE_BODY[:29]
+        + brk
+        + "Q"
+        + _AGE_BODY[30:]
+        + "-with-split-->"
+    )
+    assert _age_shapes(body) == ["age_secret_key"], repr(body)
+
+
 # the hex form without its `;`, checked where the next character is not a hex digit (else it
 # is a longer number): the body character at the split point is replaced by `Q`
 @pytest.mark.parametrize("brk", ["&#x0a", "&#xA", "&#X0A"])
@@ -2984,7 +3035,7 @@ def test_a_hex_break_followed_by_a_hex_digit_is_a_longer_number_not_a_break(digi
 def test_two_encoded_breaks_are_now_refused_as_a_run_of_blanks(brk):
     # Was "not the shape". In the text view each encoded break is a space, so two of them are
     # a run of blanks, which is a gap on its own. Over-refusing key-shaped text is fine. Two
-    # REAL line breaks (`\n\n`) are still not refused, see the blank-line test above.
+    # REAL line breaks (`\n\n`) are refused as well, see the blank-line test above.
     for at in (0, 29):
         body = _split_at(_AGE_KEY, len("AGE-SECRET-KEY-1"), at, brk)
         assert _age_shapes(body) == ["age_secret_key"], repr(body)
@@ -3069,15 +3120,13 @@ def test_an_age_identity_split_by_a_break_with_blanks_around_it_is_refused(brk):
 @pytest.mark.parametrize(
     "brk",
     [
-        "\n \n",
-        "\n\t\n",
         "&NewLine",
         "&#1000;",
         "&#x0ab;",
         "&NewLines;",
     ],
 )
-def test_an_age_body_with_two_breaks_or_a_malformed_one_is_not_the_shape(brk):
+def test_an_age_body_with_a_malformed_break_is_not_the_shape(brk):
     # (an encoded break next to a real one is not a row: the text view reads the encoded one as
     # a space, so `&#10;\n` is one break with a blank before it there, and is refused)
     for at in (0, 29):
@@ -3121,3 +3170,12 @@ def test_a_long_run_of_line_breaks_after_an_age_prefix_is_scanned_in_linear_time
     start = time.perf_counter()
     assert _age_shapes(body) == []
     assert time.perf_counter() - start < 5
+
+
+def test_a_million_line_breaks_after_an_age_prefix_are_scanned_in_linear_time():
+    for key in (_AGE_KEY, _AGE_PQ_KEY):
+        prefix = key[: key.index("1") + 1]
+        body = prefix + "\n" * 1000 * 1000 + "-"
+        start = time.thread_time()
+        assert _age_shapes(body) == []
+        assert time.thread_time() - start < 5
