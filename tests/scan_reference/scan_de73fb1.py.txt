@@ -1,0 +1,1379 @@
+"""The local secret-shape scanner.
+
+Runs against every body an agent asks to publish, and against every state
+document read back (D12, D15) -- ggshield is the authoritative gate but only
+runs where a plug-in registers the `gitguardian` scanner (scanners.py), so this is
+the one scanner that always runs.
+
+A `Finding` says which shape fired and on which line, never what matched: a
+scanner that leaks the credential it caught is worse than no scanner. Do not
+add a field, a log line, or an exception message anywhere in this module that
+carries scanned text.
+
+`scan()` checks two VIEWS of the body against every shape, once each (not
+line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
+width-stripped TEXT view. In both views each other space character (a non-breaking
+space, a tab, U+2003 and the like; never a line end) is read as one plain space, one
+for one, because the shapes spell their words with one. The header shapes and the two key-field
+shapes carry their own spacing: each writes `[ \n]*` between its words (and before the `=`), so a
+run of spaces, a line break, or nothing at all (a `<br>` that `_detag` deleted) between them still
+matches, over the same two views. No page-length copy is made for them.
+Two more rewrites, one for one, in both views: a Unicode dash that draws as a hyphen is a `-`
+(`_DASHES`), so the PKCS8 header's five dashes can not be swapped for look-alikes; and the text
+view drops every invisible character (`_INVISIBLE_RE`: the format characters and the other
+default-ignorable code points, not a short list).
+The text view exists because the scanner's whole
+input is HTML -- a credential sitting in `<td>AKIA...</td>`, split key-in-
+one-cell/value-in-the-next across a table row, or split token-by-token by
+syntax-highlighting spans (`<span>DB_PASSWORD</span><span>=</span>...`), is
+still there once the markup is treated as what it is: nothing. `_detag()`
+DELETES every tag, keeping only the newlines it contained (never more, never
+fewer), so line numbers computed from a view's own newline offsets always
+mean the same line in the raw body -- a tag can join or split text within a
+line, but it never manufactures or deletes one. Deleting rather than
+blanking with whitespace (an earlier version's approach) is deliberate:
+padding with a space is exactly what let a syntax-highlighted key=value pair
+split across three spans slip past every shape (fix round 3). The text view
+is skipped entirely when it would be byte-identical to the raw view -- a
+body with nothing to strip gains nothing from a second pass.
+
+A tag is deleted whole, so an attribute value a browser shows (`<input value="-----BEGIN&#32;RSA
+PRIVATE KEY-----">`) is not in the text view. A THIRD view holds those values, decoded as the text
+view decodes, only for those the raw view does not already read as a browser does (a character
+reference or a non-ASCII character in them), each followed by U+001F, and a finding in it is
+reported on the line of the tag the value was found in (`_AttributeValues`, `_ValueLines`). They are
+kept out of the text view because a tag is deleted to glue the text either side of it
+(`AKIA<b title="x">IOSFODNN7EXAMPLE` is one token); it costs about one byte of memory for each
+character of such values (measured below the page's own size on an 8 MiB page of them), and nothing
+on a page with none. Where a tag ends is read as a browser reads it, quoted attribute values and
+comments included (`_HTML_TAG`).
+
+Findings are bounded: at most `_MAX_LINES_PER_SHAPE` distinct lines are kept
+per shape and at most `_MAX_FINDINGS_TOTAL` overall, with (shape, line)
+de-duplicated across both views. Before this bound existed, a single dense
+1 MB body could produce on the order of 200k `Finding` objects -- Task 5's
+422 echoes every shape name, so that became several MB of response body for
+one publish. A shape whose matches keep landing on the same handful of lines
+also stops scanning once `_MAX_RAW_MATCHES_PER_SHAPE` REAL (non-placeholder)
+matches have been examined, not just once enough distinct lines are found,
+because a body that repeats one match on a single line never grows past one
+distinct line and would otherwise scan to the very end regardless of body
+size. Placeholder matches never count toward that bound (fix round 3): a
+body of 500 `DB_PASSWORD=${DB_PASSWORD}` lines followed by one real
+`DB_PASSWORD=hunter2fake` line must still find the real one, and the
+underlying `finditer` pass is already linear in the view regardless, so
+letting placeholder matches run past the valve costs nothing extra that
+Task 5's body-size cap does not already bound.
+"""
+
+import array
+import functools
+import html
+import io
+import re
+import string
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from importlib import resources
+from typing import Any
+
+from ream import csp, scanslots, settings
+
+
+@dataclass(frozen=True)
+class Finding:
+    shape: str
+    line: int
+
+
+class ShapesError(Exception):
+    """The shape patterns could not be loaded or parsed.
+
+    Raised rather than falling back to fewer shapes, or none: a caller uses
+    "no findings" as "safe to publish", so a scanner that quietly loses
+    coverage is indistinguishable from one that found nothing. Failing to
+    load must fail closed -- an exception the caller cannot mistake for a
+    clean scan -- not silently shrink what gets checked.
+    """
+
+
+# \A/\Z anchor the whole body regardless of where a match starts scanning
+# from, and mean something different from ^/$ under MULTILINE (per-line).
+# Since scan() searches each view in one pass, a shape that reaches for one
+# of these almost certainly means "start/end of a line" -- reject it at load
+# time rather than let it silently mean "start/end of the body".
+_FORBIDDEN_ANCHORS = ("\\A", "\\Z")
+
+# Shapes whose own pattern ends exactly where a value begins: an assignment
+# operator. Only these -- plus any shape whose regex captures the value
+# directly via a named `value` group (url_inline_credentials) -- have a
+# "value" to classify as a placeholder at all. Every other shape (a bare key
+# name, a header, a format-strict value like an AWS key id or a PEM header)
+# always fires once matched, full stop. Applying placeholder logic to those
+# was fix round 1's regression: `</td>` sitting right after an AWS key id is
+# not "the AWS key's value", it is markup that happens to follow it, and
+# treating it as one hid the key in an HTML table cell.
+_ASSIGNMENT_SHAPES = frozenset(
+    {
+        "password_assignment",
+        "passwd_assignment",
+        "pass_assignment",
+        "token_assignment",
+        "secret_assignment",
+        "private_key_field",
+        "preshared_key_field",
+    }
+)
+
+# Values that are plainly placeholders, not accidentally-included secrets:
+# angle-bracket/shell/template fill-ins, redaction runs, and the handful of
+# words people actually type in place of a real credential. Checked with
+# `fullmatch`, never a prefix `match`: `changeme2026!Xq9` and `xxxYfakeZ` are
+# real-looking values that merely start the way a placeholder does, and a
+# prefix check excluded them wrongly (fix round 1's other defect). The
+# angle-bracket form is deliberately narrow -- placeholder-style content
+# only (letters, digits, `_ .-`) -- never an arbitrary HTML tag: `</td>` must
+# not fullmatch this, or every value immediately followed by markup would be
+# excluded. An UNESCAPED `password=<REDACTED>` with more text within three
+# lines is still refused, on purpose (fix round 4): the text view deletes
+# `<REDACTED>` exactly as it deletes `<br>`, and then reads the value from the
+# next line. A browser hides an unescaped `<REDACTED>` as an unknown tag; a
+# visible placeholder is `&lt;REDACTED&gt;`, which stays excluded. This is
+# deliberately not entropy scoring -- the threat this
+# guards against is an agent accidentally including a real secret, not an
+# adversary evading a gate, and a real secret does not look like `${FOO}`.
+# Also out of that threat model, so not read here: blank-looking letters that are not spaces,
+# CSS that changes case or hides text (the text of a `<script>`, `<style>` or `<template>`
+# element is hidden by the browser's own style sheet, and is read here like any other text:
+# it is scanned, never excused), and lookalike letters from another script.
+_PLACEHOLDER = re.compile(
+    r"""(
+        <[A-Za-z0-9_ .-]+>  # <YOUR_TOKEN>, <your-token-here>, <PASSWORD>
+        |&lt;[A-Za-z0-9_ .-]+&gt;  # the same, HTML-escaped, as the raw view reads it
+        |\$\{[^}\n]*\}      # ${VAR}
+        |\{\{[^}\n]*\}\}    # {{ template }}
+        |[*xX]{3,}          # ****, xxxxxxxx, XXXXXXXX (masked)
+        |changeme
+        |example
+        |redacted
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+# Where a tag, a comment or a CDATA section ends is read the way the HTML tokenizer reads it, so
+# what the text view deletes is what a browser does not show. This is the one place that decides
+# it, and it is ONE LINEAR PASS: a regex whose every repeat is possessive (`*+`, `++`: no
+# backtracking states, so a tag of millions of characters holds none, which keeps the memory of a
+# tag-dense 8 MiB page where it was) and in which no alternative can fail after scanning ahead
+# -- what could not close (a tag with no `>`, a quote that never ends, a comment with no `-->`)
+# is matched, as a whole, to the end of the page as `rest`, so no later `<` ever scans that
+# stretch again. The old `<[^>]*>` was quadratic on a page with a `<` and no later `>` (minified
+# JS, `x <- 1`); a first version of this one (a quote opens a value anywhere after `=`) was
+# quadratic on `<a="<a"="<a"...<`, and wrong too: it took a quote after any `=` for a value,
+# so `<b a=x=">` swallowed the visible text after it. The states, from the WHATWG tokenizer:
+#   - `<` + an ASCII letter, or `</` + an ASCII letter, opens a tag: its name runs to a space,
+#     `/` or `>`; then attributes, each a name (any first character but a space, `/` or `>`,
+#     so one may start with `=`; the rest up to a space, `/`, `>` or `=`), then optionally `=`,
+#     spaces and a value: quoted `"..."` or `'...'`, or unquoted up to a space or `>`, quotes
+#     and `=` and `<` included. A quote opens a value only straight after an attribute name's
+#     `=` (spaces allowed). A `>` ends the tag; `/` and spaces between attributes are skipped.
+#     `<` inside a tag is an ordinary character, as it is in a browser;
+#   - `</>` is dropped; `</` + anything else, `<?` and `<!` + anything else are a bogus comment
+#     that ends at the first `>`;
+#   - `<!--` opens a comment that ends at `-->` or `--!>` (`<!-->` and `<!--->` are whole
+#     comments), and a `>` inside it ends nothing;
+#   - `<![CDATA[ ... ]]>` is TEXT here, everywhere: inside `<svg>` or `<math>` a browser shows
+#     its content, in HTML proper it makes a bogus comment, and which one it is depends on an
+#     element stack this scanner does not build. Reading it as text can only add a match. The
+#     markers go and the content stays, with the tags in it deleted as everywhere else.
+# What a browser does with `rest` is to hide it (a tag that never closes is dropped at the end of
+# the page). Here it is read with the OLD rule (`_OLD_TAG`: `<` + a letter, `/`, `!` or `?`, up
+# to the first `>`, no `<` inside), which is linear and never deletes more than before, so it hides
+# nothing from the text view that the text view showed.
+# Not modelled: the contents of `<script>`, `<style>`, `<textarea>`, `<title>` and the like, which
+# a browser reads as text, not tags; their tags are deleted like any other (the raw view is
+# unchanged).
+_NAME = r"/?[A-Za-z][^\t\n\f />]*+"
+_ATTR_SRC = (
+    r"[\t\n\f /]*+[^\t\n\f />][^\t\n\f />=]*+[\t\n\f ]*+"
+    r"(?:=[\t\n\f ]*+(?:%s)|(?!=))"
+)
+_ATTR_PLAIN = _ATTR_SRC % r""""[^"]*+"|'[^']*+'|(?!["'])[^\t\n\f >]*+"""
+_OLD_TAG = re.compile(r"<[A-Za-z/!?][^<>]*>")
+_HTML_TAG = re.compile(
+    r"<!--(?:-?>|[\s\S]*?--!?>|(?P<rest>[\s\S]*))"
+    r"|<!\[CDATA\[(?:(?P<cdata>[\s\S]*?)\]\]>|(?P<cdata_rest>[\s\S]*))"
+    r"|<(?=/?[A-Za-z])(?:"
+    + _NAME
+    + "(?:>|(?:"
+    + _ATTR_PLAIN
+    + r")*+[\t\n\f /]*+>)|(?P<tag_rest>[\s\S]*))"
+    r"|</>"
+    r"|<(?:/[^A-Za-z>]|[!?])[^>]*+(?:>|\Z)"
+)
+# The attributes of one tag, read from where its name ends, for their values: group 1 a
+# double-quoted value, 2 a single-quoted one, 3 an unquoted one.
+_TAG_NAME = re.compile(_NAME)
+_ATTR = re.compile(_ATTR_SRC % r""""([^"]*+)"|'([^']*+)'|(?!["'])([^\t\n\f >]*+)""")
+
+# Characters a font draws nothing for, between or inside the words of a header or a token:
+# the soft hyphen and the zero-width family a syntax highlighter or a line-wrap hint inserts
+# (`AKIA<soft-hyphen>IOSFODNN7EXAMPLE`, `AKIA&shy;...` once unescaped), and the rest of
+# what a browser leaves out or draws blank. The list is every format character (Unicode
+# category Cf, so U+200E/U+200F, the bidi controls, U+2060-U+2064, U+FEFF, U+180E, the
+# language tags) plus the other default-ignorable code points: U+034F, the variation
+# selectors (U+180B-U+180D, U+180F, U+FE00-U+FE0F, U+E0100-U+E01EF), the Hangul and
+# Khmer fillers (U+115F, U+1160, U+17B4, U+17B5, U+3164, U+FFA0). A list of
+# the few seen in the wild is what let U+200E and U+034F through, and a category is one
+# the next Unicode release can grow, so the ranges are written out and
+# `tests/test_scan.py::test_every_format_character_is_stripped` compares them with the
+# `unicodedata` of the running Python. Stripping a letter-less, space-less character can only
+# add a match, never lose one, so the width of the list costs only a very rare false find in
+# text that uses them (Arabic number signs, Indic and emoji joiners stay readable: only
+# the matching is blind to them). Stripped from the text view only, after entities are decoded
+# (an entity like `&shy;` or `&lrm;` decodes TO one of these, so stripping must happen after
+# `html.unescape`, not before). Removed by one `re.sub` over a character class: str.translate is
+# fast only on ASCII text, and one emoji anywhere in a 512 KiB page made it cost about 50 ms
+# (fix round 5); and one `str.replace` for each of a hundred characters is a hundred passes.
+_INVISIBLE_RANGES = (
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+)
+_INVISIBLE_RE = re.compile(
+    "[" + "".join(rf"\U{low:08x}-\U{high:08x}" for low, high in _INVISIBLE_RANGES) + "]"
+)
+# The BMP ones, one by one: where a character is skipped before a value (`_SKIPPABLE`).
+_INVISIBLE = tuple(
+    chr(code)
+    for low, high in _INVISIBLE_RANGES
+    if high <= 0xFFFF
+    for code in range(low, high + 1)
+)
+
+# Dashes a browser draws as a hyphen-minus, or near enough to read as one: every character of
+# Unicode category Pd (dash punctuation: the hyphen, the non-breaking hyphen, the figure, en and
+# em dash and horizontal bar, the small and full-width forms, the wave dashes ...; written out,
+# and `tests/test_scan.py` compares the list with the `unicodedata` of the running Python, as for
+# the invisible characters) and the look-alikes that are not Pd: the minus sign, the super- and
+# subscript minus, the heavy minus, the modifier letter minus, the hyphen bullet, the box-drawing
+# light line and the prolonged sound mark. The PKCS8 header (`-----BEGIN PRIVATE KEY-----`) is the
+# one shape that spells dashes, and a page that draws it with these reads as that header. Read as
+# `-`, one for one, in both views (so `&hyphen;`, `&dash;` and `&minus;` are too, once
+# unescaped), so no offset and no line number moves. It can only add a match: a hyphen in a
+# shape's word (`xoxb-`, `key-`, `X-Auth-Token`) is now also matched drawn with one of these.
+_PD = (0x058A, 0x05BE, 0x1400, 0x1806, 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015)
+_PD += (0x2E17, 0x2E1A, 0x2E3A, 0x2E3B, 0x2E40, 0x2E5D, 0x301C, 0x3030, 0x30A0, 0xFE31)
+_PD += (0xFE32, 0xFE58, 0xFE63, 0xFF0D, 0x10D6E, 0x10EAD)
+_DASH_LOOK_ALIKES = (0x02D7, 0x2043, 0x207B, 0x208B, 0x2212, 0x2500, 0x2796, 0x30FC)
+_DASHES = tuple(chr(code) for code in _PD + _DASH_LOOK_ALIKES)
+
+# ASCII-only, length-preserving lowercase: only A-Z is remapped, every other
+# character, ASCII or not, passes through unchanged. str.lower() is never
+# used on a view: U+0130 (LATIN CAPITAL LETTER I WITH DOT ABOVE) lowercases
+# to TWO code points, which would shift every offset after it in a lowered
+# copy, corrupting line numbers and placeholder value extraction; and the
+# Kelvin sign lowercases to an ASCII `k`, which a negated class such as
+# `[^A-Za-z]` then refuses although it matched the original (fix round 5).
+# _lower_ascii applies this table through UTF-8 bytes; the result is the
+# same as `view.translate(_ASCII_LOWER)`.
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+_ASCII_LOWER_BYTES = bytes.maketrans(
+    string.ascii_uppercase.encode("ascii"), string.ascii_lowercase.encode("ascii")
+)
+
+
+def _lower_ascii(view: str) -> str:
+    """`view` with A-Z lowered and nothing else changed.
+
+    str.translate has a fast path for ASCII text only: with a single
+    character outside ASCII anywhere in a 512 KiB view it took about 50 ms
+    against 1.4 ms (fix round 5). bytes.translate has no such cliff, and in
+    UTF-8 the bytes 0x41-0x5A only ever encode A-Z -- every byte of a
+    multi-byte character is 0x80 or above -- so translating the encoded view
+    and decoding it lowers exactly A-Z. `surrogatepass` carries a lone
+    surrogate (JSON can deliver one) through unchanged.
+    """
+    encoded = view.encode("utf-8", "surrogatepass")
+    return encoded.translate(_ASCII_LOWER_BYTES).decode("utf-8", "surrogatepass")
+
+
+# The grammar of a scoped case-insensitive group whose body is PLAIN LITERAL
+# text, e.g. `(?i:password=)`, matched at a group's opening `(`: the body may
+# hold no regex metacharacter at all, only escaped punctuation (`\.`, `\-`,
+# `\)`). That is the only kind of group the fold keeps correct: lowercasing
+# `\S` gives `\s`, `\x41` never matches a lowercased body, and a class,
+# alternation, nested group or quantifier inside the group matches
+# something else once lowered. The group's own closing `)` is where this
+# grammar stops, never the first `)` in the text -- the body can hold `\)`.
+_INLINE_CASE_INSENSITIVE = re.compile(
+    r"\(\?i:((?:[^\\.^$*+?{}\[\]()|]|\\[^A-Za-z0-9])*)\)"
+)
+
+# A shape with a `(?i:...)` group is searched, in full, over an ASCII-
+# lowercased copy of the body, with each group folded into a non-capturing
+# group of its lowercased text (see _fast_pattern). parse_shapes refuses any
+# such shape the lowered search would not match the same way (fix rounds 4
+# and 5):
+#   - any non-ASCII character: the copy lowers A-Z only, so `(?i:contraseña)`
+#     folded to `contraseña` never meets the `Ñ` of `CONTRASEÑA`, and `İ`
+#     lowercases to two code points;
+#   - verbose mode (an inline flag set naming `x`) and `(?#...)` comments:
+#     either can hide a quantifier from anything reading the pattern's text,
+#     `(?x)x(?i:tok) ?` or `x(?i:tok)(?#c)?`;
+#   - a `(?i:` that is not a real group -- inside a character class, or
+#     straight after a backslash -- or whose body is not plain literal text;
+#   - a quantifier straight after a group. Folding into `(?:...)` already
+#     keeps such a quantifier on the whole group; refusing it as well means
+#     neither safeguard is the only one;
+#   - an uppercase letter outside a character class;
+#   - a class naming an uppercase letter without its lowercase counterpart
+#     (`[A-Z0-9]`, `[A-Za-f]`), since the lowered text only ever offers the
+#     counterpart. A wider lowercase side is fine: `[0-9A-Fa-f]`, `[A-Fa-z]`.
+#     For a NEGATED class the same holds the other way round too: `[^a-z]`
+#     matches `A` in the original and not the `a` it becomes, so a negated
+#     class must name both cases of every letter it names, or neither;
+#   - any escape outside the case-neutral set below: `\x41`, `\u0041`,
+#     `\N{...}` and numeric escapes can name an uppercase letter unseen.
+# The pattern is read token by token, the way `re` reads it -- escapes and
+# classes skipped whole -- never searched as text: `\(?P<Abc>` is a literal
+# paren followed by the text `P<Abc>`, not a group name, and `[(?i:=)]` is
+# a class, not a group.
+_CASE_NEUTRAL_ESCAPES = frozenset("sSdDwWbBtnrfv")
+_VERBOSE_OR_COMMENT = re.compile(r"\(\?(?:[A-Za-z-]*x|#)")
+# At a `(` outside a class: syntax whose letters are not matched text -- a
+# group name, a named backreference, an inline flag set.
+_GROUP_SYNTAX = re.compile(r"\(\?(?:P<[^>]*>|P=[^)]*\)|[aiLmsux]*(?:-[imsx]*)?[:)])")
+
+
+def _case_insensitive_groups(pattern: str) -> list[tuple[int, int]] | None:
+    """The `(start, end)` span of every `(?i:...)` group in `pattern`, found
+    by reading the pattern as `re` does, or None if any `(?i:` in it is not
+    a real, plain-literal, unquantified group (see above)."""
+    groups: list[tuple[int, int]] = []
+    in_class = False
+    i = 0
+    while i < len(pattern):
+        char = pattern[i]
+        if char == "\\":
+            i += 2
+            continue
+        if in_class:
+            in_class = char != "]"
+            i += 1
+            continue
+        if char == "[":
+            i += 1
+            if pattern.startswith("^", i):
+                i += 1
+            if pattern.startswith("]", i):  # a leading `]` is a literal
+                i += 1
+            in_class = True
+            continue
+        if pattern.startswith("(?i:", i):
+            group = _INLINE_CASE_INSENSITIVE.match(pattern, i)
+            if group is None or (i and pattern[i - 1] == "\\"):
+                return None
+            if pattern[group.end() : group.end() + 1] in ("?", "*", "+", "{"):
+                return None
+            groups.append(group.span())
+            i = group.end()
+            continue
+        i += 1
+    # Any `(?i:` not counted above sits in a class or an escape.
+    return groups if len(groups) == pattern.count("(?i:") else None
+
+
+@functools.cache
+def _fold(source: str) -> str | None:
+    """`source` with each `(?i:...)` group replaced by a non-capturing group
+    of its lowercased text, or None if it has a `(?i:` that is not a real
+    plain-literal group. A non-capturing group, never bare text: bare text
+    re-attaches whatever follows -- `(?i:tok=)?` would become `tok=?`, and
+    `x{1,(?i:2)}` the quantifier `x{1,2}`."""
+    groups = _case_insensitive_groups(source)
+    if groups is None:
+        return None
+    parts = []
+    last = 0
+    for start, end in groups:
+        parts += [source[last:start], "(?:", source[start + 4 : end - 1].lower(), ")"]
+        last = end
+    parts.append(source[last:])
+    return "".join(parts)
+
+
+def _class_survives_lowering(text: str) -> bool:
+    """Whether the character class `text` matches, on the lowercased copy,
+    everything it matches on the original. Its letters are read by
+    compiling the class itself, not by parsing its ranges by hand."""
+    try:
+        admits = re.compile(text).fullmatch
+    except re.error:
+        return False
+    negated = text.startswith("[^")
+    named = {c for c in string.ascii_letters if bool(admits(c)) != negated}
+    for upper, lower in zip(
+        string.ascii_uppercase, string.ascii_lowercase, strict=True
+    ):
+        if upper in named and lower not in named:
+            return False
+        if negated and lower in named and upper not in named:
+            return False
+    return True
+
+
+def _survives_lowering(folded: str) -> str | None:
+    """Why a search for `folded` over the lowercased copy would not find
+    everything the shape finds on the original (see above), or None if it
+    would."""
+    class_start = None
+    i = 0
+    while i < len(folded):
+        char = folded[i]
+        if char == "\\":
+            escaped = folded[i + 1 : i + 2]
+            if not escaped or (
+                escaped.isalnum() and escaped not in _CASE_NEUTRAL_ESCAPES
+            ):
+                return f"the escape \\{escaped} can name an uppercase letter"
+            i += 2
+            continue
+        if class_start is not None:
+            if char == "]":
+                if not _class_survives_lowering(folded[class_start : i + 1]):
+                    return "a character class names a letter in one case only"
+                class_start = None
+            i += 1
+            continue
+        if char == "[":
+            class_start = i
+            i += 1
+            if folded.startswith("^", i):
+                i += 1
+            if folded.startswith("]", i):  # a leading `]` is a literal
+                i += 1
+            continue
+        if char == "(":
+            syntax = _GROUP_SYNTAX.match(folded, i)
+            if syntax:
+                i = syntax.end()
+                continue
+            if folded.startswith("(?!", i) or folded.startswith("(?<!", i):
+                # A negative lookaround says what must NOT be there, so
+                # lowering, which can only ever match MORE, takes real
+                # matches away rather than adding spurious ones:
+                # `(?i:password=)(?!changeme)\S+` lets
+                # `PASSWORD=Changeme2026!Xq9fake` through on the original and
+                # excludes it on the lowered copy. No packaged shape uses one.
+                return "a negative lookaround excludes more text once lowered"
+        if char in string.ascii_uppercase:
+            return "an uppercase letter outside a character class"
+        i += 1
+    return None if class_start is None else "an unclosed character class"
+
+
+# What ends a value once it has started: whitespace, a quote, `&`, `;`, `,`,
+# or a whole HTML tag (fix round 5). A tag is markup, not value text: read
+# as value text, `</code>` in the raw view turned `<code>API_TOKEN=&lt;your-
+# token&gt;</code>` -- the visible way to write a placeholder in HTML -- into
+# a value that is no placeholder. Only a whole tag counts, the same shape
+# `_OLD_TAG` reads; the text view has those deleted already, and glues
+# the pieces either side of one back together, so a value split by markup
+# is still read whole there.
+_VALUE_BOUNDARY = re.compile(r"""[\s"'&;,]|<[A-Za-z/!?][^<>]*>""")
+
+# Where an assignment's value starts. Skipped first: whatever sits between
+# the operator and the value without being part of it -- whitespace of any
+# kind, quotes (`password = "x"`), the invisible characters the text view
+# strips, and every way of writing one of those as an HTML character
+# reference, which is how the raw view meets them: `&nbsp;`, `&ensp;`,
+# `&#32;`, `&Tab;`, `&quot;`, `&#x27;`. The escaped forms are derived from
+# html.entities.html5 and from the code points themselves rather than
+# listed, so no form is missed (fix round 5: `&ensp;` and friends made a
+# placeholder read as a value, and the page was refused).
+#
+# Line breaks are skipped like any other whitespace, so a value below its
+# key is found however far down it sits: what ends the search is the first
+# line with something on it, not a count of lines (fix round 5 -- a count
+# could not work, because deleting a tag leaves the blank line it stood on,
+# and `<td>DB_PASSWORD=</td>` followed by three opening tags on their own
+# lines already spends three). Landing on the end of the text means the
+# value is genuinely empty. The runs skipped hold nothing but those
+# characters, so no two matches' runs overlap and the total work over a
+# view stays linear however far a value sits from its key.
+_SKIPPABLE = frozenset(
+    {chr(code) for code in range(0x3001) if chr(code).isspace()}
+    | set("'\"")
+    | set(_INVISIBLE)
+)
+
+
+def _reference_forms(characters: frozenset) -> str:
+    """A regex alternation of every way to write one of `characters` as an
+    HTML character reference: the html5 named forms (with and without their
+    semicolon, both of which html.unescape reads) and the numeric forms."""
+    forms = [
+        re.escape(name)
+        for name, text in html.entities.html5.items()
+        if text and all(char in characters for char in text)
+    ]
+    forms += [rf"#0*{ord(char)};?" for char in characters]
+    forms += [
+        "#[xX]0*"
+        + "".join(
+            f"[{digit}{digit.upper()}]" if digit.isalpha() else digit
+            for digit in f"{ord(char):x}"
+        )
+        + ";?"
+        for char in characters
+    ]
+    # Longest first: `nbsp;` must win over `nbsp`, as html.unescape's own
+    # longest-match rule has it.
+    return "|".join(sorted(forms, key=len, reverse=True))
+
+
+_SKIPPED_BEFORE_VALUE = (
+    f"(?:[{''.join(sorted(re.escape(char) for char in _SKIPPABLE))}]"
+    f"|&(?:{_reference_forms(_SKIPPABLE)}))"
+)
+_VALUE_START = re.compile(f"{_SKIPPED_BEFORE_VALUE}*")
+
+# A value that starts with `&`, `;` or `,` is a value -- a generated
+# password starts with one of the three about once in 30 -- except where the
+# character only closes an empty one (fix round 5): an `&` (or `&amp;`) that
+# starts the next query parameter (`?password=&next=1`) or has nothing after
+# it, and a `;` or `,` with nothing after it (`pass=;`). "Nothing" is
+# whitespace, a quote, a tag or the end of the text. Anywhere after the
+# value's first character, `&`, `;` and `,` still end it (_VALUE_BOUNDARY).
+_ENDS = r"""(?=[\s"'<]|\Z)"""
+_EMPTY_BEFORE_AMPERSAND = re.compile(rf"&(?:amp;)?(?:[\w.~%\[\]-]+=|{_ENDS})")
+_EMPTY_BEFORE_SEPARATOR = re.compile(rf"[;,]{_ENDS}")
+
+# How much of a value token is read for classification, counted from where
+# the token starts (not from the operator, so leading whitespace cannot push
+# the value out of reach).
+_VALUE_WINDOW = 200
+
+_MAX_LINES_PER_SHAPE = 5
+_MAX_RAW_MATCHES_PER_SHAPE = 500
+_MAX_FINDINGS_TOTAL = 50
+
+
+def _check_case_insensitive(number: int, name: str, pattern: str) -> None:
+    """Raise ShapesError unless a shape holding `(?i:` searches the same way
+    folded, over the lowercased copy (see _INLINE_CASE_INSENSITIVE)."""
+    where = f"secret shape line {number} ({name})"
+    if not pattern.isascii():
+        raise ShapesError(
+            f"{where}: a shape with a (?i:...) group must be ASCII -- scan() lowers A-Z"
+            " only, so a non-ASCII letter would never meet its other case"
+        )
+    if _VERBOSE_OR_COMMENT.search(pattern):
+        raise ShapesError(
+            f"{where}: a shape with a (?i:...) group may not use verbose mode or (?#...)"
+            " comments -- either can hide what follows a group"
+        )
+    folded = _fold(pattern)
+    if folded is None:
+        raise ShapesError(
+            f"{where}: every (?i: must open a group of plain literal text, outside any"
+            " class, not after a backslash, and with no quantifier after it -- scan()"
+            " lowercases the group and searches a lowercased copy of the body, which is"
+            " only the same search for such a group"
+        )
+    reason = _survives_lowering(folded)
+    if reason is not None:
+        raise ShapesError(
+            f"{where}: {reason} -- searched over a lowercased copy of the body, this"
+            " shape would not match what it matches on the original"
+        )
+
+
+def parse_shapes(text: str) -> list[tuple[str, re.Pattern]]:
+    """Parse `name<TAB>pattern` lines (blank lines and `#` comments ignored).
+
+    Every line must supply both a name and a non-empty pattern: a line with
+    no tab, or an empty pattern either side of one, is rejected rather than
+    silently becoming a shape whose regex is the empty string -- an empty
+    pattern matches every line, so one malformed line would turn into a
+    scanner that flags everything it is ever given. A pattern that matches
+    the empty string once compiled is rejected for the same reason, a
+    duplicate name is rejected because it would let one shape silently
+    shadow another's identity in a Finding, and \\A/\\Z are rejected because
+    scan() matches over a whole view, not per line (see module docstring).
+    """
+    shapes: list[tuple[str, re.Pattern]] = []
+    seen: set[str] = set()
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, sep, pattern = line.partition("\t")
+        if not sep:
+            raise ShapesError(
+                f"secret shape line {number}: no <TAB> between name and pattern"
+            )
+        name = name.strip()
+        if not name or not pattern:
+            raise ShapesError(f"secret shape line {number}: empty name or pattern")
+        if name in seen:
+            raise ShapesError(
+                f"secret shape line {number}: duplicate shape name {name!r}"
+            )
+        if any(token in pattern for token in _FORBIDDEN_ANCHORS):
+            raise ShapesError(
+                f"secret shape line {number} ({name}): \\A/\\Z anchor the whole body -- use"
+                " ^/$ with the (implicit) MULTILINE compile if a line boundary is meant"
+            )
+        if "(?i:" in pattern:
+            _check_case_insensitive(number, name, pattern)
+        try:
+            compiled = re.compile(pattern, re.MULTILINE)
+        except re.error as exc:
+            raise ShapesError(
+                f"secret shape line {number} ({name}): invalid pattern"
+            ) from exc
+        if compiled.search(""):
+            raise ShapesError(
+                f"secret shape line {number} ({name}): pattern matches the empty string --"
+                " it would flag every line of every body"
+            )
+        shapes.append((name, compiled))
+        seen.add(name)
+    if not shapes:
+        raise ShapesError(
+            "no secret shapes parsed -- refusing to scan with zero shapes"
+        )
+    return shapes
+
+
+def _load_shapes() -> list[tuple[str, re.Pattern]]:
+    text = (
+        resources.files("ream")
+        .joinpath("secret_shapes.txt")
+        .read_text(encoding="utf-8")
+    )
+    return parse_shapes(text)
+
+
+SHAPES = _load_shapes()
+
+
+def _fast_pattern(compiled: re.Pattern) -> tuple[re.Pattern, bool]:
+    """A `(pattern, needs_lowered_view)` pair for fast matching.
+
+    Python's `re` has no literal fast path for an inline scoped
+    case-insensitive group: profiling a clean 1 MiB body showed the 13
+    `(?i:...)` shapes here costing about 125 ms per view against ~12 ms for
+    a same-length case-sensitive literal. Folding the `(?i:...)` group's
+    literal content to lowercase and dropping the flag turns it into a
+    plain literal search (a non-capturing group of literal text is searched
+    as fast as the bare literal) against a pre-lowered copy of the view --
+    every original-case form collapses to the same lowered text, so a
+    case-sensitive search for the lowered literal against the lowered view
+    finds exactly what the case-insensitive search against the original
+    would have. Every other pattern (no inline flag) is returned unchanged,
+    to search the view as-is: `needs_lowered=False`.
+
+    Only the flagged literal is folded, not the whole pattern -- bearer_token
+    is `(?i:bearer)\\s+[A-Za-z0-9._~+/-]{16,}`, where the value class outside
+    the flagged group already matches lowercase characters, so it needs no
+    change to keep working against a lowered body. parse_shapes refuses any
+    shape where that would not hold (see _INLINE_CASE_INSENSITIVE). Four
+    non-ASCII letters that `re` folds to an ASCII one (the Kelvin sign, long
+    s, and dotted and dotless I) stay as they are in the lowered copy, so a
+    folded group does not match them.
+
+    A pattern whose groups cannot be folded -- never one parse_shapes has
+    loaded -- is searched as it is, over the view as it is: slower, never
+    wrong.
+    """
+    source = compiled.pattern
+    if "(?i:" not in source:
+        return compiled, False
+    folded = _fold(source)
+    if folded is None:
+        return compiled, False
+    return re.compile(folded, re.MULTILINE), True
+
+
+class _AttributeValues:
+    """The attribute values `_detag` found that need reading as a browser shows them, held
+    compactly (one text with U+001F after each, and one line number each in an `array`) because
+    a page may hold many hundreds of thousands: a list of strings and tuples cost several
+    times the page in memory."""
+
+    __slots__ = ("count", "lines", "text")
+
+    def __init__(self) -> None:
+        self.text = io.StringIO()
+        self.lines = array.array("I")
+        self.count = 0
+
+    def add(self, line: int, word: str, deadline: "_Deadline | None") -> None:
+        # a literal separator is made a space, so the separator only ever ends a value
+        self.text.write(word.replace("\x1f", " ") if "\x1f" in word else word)
+        self.text.write("\x1f")
+        self.lines.append(line)
+        self.count += 1
+        if not self.count & 0xFFF:
+            _check_deadline(deadline)
+
+
+def _detag(
+    text: str,
+    values: "_AttributeValues | None" = None,
+    deadline: "_Deadline | None" = None,
+) -> str:
+    """A tag-free view of `text`: every HTML tag is DELETED, keeping only the
+    newlines it contained (never more, never fewer), so line numbers
+    computed from this view's own newline offsets still mean the same line
+    in the raw body.
+
+    Deleting rather than replacing with whitespace (an earlier version's
+    approach) is deliberate: padding a tag with a space splits any token
+    whose markup runs through its MIDDLE, which is exactly the shape
+    syntax-highlighted config output takes --
+    `<span>DB_PASSWORD</span><span>=</span><span>hunter2fake</span>` -- and
+    hid it from both views (fix round 3). Deleting glues the pieces back
+    together instead, which can only ever add a match, never lose one.
+
+    For the same reason an attribute value is never put back into the text
+    (`AKIA<b title="x">IOSFODNN7EXAMPLE` must stay one token). With `values`, each
+    attribute value that the raw view does not already read as the browser does -- one
+    with a character reference or a non-ASCII character in it -- is added to it, with its
+    line, for `_attribute_view` to read as a view of its own.
+    """
+    position = 0  # `text` is counted up to here, and `line` is the line it is on
+    line = 1
+    tags = 0
+
+    def _tag(tag: str, offset: int) -> str:
+        nonlocal position, line
+        # An attribute value is read as the text view reads text, references unescaped, so a
+        # value refused here (`href="/a?by=x&amp;key=y"`, `title="Bearer&nbsp;abc..."`) is one the
+        # same words in a paragraph are refused for too (`tests/test_scan.py`): consistent, if
+        # strict, never a rule only attributes meet.
+        if values is not None and ("&" in tag or not tag.isascii()):
+            name = _TAG_NAME.match(tag)
+            for value in _ATTR.finditer(tag, name.end() if name else 0):
+                index = value.lastindex
+                word = value.group(index) if index else None
+                if word and ("&" in word or not word.isascii()):
+                    line += text.count("\n", position, offset)
+                    position = offset
+                    values.add(
+                        line + tag.count("\n", 0, value.start(index)), word, deadline
+                    )
+        return "\n" * tag.count("\n")
+
+    def _kept_lines(match: re.Match) -> str:
+        return "\n" * match.group().count("\n")
+
+    def _replace(match: re.Match) -> str:
+        nonlocal tags
+        tags += 1
+        if not tags & 0x1FFF:  # a page of very many tags is a Python call each
+            _check_deadline(deadline)
+        kind = match.lastgroup
+        tag = match.group()
+        if kind is None:
+            return _tag(tag, match.start()) if "=" in tag else _kept_lines(match)
+        if kind == "cdata":  # the markers go, the content stays
+            return _OLD_TAG.sub(_kept_lines, match.group("cdata"))
+        if kind == "cdata_rest":
+            return _OLD_TAG.sub(_kept_lines, tag[9:])
+        # a tag, comment or bogus comment that never closes: its text is read as plain tags
+        start = match.start()
+        return _OLD_TAG.sub(lambda t: _tag(t.group(), start + t.start()), tag)
+
+    return _HTML_TAG.sub(_replace, text)
+
+
+# `html.unescape`'s own charref regex places no limit on how many decimal
+# digits can follow `&#`, and CPython's int(str) conversion refuses one past
+# a few thousand digits (its integer-string conversion limit) -- a numeric
+# reference carrying an absurd digit run crashed here, at `html.unescape`
+# itself, before this scanner ever saw a finding (task 5 fix round 2:
+# `store.ScanFailed` answered 422, then 503; fix round 3 removed the crash).
+#
+# The invariant THIS MODULE runs on is newline preservation, not length
+# preservation: `_detag` above already changes length wholesale -- it
+# DELETES every tag, keeping only the newlines it contained, specifically
+# so a line number computed from this view's own newline offsets still
+# means the same line in the raw body -- and so does `html.unescape` on
+# every ordinary reference (`&#65;` becomes one character). fix round 3's
+# first attempt at this defanged every digit run past seven characters
+# unconditionally, which also ate legitimate references padded with
+# leading zeros (`&#00000065;` is `A`, and real content is encoded that
+# way) -- 24 lost detections across 8 secret families, all through the one
+# form a length-preserving substitution cannot touch. Leading zeros carry
+# no information: stripping them is a pure string operation (`str.lstrip`),
+# never an `int()` conversion, so it is exactly as cheap on a 4301-zero run
+# as on none -- CPython's limit is on the conversion, not on counting
+# characters, which is the trap in doing this any other way (`int(digits)`
+# to normalise it would hit the very crash this function exists to avoid).
+#
+# So: strip leading zeros first. What is left is the reference's real
+# magnitude in digits. At most seven of those can ever be a genuine
+# reference, however much zero-padding surrounded it -- 0x10FFFF, the
+# highest real code point, is `1114111`, seven digits -- so hand those
+# straight to `html.unescape` exactly as `int()` would read them, and
+# `&#00000065;` decodes precisely as `&#65;` does. More than seven
+# significant digits is never a real code point at ANY padding: defang it
+# rather than reach its `int()` call. The ≤7 branch only ever hands
+# `int()` at most seven characters and the >7 branch hands it none, so
+# nothing here ever reaches the actual limit regardless of how many digits
+# -- leading zeros included -- the input held.
+#
+# The >7 branch's own replacement text must not itself become a new
+# problem (fix round 4). Two inert fillers were tried and both failed for
+# reasons specific to what THIS scanner does with the surrounding text, not
+# to the replacement's content in the abstract: `&#` + a same-count run of
+# `x` is still `&`-initial, and `url_query_secret`'s
+# `[?&](api_)?(key|token|secret|password)=(?=[^&\s])` reads `&`-initial as
+# "no value at all" and never fires; a fixed mixed-letter literal fixed
+# that but was still an invented filler, one more thing to justify never
+# colliding with a shape or the placeholder valve.
+#
+# The actual answer needs no invention: an out-of-range numeric character
+# reference is not something real `html.unescape` refuses -- its own
+# bounds check (`0xD800 <= num <= 0xDFFF or num > 0x10FFFF`) substitutes
+# U+FFFD, the standard Unicode replacement character, and returns
+# normally. Every number with more than seven significant decimal digits
+# already exceeds 0x10FFFF (`1114111`) -- the smallest eight-digit number,
+# 10,000,000, already clears it -- so it would always land in that branch
+# if CPython's int(str) limit did not intervene first. Substituting U+FFFD
+# directly does not approximate what `html.unescape` would have done: it
+# IS what `html.unescape` would have done, for every possible input in
+# this branch, without exception -- confirmed against `html.unescape` with
+# the limit lifted (`sys.set_int_max_str_digits(0)`) over 6000 random
+# bodies and a hand-picked set spanning `&#12345678` through
+# `&#99999999999999999999;` and `&#`+4301 zeros+`7`: identical output
+# every time. Both the `&`-initial problem and the placeholder-valve
+# question (raised in the second failed attempt, above) disappear on
+# their own: U+FFFD is not `&`, and it is not `x`, so it can neither read
+# as "no value" nor `fullmatch` `_PLACEHOLDER`'s `[*xX]{3,}`, alone or
+# concatenated with a real value either side of it.
+#
+# The whole reference is replaced, `&#` and a trailing `;` included --
+# exactly what `html.unescape` itself consumes for one substitution -- so
+# no stray digits or semicolon are left as literal text afterward. Length
+# is not preserved (round 3 already established that length was never the
+# actual invariant); newline count is, trivially, since neither the
+# reference being removed nor the single replacement character it becomes
+# contains one.
+#
+# Applied to the DETAGGED view, not the raw one: `&#1<b></b>1<b></b>1...`
+# holds no long digit run until the tags between the digits are gone, so
+# checking before `_detag` would walk straight past it.
+_MAX_LEGIT_DECIMAL_CHARREF_DIGITS = 7
+_DECIMAL_CHARREF = re.compile(r"&#([0-9]+)(;?)")
+
+
+def _defang_huge_decimal_charrefs(
+    detagged: str, deadline: "_Deadline | None" = None
+) -> str:
+    def _replace(match: re.Match) -> str:
+        # One read of the clocks per reference: a page of very many of them is a Python
+        # call each, so this is where a slow host passes the bound if nothing looks.
+        _check_deadline(deadline)
+        digits, semicolon = match.group(1), match.group(2)
+        significant = digits.lstrip("0") or "0"
+        if len(significant) <= _MAX_LEGIT_DECIMAL_CHARREF_DIGITS:
+            return "&#" + significant + semicolon
+        return "\ufffd"
+
+    return _DECIMAL_CHARREF.sub(_replace, detagged)
+
+
+# `&#10;`, `&#x0a;` (with or without the semicolon, but never the prefix of a
+# longer number such as `&#100`) and the named `&NewLine;`.
+_ENCODED_NEWLINE = re.compile(
+    r"&#0*10(?:;|(?![0-9]))|&#[xX]0*[aA](?:;|(?![0-9a-fA-F]))|&NewLine;"
+)
+
+
+def _decode(detagged: str, deadline: "_Deadline | None" = None) -> str:
+    """What a reader sees of tag-free text: references decoded, the invisible
+    characters removed, other space characters and dashes read as the plain ones.
+    The reading of the text view, and of an attribute value (`_attribute_view`)."""
+    detagged = _defang_huge_decimal_charrefs(detagged, deadline)
+    # An ENCODED line break becomes a space, not a line (homelab-ij8.8):
+    # unescaped to a real "\n" it gave the text view a line the raw body does
+    # not have, and every finding after it was reported one line too far down.
+    # A space separates exactly as the newline would, so nothing hides behind it.
+    detagged = _ENCODED_NEWLINE.sub(" ", detagged)
+    text_view = html.unescape(detagged)
+    _check_deadline(deadline)
+    if not text_view.isascii():
+        text_view = _INVISIBLE_RE.sub("", text_view)
+    text_view = _other_spaces_as_space(text_view, deadline, _TEXT_VIEW_SPACES)
+    return _dashes_as_hyphen(text_view, deadline)
+
+
+def _text_view(
+    raw_view: str,
+    deadline: "_Deadline | None" = None,
+    values: "_AttributeValues | None" = None,
+) -> str:
+    """The raw view with tags deleted, entities unescaped, soft-hyphen/
+    zero-width characters removed and other space characters (a carriage return
+    from a reference included) made plain spaces --
+    what exposes a credential that markup, an HTML entity, or an invisible
+    line-wrap hint runs through. Entities
+    are unescaped before the zero-width strip, not after, because an entity
+    such as `&shy;` decodes TO a zero-width character in the first place.
+
+    With a `deadline`, the clocks are read at each numeric reference the defang
+    rewrites and once after `html.unescape` (whose own work is not interruptible),
+    so a page of very many entities raises `ScanTimeout` here, not only at the first shape.
+    With `values`, the attribute values the tags held are added to it (see `_detag`).
+    """
+    return _decode(_detag(raw_view, values, deadline), deadline)
+
+
+class _ValueLines:
+    """Which line an offset of the attribute view is on: the line of the value it falls
+    in (the value's number is how many separators lie before it), plus the newlines inside that
+    value before it. The same `.of` as `csp.Lines`, and as it remembers where it last
+    counted, so offsets asked in increasing order cost one pass over the view in all."""
+
+    __slots__ = ("_at", "_index", "_lines", "_text")
+
+    def __init__(self, text: str, lines: "array.array") -> None:
+        self._text = text
+        self._lines = lines
+        self._at = 0
+        self._index = 0
+
+    def of(self, offset: int) -> int:
+        offset = max(offset, 0)
+        if offset >= self._at:
+            self._index += self._text.count("\x1f", self._at, offset)
+        else:
+            self._index -= self._text.count("\x1f", offset, self._at)
+        self._at = offset
+        start = self._text.rfind("\x1f", 0, offset) + 1
+        index = min(self._index, len(self._lines) - 1)
+        return self._lines[index] + self._text.count("\n", start, offset + 1)
+
+
+def _attribute_view(
+    values: _AttributeValues, deadline: "_Deadline | None" = None
+) -> "tuple[str, array.array] | None":
+    """The attribute values a tag held, read as a browser shows them (`_decode`), for a
+    view of their own: `(view, lines)`, or None when there are none. They are decoded in one
+    pass, each followed by U+001F: a space character to the shapes, so it ends a value, and
+    no shape reads a header across it. `lines` is the line of the tag each was found on.
+    Decoding makes no U+001F and removes none (`html.unescape` turns `&#31;` into nothing),
+    so the Nth value is the one after N of them."""
+    if not values.count:
+        return None
+    return _decode(values.text.getvalue(), deadline), values.lines
+
+
+def _value_after(text: str, start: int) -> str:
+    """The value token following an assignment match that ends at `start`:
+    bounded at the next whitespace, quote, `&`, `;`, `,`, whole HTML tag, or
+    the end of a `_VALUE_WINDOW`-character window. For placeholder classification only --
+    never returned, logged, or included in a `Finding`. Only ever called for
+    a shape whose match already ends exactly at the assignment operator, so
+    no separator needs stripping; `_VALUE_START` skips leading whitespace and
+    quotes so the token itself, not its wrapper, gets classified.
+
+    With nothing after the operator on its own line, the token is the first
+    one on the next line that holds anything at all, however far down that
+    is: `password=` with `hunter2` below it has a value, not "no value"
+    (fix round 4 -- reading it as empty made it a placeholder, and the
+    credential was dropped -- and fix round 5's final commit, which stopped
+    counting the blank lines). With nothing below it either, the value is
+    genuinely empty, and an empty value is a placeholder.
+
+    A value's FIRST character is part of it even when it is `&`, `;` or `,`
+    (fix round 5: `DB_PASSWORD=&k2...` was read as empty and dropped), unless
+    it only closes an empty value (see _EMPTY_BEFORE_AMPERSAND). A whole
+    HTML tag in first place that is not placeholder-shaped (`</td>`) is not
+    a value either; a tag later on ends one (see _VALUE_BOUNDARY).
+
+    A `${...}`/`{{...}}`/`<...>`/`&lt;...&gt;` wrapper's OWN closing
+    delimiter is found first, and the boundary search resumes only after
+    it: `{{ vault_secret }}` has a plain space inside the braces that is not
+    a value boundary, while `${PW}hunter2fake` has real content trailing the
+    closing brace that very much is one. Skip only past a wrapper that
+    actually closes; an unclosed one falls through to the plain boundary
+    search unchanged.
+    """
+    # Everything below works on `text` in place, slicing out only the token
+    # itself: this runs once per assignment match, and a placeholder flood
+    # is one match every few characters. The skipping regex runs only when
+    # the operator is followed by whitespace, a quote or an `&` at all.
+    end = len(text)
+    if start == end:
+        return ""
+    first = text[start]
+    pos = start
+    if first in _SKIPPABLE or first == "&":
+        pos = _VALUE_START.match(text, start).end()
+        if pos == end:
+            return ""
+        first = text[pos]
+    limit = pos + _VALUE_WINDOW
+    # Where the boundary search starts: past the first character when that
+    # character is itself a boundary, so the value keeps it.
+    skip = pos
+    if first == "&":
+        if _EMPTY_BEFORE_AMPERSAND.match(text, pos, limit):
+            return ""
+        close = text.find("&gt;", pos, limit) if text.startswith("&lt;", pos) else -1
+        skip = close + 4 if close != -1 else pos + 1
+    elif first in ";,":
+        if _EMPTY_BEFORE_SEPARATOR.match(text, pos):
+            return ""
+        skip = pos + 1
+    elif first == "$" and text.startswith("${", pos):
+        close = text.find("}", pos, limit)
+        skip = close + 1 if close != -1 else pos
+    elif first == "{" and text.startswith("{{", pos):
+        close = text.find("}}", pos, limit)
+        skip = close + 2 if close != -1 else pos
+    elif first == "<":
+        close = text.find(">", pos, limit)
+        # Markup, not a value (`<td>DB_PASSWORD=</td>`): the text view
+        # deletes the tag and reads whatever follows it.
+        if (
+            close != -1
+            and _PLACEHOLDER.fullmatch(text, pos, close + 1) is None
+            and _OLD_TAG.fullmatch(text, pos, close + 1)
+        ):
+            return ""
+        skip = close + 1 if close != -1 else pos
+    boundary = _VALUE_BOUNDARY.search(text, skip, limit)
+    return text[pos : boundary.start() if boundary else limit]
+
+
+def _is_placeholder(shape: str, match: re.Match, text: str) -> bool:
+    """Whether `match`'s value is plainly a placeholder. Scoped deliberately
+    to shapes that actually have a value to classify (see
+    `_ASSIGNMENT_SHAPES`); every other shape always returns False here --
+    it always fires once matched.
+
+    `text` must be the ORIGINAL (not lowered) view: `match`'s offsets are
+    valid there regardless of which text the match itself was found
+    against, because the fast-path lowering is length-preserving, but the
+    VALUE read back for classification must keep its original case and
+    content, not the lowered stand-in used only to locate it.
+    """
+    named = match.groupdict().get("value")
+    if named is not None:
+        value = named.strip(" \t\r\n'\"")
+    elif shape in _ASSIGNMENT_SHAPES:
+        # _value_after's token never starts or ends with whitespace or a
+        # quote, so there is nothing to strip.
+        value = _value_after(text, match.end())
+    else:
+        return False
+    return not value or _PLACEHOLDER.fullmatch(value) is not None
+
+
+# What `str.splitlines` ends a line at, other than "\n" and "\r\n" (which `replace`
+# handles): each becomes "\n" in `_one_line_ending`.
+_OTHER_LINE_ENDS = (
+    "\r",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x85",
+    "\u2028",
+    "\u2029",
+)
+
+
+def _one_line_ending(text: str, deadline: "_Deadline | None" = None) -> str:
+    """`"\n".join(text.splitlines())` without the list of every line: each line
+    end `splitlines` knows becomes "\n", and a last line end is dropped. Plain
+    `replace` calls, each skipped when its character is absent: `str.translate`
+    with a table is many times slower on a page holding any non-ASCII text.
+    With a `deadline`, the clocks are read before each `replace` that runs."""
+    if "\r\n" in text:
+        _check_deadline(deadline)
+    joined = text.replace("\r\n", "\n")
+    for char in _OTHER_LINE_ENDS:
+        if char in joined:
+            _check_deadline(deadline)
+            joined = joined.replace(char, "\n")
+    if text and (text[-1] == "\n" or text[-1] in _OTHER_LINE_ENDS):
+        return joined[:-1]
+    return joined
+
+
+# The characters other than a plain space that a reader sees as a space: a tab and every
+# non-ASCII character `str.isspace` knows, less the line ends above (U+0085, U+2028 and
+# U+2029 are in `_OTHER_LINE_ENDS`, and a line end stays one). The shapes spell their
+# words with a plain space, so `_other_spaces_as_space` gives each of these one.
+# `tests/test_scan.py` checks the list against `str.isspace` over every code point.
+_OTHER_SPACES = (
+    "\t",
+    "\xa0",
+    "\u1680",
+    "\u2000",
+    "\u2001",
+    "\u2002",
+    "\u2003",
+    "\u2004",
+    "\u2005",
+    "\u2006",
+    "\u2007",
+    "\u2008",
+    "\u2009",
+    "\u200a",
+    "\u202f",
+    "\u205f",
+    "\u3000",
+)
+
+
+# What the text view also reads as a space: a carriage return, a form feed, the other C0 line
+# ends and U+2028/U+2029. The raw view never holds a carriage return or a form feed
+# (`_one_line_ending` made each a line end), but `&#13;`, `&#x0d;` and `&#12;`, `&#x0c;`
+# unescape to one in the text view, where a browser shows a carriage return as a space.
+# CSS does not collapse a form feed to a space (only space, tab and segment breaks), and a
+# browser draws it as a space-width mark: headless Chromium 158 renders `BEGIN&#12;RSA` at the
+# same width as `BEGIN RSA` (86.4 px, against 76.8 px for `BEGINRSA`), so it reads as a space.
+# `\x0b`, `\x1c`, `\x1d` and `\x1e` are UNREACHABLE today: a raw one is already a line end, and
+# `html.unescape` turns `&#11;` and the like into nothing. They are kept as harmless insurance;
+# only U+2028 and U+2029 (references to them) change what is matched.
+# Each is one for one, and `csp.Lines` counts only "\n", so no line number moves.
+_TEXT_VIEW_SPACES = _OTHER_SPACES + (
+    "\r",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\u2028",
+    "\u2029",
+)
+
+
+def _other_spaces_as_space(
+    text: str,
+    deadline: "_Deadline | None" = None,
+    chars: tuple[str, ...] = _OTHER_SPACES,
+) -> str:
+    """`text` with each character of `chars` (`_OTHER_SPACES`, or `_TEXT_VIEW_SPACES` for the
+    text view) made one plain space: one character for one, so no offset and no line number
+    moves. Plain `replace` calls, each skipped when its character is absent (a table-driven
+    `translate` is many times slower on a page holding any non-ASCII text), and the whole
+    pass skipped for ASCII text holding none of the ASCII characters among `chars`. With a
+    `deadline`, the clocks are read before each `replace` that runs."""
+    if text.isascii() and not any(char in text for char in chars if char.isascii()):
+        return text
+    for char in chars:
+        if char in text:
+            _check_deadline(deadline)
+            text = text.replace(char, " ")
+    return text
+
+
+def _dashes_as_hyphen(text: str, deadline: "_Deadline | None" = None) -> str:
+    """`text` with each of `_DASHES` made a `-`: one character for one, so no offset and no
+    line number moves. Skipped for ASCII text, as `_other_spaces_as_space` is."""
+    if text.isascii():
+        return text
+    for char in _DASHES:
+        if char in text:
+            _check_deadline(deadline)
+            text = text.replace(char, "-")
+    return text
+
+
+def _shape_lines(
+    name: str,
+    pattern: re.Pattern,
+    needs_lowered: bool,
+    views: list[tuple[str, str, Callable[[str], Any]]],
+    deadline: "_Deadline | None" = None,
+) -> list[int]:
+    """The distinct lines (up to `_MAX_LINES_PER_SHAPE`) where `pattern`
+    matches something that isn't a placeholder, across the `(view,
+    lowered, line counter)` triples -- de-duplicated, and stopping early either once enough
+    lines are found or once `_MAX_RAW_MATCHES_PER_SHAPE` REAL matches have
+    been examined. A placeholder match is never counted toward that second
+    bound (see module docstring): only a real (non-placeholder) match
+    advances `real_examined`, so a flood of placeholder matches ahead of one
+    real secret cannot let the real one through unexamined.
+
+    `pattern` searches `lowered` when `needs_lowered` is true (the
+    fast-path form for an originally case-insensitive shape), but every
+    other function here -- line lookup, placeholder classification -- is
+    always given `view`, the original, never `lowered`: the two are the
+    same length, so a match offset found in one is valid in the other, but
+    only `view` has the right case and content to classify or report.
+    """
+    lines: dict[int, None] = {}
+    real_examined = 0
+    for view, lowered, lines_of in views:
+        # One counter per shape and view: `finditer` yields matches in increasing
+        # offset order, so each counter makes one forward pass over its view.
+        counter = lines_of(view)
+        search_text = lowered if needs_lowered else view
+        for match in pattern.finditer(search_text):
+            _check_deadline(deadline)
+            if _is_placeholder(name, match, view):
+                continue
+            real_examined += 1
+            lines.setdefault(counter.of(match.start()), None)
+            if (
+                len(lines) >= _MAX_LINES_PER_SHAPE
+                or real_examined >= _MAX_RAW_MATCHES_PER_SHAPE
+            ):
+                break
+        if (
+            len(lines) >= _MAX_LINES_PER_SHAPE
+            or real_examined >= _MAX_RAW_MATCHES_PER_SHAPE
+        ):
+            break
+    return list(lines)
+
+
+# The most CPU time one secret scan may use, however large the page: counted on the scanning
+# thread's own clock (`time.thread_time()`), so scans that share the interpreter lock (the
+# scan slots run them as threads of one process) are not charged for each other's turns.
+# It is the same ten seconds as the other readers' backstop (`htmlbound.WALL_FACTOR` times
+# `renderfind.SCAN_SECONDS`). It is checked before each shape and at each match, so one regex
+# search already running is not cut short (each is linear in a page the size cap bounds); a
+# scan past it raises `ScanTimeout`.
+SCAN_CPU_SECONDS = 10.0
+# The wall-clock backstop: one scan may hold its slot for at most this many seconds per slot
+# (`REAM_SCAN_SLOTS` of them, read at the scan), counted from taking the slot. A scan whose
+# every turn at the lock is a share of the other slots' work finishes in about that many
+# times its own CPU time, so the backstop is never reached by a legitimate page.
+# THIS IS A SLOT-HOLD LIMIT, NOT A PER-SCAN WALL BOUND: a scan may now take far longer than
+# ten seconds of wall time. That is acceptable only because a scan that can take a slot (a
+# value over `scanslots.SMALL_PAGE`) is reachable only with a revocable credential. Today
+# that is a page body alone, sent with a Ream key on /api/v1, or with a key or an owner-only
+# app token on /mcp, or by the owner's own gallery session; every other scanned field is
+# capped far below `SMALL_PAGE` (64 KiB or less) before its scan. `tests/test_scan_call_sites.py`
+# holds that: a new place that starts a scan fails it until it is classified. If a
+# slot-taking scan ever becomes reachable without such a credential, this must drop back
+# to a per-scan wall bound (`SCAN_CPU_SECONDS` of wall clock, as before 20 Nov 2026).
+SCAN_WALL_SECONDS_PER_SLOT = 10.0
+# Measured in the pod on 20 Nov 2026 (image 1bdcba608c6a; no CPU limit, 50m request, 1Gi memory
+# limit), for an 8 MiB page of the seven assignment shapes with placeholder values: one scan took
+# 2.08 s with plain keys and 2.87 s with keys split by a tag. Four scans at once, in threads, all
+# hit `ScanTimeout` at 10.0 s because they share the interpreter lock (a follow-up, runcove-5t3oj.161.1,
+# was fixed by counting CPU time). Security measured 18.4 s client-side for an 8 MiB publish, upload included.
+
+
+class ScanTimeout(scanslots.ScanBusy):
+    """The scan ran past `SCAN_CPU_SECONDS` (or the wall backstop): the body was not fully scanned. A `ScanBusy`, so
+    every caller refuses as for a busy server (503 with `Retry-After`, nothing stored), with
+    its own words: the page took too long, not that the server is busy."""
+
+    def __init__(self) -> None:
+        super().__init__(scanslots.TIMED_OUT)
+
+
+class _Deadline:
+    """The two limits of one scan: the scanning thread's CPU clock and, as a backstop, the
+    wall clock. Made when the scan holds its slot (or has none, for a small page)."""
+
+    __slots__ = ("attrs", "cpu_until", "nodes", "wall_until")
+
+    def __init__(self, cpu_seconds: float, wall_seconds: float) -> None:
+        self.cpu_until = time.thread_time() + cpu_seconds
+        self.wall_until = time.monotonic() + wall_seconds
+        # what the section readings have built under this deadline (`sections._counted`)
+        self.nodes = 0
+        self.attrs = 0
+
+
+def _check_deadline(deadline: _Deadline | None) -> None:
+    if deadline is not None and (
+        time.thread_time() > deadline.cpu_until
+        or time.monotonic() > deadline.wall_until
+    ):
+        raise ScanTimeout
+
+
+def scan(text: str) -> list[Finding]:
+    """Return every (shape, line) a shape pattern matched in `text` -- across
+    the raw body and (unless it would be identical) a tag-stripped, entity-
+    unescaped, zero-width-stripped text view, both reading every other space character
+    (a tab, a non-breaking space, U+2003 ...) as a plain space -- minus any match whose value
+    is plainly a placeholder, bounded to at most `_MAX_LINES_PER_SHAPE`
+    lines per shape and `_MAX_FINDINGS_TOTAL` overall.
+
+    An empty list means clean. It never means "the scanner didn't run" --
+    a failure to load shapes raises `ShapesError` at import time instead,
+    so a caller checking `scan(body) == []` is never looking at a scanner
+    that silently gave up.
+
+    Line numbers are counted on demand (`csp.Lines`), one counter per shape and view, each
+    one forward pass, and only if something in that view matches -- no list of every newline is made. `SHAPES` is re-read fresh on
+    every call, not cached at import time, so a caller that swaps it out
+    (only ever done in tests) is honoured rather than silently bypassed by a
+    stale fast-path cache.
+
+    A body over `scanslots.SMALL_PAGE` characters is scanned under a scan slot, as
+    every other reader of a large page is: `scanslots.ScanBusy` when none comes free
+    in time. It is never "no findings": a caller lets it go up, so a busy server is
+    a refusal to try again, never a clean scan. A scan that runs past `SCAN_CPU_SECONDS` of its thread's CPU
+    time (or the wall backstop) raises `ScanTimeout`, a `ScanBusy`, and is refused the same way.
+    """
+    with scanslots.slot(len(text)):  # ScanBusy goes up: a busy server, not this body
+        wall = SCAN_WALL_SECONDS_PER_SLOT * settings.current().scan_slot_count()
+        return _scan(text, _Deadline(SCAN_CPU_SECONDS, wall))
+
+
+def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
+    """`scan` without the slot: the views, the shapes, the bounds, and (when given) the deadline."""
+    raw_view = _dashes_as_hyphen(
+        _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
+    )
+    values = _AttributeValues()
+    text_view = _text_view(raw_view, deadline, values)
+    view_texts = (raw_view,) if text_view == raw_view else (raw_view, text_view)
+    views = [(view, _lower_ascii(view), csp.Lines) for view in view_texts]
+    attributes = _attribute_view(values, deadline)
+    if attributes is not None:
+        view, lines = attributes
+        views.append((view, _lower_ascii(view), lambda text: _ValueLines(text, lines)))
+
+    findings: list[Finding] = []
+    for name, pattern in SHAPES:
+        _check_deadline(deadline)
+        fast_pattern, needs_lowered = _fast_pattern(pattern)
+        for line in _shape_lines(name, fast_pattern, needs_lowered, views, deadline):
+            findings.append(Finding(shape=name, line=line))
+        if len(findings) >= _MAX_FINDINGS_TOTAL:
+            break
+    findings.sort(key=lambda f: (f.line, f.shape))
+    return findings[:_MAX_FINDINGS_TOTAL]
