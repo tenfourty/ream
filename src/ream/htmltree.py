@@ -157,8 +157,8 @@ def _watched_class():
                 yield item
 
         def markupDeclarationOpenState(self):
-            if self._cdata_comment:
-                # item 11: `<![CDATA[` is a bogus comment in an integration point
+            probe = self._cdata_probe
+            if self._cdata_comment or probe is not None:
                 char = self.stream.char()
                 self.stream.unget(char)
                 open_elements = self.parser.tree.openElements
@@ -167,14 +167,20 @@ def _watched_class():
                     and open_elements
                     and _integration_point(open_elements[-1])
                 ):
-                    self.tokenQueue.append(
-                        {
-                            "type": tokenTypes["ParseError"],
-                            "data": "expected-dashes-or-doctype",
-                        }
-                    )
-                    self.state = self.bogusCommentState
-                    return True
+                    if probe is not None:
+                        probe.append(
+                            True
+                        )  # the page reads differently with `cdata_comment`
+                    if self._cdata_comment:
+                        # item 11: `<![CDATA[` is a bogus comment in an integration point
+                        self.tokenQueue.append(
+                            {
+                                "type": tokenTypes["ParseError"],
+                                "data": "expected-dashes-or-doctype",
+                            }
+                        )
+                        self.state = self.bogusCommentState
+                        return True
             return super().markupDeclarationOpenState()
 
     return _WatchedTokenizer
@@ -259,6 +265,7 @@ def _watch(
     on_token=None,
     rename_select=False,
     cdata_comment=False,
+    cdata_probe=None,
 ) -> None:
     """Make `tokenizer` (html5lib's) ask about `deadline` every `_CHECK_EVERY` steps.
     Done by changing its class, because html5lib makes the tokenizer itself and offers
@@ -276,6 +283,7 @@ def _watch(
     tokenizer._on_token = on_token
     tokenizer._rename_select = rename_select
     tokenizer._cdata_comment = cdata_comment
+    tokenizer._cdata_probe = cdata_probe
     tokenizer.stream.reportCharacterErrors = None
 
 
@@ -789,6 +797,7 @@ def parse(
     on_token=None,
     patched: bool = False,
     cdata_comment: bool = False,
+    cdata_probe: list | None = None,
 ):
     """`body` read by html5lib (stock, or with `patched` our own copy of its insertion modes with
     the patches of the docstring: html5lib itself is never changed), stopped past `deadline` (there is no
@@ -797,7 +806,7 @@ def parse(
         `TreeCapExceeded` (a `scan.ScanTimeout`; the scan's exact path tells it apart). The size of `body` is the caller's to bound (it differs: a section reading, the scan's
         exact path). `scripting` is whether scripts run (it makes `noscript` raw text);
         `on_token(token, tokenizer)` is called for every token the tokenizer makes, before the tree builder
-        sees it (`relaxed_select`: see the docstring, item 7; `cdata_comment`, item 11). html5lib's own exceptions are not
+        sees it (`relaxed_select`: see the docstring, item 7; `cdata_comment`, item 11; `cdata_probe`, a list that gets an item when a `<![CDATA[` met an integration point, so the caller knows whether a second parse with `cdata_comment` can read differently). html5lib's own exceptions are not
         caught here."""
     import html5lib
     from html5lib import html5parser
@@ -824,6 +833,7 @@ def parse(
                 on_token,
                 relaxed_select,
                 cdata_comment,
+                cdata_probe,
             )
             _counted(self.tree, deadline)
             self.tree.reconstructActiveFormattingElements = functools.partial(

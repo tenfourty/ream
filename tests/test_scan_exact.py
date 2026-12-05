@@ -1152,7 +1152,25 @@ TEMPLATE_PAGES = {
     + "</svg>",
     "svg template": f"<table><tr><svg><template><desc>AKIA<tr><td>x</td></tr>{AWS[4:]}",
 }
-JOIN_PAGES = {**LF_PAGES, **TAG_LINE_PAGES, **CDATA_PAGES, **TEMPLATE_PAGES}
+# a tag that html5lib reads and `_detag` reads as raw text (inside an svg's `style`, hidden by an
+# earlier `<style><!--`): the tag has a `<` in a value and a line end, so the token views, padded to
+# the lines their text began on, put the line end back and only the tree in DOM order joins the key
+HIDDEN_TAG_PAGES = {
+    f"{prefix}{host}{tag}{end}": f"{prefix}{host}AKIA{tag.replace('{e}', e)}{AWS[4:]}</style></svg>"
+    for prefix, host in (
+        ("<style><!--</style>", "<svg><style>"),
+        ("<title><!--</title>", "<math><style>"),
+    )
+    for tag in ('<b a="<"{e}>', "<b{e}>", "</p a='<'{e}>")
+    for e, end in (("\n", " lf"), ("\r", " cr"), ("\r\n", " crlf"))
+}
+JOIN_PAGES = {
+    **LF_PAGES,
+    **TAG_LINE_PAGES,
+    **CDATA_PAGES,
+    **TEMPLATE_PAGES,
+    **HIDDEN_TAG_PAGES,
+}
 
 
 @pytest.mark.parametrize("page", JOIN_PAGES.values(), ids=list(JOIN_PAGES))
@@ -1317,3 +1335,38 @@ def test_the_lines_of_a_joined_reading_count_the_line_feeds_taken_out():
         3,
         3,
     ]
+
+
+def test_a_large_pretty_printed_page_is_read_well_inside_the_cpu_limit():
+    # runcove-0cn27.306: the readings a dropped line feed and a tag's line feeds add must not cost
+    # a page of ordinary markup (a tag over two lines, a `<pre>` with its first line feed, a
+    # `<title>`) more than about twice what it cost before (the dropped line feed makes a second reading): 8 MiB took 2.8 s
+    # then, 6.8 s now, and the limit is 10 s; 4 MiB, half the work, stays under 6 s
+    unit = (
+        '<div\n  class="row">\n  <p>Some text here about the build, nothing secret.</p>\n</div>\n'
+        "<pre>\nmake all\n</pre>\n"
+    )
+    page = "<!doctype html><title>t</title>\n" + unit * ((4 * 1024 * 1024) // len(unit))
+    started = time.thread_time()
+    assert scan._scan(page, None) == []
+    assert time.thread_time() - started < 6
+
+
+def test_a_page_of_tag_line_feeds_is_read_or_stopped_at_the_clock():
+    # `_removed_line_feeds` searched for the next line feed of each string at every turn: 8 MiB of
+    # `<b\n>x` took 54 s past a 10 s limit
+    page = "<b\n>x" * (4 * 1024 * 1024 // 5)
+    started = time.thread_time()
+    try:
+        scan._scan(page, scan._Deadline(10.0, 300.0))
+    except scan.ScanTooComplex:
+        pass
+    assert time.thread_time() - started < 12
+
+
+def test_a_page_of_svg_with_a_cdata_style_is_not_refused_for_its_size():
+    # the CDATA reading is made only where the first parse met a CDATA opener in an integration
+    # point: a 600 KiB page with a CDATA style in an svg was refused for its two readings
+    unit = "<svg><style><![CDATA[a{b:c}]]></style><path d='M0 0'/></svg>\n"
+    page = unit * ((600 * 1024) // len(unit))
+    assert scan._scan(page, None) == []

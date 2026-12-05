@@ -331,3 +331,19 @@ def test_the_bogus_comment_of_a_cdata_section_ends_at_its_first_greater_than():
         cdata_comment=True,
     )
     assert scan._dom_texts(tree, None)[0] == "ABC]]>D"
+
+
+def test_the_cdata_probe_notes_only_a_cdata_opener_in_an_integration_point():
+    # item 11: the scan makes the second parse (`cdata_comment`) only where this says it can differ
+    def noted(page):
+        probe = []
+        htmltree.parse(
+            page, scan._Deadline(10.0, 30.0), patched=True, cdata_probe=probe
+        )
+        return bool(probe)
+
+    assert noted("<math><mtext>a<![CDATA[x]]>b")
+    assert noted("<svg><foreignObject>a<![CDATA[x]]>b")
+    assert not noted("<svg>a<![CDATA[x]]>b")  # a section in both readings
+    assert not noted("<div>a<![CDATA[x]]>b")
+    assert not noted("<math><mtext>a<!-- c -->b")
