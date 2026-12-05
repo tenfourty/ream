@@ -130,7 +130,8 @@ def _compare(
 
 # ---- Chromium over its DevTools pipe ---------------------------------------------------------
 
-# Read in the page: the text of the document, of every template's content and of every iframe's
+# Read in the page: the text of the document, of every template's content, of every open shadow
+# root and of every iframe's
 # document, each as its own piece with the text nodes joined in DOM order; and every attribute
 # value. `Runtime.evaluate` is not a page script, so it runs with script execution disabled too.
 _READ_JS = """(() => {
@@ -142,6 +143,9 @@ _READ_JS = """(() => {
       if (n.nodeType === 1) {
         for (const a of n.attributes) values.push(a.value);
         if (n.localName === 'template' && n.content) walk(n.content);
+        // a declarative shadow root (`<template shadowrootmode=open>`): the parser makes it the
+        // host's shadow root, no template element is left
+        if (n.shadowRoot) walk(n.shadowRoot);
         if (n.localName === 'iframe') {
           try { if (n.contentDocument) read(n.contentDocument); } catch (e) {}
         }

@@ -1705,6 +1705,14 @@ def _decode(
 _TABLE_START = re.compile(r"<(?:table|template)", re.IGNORECASE | re.ASCII)
 _TAG_END = r"(?:>|(?:" + _ATTR_PLAIN + r")*+[\t\n\f /]*+>)"
 _BREAK = r"(?=[\t\n\f\r />])"
+# the same, for an end tag the skip passes over: a value (quoted or not) that holds a `<` is refused,
+# so the skip stops at that end tag and the next search starts inside it. A quoted value may run
+# over real markup (`</x a="<tr>...">` where the page's table is inside the quotes), and the walk's
+# resume point never passes a `<` it did not classify; each refusal reads only to the first `<`
+_ATTR_NO_LT = (
+    _ATTR_SRC % r""""[^"<]*+"|'[^'<]*+'|(?!["'])(?![^\t\n\f >]*+<)[^\t\n\f >]*+"""
+)
+_TAG_END_NO_LT = r"(?:>|(?:" + _ATTR_NO_LT + r")*+[\t\n\f /]*+>)"
 # the tags after which text is fostered: those that open a table, a section, a row or a column
 # (a caption holds its own text: only the tag that ends it is one), and those that end a cell, a row, a section, a column group or a caption (the `>` of a
 # tag read as the tokenizer reads it, quoted values and all)
@@ -1723,7 +1731,7 @@ _AFTER_TABLE_TAG = re.compile(
     r"[ \t\n\f\r\x00]*+(?:</(?:(?!(?:table|td|th|tr|tbody|thead|tfoot|colgroup|caption)"
     + _BREAK
     + r")[A-Za-z][^\t\n\f />]*+"
-    + _TAG_END
+    + _TAG_END_NO_LT
     + r"|[^A-Za-z>][^>]*+>|>)[ \t\n\f\r\x00]*+)*+",
     re.IGNORECASE | re.ASCII,
 )
@@ -1779,6 +1787,8 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
         at = closed.end()
         # the next search starts where the skip stops, never inside what it skipped (`</p <tr>`:
         # a table name in an end tag's attributes is not a tag), so no text is read twice
+        # and the skip never passes a `<` in an end tag's value (`_TAG_END_NO_LT`): `</x a="<tr>` stops
+        # it before the tag, so the search starts inside the value, never past real markup in it
         pos = at
         while True:
             ticks += 1

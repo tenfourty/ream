@@ -567,6 +567,13 @@ FOSTER_AWS = {
     "in a template, the text first": f"<div><template><tr>{AWS[4:]}<td>AKIA</td></tr></template></div><p>q</p>",
     "in a template inside a cell": f"<table><tr><td><template><tr>{AWS[4:]}<td>AKIA</td></tr></template></td></tr></table>",
     "in a template, the text last": f"<div><template><tr>AKIA<td>x</td></tr>{AWS[4:]}</template></div>",
+    "in a declarative shadow root (a template), the text first": f"<div><template shadowrootmode=open><tr>{AWS[4:]}<td>AKIA</td></tr></template></div><p>q</p>",
+    "in a declarative shadow root (a template) in a cell": f"<table><tr><td><template shadowrootmode=open><tr>{AWS[4:]}<td>AKIA</td></tr></template></td></tr></table>",
+    "in a declarative shadow root (a template), the text last": f"<div><template shadowrootmode=open><tr>AKIA<td>x</td></tr>{AWS[4:]}</template></div>",
+    "after a fake row tag and an end tag whose value spans the real table, in a value": f'<p title="<tr></x a="> <table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table><i title="y">',
+    "after a fake row tag and an end tag whose value spans the real table, in a comment": f'<!-- <tr></x a=" --> <table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table><i title="y">',
+    "after a fake row tag and an end tag whose value spans the real table, single quotes": f"<p title=\"<tr></x a='\"> <table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table><i title='y'>",
+    "after a fake row tag and an end tag whose value spans the real table, in two values": f'<p title="<tr><!--">x</p><b title="--></x a="> <table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table><i title="y">',
     "in a colgroup": f"<table><colgroup><col>AKIA<col></colgroup><tr><td>x</td></tr>{AWS[4:]}</table>",
 }
 FOSTER_HEADER = {
@@ -574,6 +581,7 @@ FOSTER_HEADER = {
     "a header in a tbody": f"<table><tbody>{H1}<tr><td>x</td></tr>{H2}</tbody></table>",
     "a header in a template": f"<div><template><tr>{H2}<td>{H1}</td></tr></template></div><p>q</p>",
     "a header in a template inside a cell": f"<table><tr><td><template><tr>{H2}<td>{H1}</td></tr></template></td></tr></table>",
+    "a header in a declarative shadow root (a template)": f"<table><tr><td><template shadowrootmode=open><tr>{H2}<td>{H1}</td></tr></template></td></tr></table>",
     "a header in a nested table": f"<table><tr><td><table>{H1}<tr><td>x</td></tr>{H2}</table></td></tr></table>",
 }
 FOSTER_FIELD = {  # a WireGuard `PrivateKey = ...` line, the name apart from its equals sign
@@ -835,6 +843,29 @@ _FOSTER_ADVERSARIAL = {
     "nested tables": lambda n: "<table>" * (n // 16) + "</p <tr>" * (n // 16),
     "end tags and comments": lambda n: "<table>" + "</b <tr><!-- <td> -->" * (n // 21),
     "rows with end tags": lambda n: "<table>" + "<tr></p <td>" * (n // 12),
+    # a quoted value with a `<` is not skipped (`_AFTER_TABLE_TAG`): the search resumes in it
+    "end tags with a table tag in a quoted value": lambda n: (
+        "<table>" + '</x a="<tr>' * (n // 11)
+    ),
+    "end tags with a table tag in a closed value": lambda n: (
+        "<table>" + '</x a="<tr>">' * (n // 13)
+    ),
+    "end tags with an unquoted value holding a tag": lambda n: (
+        "<table>" + "</x a=<tr>" * (n // 10)
+    ),
+    "quoted values full of tags": lambda n: (
+        "<table><tr></x a='" + "<td>" * (n // 4) + "'>"
+    ),
+    "one long quoted value of less-than signs": lambda n: (
+        "<table><tr></x a='" + "<" * n
+    ),
+    "fake rows and real tables alternating": lambda n: (
+        '<p title="<tr></x a="> <table>A<tr><td>x</td></tr>B</table><i title="y">'
+        * (n // 72)
+    ),
+    "end tags with quoted values, fake and real alternating": lambda n: (
+        "<tr></x a=\"<td>\"></y b='<tr>'><td>" * (n // 36)
+    ),
 }
 
 
@@ -868,6 +899,14 @@ def test_the_foster_walk_of_8_mib_of_end_tags_is_fast():
     started = time.thread_time()
     assert scan._may_foster(markup, None) is False
     assert time.thread_time() - started < 5
+
+
+@pytest.mark.parametrize("name", list(_FOSTER_ADVERSARIAL)[7:])
+def test_the_foster_walk_of_8_mib_of_quoted_values_is_fast(name):
+    markup = _FOSTER_ADVERSARIAL[name](8 * 1024 * 1024)
+    started = time.thread_time()
+    scan._may_foster(markup, None)
+    assert time.thread_time() - started < 10
 
 
 def test_the_foster_check_reads_the_clock_in_one_long_chain():
@@ -931,4 +970,95 @@ def test_whenever_html5lib_fosters_text_the_check_says_so(monkeypatch):
                     missed += 1
                     print("missed:", repr(page), patched)
     assert checked > 300, checked
+    assert missed == 0
+
+
+# ---- the walk never passes a `<` it did not classify -----------------------------------------
+# A fake table tag (in an attribute value, a comment or a bogus comment) followed by an end tag
+# whose quoted value closes only at a much later quote swallowed the real table, its rows and its
+# fostered text, when the walk resumed where the skip stopped (the review of 0289478).
+_FAMILY_FAKES = [
+    "<tr>",
+    "<td>",
+    "<th>",
+    "<tbody>",
+    "<caption>",
+    "<col>",
+    "</td>",
+    "</tr>",
+]
+_FAMILY_TAILS = [
+    f"<table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table>",
+    f"<table><tr><td>x</td></tr>AKIA{AWS[4:]}</table>",
+    f"<table>AKIA{AWS[4:]}<tr><td>x</td></tr></table>",
+]
+
+
+def _fake_tag_family():
+    for fake in _FAMILY_FAKES:
+        for q in ('"', "'"):
+            for qq in ('"', "'"):
+                for tail in _FAMILY_TAILS:
+                    trail = f"<i title={qq}y{qq}>"
+                    yield f"<p title={q}{fake}</x a={qq}{q}> {tail}{trail}"  # in a value
+                    yield f"<p title={q}{fake}</x a={qq}> {tail}{trail}"
+                    yield f"<!-- {fake}</x a={qq} --> {tail}{trail}"  # in a comment
+                    yield f"<!x {fake}</x a={qq}> {tail}{trail}"  # in a bogus comment
+                    yield f"<? {fake}</x a={qq}> {tail}{trail}"
+                    yield f"<!-- {fake}</x a={qq}--!> {tail}{trail}"
+                    yield f'<p title="{fake}<!--">x</p><b title="--></x a={qq}> {tail}{trail}'
+                    yield f'<p title="{fake}</x a=<tr>"> {tail}{trail}'  # unquoted, with a tag
+                    yield f'<p title="{fake}</x b=1 a={qq}> {tail}{trail}'
+                    yield f'<p title="{fake}</x a={qq}\n<td>> {tail}{trail}'
+                    yield f'<p title="{fake}</y a=1></x a={qq}> {tail}{trail}'
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        '<p title="<tr></x a="> <table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table><i title="y">',
+        '<!-- <tr></x a=" --> <table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table><i title="y">',
+        "<p title=\"<tr></x a='\"> <table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table><i title='y'>",
+        '<p title="<tr><!--">x</p><b title="--></x a="> <table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table><i title="y">',
+    ],
+    ids=["value", "comment", "single quotes", "two values"],
+)
+def test_a_fake_table_tag_before_an_end_tag_with_a_long_value_does_not_hide_the_real_table(
+    page,
+):
+    assert scan._may_foster(page, None) is True
+    assert "aws_access_key_id" in _shapes(page)
+
+
+def test_whenever_html5lib_fosters_a_page_of_the_fake_tag_family_the_check_says_so(
+    monkeypatch,
+):
+    from html5lib.treebuilders import base
+
+    fostered = []
+    original = base.TreeBuilder.insertText
+
+    def spy(self, data, parent=None):
+        if parent is None:
+            parent = self.openElements[-1]
+        if self.insertFromTable and parent.name in base.tableInsertModeElements:
+            fostered.append(data)
+        return original(self, data, parent)
+
+    monkeypatch.setattr(base.TreeBuilder, "insertText", spy)
+    checked = missed = 0
+    pages = list(_fake_tag_family())
+    for page in pages:
+        fostered.clear()
+        try:
+            htmltree.parse(page, scan._Deadline(2.0, 100.0), patched=True)
+        except Exception:  # noqa: BLE001, S112  # a refusal of the scan
+            continue
+        if any(piece.strip(" \t\n\f\r") for piece in fostered):
+            checked += 1
+            if not scan._may_foster(page, None):
+                missed += 1
+                print("missed:", repr(page))
+    assert len(pages) > 1000
+    assert checked > 500, checked
     assert missed == 0

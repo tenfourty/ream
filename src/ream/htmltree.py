@@ -45,7 +45,9 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
      html5lib puts it before the table, or in the root element when there is no table, which
      is before the template's rows where Chromium shows it after them (checked in Chromium
      1217: `<template><tr>B<td>A</td></tr></template>` reads `A` then `B`), so the text of the
-     tree (`scan._dom_texts`) joins what a browser joins.
+     tree (`scan._dom_texts`) joins what a browser joins. The adoption agency then calls
+     `insertBefore(node, None)` on that template, which html5lib's etree node cannot do: it appends
+     (the DOM's meaning of a null reference).
 
 Not patched, and so a limit of this parse (the scan names them in its own docstring): `<template for>`
 and fragment parsing.
@@ -361,8 +363,22 @@ def _tree_class(base_tree):
     """`base_tree` (html5lib's etree builder class) with the patched implied end tags and scopes
     (items 3 and 5); a subclass, so html5lib's own class is as it was."""
     maps = _scoped_maps()
+    element_base = base_tree.elementClass
+
+    class _Element(element_base):
+        def insertBefore(self, node, refNode):
+            # DOM: `insertBefore(node, null)` appends. The adoption agency calls it so when the
+            # foster parent is a template (`getTableMisnestedNodePosition`, patch 9); html5lib's
+            # own `insertBefore` looks the reference up and fails on None
+            if refNode is None:
+                self.appendChild(node)
+            else:
+                super().insertBefore(node, refNode)
 
     class _Tree(base_tree):
+        if 9 not in _SKIP:
+            elementClass = _Element
+
         if 3 not in _SKIP:
             generateImpliedEndTags = _implied
 
