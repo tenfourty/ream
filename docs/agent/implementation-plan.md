@@ -579,8 +579,11 @@ git add -A && git commit -m "feat: a body carrying a secret shape is caught befo
   headroom; raise the constant only when a real page needs it. Test the exact limit (accepted) and
   the limit plus one byte (413).
 
-  Measured again after the character-reference work (19 Sep, fix round 3), because that rewrite fires
-  its callback on EVERY decimal reference rather than only the pathological ones: a `&#65;`-dense
+  Measured again after the character-reference work (19 Sep, fix round 3), because that rewrite then fired
+  its callback on EVERY decimal reference rather than only the pathological ones (since replaced by
+  two callback-free regex substitutions, `_HUGE_DECIMAL_CHARREF` and `_LEADING_ZEROS_CHARREF`, and a
+  64 KiB-piece `_unescape` that reads the clocks between pieces; a 1 MiB `&#65;` page went 5.2 -> 1.3 s
+  of CPU): a `&#65;`-dense
   512 KiB body went 92.5 -> **141.4 ms** (+53 %), a padded-dense one 52.4 -> 76.6 ms, clean prose
   unchanged at 9.9 ms, and a long zero run got faster. Still comfortably inside the 0.5 s bar, but
   the number moved — do not quote the older figure. If a future change touches this rewrite, measure
