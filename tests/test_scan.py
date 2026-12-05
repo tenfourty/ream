@@ -253,8 +253,8 @@ def test_the_packaged_shapes_file_passes_every_load_time_guard():
         name for name, _ in scan.SHAPES
     ]
     assert (
-        len(scan.SHAPES) == 31
-    )  # +1 bare-colon password (runcove-0cn27.309); +1 age identity (runcove-0cn27.279); +2 key-field shapes (runcove-0cn27.277); +1 Slack token, 24 Sep 2026
+        len(scan.SHAPES) == 33
+    )  # +2 spaced and fullwidth token, secret and password forms (runcove-0cn27.308); +1 bare-colon password (runcove-0cn27.309); +1 age identity (runcove-0cn27.279); +2 key-field shapes (runcove-0cn27.277); +1 Slack token, 24 Sep 2026
 
 
 # --- performance: each view is scanned once per shape, not once per line
@@ -322,6 +322,14 @@ SHAPE_FIXTURES: dict[str, tuple[str, str]] = {
     "password_colon_value": (
         "pass" + "word: FAKEPASS123",
         "Pass" + "word: required",
+    ),
+    "credential_field_value": (
+        "tok" + "en = Xk9fakeNotReal1",
+        "tok" + "en = None",
+    ),
+    "credential_fullwidth_equals": (
+        "tok" + "en ＝ Xk9fakeNotReal1",
+        "tok" + "en ＝ None",
     ),
     "api_key_literal": ("api_key=FAKEKEY123", "our api key rotation policy"),
     "apikey_literal": ("apikey=FAKEKEY123", "the API key rotation policy"),
@@ -2223,6 +2231,8 @@ _NAMES = (
     ("~C~", "Pass" + "word"),
     ("~P~", "pass" + "word"),
     ("~D~", "pass" + "wd"),
+    ("~T~", "tok" + "en"),
+    ("~E~", "sec" + "ret"),
 )
 
 
@@ -2357,6 +2367,136 @@ def test_the_bare_colon_password_shape_stays_linear_on_hostile_bodies():
         "~P~: 1" * (mib // 11),
         "~P~:1" * (mib // 10) + "(",
         ("~P~: " + "a1" * 4000 + "(") * 100,
+    ):
+        start = time.perf_counter()
+        scan.scan(_n(body))
+        elapsed = time.perf_counter() - start
+        assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
+
+
+_CRED = "Xk9fakeNotReal1"
+
+
+@pytest.mark.parametrize(
+    "name", ["~T~", "~E~", "~P~", "~D~", "~U~", "DB_~T~", "API_~U~"]
+)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "{n} = {v}",
+        "{n}   =   {v}",
+        "{n}\t=\t{v}",
+        "{n} := {v}",
+        "{n}: str = {v}",
+        "{n}: Optional[str] = {v}",
+        "{n} : str = {v}",
+        '{n} = "{v}"',
+        "{n} = '{v}'",
+        '{n} = b"{v}"',
+        '{n} = r"{v}"',
+        '"{n}" = "{v}"',
+        "'{n}' = '{v}'",
+        '{n}: str = "{v}"',
+        '{n}: &str = "{v}"',
+        '{n} => "{v}"',
+        '{n} == "{v}"',
+        "<pre>{n} = {v}</pre>",
+        "{n} =&nbsp;{v}",
+        "{n} ＝ {v}",
+        '"{n}" ＝ "{v}"',
+        "{n}: str ＝ {v}",
+    ],
+)
+def test_a_spaced_quoted_or_typed_credential_with_a_credential_shaped_value_is_refused(
+    name, form
+):
+    found = [f.shape for f in scan.scan(_n(form.format(n=name, v=_CRED)))]
+    assert "credential_field_value" in found or "credential_fullwidth_equals" in found
+
+
+@pytest.mark.parametrize("name", ["~T~", "~E~", "~P~", "~D~"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "{n} = None",
+        "{n} = null",
+        "{n} = true",
+        "{n} = requested",  # letters only
+        "{n} = request.args",
+        "{n} = request.form[1]",
+        "{n} = tokens[0]",
+        "{n} = self.tok2",
+        "{n} = os.environ.get(KEY1)",
+        "{n} = secrets.token_hex(16)",
+        "{n} = gen_value(12)",
+        "{n} = $VALUE1",
+        "{n} = ${{VALUE1}}",
+        "{n} = {{{{ value1 }}}}",
+        "{n} = <VALUE1>",
+        "{n} = &lt;VALUE1&gt;",
+        "{n} = xxxxxxxxxx",
+        "{n} = ********",
+        "{n} = changeme",
+        "{n} = REDACTED",
+        '{n} = "${{VALUE1}}"',
+        '{n} = "$VALUE1x"',
+        '{n} = "<VALUE1x>"',
+        "{n} = s3cr3t",  # seven characters
+        "{n} =",
+        "{n}\n= Xk9fakeNotReal1",  # a line break is not a gap
+        "{n}: str",
+        "{n}: Optional[str] = None",
+        "{n}: str = os.environ[KEY1]",
+        "{n}: required",
+        "{n} is = Xk9fakeNotReal1",
+        "{n}less = Xk9fakeNotReal1",
+        "csrf_{n} = None",
+        "next_{n} = request.args[1]",
+        "{n} += Xk9fakeNotReal1",
+        "{n} ＝ None",
+        "{n} ＝ requested",
+        "{n} ＝ ${{VALUE1}}",
+    ],
+)
+def test_code_that_names_a_credential_without_a_credential_shaped_value_is_not_refused_by_the_spaced_shape(
+    name, body
+):
+    found = [f.shape for f in scan.scan(_n(body.format(n=name)))]
+    assert "credential_field_value" not in found
+    assert "credential_fullwidth_equals" not in found
+
+
+def test_the_spaced_shape_is_a_second_net_for_the_names_it_shares_with_the_unspaced_ones():
+    # the unspaced `tok` + `en=` shape is unchanged: any non-placeholder value is refused
+    assert [f.shape for f in scan.scan(_n("~T~=requested"))] == ["token_assignment"]
+    assert [f.shape for f in scan.scan(_n("~E~=requested"))] == ["secret_assignment"]
+
+
+def test_a_spaced_credential_finding_never_carries_the_value():
+    for body in (_n(f"~T~ = {_CRED}"), _n(f"~T~ ＝ {_CRED}")):
+        assert _CRED not in repr(scan.scan(body))
+
+
+def test_the_spaced_and_fullwidth_shapes_stay_linear_on_hostile_bodies():
+    mib = 1024 * 1024
+    for body in (
+        "~T~:" * (mib // 4),
+        "~T~ = " * (mib // 8),
+        "~T~: " + "a" * 40 + " " * mib,
+        "~T~:" + " " * mib + "=",
+        "~T~ = " + "a" * 127 + "1" + "a" * mib,
+        "~T~ =" + "9" * mib,
+        ("~T~ = " + "a" * 126 + " ") * (mib // 133),
+        "~T~ = 1" * (mib // 8),
+        "~T~ =1" * (mib // 7) + "(",
+        ("~T~ = " + "a1" * 4000 + "(") * 100,
+        ("~T~: " + "a" * 41 + "=") * (mib // 48),
+        "~T~: " + "a b " * (mib // 4),
+        "~T~\"'" * (mib // 6),
+        "~E~ ＝ " * (mib // 8),
+        "~T~: a" + "&" * mib,
+        "~T~ = b" * (mib // 8),
+        "~P~: " + "A, " * (mib // 3),
     ):
         start = time.perf_counter()
         scan.scan(_n(body))
