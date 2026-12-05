@@ -253,8 +253,8 @@ def test_the_packaged_shapes_file_passes_every_load_time_guard():
         name for name, _ in scan.SHAPES
     ]
     assert (
-        len(scan.SHAPES) == 30
-    )  # +1 age identity (runcove-0cn27.279); +2 key-field shapes (runcove-0cn27.277); +1 Slack token, 24 Sep 2026
+        len(scan.SHAPES) == 31
+    )  # +1 bare-colon password (runcove-0cn27.309); +1 age identity (runcove-0cn27.279); +2 key-field shapes (runcove-0cn27.277); +1 Slack token, 24 Sep 2026
 
 
 # --- performance: each view is scanned once per shape, not once per line
@@ -319,6 +319,10 @@ SHAPE_FIXTURES: dict[str, tuple[str, str]] = {
     "password_assignment": ("password=FAKEPASS123", "passwordless login is enabled"),
     "passwd_assignment": ("passwd=fakepw123", "passwdgen is a tool name"),
     "pass_assignment": ("pass=fakepw123", "password=fake123"),
+    "password_colon_value": (
+        "pass" + "word: FAKEPASS123",
+        "Pass" + "word: required",
+    ),
     "api_key_literal": ("api_key=FAKEKEY123", "our api key rotation policy"),
     "apikey_literal": ("apikey=FAKEKEY123", "the API key rotation policy"),
     "token_assignment": ("token=FAKETOKEN123", "tokenize the input string"),
@@ -2209,6 +2213,153 @@ def test_spaced_password_shapes_stay_linear_on_hostile_bodies():
     ):
         start = time.perf_counter()
         scan.scan(body)
+        elapsed = time.perf_counter() - start
+        assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
+
+
+_COLON_VALUE = "hunter2isnotreal99"
+_NAMES = (
+    ("~U~", "PASS" + "WORD"),
+    ("~C~", "Pass" + "word"),
+    ("~P~", "pass" + "word"),
+    ("~D~", "pass" + "wd"),
+)
+
+
+def _n(body):
+    """Spell the field names the test strings leave as ~P~ (so no line of this file reads as a set password)."""
+    for mark, word in _NAMES:
+        body = body.replace(mark, word)
+    return body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "~P~: {v}",
+        "~D~: {v}",
+        "~U~: {v}",
+        "DB_~U~: {v}",
+        "POSTGRES_~U~:   {v}",
+        '"~P~": "{v}"',
+        '"~P~" : "{v}"',
+        "'~P~': '{v}'",
+        "~P~: '{v}'",
+        '~P~: "{v}",',
+        "  ~P~:\t{v}",
+        "<pre>DB_~U~: {v}</pre>",
+        "<td>~P~:</td>\n<td>{v}</td>".replace("</td>\n<td>", " "),
+        "~P~:&nbsp;{v}",
+        "~P~:</td><td>{v}</td>",  # the text view joins the cells
+        '~P~: "Ab(9{v}"',
+        "~P~: '{v}(9)'",
+        "~P~: {v} # was SecureRandom.hex(16)",
+        '"~P~": "&Xk9fakeNotReal"',
+        '"~P~": "!Xk9fakeNotReal"',
+        '"~P~": "*Xk9fakeNotReal"',
+        "~P~: '&Xk9fakeNotReal'",
+        "~P~: '*Xk9fakeNotReal'",
+        '~P~: "!Xk9fakeNotReal"',
+        "DB_~U~: '&Xk9fakeNotReal'",
+        "~P~: '(Xk9fakeNotReal'",
+        '{{"~P~": "&Xk9fakeNotReal"}}',
+    ],
+)
+def test_a_password_set_with_a_bare_colon_and_a_credential_shaped_value_is_refused(
+    body,
+):
+    found = [f.shape for f in scan.scan(_n(body).format(v=_COLON_VALUE))]
+    assert "password_colon_value" in found
+
+
+@pytest.mark.parametrize(
+    "value", ["Tr0ub4dor&3xx", "p@ssw0rd!x", "correct-horse-9", "12345678", "abcdefg+"]
+)
+def test_the_bare_colon_password_value_may_be_a_digit_or_a_symbol_run(value):
+    assert "password_colon_value" in [f.shape for f in scan.scan(_n(f"~P~: {value}"))]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "~C~: required",
+        "~P~: Required",
+        "~P~: mandatory",
+        "~P~: see the vault",
+        "~P~: see-vault-entry",
+        "~P~: str",
+        "~P~: string",
+        "~P~: Optional[str]",
+        "~P~: s3cr3t",  # seven characters: under the floor
+        "~P~:",
+        "~P~: ",
+        "~P~:\nhunter2isnotreal99",  # a line break is not a gap
+        "~P~: ${DB_~U~1}",
+        "~P~: $DB_~U~1",
+        "~P~: {{ .Values.db.~P~1 }}",
+        "~P~: <~P~1>",
+        "~P~: &lt;~P~1&gt;",
+        "~P~: *****",
+        "~P~: ********1",
+        "~P~: !vault2026x",
+        "~P~: SecureRandom.hex(16)",
+        "~P~: os.environ.get(DB_PW2)",
+        "~P~: gen_pw(12)",
+        "~P~: generate_a_pw(12)",
+        "~P~: Settings.fetch_secret9(1)",
+        '"~P~": "${DB_PW2}"',
+        '~P~: "$DB_PW2xx"',
+        "~P~: '<Xk9fakeNotReal>'",
+        "let v = r~P~::prompt_~P~2026()",
+        "~P~: *anchor2026",
+        "~P~: [REDACTED2026]",
+        "~P~: (see 2026 vault)",
+        "~P~: changeme",
+        "~P~: REDACTED",
+        "~P~: example",
+        "~P~: xxxxxxxxxx",
+        "bypass: hunter2isnotreal99",
+        "pass: hunter2isnotreal99",
+        "~P~_hint: hunter2isnotreal99",
+        "<td>~C~:</td><td>Req2</td>",
+        "~P~: = hunter2isnotreal99",
+    ],
+)
+def test_prose_types_references_and_placeholders_after_a_bare_colon_are_not_refused(
+    body,
+):
+    assert "password_colon_value" not in [f.shape for f in scan.scan(_n(body))]
+
+
+def test_a_long_unquoted_bare_colon_value_is_still_refused():
+    assert "password_colon_value" in [
+        f.shape for f in scan.scan(_n("~P~: " + "a1" * 300))
+    ]
+
+
+def test_a_bare_colon_password_finding_never_carries_the_value():
+    finding = scan.scan(_n(f"~P~: {_COLON_VALUE}"))[0]
+    assert _COLON_VALUE not in repr(finding)
+
+
+def test_the_bare_colon_password_shape_stays_linear_on_hostile_bodies():
+    mib = 1024 * 1024
+    for body in (
+        "~P~:" * (mib // 9),
+        "~P~: " * (mib // 10),
+        "~P~:" + "a" * mib,
+        "~P~: " + "a" * 127 + "1" + "a" * mib,
+        "~P~:" + "9" * mib,
+        ("~P~: " + "a" * 126 + " ") * (mib // 137),
+        "~U~:'" * (mib // 10),
+        "~P~" + " " * mib + ":",
+        "~P~:" + " " * mib + "x",
+        "~P~: 1" * (mib // 11),
+        "~P~:1" * (mib // 10) + "(",
+        ("~P~: " + "a1" * 4000 + "(") * 100,
+    ):
+        start = time.perf_counter()
+        scan.scan(_n(body))
         elapsed = time.perf_counter() - start
         assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
 
