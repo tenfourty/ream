@@ -39,12 +39,16 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
      `</select>` a block end tag; html5lib still has the legacy mode where every tag in a select
      is ignored. Browsers differ, so `parse(relaxed_select=True)` reads `select` tags as the
      spec does and the default reads them as html5lib does; a caller that must find what either
-     shows parses twice.
+     shows parses twice;
+  9. foster parenting (13.2.6.1): a template nearer the top of the stack than the last table
+     (or with no table) is the foster parent, and the node goes at the END of its contents.
+     html5lib puts it before the table, or in the root element when there is no table, which
+     is before the template's rows where Chromium shows it after them (checked in Chromium
+     1217: `<template><tr>B<td>A</td></tr></template>` reads `A` then `B`), so the text of the
+     tree (`scan._dom_texts`) joins what a browser joins.
 
 Not patched, and so a limit of this parse (the scan names them in its own docstring): `<template for>`
-and fragment parsing. Foster parenting is html5lib's own: it fosters text in a template to the
-outer table, or to the root when there is none (`openElements[0]`), which joins more than Chromium
-does and is harmless to the scan (an over-read; the scan reads the tree, `scan._dom_texts`).
+and fragment parsing.
 """
 
 from __future__ import annotations
@@ -361,6 +365,28 @@ def _tree_class(base_tree):
     class _Tree(base_tree):
         if 3 not in _SKIP:
             generateImpliedEndTags = _implied
+
+        if 9 not in _SKIP:
+
+            def getTableMisnestedNodePosition(self):
+                # 13.2.6.1 "appropriate place for inserting a node", foster parenting: a
+                # template that is nearer the top of the stack than the last table (or there
+                # is no table) is the foster parent, and the node goes at the END of its
+                # contents (html5lib: before the table, or in the root element, which is
+                # before the template's rows; Chromium shows it after them)
+                stack = self.openElements
+                table = template = None
+                for index in range(len(stack) - 1, -1, -1):
+                    node = stack[index]
+                    if table is None and node.name == "table":
+                        table = index
+                    if template is None and _is_template(self, node):
+                        template = index
+                    if table is not None and template is not None:
+                        break
+                if template is not None and (table is None or template > table):
+                    return stack[template], None
+                return super().getTableMisnestedNodePosition()
 
         def elementInScope(self, target, variant=None):
             if hasattr(target, "nameTuple"):

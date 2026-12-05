@@ -223,3 +223,20 @@ def test_a_colgroup_stays_open_across_an_inner_template_without_an_assertion():
         "<tr><td>1</td></tr></table>"
     )
     assert "<td>1</td>" in got, got
+
+
+# 9. foster parenting in a template: the spec puts the text at the end of the template's contents
+def test_text_fostered_in_a_template_goes_to_the_end_of_its_contents():
+    tree = htmltree.parse(
+        "<div><template><tr>B<td>A</td></tr></template></div><p>q</p>",
+        scan._Deadline(10.0, 30.0),
+        patched=True,
+    )
+    texts = scan._dom_texts(tree, None)[0]
+    # Chromium's order (checked in Chromium 1217); html5lib put the `B` after the `q`
+    assert texts == "ABq"
+
+
+def test_an_element_fostered_in_a_template_goes_to_its_end():
+    out = _plain("<div><template><tr><td>A</td></tr><b>x</b></template></div>")
+    assert out.index("</tr>") < out.index("<b>")

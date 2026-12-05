@@ -49,8 +49,6 @@ FOSTER = {
     name: page
     for name, (page, shapes) in FOSTER_PAGES.items()
     if shapes <= {"aws_access_key_id"} | HEADER
-    and "template"
-    not in name  # html5lib fosters out of a template: more than a browser joins
 }
 
 _NEEDS_BROWSER = pytest.mark.skipif(
@@ -372,7 +370,13 @@ def test_the_split_rows_show_their_key_to_html5lib_and_are_found_or_refused():
     assert not missed, missed
 
 
-@pytest.mark.parametrize("page", FOSTER.values(), ids=list(FOSTER))
+# stock html5lib puts text fostered in a template where no browser does (`htmltree` item 9): the
+# template rows are shown by Chromium above, and by our own tree in test_scan_exact.py
+@pytest.mark.parametrize(
+    "page",
+    [p for n, p in FOSTER.items() if "template" not in n],
+    ids=[n for n in FOSTER if "template" not in n],
+)
 def test_the_foster_rows_show_their_key_to_html5lib_and_are_found(page):
     shown = _html5lib_shown(page)
     assert any(AWS in s or H1 + H2 in s for s in shown), shown

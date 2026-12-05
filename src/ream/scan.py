@@ -1776,19 +1776,24 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
             # a tag whose quoted value holds a `<` may be one that began inside a comment and runs
             # past its end, over the real tags there; matches do not overlap, so read it as text
             return True
-        at = pos = closed.end()
+        at = closed.end()
+        # the next search starts where the skip stops, never inside what it skipped (`</p <tr>`:
+        # a table name in an end tag's attributes is not a tag), so no text is read twice
+        pos = at
         while True:
             ticks += 1
             if not ticks & 0xFF:
                 _check_deadline(deadline)
             at = skip(markup, at).end()
             if at >= length:
+                pos = length
                 break
             if markup[at] != "<":
                 return True  # text
             following = markup[at + 1 : at + 2]
             if following == "/":
-                break  # a table's own end tag, or one with no `>`: left to the next match
+                pos = at  # a table's own end tag, or one with no `>`: left to the next match
+                break
             if markup.startswith("!--", at + 1):
                 if markup.startswith((">", "->"), at + 4):
                     at += 5 if markup[at + 4] == ">" else 6  # `<!-->` and `<!--->`
@@ -1799,12 +1804,21 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
                     start, end = (
                         (found_end.start(), found_end.end()) if found_end else (-1, -1)
                     )
+                # a table tag inside the comment may be a real one, if the comment began where
+                # no comment does (inside a quoted value): read it as text, the exact path decides.
+                # The walk moves past the comment, so no tag is read twice
                 if end == -1:
+                    # a comment to the page's end, if it is one: search on inside it (each tag
+                    # there reaches this same comment, which is cached, and stops)
+                    pos = at + 4
                     break
+                if next_tag(markup, at + 4, start) is not None:
+                    return True
                 at = end
                 continue
             if following.isascii() and following.isalpha():
                 if not_fostered(markup, at):
+                    pos = at
                     break
                 return True  # a start tag that is not the table's own
             return True  # `<` as text, or a `<!` or `<?` we do not read: over-read

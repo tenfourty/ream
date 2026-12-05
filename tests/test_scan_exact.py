@@ -424,6 +424,7 @@ PATCH_PAGES = {
     + _CA
     + "<frameset><template><command>",
     8: "<svg><![CDATA[x]]></svg><p>x<template><col><textarea></template>" + _KS,
+    9: f"<div><template><tr>{AWS[4:]}<td>AKIA</td></tr></template></div><p>q</p>",
 }
 _PATCH_SHAPE = {8: "rsa_private_key_header"}
 
@@ -563,11 +564,16 @@ FOSTER_AWS = {
     "after a comment the cache must not answer for": f'<p title="<tr><!--">AKIA<table><tr><td>x</td></tr><!--!><td>-->{AWS[4:]}</table>',
     "after a tag that began in a comment and runs over the real ones": f'<table><tr><td>x</td><!-- <tr title=" --></tr>AKIA<tr><td>y</td></tr>{AWS[4:]}<tr><td class="a"></td></tr></table>',
     "with an uppercase tag": f"<TABLE>AKIA<TR><TD>x</TD></TR>{AWS[4:]}</TABLE>",
+    "in a template, the text first": f"<div><template><tr>{AWS[4:]}<td>AKIA</td></tr></template></div><p>q</p>",
+    "in a template inside a cell": f"<table><tr><td><template><tr>{AWS[4:]}<td>AKIA</td></tr></template></td></tr></table>",
+    "in a template, the text last": f"<div><template><tr>AKIA<td>x</td></tr>{AWS[4:]}</template></div>",
     "in a colgroup": f"<table><colgroup><col>AKIA<col></colgroup><tr><td>x</td></tr>{AWS[4:]}</table>",
 }
 FOSTER_HEADER = {
     "a header in the table": f"<table>{H1}<tr><td>x</td></tr>{H2}</table>",
     "a header in a tbody": f"<table><tbody>{H1}<tr><td>x</td></tr>{H2}</tbody></table>",
+    "a header in a template": f"<div><template><tr>{H2}<td>{H1}</td></tr></template></div><p>q</p>",
+    "a header in a template inside a cell": f"<table><tr><td><template><tr>{H2}<td>{H1}</td></tr></template></td></tr></table>",
     "a header in a nested table": f"<table><tr><td><table>{H1}<tr><td>x</td></tr>{H2}</table></td></tr></table>",
 }
 FOSTER_FIELD = {  # a WireGuard `PrivateKey = ...` line, the name apart from its equals sign
@@ -594,6 +600,22 @@ FOSTER_PAGES = {
 @pytest.mark.parametrize("page, shapes", FOSTER_PAGES.values(), ids=list(FOSTER_PAGES))
 def test_a_key_or_header_a_table_foster_parents_together_is_found(page, shapes):
     assert shapes <= _shapes(page), page
+
+
+def test_the_foster_rows_with_a_declarative_shadow_root_are_found_too():
+    # Chromium shows `AKIA` first: the text goes to the end of the template's content
+    # (checked in Chromium 1217; test_scan_chromium.py reads the plain-template rows)
+    for body in (
+        f"<tr style=display:inline>{AWS[4:]}<td style=display:inline>AKIA</td></tr>",
+        f"<tr>{AWS[4:]}<td>AKIA</td></tr>",
+    ):
+        page = f"<div><template shadowrootmode=open>{body}</template></div><p>q</p>"
+        assert "aws_access_key_id" in _shapes(page), page
+    page = (
+        "<table><tr><td><template shadowrootmode=open>"
+        f"<tr>{H2}<td>{H1}</td></tr></template></td></tr></table>"
+    )
+    assert HEADER <= _shapes(page), page
 
 
 @pytest.mark.parametrize("page, shapes", FOSTER_PAGES.values(), ids=list(FOSTER_PAGES))
@@ -776,6 +798,76 @@ def test_a_page_of_unclosed_table_tags_is_refused_not_passed_clean(monkeypatch):
     except (scan.ScanTimeout, scan.ScanTooComplex):
         return  # refused: the bounds held, whichever one stopped it
     assert time.thread_time() - started < limit + 1, "returned clean past the CPU limit"
+
+
+class _Counting:
+    """A compiled pattern that counts its calls and the characters each one covers (a failed
+    one counts to the page's end, as the engine may read that far)."""
+
+    def __init__(self, pattern):
+        self.pattern, self.calls, self.chars = pattern, 0, 0
+
+    def _count(self, found, markup, pos):
+        self.calls += 1
+        self.chars += (found.end() if found else len(markup)) - pos
+        return found
+
+    def search(self, markup, pos=0, endpos=None):
+        stop = len(markup) if endpos is None else endpos
+        found = self.pattern.search(markup, pos, stop)
+        self.calls += 1
+        self.chars += (found.end() if found else stop) - pos
+        return found
+
+    def match(self, markup, pos=0):
+        return self._count(self.pattern.match(markup, pos), markup, pos)
+
+
+_FOSTER_ADVERSARIAL = {
+    "end tags holding table names": lambda n: "<table>" + "</p <tr>" * (n // 8),
+    "end tags with many attributes": lambda n: (
+        "<table>" + '</p a="<tr>" b=2 c="</td>" d=4 e=5>' * (n // 38)
+    ),
+    "end tags with no end": lambda n: "<table>" + "</p <tr " * (n // 8),
+    "table end tags after ignored ones": lambda n: (
+        "<table><tr>" + "</p <td>" * (n // 8) + "x"
+    ),
+    "nested tables": lambda n: "<table>" * (n // 16) + "</p <tr>" * (n // 16),
+    "end tags and comments": lambda n: "<table>" + "</b <tr><!-- <td> -->" * (n // 21),
+    "rows with end tags": lambda n: "<table>" + "<tr></p <td>" * (n // 12),
+}
+
+
+@pytest.mark.parametrize(
+    "size", [32 * 1024, 256 * 1024, 1024 * 1024], ids=["32k", "256k", "1m"]
+)
+@pytest.mark.parametrize("name", list(_FOSTER_ADVERSARIAL))
+def test_the_foster_walk_covers_each_character_a_bounded_number_of_times(
+    monkeypatch, name, size
+):
+    # counted, not timed: the searches and matches together read a few times the page, never
+    # more, however the end tags are made (it was quadratic in the table names inside them)
+    markup = _FOSTER_ADVERSARIAL[name](size)
+    counters = [
+        _Counting(scan._TABLE_OPEN),
+        _Counting(scan._AFTER_TABLE_TAG),
+        _Counting(scan._TABLE_TAG_REST),
+    ]
+    monkeypatch.setattr(scan, "_TABLE_OPEN", counters[0])
+    monkeypatch.setattr(scan, "_AFTER_TABLE_TAG", counters[1])
+    monkeypatch.setattr(scan, "_TABLE_TAG_REST", counters[2])
+    scan._may_foster(markup, None)
+    assert sum(c.chars for c in counters) <= 4 * len(markup) + 1000, [
+        (c.calls, c.chars) for c in counters
+    ]
+    assert sum(c.calls for c in counters) <= len(markup) // 3 + 100
+
+
+def test_the_foster_walk_of_8_mib_of_end_tags_is_fast():
+    markup = "<table>" + "</p <tr>" * (8 * 1024 * 1024 // 8)
+    started = time.thread_time()
+    assert scan._may_foster(markup, None) is False
+    assert time.thread_time() - started < 5
 
 
 def test_the_foster_check_reads_the_clock_in_one_long_chain():
