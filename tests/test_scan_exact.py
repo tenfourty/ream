@@ -1202,14 +1202,36 @@ NESTED_PAGES |= {
     ),
     "nested, textarea in textarea, refs": _nested("textarea", "textarea", "ref", "ref"),
 }
+# a pre, listing or textarea a table fosters, with cell text between the table and the tag: html5lib
+# keeps the line feed after it (it drops it in the body's mode only) and a browser drops it, so
+# the key is whole in the DOM (runcove-0cn27.306)
+FOSTERED_LF_PAGES = {
+    f"fostered {tag}, {name}": (
+        f"AKIA<table><tr><td>x</td></tr><{tag}>{lf}{AWS[4:]}</{tag}></table>"
+    )
+    for tag in _TAGS
+    for name, lf in _LFS.items()
+}
+FOSTERED_LF_PAGES |= {
+    "fostered pre, no cell text": f"AKIA<table><pre>\n{AWS[4:]}</pre></table>",
+    "fostered textarea in a row": f"AKIA<table><tr><textarea>\r\n{AWS[4:]}</textarea></table>",
+}
 JOIN_PAGES = {
     **LF_PAGES,
+    **FOSTERED_LF_PAGES,
     **NESTED_PAGES,
     **TAG_LINE_PAGES,
     **CDATA_PAGES,
     **TEMPLATE_PAGES,
     **HIDDEN_TAG_PAGES,
 }
+
+
+def test_prose_naming_pre_and_textarea_tags_with_no_closing_bracket_is_not_refused():
+    # runcove-0cn27.306: a mention with no `>` after it is no tag, and costs nothing
+    prose = "It's said that the <pre tag and the <textarea element keep a first line. "
+    page = prose * 60 + "x" * (200000 - len(prose) * 60)
+    assert scan._scan(page) == []
 
 
 @pytest.mark.parametrize("page", JOIN_PAGES.values(), ids=list(JOIN_PAGES))

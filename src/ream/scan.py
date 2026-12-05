@@ -75,13 +75,19 @@ NAMED LIMITS, what the guarantee does not reach:
     `listing` or a `textarea` (`AKIA<textarea>\nIOSFODNN7EXAMPLE` is one key in the DOM; the line
     feed may be a carriage return or a reference). A page with one is read a second time with it
     taken out, by every reading that joins text across tags (`_marked_newlines`, `_unmarked`),
-    with the first reading's line numbers (runcove-0cn27.306);
+    with the first reading's line numbers. The tree drops that line feed only for a tag in the
+    body: where a table fosters the tag (`_may_foster`, `AKIA<table><tr><td>x</td></tr><textarea>\n
+    IOSFODNN7EXAMPLE`) html5lib keeps it, so the second reading is made by the exact path too
+    (runcove-0cn27.306);
   - a line end inside a tag is read, not a limit: `_detag` keeps a tag's line feeds so the line
     numbers hold, which split `AKIA<b\n>IOSFODNN7EXAMPLE`; each reading that keeps them is also
     made without them from the same pass (`_detag(marker=)`, `_two_readings`, `_joined`), with the
     first one's line numbers; on the exact path the finished tree is always read in DOM order too,
     since the token views are padded to the lines their text began on, which puts a tag's line feed
     back (`<style><!--</style><svg><style>AKIA<b a="<"\n>IOS...`; runcove-0cn27.306);
+  - prose that names `<pre ` or `<textarea ` many times (about a dozen in 200 KiB) with a `>` far
+    after them is refused (`ScanTooComplex`): each such mention is read as a tag and reads on to the
+    `>`, and the total is bounded (`_marked_newlines`); with no `>` after them they cost nothing;
   - the line number of a key found by the joined readings is exact only where the reading's text
     differs from the page's by line feeds alone: where a reference or a rewrite across a tag's
     line feed changes more (`&not<b\n>in;`), the number is the reading's own and can be one line
@@ -90,8 +96,8 @@ NAMED LIMITS, what the guarantee does not reach:
     drops is read as if its own `\x02` stood for one too: a line may be reported that holds no
     key (a false positive, never a miss);
   - a CDATA section where the current node is an integration point (`<math><mtext>`, an SVG
-    `desc`, `title` or `foreignObject`) is a section to the specification and a bogus comment to
-    Chromium: a page on the exact path whose first parse met one is parsed both ways
+    `desc`, `title` or `foreignObject`) is a section to the specification and to Chrome 157, and a
+    bogus comment to older builds (Chromium 1217): a page on the exact path whose first parse met one is parsed both ways
     (`htmltree`, item 11, `cdata_probe`);
   - the hidden-element split: a key a hidden element (`<style>`, `<script>`, a `display:none`
     one) cuts in two (`-----BEGIN RSA <style>x</style>PRIVATE KEY-----`) is read as two runs on a
@@ -1912,7 +1918,9 @@ def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
     taken out. It over-reads, so that it never misses one: every `<pre`, `<listing` and
     `<textarea` that begins a tag is taken for one (inside a comment, a value or a script too), and
     the line feed after any is dropped whatever the tree builder makes of it. A tag with no `>` is
-    one no text follows if it is a tag and nothing if it is not, so it is passed over; the total
+    one no text follows if it is a tag and nothing if it is not, so it is passed over (a mention
+    after the page's last `>` is not even counted; one before it that finds no end reads to that
+    `>` and is counted, so prose with many such mentions and a `>` far after them is refused); the total
     reading of tags is bounded (a quote opened in each of very many `<pre` tags and closed in the
     next makes every try read on, and a page that does that is refused), so no search is quadratic."""
     if "\r" in text:
@@ -1924,9 +1932,13 @@ def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
     seen: set[int] = (
         set()
     )  # tag ends whose line feed is read: the runs after distinct ends do not overlap
-    for n, found in enumerate(_LF_TAG.finditer(text)):
+    # no tag that begins after the page's last `>` has an end, and none has a line feed after it:
+    # they are not looked for, nor counted (honest prose that names `<pre ` or `<textarea ` and
+    # has no `>` after it is not refused for it), and no tag reads past that `>` for an end
+    limit = text.rfind(">") + 1
+    for n, found in enumerate(_LF_TAG.finditer(text, 0, limit)):
         tag_end = found.regs[1][1]
-        read = (tag_end if tag_end >= 0 else size) - found.start()
+        read = (tag_end if tag_end >= 0 else limit) - found.start()
         if tag_end >= 0 and tag_end not in seen:
             seen.add(tag_end)
             after = _LF_AFTER.match(text, tag_end)
@@ -3028,8 +3040,11 @@ def _views(
         # the tree decides how the page tokenizes: read it as html5lib does, or refuse; its text,
         # in DOM order, joins what the token views cannot (they are padded to the lines their text
         # began on, which puts back a tag's line feeds). Not in the second reading of a page with a
-        # line feed a browser drops: the tree drops it itself, and DOM order joins it
-        if exact and not dropped:
+        # line feed a browser drops, unless the page may foster: the tree drops that line feed itself
+        # where the tag is in the body, and DOM order joins it, but a tag a table moves keeps it
+        # (html5lib drops it in the body's mode only, a browser after any such start tag), so the
+        # marked page, which has no line feed there to keep, is read by the tree too
+        if exact and (foster or not dropped):
             yield from _exact_views(text, markup, deadline, values, dom_order=True)
     del markup
     del raw_view

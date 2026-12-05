@@ -35,7 +35,7 @@ from ream import devtools, rendercore, scan, scanslots, thumbs
 html5lib = pytest.importorskip("html5lib")
 
 from test_scan_classifier import _SPLIT
-from test_scan_exact import FOSTER_PAGES, JOIN_PAGES
+from test_scan_exact import CDATA_PAGES, FOSTER_PAGES, JOIN_PAGES
 from test_scan_oracle import _dom_text, _pages
 
 AWS = "AKIA" + "IOSFODNN7EXAMPLE"
@@ -372,8 +372,11 @@ def test_a_key_a_dropped_or_a_tag_s_line_feed_joins_chromium_shows_is_found(
         [f"join: {name}" for name in JOIN_PAGES],
     )
     # nearly every row shows the key whole in Chromium's DOM: a row where it does not is not
-    # checked (a row the scan refuses is not a miss, but these are small and not refused)
-    assert checked >= len(pages) - 4, checked
+    # checked (a row the scan refuses is not a miss, but these are small and not refused). The
+    # CDATA rows show it whole only where the browser reads a bogus comment (Chromium 1217 does;
+    # Chrome 157 reads a section, `AKIAxIOS...`): the scan reads both ways and finds the key under
+    # either (`test_scan_exact.py`), so whether they are checked is the browser's, not the scan's
+    assert checked >= len(pages) - 4 - len(CDATA_PAGES), checked
     assert not missed, missed
     assert not any(_outcome(page) is None for page in pages)
 
