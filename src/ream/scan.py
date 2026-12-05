@@ -17,7 +17,8 @@ space, a tab, U+2003 and the like; never a line end) is read as one plain space,
 for one, because the shapes spell their words with one. The header shapes and the two key-field
 shapes carry their own spacing: each writes `[ \n]*` between its words (and before the `=`), so a
 run of spaces, a line break, or nothing at all (a `<br>` that `_detag` deleted) between them still
-matches, over the same two views. No page-length copy is made for them.
+matches, over the same two views. The three password shapes take plain spaces before their `=`
+(and `:=`), never a line break: see item 9 in `secret_shapes.txt`. No page-length copy is made for them.
 Two more rewrites, one for one, in both views: a Unicode dash that draws as a hyphen is a `-`
 (`_DASHES`), so the PKCS8 header's five dashes can not be swapped for look-alikes; and the text
 view drops every invisible character (`_INVISIBLE_RE`: the format characters and the other
