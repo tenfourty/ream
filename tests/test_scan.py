@@ -2184,6 +2184,21 @@ def test_a_password_name_not_joined_to_its_operator_on_one_line_is_no_assignment
     assert shape not in [f.shape for f in scan.scan(body.format(n=name))]
 
 
+@pytest.mark.parametrize(
+    ("body", "shape"),
+    [
+        ("password === hunter2isnotreal99", "password_assignment"),
+        ("password == hunter2isnotreal99", "password_assignment"),
+        ("pass => hunter2isnotreal99", "pass_assignment"),
+    ],
+)
+def test_a_comparison_or_an_arrow_after_a_password_name_is_refused_on_purpose(
+    body, shape
+):
+    # a comparison against a literal is a hard-coded secret
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
 def test_spaced_password_shapes_stay_linear_on_hostile_bodies():
     for body in (
         "password" + " " * 1_000_000,
