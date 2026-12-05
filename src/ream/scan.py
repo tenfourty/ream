@@ -76,9 +76,10 @@ NAMED LIMITS, what the guarantee does not reach:
     feed may be a carriage return or a reference). A page with one is read a second time with it
     taken out, by every reading that joins text across tags (`_marked_newlines`, `_unmarked`),
     with the first reading's line numbers. The tree drops that line feed only for a tag in the
-    body: where a table fosters the tag (`_may_foster`, `AKIA<table><tr><td>x</td></tr><textarea>\n
-    IOSFODNN7EXAMPLE`) html5lib keeps it, so the second reading is made by the exact path too
-    (runcove-0cn27.306);
+    body: html5lib keeps it after a tag in a table's cell or caption, or one a table fosters
+    (`AKIA<table><tr><td>x</td></tr><textarea>\nIOSFODNN7EXAMPLE`), so where the page has a table
+    (`<table` or `<template`) and takes the exact path, its second reading takes it too, over the
+    marked page, which has no line feed there to keep (runcove-0cn27.306);
   - a line end inside a tag is read, not a limit: `_detag` keeps a tag's line feeds so the line
     numbers hold, which split `AKIA<b\n>IOSFODNN7EXAMPLE`; each reading that keeps them is also
     made without them from the same pass (`_detag(marker=)`, `_two_readings`, `_joined`), with the
@@ -290,7 +291,7 @@ _PLACEHOLDER = re.compile(
 #     the attribute values of a bounded html5lib parse (`htmltree`, with its listed spec patches),
 #     once for each setting of scripting (when there is a `<noscript`) and each select reading
 #     (when there is a `<select`). The path takes a scan slot itself, even for a page of
-#     `SMALL_PAGE` or less. Its input is capped (`EXACT_INPUT_MAX`, 1 MiB across all its parses);
+#     `SMALL_PAGE` or less. Its input is capped (`EXACT_INPUT_MAX`, 1 MiB across all the parses of one reading, and the second reading of a page with a line feed a browser drops counts its own);
 #     over the cap, or past the clock or the node and attribute caps, or on any html5lib
 #     exception, the page is refused (`ScanTooComplex`, `ScanTimeout`), never passed;
 #   - the attribute values (`_attribute_view`), decoded as text is, from every reading above.
@@ -2155,7 +2156,7 @@ def _exact_views(
 
     The parse takes a scan slot itself, whatever the page's size: it is the one reading that costs
     seconds and tens of megabytes of a small page. It is refused, never skipped, past its bounds:
-    over `EXACT_INPUT_MAX` characters in all its parses, past the node and attribute
+    over `EXACT_INPUT_MAX` characters in all the parses of one reading (the second reading, for a page with a line feed a browser drops, has its own count), past the node and attribute
     caps or the thread's CPU clock (`ScanTooComplex`: a page that can never fit, so no retry), past the
     wall backstop (`ScanTimeout`, which measures contention, so a retry may help), or if html5lib raises anything at all (`ScanTooComplex`). None is a
     pass, and the simple views alone are never taken for the answer.
@@ -3040,11 +3041,11 @@ def _views(
         # the tree decides how the page tokenizes: read it as html5lib does, or refuse; its text,
         # in DOM order, joins what the token views cannot (they are padded to the lines their text
         # began on, which puts back a tag's line feeds). Not in the second reading of a page with a
-        # line feed a browser drops, unless the page may foster: the tree drops that line feed itself
-        # where the tag is in the body, and DOM order joins it, but a tag a table moves keeps it
-        # (html5lib drops it in the body's mode only, a browser after any such start tag), so the
-        # marked page, which has no line feed there to keep, is read by the tree too
-        if exact and (foster or not dropped):
+        # line feed a browser drops, unless the page has a table: the tree drops that line feed itself
+        # where the tag is in the body, and DOM order joins it, but html5lib keeps it after a tag in
+        # a table's cell, caption or fostered out of it (a browser drops it after any such start
+        # tag), so the marked page, which has no line feed there to keep, is read by the tree too
+        if exact and (not dropped or _TABLE_START.search(markup) is not None):
             yield from _exact_views(text, markup, deadline, values, dom_order=True)
     del markup
     del raw_view

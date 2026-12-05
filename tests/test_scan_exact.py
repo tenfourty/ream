@@ -1212,10 +1212,30 @@ FOSTERED_LF_PAGES = {
     for tag in _TAGS
     for name, lf in _LFS.items()
 }
+# regression rows: found before the second reading used the tree for them too
 FOSTERED_LF_PAGES |= {
     "fostered pre, no cell text": f"AKIA<table><pre>\n{AWS[4:]}</pre></table>",
     "fostered textarea in a row": f"AKIA<table><tr><textarea>\r\n{AWS[4:]}</textarea></table>",
 }
+FOSTERED_LF_PAGES["fostered pre, no closing tag"] = (
+    f"AKIA<table><tr><td>x</td></tr><pre>\n{AWS[4:]}"
+)
+# the tag in a cell or a caption, where `_may_foster` is false: html5lib keeps the line feed there
+# too. A key a hide only the tree sees cuts (a tag with a `<` in a value and a line end inside a
+# hidden `svg` `style`, `HIDDEN_TAG_PAGES`) puts the page on the exact path, and the second reading
+# has to use the tree there (runcove-0cn27.306)
+_HIDE = '<style><!--</style><svg><style>AKIA<b a="<"\n></style></svg>'
+CELL_LF_PAGES = {
+    f"{host} {tag}, {name}": f"{open_}{_HIDE}<{tag}>{lf}{AWS[4:]}</{tag}>"
+    for open_, host in (
+        ("<table><tr><td>", "td"),
+        ("<table><tr><th>", "th"),
+        ("<table><caption>", "caption"),
+    )
+    for tag in _TAGS
+    for name, lf in _LFS.items()
+}
+FOSTERED_LF_PAGES |= CELL_LF_PAGES
 JOIN_PAGES = {
     **LF_PAGES,
     **FOSTERED_LF_PAGES,
