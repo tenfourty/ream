@@ -1919,25 +1919,33 @@ def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
         text = text.replace("\r\n", "\n").replace("\r", "\n")
     size = len(text)
     spent, allowed = 0, 8 * size + 65536
-    cuts: list[tuple[int, int]] = []
-    found = _LF_TAG_AND_LF.finditer(text)
-    while True:
-        # sixteen at a time, each as its spans in one call: the clock and the bound are asked
-        # often enough (a tag with no end reads to the page's end, so sixteen of them are at most
-        # sixteen readings of the page past the bound), and no call is made for each group
-        spans = [m.regs for m in itertools.islice(found, 16)]
-        if not spans:
-            break
-        _check_deadline(deadline)
-        spent += sum((r[1][1] if r[1][1] >= 0 else size) - r[0][0] for r in spans)
-        cuts.extend([(r[1][1], r[2][1]) for r in spans if r[2][1] >= 0])
-        if spent > allowed:
-            raise ScanTooComplex
+    cuts: dict[int, int] = {}  # where a cut starts -> where it ends
+    for n, found in enumerate(_LF_TAG_AND_LF.finditer(text)):
+        tag_end, gone = found.regs[1][1], found.regs[2][1]
+        read = (tag_end if tag_end >= 0 else size) - found.start()
+        spent += read
+        if gone >= 0:
+            cuts[tag_end] = gone
+        # the clock and the bound are asked after a match that read far (a tag with no end reads to
+        # the page's end, so one match is a reading of the whole page) and after every 256th, so no
+        # run of matches goes long unchecked and a page of a million short tags pays little for it
+        if read > 4096 or not n & 255:
+            _check_deadline(deadline)
+            if spent > allowed:
+                raise ScanTooComplex
+    if spent > allowed:
+        raise ScanTooComplex
     if not cuts:
         return None
     pieces: list[str] = []
     at = 0
-    for start, end in cuts:  # in page order: the matches do not overlap
+    # a match's lookahead reaches past it, so the next match can begin inside the one before (a
+    # `<pre` in a quoted value), and the cuts come in no order, some twice (one start has one
+    # end). Sorted, they cannot overlap: a cut starts just after a tag's `>` and covers only a
+    # line feed or a reference, and neither holds a `>`, so no cut starts inside another
+    for n, (start, end) in enumerate(sorted(cuts.items())):
+        if not n & 1023:
+            _check_deadline(deadline)  # a page of a million line feeds is as many cuts
         pieces.append(text[at:start])
         pieces.append(_DROPPED_LF)
         at = end

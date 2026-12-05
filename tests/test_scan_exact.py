@@ -1164,8 +1164,47 @@ HIDDEN_TAG_PAGES = {
     for tag in ('<b a="<"{e}>', "<b{e}>", "</p a='<'{e}>")
     for e, end in (("\n", " lf"), ("\r", " cr"), ("\r\n", " crlf"))
 }
+# a tag whose quoted value holds another such tag and its line feed (`<pre title="<pre>\n">`): the
+# browser drops only the line feed after the outer tag's `>`, and the scan's second reading must
+# cut that one, whatever order its matches come in (runcove-0cn27.306)
+_TAGS = ("pre", "listing", "textarea")
+_LFS = {"lf": "\n", "crlf": "\r\n", "ref": "&#10;"}
+
+
+def _nested(outer, inner, inner_lf, outer_lf, quote='"'):
+    return (
+        f"AKIA<{outer} title={quote}<{inner}>{_LFS[inner_lf]}{quote}>"
+        f"{_LFS[outer_lf]}{AWS[4:]}"
+    )
+
+
+NESTED_PAGES = {
+    f"nested {o} in {i} value": _nested(o, i, "lf", "lf") for o in _TAGS for i in _TAGS
+}
+NESTED_PAGES |= {
+    f"nested, inner {il}, outer {ol}": _nested("pre", "pre", il, ol)
+    for il, ol in (
+        ("crlf", "lf"),
+        ("ref", "lf"),
+        ("lf", "crlf"),
+        ("lf", "ref"),
+        ("crlf", "crlf"),
+        ("ref", "ref"),
+    )
+}
+NESTED_PAGES |= {
+    "nested, single quote": _nested("pre", "pre", "lf", "lf", "'"),
+    "nested, single quote, textarea in listing": _nested(
+        "textarea", "listing", "ref", "crlf", "'"
+    ),
+    "nested, single quote, listing in textarea": _nested(
+        "listing", "textarea", "crlf", "ref", "'"
+    ),
+    "nested, textarea in textarea, refs": _nested("textarea", "textarea", "ref", "ref"),
+}
 JOIN_PAGES = {
     **LF_PAGES,
+    **NESTED_PAGES,
     **TAG_LINE_PAGES,
     **CDATA_PAGES,
     **TEMPLATE_PAGES,
