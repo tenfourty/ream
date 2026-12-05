@@ -2697,17 +2697,9 @@ def test_tags_are_read_without_the_dash_rewrite_and_without_raw_text_in_the_html
     assert scan._detag(cdata, None, None, cdata) == "a>b"
 
 
-def test_ordinary_numeric_references_do_not_reach_the_rewrite_callback(monkeypatch):
-    # The defang only has work for a reference of 8+ digits; a page of ordinary ones must not
-    # cost a Python call each (a 1 MiB page of them took 3.5 s of CPU, 4 MiB timed out).
-    calls = []
-    monkeypatch.setattr(scan, "_check_deadline", lambda d: calls.append(1))
-    scan._defang_huge_decimal_charrefs(
-        "&#20013;&#65;&#0000065" * 5000, scan._Deadline(10.0, 10.0)
-    )
-    assert calls == []
-    text = "&#00000000065;&#99999999;x&#12345678"
-    assert scan._defang_huge_decimal_charrefs(text) == "&#65;�x�"
+def test_the_defang_rewrites_long_references_and_leaves_ordinary_ones():
+    text = "&#00000000065;&#99999999;x&#12345678&#20013;"
+    assert scan._defang_huge_decimal_charrefs(text) == "&#65;\ufffdx\ufffd&#20013;"
 
 
 def test_chunked_unescape_equals_one_unescape_and_reads_the_clocks_between_pieces():
@@ -2719,3 +2711,42 @@ def test_chunked_unescape_equals_one_unescape_and_reads_the_clocks_between_piece
     # a reference straddling the chunk size is not split
     text = "x" * (scan._UNESCAPE_CHUNK - 3) + "&#20013;&amp;" * 3
     assert scan._unescape(text, deadline) == scan.html.unescape(text)
+
+
+def test_chunked_unescape_over_random_bodies_with_a_tiny_chunk(monkeypatch):
+    monkeypatch.setattr(scan, "_UNESCAPE_CHUNK", 7)
+    rng = random.Random(20261205)
+    alphabet = "&#;0123456789xXaAmpnotlg<> \né"
+    deadline = scan._Deadline(10.0, 10.0)
+    for _ in range(3000):
+        body = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 120)))
+        assert scan._unescape(body, deadline) == scan.html.unescape(body), body
+
+
+def test_the_defang_keeps_leading_zero_and_all_zero_references_as_before():
+    old = lambda t: scan.re.sub(
+        r"&#([0-9]+)(;?)",
+        lambda m: (
+            "�"
+            if len(m.group(1).lstrip("0") or "0") > 7
+            else "&#" + (m.group(1).lstrip("0") or "0") + m.group(2)
+        ),
+        t,
+    )
+    rng = random.Random(7)
+    alphabet = "&#;00012345678x"
+    for _ in range(5000):
+        body = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 40)))
+        got = scan.html.unescape(scan._defang_huge_decimal_charrefs(body))
+        assert got == scan.html.unescape(old(body)), body
+    for body in (
+        "&#00000065;",
+        "&#0;",
+        "&#000",
+        "&#" + "0" * 4301 + ";",
+        "&#" + "0" * 4301 + "65",
+    ):
+        assert scan.html.unescape(
+            scan._defang_huge_decimal_charrefs(body)
+        ) == scan.html.unescape(old(body))
+    assert scan._text_view("AKI&#00000065;IOSF") == "AKIAIOSF"

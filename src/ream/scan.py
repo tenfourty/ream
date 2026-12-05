@@ -1647,27 +1647,25 @@ def _raw_text_readings(out: list, raws: list) -> "tuple[str, str, str]":
 # holds no long digit run until the tags between the digits are gone, so
 # checking before `_detag` would walk straight past it.
 _MAX_LEGIT_DECIMAL_CHARREF_DIGITS = 7
-# Only a reference of eight or more digits can need a rewrite (a shorter one is at most 7
-# significant digits as it stands), so only those reach Python code: a page of millions of
-# ordinary references costs the regex engine one scan, not a call each.
-_DECIMAL_CHARREF = re.compile(
-    rf"&#([0-9]{{{_MAX_LEGIT_DECIMAL_CHARREF_DIGITS + 1},}})(;?)"
+# Two template substitutions, no Python callback per reference (a callback cost 25 us a
+# reference, so a page of millions of ordinary ones ran out the CPU limit). First a reference
+# of more than 7 significant digits (leading zeros not counted, never gate on the raw digit
+# count) becomes U+FFFD, semicolon included. Then leading zeros of every reference are cut,
+# keeping the last digit, so `&#00000065;` still decodes to `A` and an all-zero run becomes
+# `&#0`, which unescape reads as U+FFFD, exactly as before.
+_HUGE_DECIMAL_CHARREF = re.compile(
+    rf"&#0*[1-9][0-9]{{{_MAX_LEGIT_DECIMAL_CHARREF_DIGITS},}};?"
 )
+_LEADING_ZEROS_CHARREF = re.compile(r"&#0+(?=[0-9])")
 
 
 def _defang_huge_decimal_charrefs(
     detagged: str, deadline: "_Deadline | None" = None
 ) -> str:
-    def _replace(match: re.Match) -> str:
-        # One read of the clocks per rewritten reference (only long ones reach here).
-        _check_deadline(deadline)
-        digits, semicolon = match.group(1), match.group(2)
-        significant = digits.lstrip("0") or "0"
-        if len(significant) <= _MAX_LEGIT_DECIMAL_CHARREF_DIGITS:
-            return "&#" + significant + semicolon
-        return "\ufffd"
-
-    return _DECIMAL_CHARREF.sub(_replace, detagged)
+    _check_deadline(deadline)
+    detagged = _HUGE_DECIMAL_CHARREF.sub("\ufffd", detagged)
+    _check_deadline(deadline)
+    return _LEADING_ZEROS_CHARREF.sub("&#", detagged)
 
 
 # `&#10;`, `&#x0a;` (with or without the semicolon, but never the prefix of a
@@ -1723,6 +1721,23 @@ def _decode(
         text_view = invisible.sub("", text_view)
     text_view = _other_spaces_as_space(text_view, deadline, _TEXT_VIEW_SPACES)
     return _dashes_as_hyphen(text_view, deadline)
+
+
+def _decode_twice(
+    detagged: str, deadline: "_Deadline | None", *invisibles: "re.Pattern"
+):
+    """`_decode(detagged, deadline, invisible)` for each of `invisibles`, with the defang
+    and the unescape done once: they do not depend on which characters are stripped."""
+    detagged = _defang_huge_decimal_charrefs(detagged, deadline)
+    detagged = _ENCODED_NEWLINE.sub(" ", detagged)
+    unescaped = _unescape(detagged, deadline)
+    del detagged
+    for invisible in invisibles:
+        text_view = unescaped
+        if not text_view.isascii():
+            text_view = invisible.sub("", text_view)
+        text_view = _other_spaces_as_space(text_view, deadline, _TEXT_VIEW_SPACES)
+        yield _dashes_as_hyphen(text_view, deadline)
 
 
 _SELECT_START = re.compile(r"<select", re.IGNORECASE | re.ASCII)
@@ -1916,9 +1931,11 @@ def _text_view(
     are unescaped before the zero-width strip, not after, because an entity
     such as `&shy;` decodes TO a zero-width character in the first place.
 
-    With a `deadline`, the clocks are read at each numeric reference the defang
-    rewrites and once after `html.unescape` (whose own work is not interruptible),
-    so a page of very many entities raises `ScanTimeout` here, not only at the first shape.
+    With a `deadline`, the clocks are read around the defang's two substitutions and after
+    each piece of about 64 KiB of `html.unescape` (`_unescape`; each piece's own work is not
+    interruptible), so a page of very many entities raises `ScanTimeout` here, not only at the
+    first shape. A page up to the 8 MiB cap made mostly of numeric references can still run out
+    the CPU limit (503, never stored): `html.unescape` costs a Python call per reference.
     With `values`, the attribute values the tags held are added to it (see `_detag`).
     """
     return _decode(_detag(raw_view, values, deadline, markup), deadline)
@@ -2469,8 +2486,8 @@ def _views(
     # the old rule, decoded with the six invisible characters 51f8d54 knew and with the full
     # list: each pair of a reader and a decode set a reference commit used is used here
     old_rule = _detag_old(raw_view, deadline)
-    yield _decode(old_rule, deadline, _INVISIBLE_OLD_RE), csp.Lines, True
-    yield _decode(old_rule, deadline), csp.Lines, True
+    for view in _decode_twice(old_rule, deadline, _INVISIBLE_OLD_RE, _INVISIBLE_RE):
+        yield view, csp.Lines, True
     del old_rule
     if html_only:
         markup = _markup_view(text, deadline)
