@@ -112,7 +112,9 @@ def test_ij8_8_an_encoded_line_break_does_not_shift_line_numbers(encoded):
         f"<p>first{encoded}still the first line</p>\n<p>DB_PASSWORD=hunter2fake</p>\n"
     )
     found = scan.scan(body)
-    assert [f.line for f in found] == [2], found
+    # several shapes may read the one line (secret_shapes.txt item 11: refused twice); the
+    # claim here is the line number, not the count
+    assert found and {f.line for f in found} == {2}, found
 
 
 def test_ij8_8_a_longer_number_is_not_mistaken_for_a_line_break():

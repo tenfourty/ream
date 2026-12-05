@@ -73,6 +73,35 @@ NAMED LIMITS, what the guarantee does not reach:
     (`_dom_texts`), which is what a browser joins
     (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`; runcove-0cn27.285,
     `tests/test_scan_exact.py`, `tests/test_scan_chromium.py`);
+  - a line feed a browser drops is read, not a limit: the one after the start tag of a `pre`, a
+    `listing` or a `textarea` (`AKIA<textarea>\nIOSFODNN7EXAMPLE` is one key in the DOM; the line
+    feed may be a carriage return or a reference). A page with one is read a second time with it
+    taken out, by every reading that joins text across tags (`_marked_newlines`, `_unmarked`),
+    with the first reading's line numbers. The tree drops that line feed only for a tag in the
+    body: html5lib keeps it after a tag in a table's cell or caption, or one a table fosters
+    (`AKIA<table><tr><td>x</td></tr><textarea>\nIOSFODNN7EXAMPLE`), so where the page has a table
+    (`<table` or `<template`) and takes the exact path, its second reading takes it too, over the
+    marked page, which has no line feed there to keep (runcove-0cn27.306);
+  - a line end inside a tag is read, not a limit: `_detag` keeps a tag's line feeds so the line
+    numbers hold, which split `AKIA<b\n>IOSFODNN7EXAMPLE`; each reading that keeps them is also
+    made without them from the same pass (`_detag(marker=)`, `_two_readings`, `_joined`), with the
+    first one's line numbers; on the exact path the finished tree is always read in DOM order too,
+    since the token views are padded to the lines their text began on, which puts a tag's line feed
+    back (`<style><!--</style><svg><style>AKIA<b a="<"\n>IOS...`; runcove-0cn27.306);
+  - prose that names `<pre ` or `<textarea ` many times (about a dozen in 200 KiB) with a `>` far
+    after them is refused (`ScanTooComplex`): each such mention is read as a tag and reads on to the
+    `>`, and the total is bounded (`_marked_newlines`); with no `>` after them they cost nothing;
+  - the line number of a key found by the joined readings is exact only where the reading's text
+    differs from the page's by line feeds alone: where a reference or a rewrite across a tag's
+    line feed changes more (`&not<b\n>in;`), the number is the reading's own and can be one line
+    off the key's real line (the key is found and the page refused; runcove-0cn27.306); a page
+    that holds the control character `\x02` itself (`_DROPPED_LF`) beside a line feed a browser
+    drops is read as if its own `\x02` stood for one too: a line may be reported that holds no
+    key (a false positive, never a miss);
+  - a CDATA section where the current node is an integration point (`<math><mtext>`, an SVG
+    `desc`, `title` or `foreignObject`) is a section to the specification and to Chrome 157, and a
+    bogus comment to older builds (Chromium 1217): a page on the exact path whose first parse met one is parsed both ways
+    (`htmltree`, item 11, `cdata_probe`);
   - the hidden-element split: a key a hidden element (`<style>`, `<script>`, a `display:none`
     one) cuts in two (`-----BEGIN RSA <style>x</style>PRIVATE KEY-----`) is read as two runs on a
     page that needs neither the HTML pass nor the exact path, and joined only on one that does
@@ -117,9 +146,12 @@ Task 5's body-size cap does not already bound.
 """
 
 import array
+import bisect
 import functools
 import html
 import io
+import itertools
+import operator
 import re
 import string
 import time
@@ -274,7 +306,7 @@ _PLACEHOLDER = re.compile(
 #     the attribute values of a bounded html5lib parse (`htmltree`, with its listed spec patches),
 #     once for each setting of scripting (when there is a `<noscript`) and each select reading
 #     (when there is a `<select`). The path takes a scan slot itself, even for a page of
-#     `SMALL_PAGE` or less. Its input is capped (`EXACT_INPUT_MAX`, 1 MiB across all its parses);
+#     `SMALL_PAGE` or less. Its input is capped (`EXACT_INPUT_MAX`, 1 MiB across all the parses of one reading, and the second reading of a page with a line feed a browser drops counts its own);
 #     over the cap, or past the clock or the node and attribute caps, or on any html5lib
 #     exception, the page is refused (`ScanTooComplex`, `ScanTimeout`), never passed;
 #   - the attribute values (`_attribute_view`), decoded as text is, from every reading above.
@@ -991,7 +1023,9 @@ class _TagReader:
         )
         self.line = 1
 
-    def read(self, raw: str, tag: str, offset: int, once: bool = False) -> str:
+    def read(
+        self, raw: str, tag: str, offset: int, once: bool = False, marker: str = "\n"
+    ) -> str:
         """The newlines `raw`, the text of the tag at `offset`, held, and its attribute values
         added to `values`."""
         text, values, deadline = self.text, self.values, self.deadline
@@ -1040,7 +1074,7 @@ class _TagReader:
                             )
                         if "&" in word or "<" in word or not word.isascii():
                             values.add(self.line + extra, word, deadline)
-        return "\n" * raw.count("\n")
+        return marker * raw.count("\n")
 
 
 def _detag(
@@ -1049,6 +1083,7 @@ def _detag(
     deadline: "_Deadline | None" = None,
     markup: "str | None" = None,
     html_only: bool = False,
+    marker: str = "\n",
 ) -> str:
     """A tag-free view of `text`: every HTML tag is DELETED, keeping only the
     newlines it contained (never more, never fewer), so line numbers
@@ -1068,6 +1103,10 @@ def _detag(
     attribute value that the raw view does not already read as the browser does -- one
     with a character reference, a non-ASCII character or a `<` in it -- is added to it, with its
     line, for `_attribute_view` to read as a view of its own.
+
+    With a `marker` (`_TEXT_LF`), each line feed a TAG held is kept as the marker and the text's own
+    stay line feeds: the reading with the tags' line feeds (`marker` as a line feed) and the one a
+    DOM has, without them (`marker` removed), are made from one pass (`_two_readings`).
     """
     # `markup` is what tags are READ in: `text` with only the line ends and spaces an HTML
     # tokenizer knows (a carriage return, CRLF, a form feed, a tab, a space), the same length as
@@ -1077,7 +1116,11 @@ def _detag(
     if markup is None or len(markup) != len(text):
         markup = text
     ticks = 0
-    _tag = _TagReader(text, values, deadline).read
+    _read_tag = _TagReader(text, values, deadline).read
+
+    def _tag(raw: str, tag: str, offset: int, once: bool = False) -> str:
+        return _read_tag(raw, tag, offset, once, marker)
+
     _srcdoc_word = _SRCDOC_WORD.search
     # `html_only`: no raw-text elements and no CDATA section, so the reading is the one a
     # browser has inside `<svg>`, `<math>` or `<select>` (and after a start tag it ignores)
@@ -1098,7 +1141,7 @@ def _detag(
 
     def _kept_lines(found: re.Match) -> str:
         _tick()
-        return "\n" * text.count("\n", found.start(), found.end())
+        return marker * text.count("\n", found.start(), found.end())
 
     def _old(start: int, end: int, read: "Callable[[re.Match], str]") -> str:
         # `text[start:end]` with each whole `_OLD_TAG` in it replaced by `read(it)`
@@ -1123,8 +1166,7 @@ def _detag(
                 _check_deadline(deadline)
             start, end = found.span()
             if tag_pattern is run_pattern:
-                if found.lastindex == 1:  # a run of plain tags, dropped
-                    _check_deadline(deadline)
+                if found.lastindex == 1:  # a run of plain tags, dropped (ticked above)
                     if start > copied:
                         out.append(text[copied:start])
                     copied = end
@@ -1153,12 +1195,12 @@ def _detag(
                         # characters than `tag`, a slice of the markup view, shows)
                         lines = text.count("\n", start, end)
                         if lines:
-                            out.append("\n" * lines)
+                            out.append(marker * lines)
                     else:
                         out.append(_tag(text[start:end], tag, start, True))
                 elif "\n" in tag:
                     plain = 0
-                    out.append("\n" * text.count("\n", start, end))
+                    out.append(marker * text.count("\n", start, end))
                 if not html_only and tag[1:2] in _RAW_FIRST:
                     name = _TAG_NAME.match(tag, 1)
                     raw_text = (
@@ -1699,7 +1741,7 @@ def _defang_huge_decimal_charrefs(
 # `&#10;`, `&#x0a;` (with or without the semicolon, but never the prefix of a
 # longer number such as `&#100`) and the named `&NewLine;`.
 _ENCODED_NEWLINE = re.compile(
-    r"&#0*10(?:;|(?![0-9]))|&#[xX]0*[aA](?:;|(?![0-9a-fA-F]))|&NewLine;"
+    r"&#0*+10(?:;|(?![0-9]))|&#[xX]0*+[aA](?:;|(?![0-9a-fA-F]))|&NewLine;"
 )
 
 
@@ -1916,10 +1958,126 @@ def _decode_twice(
         yield _dashes_as_hyphen(text_view, deadline)
 
 
+# a start tag after which the tokenizer drops the next line feed (13.2.6.4.7): `AKIA<textarea>\nIOS...`
+# is one key in a browser's DOM. The line feed may be a reference (`&#10;`, `&#xA;`, `&NewLine;`);
+# a carriage return is one in a page read as `_markup_view` reads it
+_LF_START = re.compile(
+    r"<(?:pre|listing|textarea)(?=[\t\n\f\r />])", re.IGNORECASE | re.ASCII
+)
+_LF_AFTER_SRC = r"\n|&(?:#0*+10(?![0-9]);?|#[xX]0*+[aA](?![0-9A-Fa-f]);?|NewLine;)"
+# `_LF_START`, then (group 1) the rest of the tag, unset where it has no end: one match for each such
+# tag. The line feed after the end is read once for each DISTINCT end (`_LF_AFTER`, below), because
+# many tags can share one end and each read of a long run of zeros in a reference is a read of it again
+_LF_TAG = re.compile(
+    _LF_START.pattern + r"(?:(?=(" + _TAG_END + r")))?", re.IGNORECASE | re.ASCII
+)
+_LF_AFTER = re.compile(_LF_AFTER_SRC, re.ASCII)
+# stands in the page for each line feed a browser drops, so a view of the page keeps where it was
+# (`_unmarked`): a control character, which no rewrite of a view touches
+_DROPPED_LF = "\x02"
+
+
+def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
+    """`text` with a line feed that follows the start tag of a `pre`, a `listing` or a `textarea`
+    (written, a carriage return, or a reference to one) made `_DROPPED_LF`; None if it has none.
+    A browser drops that line feed, so the text on either side is joined, which no reading of the
+    page as it is shows (`AKIA<textarea>\\nIOSFODNN7EXAMPLE`): `_views` reads the page again with it
+    taken out. It over-reads, so that it never misses one: every `<pre`, `<listing` and
+    `<textarea` that begins a tag is taken for one (inside a comment, a value or a script too), and
+    the line feed after any is dropped whatever the tree builder makes of it. A tag with no `>` is
+    one no text follows if it is a tag and nothing if it is not, so it is passed over (a mention
+    after the page's last `>` is not even counted; one before it that finds no end reads to that
+    `>` and is counted, so prose with many such mentions and a `>` far after them is refused); the total
+    reading of tags is bounded (a quote opened in each of very many `<pre` tags and closed in the
+    next makes every try read on, and a page that does that is refused), so no search is quadratic."""
+    if "\r" in text:
+        _check_deadline(deadline)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    size = len(text)
+    spent, allowed = 0, 8 * size + 65536
+    cuts: dict[int, int] = {}  # where a cut starts -> where it ends
+    seen: set[int] = (
+        set()
+    )  # tag ends whose line feed is read: the runs after distinct ends do not overlap
+    # no tag that begins after the page's last `>` has an end, and none has a line feed after it:
+    # they are not looked for, nor counted (honest prose that names `<pre ` or `<textarea ` and
+    # has no `>` after it is not refused for it), and no tag reads past that `>` for an end
+    limit = text.rfind(">") + 1
+    for n, found in enumerate(_LF_TAG.finditer(text, 0, limit)):
+        tag_end = found.regs[1][1]
+        read = (tag_end if tag_end >= 0 else limit) - found.start()
+        if tag_end >= 0 and tag_end not in seen:
+            seen.add(tag_end)
+            after = _LF_AFTER.match(text, tag_end)
+            if after:
+                cuts[tag_end] = after.end()
+                read += after.end() - tag_end
+        spent += read
+        # the clock and the bound are asked after a match that read far (a tag with no end reads to
+        # the page's end, so one match is a reading of the whole page) and after every 256th, so no
+        # run of matches goes long unchecked and a page of a million short tags pays little for it
+        if read > 4096 or not n & 255:
+            _check_deadline(deadline)
+            if spent > allowed:
+                raise ScanTooComplex
+    if spent > allowed:
+        raise ScanTooComplex
+    if not cuts:
+        return None
+    pieces: list[str] = []
+    at = 0
+    # a match's lookahead reaches past it, so the next match can begin inside the one before (a
+    # `<pre` in a quoted value), and the cuts come in no order, some twice (one start has one
+    # end). Sorted, they cannot overlap: a cut starts just after a tag's `>` and covers only a
+    # line feed or a reference, and neither holds a `>`, so no cut starts inside another
+    for n, (start, end) in enumerate(sorted(cuts.items())):
+        if not n & 1023:
+            _check_deadline(deadline)  # a page of a million line feeds is as many cuts
+        pieces.append(text[at:start])
+        pieces.append(_DROPPED_LF)
+        at = end
+    pieces.append(text[at:])
+    return "".join(pieces)
+
+
+def _unmarked(
+    view: str, lines_of: "Callable[[str], Any]", deadline: "_Deadline | None" = None
+):
+    """`(view, line counter)` for a view of a page `_marked_newlines` made, the marks taken out:
+    the line counter counts the line feeds that stood in their places (and those a reading left
+    out of its tags, `_joined`: the offsets it holds are in the view with its marks, so they are
+    moved to the one without)."""
+    if _DROPPED_LF not in view:
+        return view, lines_of
+    pieces = view.split(_DROPPED_LF)
+    _check_deadline(deadline)
+    # in the view without them: the offset each stood before
+    marks = list(itertools.accumulate(map(len, pieces[:-1])))
+    # in the view with them
+    marked = list(map(operator.add, marks, range(len(marks))))
+    removed = marks
+    offsets = getattr(lines_of, "removed", ())
+    for at in range(0, len(offsets), 4096):
+        _check_deadline(deadline)
+        removed.extend(
+            [
+                offset - bisect.bisect_left(marked, offset)
+                for offset in offsets[at : at + 4096]
+            ]
+        )
+    removed.sort()
+    return "".join(pieces), lambda t, r=removed: _JoinedLines(csp.Lines(t), r)
+
+
 _SELECT_START = re.compile(r"<select", re.IGNORECASE | re.ASCII)
+_FOREIGN_START = re.compile(r"<(?:svg|math)", re.IGNORECASE | re.ASCII)
 # The exact path's input cap: the sum, over its parses, of the characters it hands html5lib. A
 # parse reads about 4.6 s and 94 MiB per MiB (`sections.SECTION_PAGE_MAX`), and a page may need up
-# to four parses (scripts on and off, the legacy select and the current spec's).
+# to eight (scripts on and off, the legacy select and the current spec's, and each of those again
+# with a CDATA opener read as Chromium does where the first parse met one in an integration point:
+# `_exact_views` adds each parse's length as it is made and refuses past the cap, so that one is
+# asked again before the second reading). The second reading of a page with a line feed a browser
+# drops makes no exact parse of its own.
 EXACT_INPUT_MAX = 1024 * 1024
 
 
@@ -2064,21 +2222,27 @@ def _exact_views(
 
     The parse takes a scan slot itself, whatever the page's size: it is the one reading that costs
     seconds and tens of megabytes of a small page. It is refused, never skipped, past its bounds:
-    over `EXACT_INPUT_MAX` characters in all its parses, past the node and attribute
+    over `EXACT_INPUT_MAX` characters in all the parses of one reading (the second reading, for a page with a line feed a browser drops, has its own count), past the node and attribute
     caps or the thread's CPU clock (`ScanTooComplex`: a page that can never fit, so no retry), past the
     wall backstop (`ScanTimeout`, which measures contention, so a retry may help), or if html5lib raises anything at all (`ScanTooComplex`). None is a
     pass, and the simple views alone are never taken for the answer.
 
-    With `dom_order` (the page may foster text, `_may_foster`) the text of the finished tree is read
-    too, in DOM order and three ways as the tokens are (`_dom_texts`): the tokenizer meets text in
-    source order, and a table's foster parenting moves it to before the table, so only the tree
-    joins what a browser joins."""
+    With `dom_order` (`_views` always asks: the page may foster text, `_may_foster`, or have a tag with
+    a line end in it, and the token views are padded to the lines they began on)
+    the text of the finished tree is read too, in DOM order and three ways as the tokens are
+    (`_dom_texts`): the tokenizer meets text in source order and the views of its tokens are padded
+    to the lines they began on, and a table's foster parenting moves text to before the table, so
+    only the tree joins what a browser joins."""
     from ream import htmltree
 
     scripting_variants = (True, False) if _NOSCRIPT_START.search(markup) else (True,)
     select_variants = (False, True) if _SELECT_START.search(markup) else (False,)
+    # a CDATA section where the current node is an integration point is a section to the
+    # specification and a bogus comment to Chromium (`htmltree`, item 11): read both ways
+    cdata_possible = "<![CDATA[" in markup and _FOREIGN_START.search(markup) is not None
     if len(markup) * len(scripting_variants) * len(select_variants) > EXACT_INPUT_MAX:
         raise ScanTooComplex
+    spent = 0  # the characters handed to html5lib so far, for EXACT_INPUT_MAX
     if deadline is None:
         deadline = _Deadline(
             SCAN_CPU_SECONDS,
@@ -2093,44 +2257,66 @@ def _exact_views(
         ):  # ScanBusy goes up: a busy server
             for scripting in scripting_variants:
                 for relaxed in select_variants:
-                    reader = _TokenViews(seen)
-                    try:
-                        tree = htmltree.parse(
-                            markup,
-                            deadline,
-                            scripting=scripting,
-                            relaxed_select=relaxed,
-                            on_token=reader,
-                            patched=True,
-                        )
-                    except htmltree.TreeCapExceeded:
-                        # the node or attribute cap: the page cannot fit however often it is tried
-                        raise ScanTooComplex from None
-                    except scanslots.ScanBusy:
-                        raise  # the clock, or a busy server: a refusal as it is
-                    except ImportError as exc:
-                        if (exc.name or "").split(".")[0] == "html5lib":
-                            raise ExactPathUnavailable from None
-                        raise ScanTooComplex from None
-                    except Exception:  # noqa: BLE001  # html5lib's own: an AssertionError, a ValueError ...
-                        raise ScanTooComplex from None
-                    for text_view in reader.texts():
-                        views.append(
-                            (_post_decode(text_view, deadline), csp.Lines, True)
-                        )
-                    if dom_order:
-                        for text_view in _dom_texts(tree, deadline):
-                            views.append(
-                                (_post_decode(text_view, deadline), csp.Lines, True)
+                    # the first parse notes whether a CDATA opener met an integration point:
+                    # only then is the second reading (`cdata_comment`) a different page
+                    probe: list[bool] = []
+                    for cdata in (False, True):
+                        if cdata and not probe:
+                            break
+                        spent += len(markup)
+                        if spent > EXACT_INPUT_MAX:
+                            raise ScanTooComplex
+                        reader = _TokenViews(seen)
+                        try:
+                            tree = htmltree.parse(
+                                markup,
+                                deadline,
+                                scripting=scripting,
+                                relaxed_select=relaxed,
+                                on_token=reader,
+                                patched=True,
+                                cdata_comment=cdata,
+                                cdata_probe=probe
+                                if cdata_possible and not cdata
+                                else None,
                             )
-                    del tree
-                    # one list of values for all the parses: a value is held once
-                    values.text.write(reader.values.text.getvalue())
-                    values.lines.extend(reader.values.lines)
-                    values.count += reader.values.count
-                    if page_values is not None:
-                        for document, line in reader.values.docs.items():
-                            page_values.add_doc(line, document)
+                        except htmltree.TreeCapExceeded:
+                            # the node or attribute cap: the page cannot fit however often it is tried
+                            raise ScanTooComplex from None
+                        except scanslots.ScanBusy:
+                            raise  # the clock, or a busy server: a refusal as it is
+                        except ImportError as exc:
+                            if (exc.name or "").split(".")[0] == "html5lib":
+                                raise ExactPathUnavailable from None
+                            raise ScanTooComplex from None
+                        except Exception:  # noqa: BLE001  # html5lib's own: an AssertionError, a ValueError ...
+                            raise ScanTooComplex from None
+                        token_views = [
+                            _post_decode(text_view, deadline)
+                            for text_view in reader.texts()
+                        ]
+                        for token_view in token_views:
+                            views.append((token_view, csp.Lines, True))
+                        if dom_order:
+                            for token_view, text_view in zip(
+                                token_views, _dom_texts(tree, deadline), strict=True
+                            ):
+                                dom_view = _post_decode(text_view, deadline)
+                                # where the tree's text is the tokens' with line feeds left
+                                # out, its lines are the tokens' (a table that fosters moves
+                                # text, and then it has its own)
+                                views.append(
+                                    _joined(token_view, dom_view, deadline)
+                                    or (dom_view, csp.Lines, True)
+                                )
+                        del tree
+                        # one list of values for all the parses: a value is held once
+                        values.text.write(reader.values.text.getvalue())
+                        values.lines.extend(reader.values.lines)
+                        values.count += reader.values.count
+                        if page_values is not None:
+                            for document, line in reader.values.docs.items():
+                                page_values.add_doc(line, document)
         if values.count:
             views.append(
                 (
@@ -2431,7 +2617,11 @@ def _is_placeholder(
         return _PUBLIC_OR_PEER.search(match.group("gap")) is not None
     named = match.groupdict().get("value")
     if named is not None:
-        value = named.strip(" \t\r\n'\"")
+        # the invisible characters the text view strips are not part of the value either
+        # (`password=<U+200F>${VAR}` is the placeholder `${VAR}`, as the unspaced shapes read it)
+        # and neither are the quotes and backslashes around it (`token = \\"<your-token>\\"` is the
+        # placeholder `<your-token>`); this holds for every named value, url_inline_credentials's too
+        value = _INVISIBLE_RE.sub("", named).strip(" \t\r\n'\"\\")
     elif shape in _ASSIGNMENT_SHAPES:
         # _value_after's token never starts or ends with whitespace or a
         # quote, so there is nothing to strip.
@@ -2625,7 +2815,9 @@ def _search_view(
 # It is the same ten seconds as the other readers' backstop (`htmlbound.WALL_FACTOR` times
 # `renderfind.SCAN_SECONDS`). It is checked before each shape and at each match, so one regex
 # search already running is not cut short (each is linear in a page the size cap bounds); a
-# scan past it raises `ScanTimeout`.
+# scan past it raises `ScanTimeout`. A limit, not a guarantee: a hostile page that splits into several
+# views is scanned once per view, so its cost can multiply past the bound (as before the spaced shapes);
+# the deadline then refuses it.
 SCAN_CPU_SECONDS = 10.0
 # The wall-clock backstop: one scan may hold its slot for at most this many seconds per slot
 # (`REAM_SCAN_SLOTS` of them, read at the scan), counted from taking the slot. A scan whose
@@ -2830,17 +3022,151 @@ def _srcdocs(values: "_AttributeValues", depth: int, budget: list):
             yield line, document
 
 
+# `_detag` keeps the line feeds a tag held, so a line number computed from a view means the same
+# line in the page. A browser's DOM has none of them: `AKIA<b\n>IOSFODNN7EXAMPLE` is one key
+# there and `AKIA`, a line feed and `IOS...` in the view. So each reading that keeps them is made
+# a second time from the page with its own line feeds changed to `_TEXT_LF` (read in the same
+# `markup`, so the tags are the same), which leaves a tag's line feeds out, and the line feeds
+# are put back where the text had them. Where that differs from the first reading it is a view of
+# its own, and its lines are the first reading's (`_removed_line_feeds`, `_JoinedLines`).
+_TEXT_LF = "\x01"  # one byte, as the page is: no rewrite of a view touches it
+_TEXT_LF_CHOICES = ("\x01", "\x03", "\x04", "\x05", "\x06", "\x07", "\x08")
+
+
+def _removed_line_feeds(
+    full: str, joined: str, deadline: "_Deadline | None" = None
+) -> "list[int] | None":
+    """Where `full` has a line feed that `joined` does not, as offsets in `joined` (the line feed
+    was straight before that character): `joined` is `full` with some line feeds left out. None
+    if it is not (a rewrite changed more than line feeds). Linear: the next line feed of each
+    string is searched for again only once it has been passed, and the clock is asked every 4,096
+    turns."""
+    removed: list[int] = []
+    i = j = 0
+    size, length = len(full), len(joined)
+    next_full = next_joined = -2  # -2: not searched for yet
+    turns = 0
+    while j < length:
+        turns += 1
+        if not turns & 0xFFF:
+            _check_deadline(deadline)
+        if next_full < i:
+            next_full = full.find("\n", i)
+            if next_full < 0:
+                next_full = size
+        if next_joined < j:
+            next_joined = joined.find("\n", j)
+            if next_joined < 0:
+                next_joined = length
+        run = min(next_full - i, next_joined - j)
+        if full[i : i + run] != joined[j : j + run]:
+            return None
+        i, j = i + run, j + run
+        if j >= length:
+            break
+        if full[i : i + 1] != "\n":
+            return None  # `joined` has a line feed `full` has not
+        if joined[j : j + 1] == "\n":
+            j += 1
+        else:
+            removed.append(j)
+        i += 1
+    if full[i:].strip("\n"):
+        return None
+    removed.extend([length] * (size - i))
+    return removed
+
+
+class _JoinedLines:
+    """The line an offset of a reading made without the line feeds of its tags is on: the line the
+    same text is on in the reading that has them (`removed`, sorted: the offsets they stood
+    before)."""
+
+    def __init__(self, inner: "csp.Lines", removed: "list[int]") -> None:
+        self.inner = inner
+        self.removed = removed
+
+    def of(self, offset: int) -> int:
+        return self.inner.of(offset) + bisect.bisect_right(self.removed, offset)
+
+
+class _JoinedFactory:
+    """`csp.Lines` for a reading made without the line feeds of its tags (`_JoinedLines`); it keeps
+    the offsets, for `_unmarked`."""
+
+    def __init__(self, removed: "list[int]") -> None:
+        self.removed = removed
+
+    def __call__(self, text: str) -> "_JoinedLines":
+        return _JoinedLines(csp.Lines(text), self.removed)
+
+
+def _marker_for(raw_view: str) -> str:
+    """A control character the page does not hold, to stand for a tag's line feed in `_detag`
+    (`_TEXT_LF` unless the page has it; no rewrite of a view touches any of them). A page that
+    holds all of them has no reading that leaves a tag's line feeds out, and is refused."""
+    for marker in _TEXT_LF_CHOICES:
+        if marker not in raw_view:
+            return marker
+    raise ScanTooComplex
+
+
+def _two_readings(
+    marked: str, deadline: "_Deadline | None", marker: str = _TEXT_LF
+) -> "tuple[str, str | None, list[int] | None]":
+    """`(full, joined, removed)` decoded from a `_detag(marker=_TEXT_LF)` view: the reading that keeps the
+    line feeds of the tags, and (None when no tag held one) the reading a DOM has, without them.
+    Each is decoded on its own, as a reference or a rewrite may join differently across them
+    (`&not<b\\n>in;`). `removed` is where the markers stood in `joined` (what `_removed_line_feeds`
+    finds, without the search), if decoding left both readings as they were made, else None."""
+    if marker not in marked:
+        return _decode(marked, deadline), None, None
+    as_lf = marked.replace(marker, "\n")
+    full = _decode(as_lf, deadline)
+    bare = marked.replace(marker, "")
+    joined = _decode(bare, deadline)
+    removed = None
+    if full == as_lf and joined == bare:
+        _check_deadline(deadline)
+        removed = list(itertools.accumulate(map(len, marked.split(marker)[:-1])))
+    return full, joined, removed
+
+
+def _joined(
+    full: str,
+    joined: str,
+    deadline: "_Deadline | None" = None,
+    removed: "list[int] | None" = None,
+) -> "tuple[str, Callable[[str], Any], bool] | None":
+    """The view for `joined` (`_decode`d, `_TEXT_LF` already put back as a line feed), the reading of
+    the page that `full` is with its tags' line feeds left out; None where it is `full`."""
+    if joined == full:
+        return None
+    if removed is None:
+        removed = _removed_line_feeds(full, joined, deadline)
+    if removed is None:  # the text is right and the lines are the reading's own
+        return joined, csp.Lines, True
+    return joined, _JoinedFactory(removed), True
+
+
 def _views(
     text: str,
     deadline: "_Deadline | None" = None,
     depth: int = 0,
     budget: "list | None" = None,
+    dropped: bool = False,
 ) -> "Iterator[tuple[str, Callable[[str], Any], bool]]":
     """The views of `text`, one at a time, each as `(view, line counter, dedupe)`: a view is built
     when asked for, so the caller can scan it and let it go before the next one is made (the
     peak is one view, not all of them). The raw view, the text view, the old-rule view, the
     HTML-only view where a raw-text start tag or a CDATA opener is on the page, and last the
-    attribute values. `dedupe` is False for the last: its line numbers are its own."""
+    attribute values. `dedupe` is False for the last: its line numbers are its own.
+
+    A page with a line feed a browser drops (`_marked_newlines`) is read a second time with each
+    taken out, by the same function with `dropped` (the text it is given is the page with
+    `_DROPPED_LF` where each stood): only the readings that join text across tags, since the
+    raw view, the old rules, the attribute values and the srcdocs are the first reading's."""
+    marked = None if dropped else _marked_newlines(text, deadline)
     raw_view = _dashes_as_hyphen(
         _other_spaces_as_space(_one_line_ending(text, deadline), deadline), deadline
     )
@@ -2850,32 +3176,53 @@ def _views(
     # the HTML-only view differs from the text view only where a raw-text start tag or a CDATA
     # opener is on the page: with none, it would be the same string, so it is not made
     html_only = _RAW_OR_CDATA.search(_markup_view(text, deadline)) is not None
-    yield raw_view, csp.Lines, True
+    if not dropped:
+        yield raw_view, csp.Lines, True
     # made as needed, never held while a view is scanned
     markup = _markup_view(text, deadline)
-    yield _text_view(raw_view, deadline, values, markup), csp.Lines, True
-    del markup  # made again below if needed: not held while the views are scanned
+    marker = _marker_for(raw_view)
+    full, joined, gone = _two_readings(
+        _detag(raw_view, values, deadline, markup, marker=marker), deadline, marker
+    )
+    yield full, csp.Lines, True
+    if joined is not None:
+        other = _joined(full, joined, deadline, gone)
+        if other is not None:
+            yield other
+        del joined, other
+    del full, markup  # made again below if needed: not held while the views are scanned
     # the old rule, decoded with the six invisible characters 51f8d54 knew and with the full
     # list: each pair of a reader and a decode set a reference commit used is used here
-    old_rule = _detag_old(raw_view, deadline)
-    # `_decode_twice` keeps the unescaped string alive while the first view is scanned, so a
-    # non-ASCII page holds one extra page-sized string (up to about 32 MB at the 8 MiB cap):
-    # accepted, for unescaping once instead of twice.
-    for view in _decode_twice(old_rule, deadline, _INVISIBLE_OLD_RE, _INVISIBLE_RE):
-        yield view, csp.Lines, True
-    del old_rule
+    if not dropped:
+        old_rule = _detag_old(raw_view, deadline)
+        # `_decode_twice` keeps the unescaped string alive while the first view is scanned, so a
+        # non-ASCII page holds one extra page-sized string (up to about 32 MB at the 8 MiB cap):
+        # accepted, for unescaping once instead of twice.
+        for view in _decode_twice(old_rule, deadline, _INVISIBLE_OLD_RE, _INVISIBLE_RE):
+            yield view, csp.Lines, True
+        del old_rule
     if html_only:
         markup = _markup_view(text, deadline)
-        yield (
-            _decode(_detag(raw_view, values, deadline, markup, True), deadline),
-            csp.Lines,
-            True,
+        full, joined, gone = _two_readings(
+            _detag(raw_view, values, deadline, markup, True, marker), deadline, marker
         )
-        del markup
+        yield full, csp.Lines, True
+        if joined is not None:
+            other = _joined(full, joined, deadline, gone)
+            if other is not None:
+                yield other
+            del joined, other
+        del full, markup
     markup = _markup_view(text, deadline)
     foster = _may_foster(markup, deadline)
     html_pass = _html_pass_needed(markup)
     if foster or html_pass:
+        # the page with its own line feeds as `_TEXT_LF`, for the readings that leave a tag's out
+        raw_text = (
+            raw_view.replace("\n", _TEXT_LF)
+            if "\n" in raw_view and "<" in raw_view
+            else None
+        )
         # one reading by HTML rules with the foreign and select states classified; scripts
         # running or not only when the page has a `<noscript`
         exact = _template_then_col(markup)
@@ -2892,16 +3239,42 @@ def _views(
             if needs_exact:
                 exact = True
                 break
-            for view in views:
-                yield _decode(view, deadline), csp.Lines, True
-            del view, views
+            fulls = [_decode(view, deadline) for view in views]
+            for full in fulls:
+                yield full, csp.Lines, True
+            if raw_text is not None:
+                made, _ = _detag_html(
+                    raw_text, markup, None, deadline, scripting=scripting
+                )
+                for full, view in zip(fulls, made, strict=True):
+                    joined = _decode(view, deadline).replace(_TEXT_LF, "\n")
+                    other = _joined(full, joined, deadline)
+                    if other is not None:
+                        yield other
+            del views, fulls
         if foster:
             exact = True  # only the tree joins what a table moves (runcove-0cn27.285)
-        if exact:
-            # the tree decides how the page tokenizes: read it as html5lib does, or refuse
-            yield from _exact_views(text, markup, deadline, values, dom_order=foster)
+        # the tree decides how the page tokenizes: read it as html5lib does, or refuse; its text,
+        # in DOM order, joins what the token views cannot (they are padded to the lines their text
+        # began on, which puts back a tag's line feeds). Not in the second reading of a page with a
+        # line feed a browser drops, unless the page has a table: the tree drops that line feed itself
+        # where the tag is in the body, and DOM order joins it, but html5lib keeps it after a tag in
+        # a table's cell, caption or fostered out of it (a browser drops it after any such start
+        # tag), so the marked page, which has no line feed there to keep, is read by the tree too
+        if exact and (not dropped or _TABLE_START.search(markup) is not None):
+            yield from _exact_views(text, markup, deadline, values, dom_order=True)
     del markup
     del raw_view
+    if dropped:
+        return
+    if marked is not None:
+        for view, lines_of, dedupe in _views(
+            marked, deadline, depth, budget, dropped=True
+        ):
+            if dedupe:  # not the attribute values: they are the first reading's
+                view, lines_of = _unmarked(view, lines_of, deadline)
+                yield view, lines_of, True
+        del marked
     attributes = _attribute_view(values, deadline)
     if attributes is not None:
         view, lines = attributes
@@ -2933,6 +3306,12 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     return _collect(shapes, results)
 
 
+# A text a shape cannot match without. `credential_fullwidth_equals` has no literal to start
+# its search on (a `(?i:)` group must be ASCII, and this one holds the fullwidth sign), so it was
+# tried at every position of every page; a page without the sign now skips it with one search.
+_NEEDS_TEXT = {"credential_fullwidth_equals": "\uff1d"}
+
+
 def _read_views(text, deadline, shapes, results, scanned) -> None:
     for index, (view, lines_of, dedupe) in enumerate(_views(text, deadline)):
         if dedupe:
@@ -2948,6 +3327,9 @@ def _read_views(text, deadline, shapes, results, scanned) -> None:
         ):
             if not result.done:
                 _check_deadline(deadline)
+                needed = _NEEDS_TEXT.get(name)
+                if needed is not None and needed not in view:
+                    continue  # a shape that cannot match without this text is not tried
                 _search_view(
                     name,
                     fast_pattern,
