@@ -1706,9 +1706,10 @@ _TABLE_START = re.compile(r"<(?:table|template)", re.IGNORECASE | re.ASCII)
 _TAG_END = r"(?:>|(?:" + _ATTR_PLAIN + r")*+[\t\n\f /]*+>)"
 _BREAK = r"(?=[\t\n\f\r />])"
 # the same, for an end tag the skip passes over: a value (quoted or not) that holds a `<` is refused,
-# so the skip stops at that end tag and the next search starts inside it. A quoted value may run
-# over real markup (`</x a="<tr>...">` where the page's table is inside the quotes), and the walk's
-# resume point never passes a `<` it did not classify; each refusal reads only to the first `<`
+# so the skip stops before that end tag. A quoted value may run over real markup (`</x a="<tr>...">`
+# where the page's table is inside the quotes), so the walk cannot tell where the tokenizer is
+# after it: `_may_foster` answers True there (the HTML reading decides) and never resumes past
+# that `<`; each refusal reads only to the first `<`
 _ATTR_NO_LT = (
     _ATTR_SRC % r""""[^"<]*+"|'[^'<]*+'|(?!["'])(?![^\t\n\f ><]*+<)[^\t\n\f >]*+"""
 )
@@ -1795,9 +1796,10 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
             return True
         at = closed.end()
         # the next search starts where the skip stops, never inside what it skipped (`</p <tr>`:
-        # a table name in an end tag's attributes is not a tag), so no text is read twice
-        # and the skip never passes a `<` in an end tag's value (`_TAG_END_NO_LT`): `</x a="<tr>` stops
-        # it before the tag, so the search starts inside the value, never past real markup in it
+        # a table name in an end tag's attributes is not a tag), so no text is read twice. The skip
+        # does not pass an end tag whose value holds a `<` (`_TAG_END_NO_LT`): it stops before
+        # it, and the loop below answers True for any such end tag other than a table's own (one
+        # of `_OWN_END`), which it leaves to the next search
         pos = at
         while True:
             ticks += 1

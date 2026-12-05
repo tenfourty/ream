@@ -578,6 +578,8 @@ FOSTER_AWS = {
     "after an end tag of a non-table element with a less-than sign in a value": f'<p>AKIA<table><tr><td>x</td></tr></p title="a<b">{AWS[4:]}</table>',
     "after an end tag whose value holds a row and a second end tag's quote": f"<p>AKIA<table><tr><td>x</td></tr></x a='<tr></y b=\"'>{AWS[4:]}\"</table>",
     "after end tags, one with a carriage return before its quote": f'AKIA<table></x a=\r"></p></y b="\'>{AWS[4:]}<textarea>-->',
+    "after an end tag whose unquoted value holds a less-than sign": f"AKIA<table><tr><td>x</td></tr></x a=b<c>{AWS[4:]}</table>",
+    "after an end tag whose unquoted value is a start tag": f"AKIA<table><tr><td>x</td></tr></p a=<tr>{AWS[4:]}</table>",
     "in a colgroup": f"<table><colgroup><col>AKIA<col></colgroup><tr><td>x</td></tr>{AWS[4:]}</table>",
 }
 FOSTER_HEADER = {
@@ -699,6 +701,13 @@ def test_an_innocent_table_with_text_is_still_allowed(page):
         ("<table><tr><td>a</td></tr>&amp;</table>", True),
         ("<table><tr><td>a</td></tr><3</table>", True),
         ("<TABLE><TR><TD>a</TD></TR>A</TABLE>", True),
+        # an end tag after a table, not the table's own: an unquoted value with a `<` is not
+        # skipped (the HTML reading decides), one without is
+        ("<table><tr><td>x</td></tr></x a=b<c></table>", True),
+        ("<table><tr><td>x</td></tr></p a=<tr></table>", True),
+        ("<table><tr><td>x</td></tr></x a=b<c>A</table>", True),
+        ("<table><tr><td>x</td></tr></x a=b></table>", False),
+        ("<table><tr><td>x</td></tr></p a=b c=d></table>", False),
     ],
 )
 def test_which_pages_may_foster(page, fosters):
