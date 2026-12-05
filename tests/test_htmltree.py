@@ -522,3 +522,73 @@ def test_a_token_that_leaves_frameset_ok_lets_a_frameset_replace_the_body(token)
         ).find("body")
         is None
     )
+
+
+# 1 (again). the special foreign elements html5lib lacks: an end tag the spec ignores stops at an
+#    integration point (`desc`, `title`, `mi`, `annotation-xml`...) instead of popping a foreign
+#    element of that name from outside it, so the textarea after it is a real one, in HTML
+_TEXTAREA = "<textarea>&lt;![CDATA[ AKIAQWERTZUIOPASDF2H ]]&gt;</textarea>"
+_SPECIAL_FOREIGN = {
+    "<svg><x><desc><b></x>": "<svg><x><desc><b>{t}</b></desc></x></svg>",
+    "<svg><x><title><i></x>": "<svg><x><title><i>{t}</i></title></x></svg>",
+    "<math><foo><mi><span></foo>": "<math><foo><mi><span>{t}</span></mi></foo></math>",
+    "<math><foo><annotation-xml encoding=text/html><span></foo>": (
+        '<math><foo><annotation-xml encoding="text/html"><span>{t}</span>'
+        "</annotation-xml></foo></math>"
+    ),
+    "<a><svg><a><desc><b></a>": "<a><svg><a><desc><b>{t}</b></desc></a></svg></a>",
+    "<font><math><font><mi><b></font>": (
+        "<font><math><font><mi><b>{t}</b></mi></font></math></font>"
+    ),
+    "<p>a<svg><x><desc><b></x>": "<p>a<svg><x><desc><b>{t}</b></desc></x></svg></p>",
+}
+
+
+@pytest.mark.parametrize("page", sorted(_SPECIAL_FOREIGN))
+def test_an_end_tag_stops_at_an_integration_point_that_is_special(page):
+    assert (
+        _plain(page + _KEY)
+        == "<body>" + _SPECIAL_FOREIGN[page].format(t=_TEXTAREA) + "</body>"
+    )
+
+
+@pytest.mark.parametrize("page", sorted(_SPECIAL_FOREIGN))
+def test_the_scan_finds_a_key_after_an_end_tag_at_a_special_integration_point(page):
+    assert [f.shape for f in scan.scan(page + _KEY)] == ["aws_access_key_id"]
+
+
+# 9 (again). math variants, and the end tags that reach the cell through `closeCell`
+def test_a_math_cell_does_not_end_the_pop_of_a_cell_close():
+    assert _plain("<table><tr><td><math><td><mi><tr>x" + _KEY) == (
+        "<body>x" + _TEXTAREA + "<table><tbody><tr><td><math><td><mi></mi></td></math>"
+        "</td></tr><tr></tr></tbody></table></body>"
+    )
+    assert _plain(
+        "<table><tr><td><math><td><annotation-xml encoding=text/html><tr>x"
+    ) == (
+        '<body>x<table><tbody><tr><td><math><td><annotation-xml encoding="text/html">'
+        "</annotation-xml></td></math></td></tr><tr></tr></tbody></table></body>"
+    )
+
+
+def test_a_math_caption_does_not_end_the_pop_of_a_caption_close():
+    assert _plain("<table><caption><math><caption><mi><tr>x") == (
+        "<body>x<table><caption><math><caption><mi></mi></caption></math></caption>"
+        "<tbody><tr></tr></tbody></table></body>"
+    )
+
+
+def test_an_end_table_or_tbody_closes_the_html_cell_and_caption():
+    cell = "<table>{}<tr><td><svg><td><desc>{}x"
+    assert _plain(cell.format("", "</table>")) == (
+        "<body><table><tbody><tr><td><svg><td><desc></desc></td></svg></td></tr>"
+        "</tbody></table>x</body>"
+    )
+    assert _plain(cell.format("<tbody>", "</tbody>")) == (
+        "<body>x<table><tbody><tr><td><svg><td><desc></desc></td></svg></td></tr>"
+        "</tbody></table></body>"
+    )
+    assert _plain("<table><caption><svg><caption><desc></table>x") == (
+        "<body><table><caption><svg><caption><desc></desc></caption></svg></caption>"
+        "</table>x</body>"
+    )

@@ -485,6 +485,31 @@ def test_each_patch_changes_what_the_scan_finds(monkeypatch, patch):
     assert with_all != without, f"patch {patch} changes nothing the scan finds"
 
 
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<svg><x><desc><b></x>",
+        "<math><foo><mi><span></foo>",
+        "<a><svg><a><desc><b></a>",
+    ],
+)
+def test_the_special_foreign_elements_of_patch_1_change_what_the_scan_finds(
+    monkeypatch, page
+):
+    from ream import htmltree
+
+    page += "<textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>"
+    htmltree._private = None
+    try:
+        assert "aws_access_key_id" in _shapes(page)
+        monkeypatch.setattr(htmltree, "_SPECIAL_SVG", "")
+        monkeypatch.setattr(htmltree, "_SPECIAL_MATHML", "")
+        htmltree._private = None
+        assert "aws_access_key_id" not in _shapes(page)
+    finally:
+        htmltree._private = None
+
+
 # ---- what the owner of a refused page reads ---------------------------------------------------
 
 

@@ -77,13 +77,19 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
      `keygen`, `wbr`, a visible `input`, `hr`, `textarea`, `xmp`, `iframe`, `select`, `body`,
      `template`) were each read in html5lib and set it already.
 
+Item 1 also adds the special foreign elements html5lib lacks (it has only svg `foreignObject`):
+MathML `mi`, `mo`, `mn`, `ms`, `mtext` and `annotation-xml`, svg `desc` and `title`. Without them
+an end tag the spec ignores (`</x>`, and `</a>` or `</font>` out of scope) walked past an
+integration point, popped a foreign element of that name and left html5lib in foreign content
+while a browser stays in HTML.
+
 The other pops by name (`</p>`, a block, `li`, a heading, `applet`/`marquee`/`object`, the table
-end tag) are not patched: each is guarded by a scope test that is namespace-aware and whose
-boundary list includes every element that can hold such a foreign element open under an
-integration point (`desc`, `foreignObject`, `annotation-xml`, `mi`...); the table scope is the one
-whose boundaries are only `html`, `table` and `template`, which is why 12 and the clears (item 10)
-are needed. That is an argument, not a proof, and a new row in `tests/test_htmltree.py` is the way
-to show it wrong.
+end tag) are not patched: each is guarded by a scope test that is namespace-aware, and the
+boundary list of the default scope has every element that can hold such a foreign element open
+under an integration point (`desc`, `foreignObject`, `annotation-xml`, `mi`...); the table scope
+is the one whose boundaries are only `html`, `table` and `template`, which is why 12 and the
+clears (item 10) are needed. That is an argument, not a proof, and a new row in
+`tests/test_htmltree.py` is the way to show it wrong.
 
 Not patched, and so a limit of this parse (the scan names them in its own docstring): `<template for>`
 and fragment parsing.
@@ -365,6 +371,12 @@ _SPECIAL_ADDED = (
     "details dir figcaption hgroup keygen main search source summary template track"
 )
 _SPECIAL_REMOVED = "command image isindex"
+# special foreign elements html5lib lacks (13.2.4.2; it has only svg `foreignObject`): an end tag
+# stops at them, so it cannot pop a foreign element of the same name from outside the integration point
+_MATHML = "http://www.w3.org/1998/Math/MathML"
+_SVG = "http://www.w3.org/2000/svg"
+_SPECIAL_MATHML = "mi mo mn ms mtext annotation-xml"
+_SPECIAL_SVG = "desc title"
 # 13.2.6.3: "generate implied end tags", and the thorough list for `</template>`
 _IMPLIED = frozenset(
     ["dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"]
@@ -540,6 +552,8 @@ def _patch() -> dict:
             t for t in special if t[0] != _HTML or t[1] not in _SPECIAL_REMOVED.split()
         }
         special |= {(_HTML, n) for n in _SPECIAL_ADDED.split()}
+        special |= {(_MATHML, n) for n in _SPECIAL_MATHML.split()}
+        special |= {(_SVG, n) for n in _SPECIAL_SVG.split()}
     special.add((_HTML, RELAXED_SELECT))  # item 7
     names = dict(html5parser.__dict__, specialElements=frozenset(special))
     private = types.FunctionType(
