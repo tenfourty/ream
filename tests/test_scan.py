@@ -2251,6 +2251,9 @@ def _n(body):
         "<td>~P~:</td>\n<td>{v}</td>".replace("</td>\n<td>", " "),
         "~P~:&nbsp;{v}",
         "~P~:</td><td>{v}</td>",  # the text view joins the cells
+        '~P~: "Ab(9{v}"',
+        "~P~: '{v}(9)'",
+        "~P~: {v} # was SecureRandom.hex(16)",
         '"~P~": "&Xk9fakeNotReal"',
         '"~P~": "!Xk9fakeNotReal"',
         '"~P~": "*Xk9fakeNotReal"',
@@ -2299,6 +2302,11 @@ def test_the_bare_colon_password_value_may_be_a_digit_or_a_symbol_run(value):
         "~P~: *****",
         "~P~: ********1",
         "~P~: !vault2026x",
+        "~P~: SecureRandom.hex(16)",
+        "~P~: os.environ.get(DB_PW2)",
+        "~P~: gen_pw(12)",
+        "~P~: generate_a_pw(12)",
+        "~P~: Settings.fetch_secret9(1)",
         '"~P~": "${DB_PW2}"',
         '~P~: "$DB_PW2xx"',
         "~P~: '<Xk9fakeNotReal>'",
@@ -2323,6 +2331,12 @@ def test_prose_types_references_and_placeholders_after_a_bare_colon_are_not_refu
     assert "password_colon_value" not in [f.shape for f in scan.scan(_n(body))]
 
 
+def test_a_long_unquoted_bare_colon_value_is_still_refused():
+    assert "password_colon_value" in [
+        f.shape for f in scan.scan(_n("~P~: " + "a1" * 300))
+    ]
+
+
 def test_a_bare_colon_password_finding_never_carries_the_value():
     finding = scan.scan(_n(f"~P~: {_COLON_VALUE}"))[0]
     assert _COLON_VALUE not in repr(finding)
@@ -2341,6 +2355,8 @@ def test_the_bare_colon_password_shape_stays_linear_on_hostile_bodies():
         "~P~" + " " * mib + ":",
         "~P~:" + " " * mib + "x",
         "~P~: 1" * (mib // 11),
+        "~P~:1" * (mib // 10) + "(",
+        ("~P~: " + "a1" * 4000 + "(") * 100,
     ):
         start = time.perf_counter()
         scan.scan(_n(body))
