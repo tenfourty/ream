@@ -425,6 +425,7 @@ PATCH_PAGES = {
     + "<frameset><template><command>",
     8: "<svg><![CDATA[x]]></svg><p>x<template><col><textarea></template>" + _KS,
     9: f"<div><template><tr>{AWS[4:]}<td>AKIA</td></tr></template></div><p>q</p>",
+    10: f"<table><tr><math><template><mtext>AKIA<tr><td>x</td></tr>{AWS[4:]}",
 }
 _PATCH_SHAPE = {8: "rsa_private_key_header"}
 
@@ -632,7 +633,18 @@ def test_the_foster_rows_with_a_declarative_shadow_root_are_found_too():
     assert HEADER <= _shapes(page), page
 
 
-@pytest.mark.parametrize("page, shapes", FOSTER_PAGES.values(), ids=list(FOSTER_PAGES))
+# a row whose end tag holds a line end is found by the view that leaves a tag's line feeds out
+# (runcove-0cn27.306, `TAG_LINE_PAGES`) with no foster reading at all
+_FOUND_WITHOUT_FOSTER = {
+    "after end tags, one with a carriage return before its quote",
+}
+
+
+@pytest.mark.parametrize(
+    "page, shapes",
+    [v for k, v in FOSTER_PAGES.items() if k not in _FOUND_WITHOUT_FOSTER],
+    ids=[k for k in FOSTER_PAGES if k not in _FOUND_WITHOUT_FOSTER],
+)
 def test_each_foster_row_is_missed_without_the_foster_reading(
     monkeypatch, page, shapes
 ):
@@ -1081,3 +1093,227 @@ def test_whenever_html5lib_fosters_a_page_of_the_fake_tag_family_the_check_says_
     assert len(pages) > 1000
     assert checked > 500, checked
     assert missed == 0
+
+
+# ---- runcove-0cn27.306: a dropped line feed, a tag's line feeds, CDATA in an integration point
+# A key a browser's DOM holds whole and a reading of the page's text in source order does not: the
+# line feed a browser drops after `<pre>`, `<listing>` and `<textarea>` (13.2.6.4.7), a line feed
+# inside a tag (`_detag` keeps it, for the line numbers), a CDATA section Chromium reads as a
+# bogus comment, and a MathML `template` that html5lib's row clearing stopped at.
+LF_PAGES = {
+    "textarea": f"AKIA<textarea>\n{AWS[4:]}</textarea>",
+    "pre": f"AKIA<pre>\n{AWS[4:]}</pre>",
+    "listing": f"AKIA<listing>\n{AWS[4:]}</listing>",
+    "carriage return and line feed": f"AKIA<pre>\r\n{AWS[4:]}</pre>",
+    "carriage return": f"AKIA<pre>\r{AWS[4:]}</pre>",
+    "reference": f"AKIA<pre>&#10;{AWS[4:]}</pre>",
+    "hex reference": f"AKIA<textarea>&#x0A;{AWS[4:]}</textarea>",
+    "named reference": f"AKIA<listing>&NewLine;{AWS[4:]}</listing>",
+    "tag with attributes": f'AKIA<pre class="a>b" id=x\n>\n{AWS[4:]}</pre>',
+    "textarea in a row": f"<p>AKIA<table><tr><textarea>\n{AWS[4:]}</textarea>",
+    "pre in a table": f"AKIA<table><pre>\n{AWS[4:]}</pre></table>",
+    "pre in a template": f"AKIA<template><tr><pre>\n{AWS[4:]}</pre></tr></template>",
+    "pre after an svg": f"<svg>AKIA<pre>\n{AWS[4:]}</pre>",
+    "pre in mtext": f"<math><mtext>AKIA<pre>\n{AWS[4:]}</pre>",
+    "textarea after a table": f"AKIA<table><tr></tr></table><textarea>\n{AWS[4:]}",
+    "no end tag": f"AKIA<textarea>\n{AWS[4:]}",
+}
+LF_HEADER = f"{H1}<pre>\n{H2}</pre>"
+TAG_LINE_PAGES = {
+    "name and attribute": f"AKIA<b\nclass=x>{AWS[4:]}",
+    "before the end": f"AKIA<b class=x\n>{AWS[4:]}",
+    "in a value": f'AKIA<td title="x\ny">{AWS[4:]}',
+    "in a value with tags": f'AKIA<td title="<script>\n<form>"\'>{AWS[4:]}',
+    "carriage return": f"AKIA<b\r>{AWS[4:]}",
+    "form feed": f"AKIA<b\f>{AWS[4:]}",
+    "comment": f"AKIA<!--\n-->{AWS[4:]}",
+    "end tag": f"AKIA</p\r>{AWS[4:]}",
+    "after a table": f"AKIA<table></table a='<td>'></3 a=\"<\"></p\r>{AWS[4:]}",
+    "in a table": f'AKIA<table><tr><td title="<script></template>\f<form></y b="\'>{AWS[4:]}<td><? ',
+    "in a noscript page": f"<noscript></noscript>AKIA<b\n>{AWS[4:]}",
+    "in a page with an svg": f'<svg><desc></svg><style>a<b x="</style>AKIA<b\n>{AWS[4:]}',
+    "in a page with a select": f"<select><option>x</select>AKIA<b\n>{AWS[4:]}",
+    "in a page with a table that fosters": f"<table>x</table>AKIA<b\n>{AWS[4:]}",
+}
+CDATA_PAGES = {
+    "mtext": f"<math><mtext>AKIA<![CDATA[x]]>{AWS[4:]}",
+    "svg desc": f"<svg><desc>AKIA<![CDATA[x]]>{AWS[4:]}",
+    "foreignObject": f"<svg><foreignObject>AKIA<![CDATA[x]]>{AWS[4:]}",
+    "annotation-xml": f"<math><annotation-xml encoding=text/html>AKIA<![CDATA[x]]>{AWS[4:]}",
+    "mtext in a table": f"<table><tr><math><mtext>AKIA<![CDATA[x]]>{AWS[4:]}",
+    "mtext in a table, with a row": f"<table><tr><math><mtext>AKIA<![CDATA[x]]><tr><td>y</td></tr>{AWS[4:]}</mtext></math></table>",
+}
+TEMPLATE_PAGES = {
+    "math template, a row in mtext": "<!-- <tr> --><table><tr><math><svg>--!></x a='<'><template></x a='<'><mtext>AKIA<tr><td>x</td></tr>"
+    + AWS[4:]
+    + "<tbody>",
+    "math template under a table": "<textarea><tr></textarea><table><math><template> <mtext></x a='<'>-->AKIA<tr><td>x</td></tr>"
+    + AWS[4:]
+    + "</svg>",
+    "svg template": f"<table><tr><svg><template><desc>AKIA<tr><td>x</td></tr>{AWS[4:]}",
+}
+JOIN_PAGES = {**LF_PAGES, **TAG_LINE_PAGES, **CDATA_PAGES, **TEMPLATE_PAGES}
+
+
+@pytest.mark.parametrize("page", JOIN_PAGES.values(), ids=list(JOIN_PAGES))
+def test_a_key_the_dom_joins_across_a_dropped_or_a_tag_s_line_feed_is_found(page):
+    _found(page)
+
+
+def test_a_private_key_header_split_by_a_dropped_line_feed_is_found():
+    _found_header(LF_HEADER)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        f"AKIA<pre>\n\n{AWS[4:]}</pre>",  # one line feed only
+        f"AKIA<pre><b>\n{AWS[4:]}</b></pre>",  # not the next token
+        f"AKIA<pre><!--c-->\n{AWS[4:]}</pre>",
+        f"AKIA<pre> \n{AWS[4:]}</pre>",
+        f"AKIA<div>\n{AWS[4:]}</div>",  # not one of the three
+    ],
+)
+def test_a_line_feed_a_browser_keeps_still_splits_the_key(page):
+    assert "aws_access_key_id" not in _shapes(page)
+
+
+@pytest.mark.parametrize(
+    "page, marked",
+    [
+        ("<pre>\nx", "<pre>M" + "x"),
+        ("<PRE\n>\nx", "<PRE\n>Mx"),
+        ("<textarea>\r\nx", "<textarea>Mx"),
+        ("<listing>\rx", "<listing>Mx"),
+        ("<listing>&#10;x", "<listing>Mx"),
+        ("<pre>&#x000a;x", "<pre>Mx"),
+        ("<pre>&NewLine;x", "<pre>Mx"),
+        (
+            '<pre title=">">\nx',
+            '<pre title=">">Mx',
+        ),  # the `>` in a value is not the tag's end
+        ("<pre>\n\nx", "<pre>M\nx"),  # one only
+        ("<pre>\nx<pre>\ny", "<pre>Mx<pre>My"),
+        ("<pre ", None),  # no `>`: nothing follows if it is a tag
+        ("<pre a='x\n", None),
+        ("<pre>x\n", None),
+        ("<pre><code>\nx", None),
+        ("<pre>&#100;x", None),  # `d`
+        ("<pre>&lt;x", None),
+        ("<prefix>\nx", None),
+        ("<p>\nx", None),
+        ("", None),
+    ],
+)
+def test_a_line_feed_after_the_start_tag_of_a_pre_a_listing_or_a_textarea_is_marked(
+    page, marked
+):
+    want = marked.replace("M", scan._DROPPED_LF) if marked else None
+    assert scan._marked_newlines(page, None) == want
+
+
+def test_a_page_of_tags_that_run_over_each_other_is_refused_at_once():
+    # a quote opened in each tag and closed in the next: every try reads on to the end
+    page = "<pre a='" * 40_000 + "'>x"
+    start = time.perf_counter()
+    with pytest.raises(scan.ScanTooComplex):
+        scan._marked_newlines(page, None)
+    assert time.perf_counter() - start < 5.0
+
+
+def test_a_page_of_start_tags_with_no_line_feed_after_them_is_not_read_at_length():
+    page = "<pre>x</pre>" * 40_000
+    start = time.perf_counter()
+    assert scan._marked_newlines(page, None) is None
+    assert time.perf_counter() - start < 5.0
+
+
+def test_a_page_with_a_pre_and_its_line_feed_is_read_a_second_time_without_it():
+    views = [view for view, _, _ in scan._views("<p>a</p><pre>\nb</pre>")]
+    assert any("a\nb" in view or "ab" in view for view in views)
+    assert not any(scan._DROPPED_LF in view for view in views)
+    assert any(
+        "<pre>\nb</pre>" in view for view in views
+    )  # the raw view is the first's
+    assert (
+        sum("ab" in view for view in views) >= 1
+    )  # `a` and `b` joined: the line feed is gone
+
+
+def test_the_lines_of_a_finding_after_a_dropped_line_feed_are_the_pages():
+    page = f"a\n<pre>\nb</pre>\n<pre>\nc</pre>\nAKIA<pre\n>\n{AWS[4:]}</pre>\n{AWS}"
+    lines = {f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"}
+    assert lines == {6, 9}, lines
+    lines = {f.line for f in scan._scan(f"x\n<pre>\nA{AWS}", None)}
+    assert lines == {3}
+
+
+def test_a_dropped_line_feed_and_a_tag_s_line_feed_are_both_left_out_of_a_reading():
+    page = f"AKIA<b\n><pre>\n{AWS[4:]}</pre>"
+    _found(page)
+    assert {f.line for f in scan._scan(page, None)} == {1}
+
+
+def test_a_key_split_by_cdata_in_an_integration_point_is_found_only_when_it_is_read_both_ways(
+    monkeypatch,
+):
+    page = CDATA_PAGES["mtext in a table, with a row"]
+    _found(page)
+    # without the reading as a bogus comment the section reads it as text: `AKIAx`, then the key
+    monkeypatch.setattr(scan, "_FOREIGN_START", scan.re.compile("(?!)"))
+    assert "aws_access_key_id" not in _shapes(page)
+
+
+def test_the_cdata_readings_are_two_parses_and_count_twice_against_the_input_cap(
+    monkeypatch,
+):
+    page = CDATA_PAGES["mtext"]
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", len(page) * 2 - 1)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(page, None)
+
+
+def test_the_text_of_a_page_that_keeps_a_tag_s_line_feed_has_the_line_of_the_page():
+    # the key is on line 4 of the page; the view that leaves the tags' line feeds out has fewer
+    # lines before it, and says 4 all the same: one finding, on one line
+    page = f"a\n<b\n>\nAKIA<b\n>{AWS[4:]}"
+    lines = {f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"}
+    assert lines == {4}
+    page = f'x\n<p\n>\n<noscript></noscript>\nAKIA<b title="q\nr">{AWS[4:]}'
+    lines = {f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"}
+    assert lines == {5}
+
+
+@pytest.mark.parametrize(
+    "full, joined, removed",
+    [
+        ("ab\ncd", "abcd", [2]),
+        ("ab\ncd\nef", "ab\ncdef", [5]),
+        ("a\n\nb", "a\nb", [2]),
+        ("a\nb\n", "ab", [1, 2]),
+        ("\n\nab", "ab", [0, 0]),
+        ("ab", "ab", []),
+        ("a\nb", "a\nb", []),
+    ],
+)
+def test_the_line_feeds_a_joined_reading_lacks_are_found(full, joined, removed):
+    assert scan._removed_line_feeds(full, joined) == removed
+
+
+@pytest.mark.parametrize(
+    "full, joined", [("abc", "abd"), ("ab", "a\nb"), ("a\nb", "ac")]
+)
+def test_a_reading_that_is_not_the_other_less_line_feeds_has_no_map(full, joined):
+    assert scan._removed_line_feeds(full, joined) is None
+
+
+def test_the_lines_of_a_joined_reading_count_the_line_feeds_taken_out():
+    lines = scan._JoinedLines(scan.csp.Lines("abcdef"), [2, 4])
+    assert [lines.of(offset) for offset in (0, 1, 2, 3, 4, 5)] == [
+        1,
+        1,
+        2,
+        2,
+        3,
+        3,
+    ]

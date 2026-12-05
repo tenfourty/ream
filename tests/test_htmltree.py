@@ -269,3 +269,65 @@ def test_the_adoption_agency_with_a_template_foster_parent_appends():
 def test_a_page_the_adoption_agency_fosters_into_a_template_scans_clean():
     page = "<table><tr><td><template><tr><a>x<p>y</a><td>z</td></tr></template></td></tr></table>"
     assert scan.scan(page) == []
+
+
+# 10. "clear the stack back to a table row context" stops at an HTML element only (13.2.6.4.14).
+#     html5lib stopped at a MathML `template` and held the next row's tags inside the math, where
+#     Chromium pops it (checked in Chromium 1217: the key below reads whole there)
+def test_a_foreign_template_does_not_stop_the_clearing_of_the_stack_to_a_row():
+    tree = htmltree.parse(
+        "<table><tr><math><template><mtext>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE",
+        scan._Deadline(10.0, 30.0),
+        patched=True,
+    )
+    assert "AKIAIOSFODNN7EXAMPLE" in scan._dom_texts(tree, None)[0]
+
+
+def test_an_html_template_still_stops_the_clearing_of_the_stack_to_a_row():
+    out = _whole("<template><tr><td>a</td></tr><tr><td>b</td></tr></template>")
+    assert out.count("<tr>") == 2 and out.index("</template>") > out.rindex("</tr>"), (
+        out
+    )
+
+
+# 11. `<![CDATA[` in an integration point: a section to the specification, a bogus comment to
+#     Chromium (`parse(cdata_comment=True)`)
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<math><mtext>AKIA<![CDATA[x]]>IOS",
+        "<math><mi>AKIA<![CDATA[x]]>IOS",
+        "<svg><desc>AKIA<![CDATA[x]]>IOS",
+        "<svg><title>AKIA<![CDATA[x]]>IOS",
+        "<svg><foreignObject>AKIA<![CDATA[x]]>IOS",
+        "<math><annotation-xml encoding=text/html>AKIA<![CDATA[x]]>IOS",
+    ],
+)
+def test_cdata_in_an_integration_point_is_a_section_or_a_comment_as_asked(page):
+    def text(**kwargs):
+        tree = htmltree.parse(page, scan._Deadline(10.0, 30.0), patched=True, **kwargs)
+        return scan._dom_texts(tree, None)[0]
+
+    assert text() == "AKIAxIOS"
+    assert text(cdata_comment=True) == "AKIAIOS"
+
+
+@pytest.mark.parametrize(
+    "page", ["<svg>AKIA<![CDATA[x]]>IOS", "<math><mrow>AKIA<![CDATA[x]]>IOS"]
+)
+def test_cdata_elsewhere_in_foreign_content_is_a_section_either_way(page):
+    tree = htmltree.parse(
+        page, scan._Deadline(10.0, 30.0), patched=True, cdata_comment=True
+    )
+    assert scan._dom_texts(tree, None)[0] == "AKIAxIOS"
+
+
+def test_the_bogus_comment_of_a_cdata_section_ends_at_its_first_greater_than():
+    # `]]>` is not where it ends: the `>` inside is, and what follows is markup
+    tree = htmltree.parse(
+        "<math><mtext>A<![CDATA[>B<b>C</b>]]>D",
+        scan._Deadline(10.0, 30.0),
+        patched=True,
+        cdata_comment=True,
+    )
+    assert scan._dom_texts(tree, None)[0] == "ABC]]>D"
