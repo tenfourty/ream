@@ -1706,7 +1706,7 @@ def _defang_huge_decimal_charrefs(
 # `&#10;`, `&#x0a;` (with or without the semicolon, but never the prefix of a
 # longer number such as `&#100`) and the named `&NewLine;`.
 _ENCODED_NEWLINE = re.compile(
-    r"&#0*10(?:;|(?![0-9]))|&#[xX]0*[aA](?:;|(?![0-9a-fA-F]))|&NewLine;"
+    r"&#0*+10(?:;|(?![0-9]))|&#[xX]0*+[aA](?:;|(?![0-9a-fA-F]))|&NewLine;"
 )
 
 
@@ -1891,13 +1891,14 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
 _LF_START = re.compile(
     r"<(?:pre|listing|textarea)(?=[\t\n\f\r />])", re.IGNORECASE | re.ASCII
 )
-_LF_AFTER_SRC = r"\n|&(?:#0*10(?![0-9]);?|#[xX]0*[aA](?![0-9A-Fa-f]);?|NewLine;)"
-# `_LF_START`, then (group 1) the rest of the tag and (group 2) the line feed after it, each unset
-# where it is not there: one match for each such tag, with no second call to read the rest
-_LF_TAG_AND_LF = re.compile(
-    _LF_START.pattern + r"(?:(?=(" + _TAG_END + r")((?-i:" + _LF_AFTER_SRC + r"))?))?",
-    re.IGNORECASE | re.ASCII,
+_LF_AFTER_SRC = r"\n|&(?:#0*+10(?![0-9]);?|#[xX]0*+[aA](?![0-9A-Fa-f]);?|NewLine;)"
+# `_LF_START`, then (group 1) the rest of the tag, unset where it has no end: one match for each such
+# tag. The line feed after the end is read once for each DISTINCT end (`_LF_AFTER`, below), because
+# many tags can share one end and each read of a long run of zeros in a reference is a read of it again
+_LF_TAG = re.compile(
+    _LF_START.pattern + r"(?:(?=(" + _TAG_END + r")))?", re.IGNORECASE | re.ASCII
 )
+_LF_AFTER = re.compile(_LF_AFTER_SRC, re.ASCII)
 # stands in the page for each line feed a browser drops, so a view of the page keeps where it was
 # (`_unmarked`): a control character, which no rewrite of a view touches
 _DROPPED_LF = "\x02"
@@ -1920,12 +1921,19 @@ def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
     size = len(text)
     spent, allowed = 0, 8 * size + 65536
     cuts: dict[int, int] = {}  # where a cut starts -> where it ends
-    for n, found in enumerate(_LF_TAG_AND_LF.finditer(text)):
-        tag_end, gone = found.regs[1][1], found.regs[2][1]
+    seen: set[int] = (
+        set()
+    )  # tag ends whose line feed is read: the runs after distinct ends do not overlap
+    for n, found in enumerate(_LF_TAG.finditer(text)):
+        tag_end = found.regs[1][1]
         read = (tag_end if tag_end >= 0 else size) - found.start()
+        if tag_end >= 0 and tag_end not in seen:
+            seen.add(tag_end)
+            after = _LF_AFTER.match(text, tag_end)
+            if after:
+                cuts[tag_end] = after.end()
+                read += after.end() - tag_end
         spent += read
-        if gone >= 0:
-            cuts[tag_end] = gone
         # the clock and the bound are asked after a match that read far (a tag with no end reads to
         # the page's end, so one match is a reading of the whole page) and after every 256th, so no
         # run of matches goes long unchecked and a page of a million short tags pays little for it
