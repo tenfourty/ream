@@ -1947,3 +1947,19 @@ the same path later; publishing these two does not reveal them.
 them private for now.
 
 **Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 4 Dec 2026.
+
+## The secret-scan fix for disguised private-key headers is released (5 Dec 2026)
+
+**Chosen:** the fix for private-key headers written in disguised ways is published now. It had run in
+production on the hand-pinned private image since 5 Dec 2026, 03:31Z, was proven there, and security
+retested it live and passed it. Public `main` moved by a fast-forward to that image's commit merged with
+public `main` (69e0b8b), not to the private copy's `main`: the private `main` already carries two later scan
+fixes that are not yet live, and they stay private until their own rollout, retest and release question.
+The push went from a fresh clone holding no `sec/*` refs, so the working clone's unreleased branches stay
+in place, and the pre-push guard still ran there. Production then returns to public images through the usual
+ream-homelab pin, merged by hand (runbook `docs/agent/runbooks/embargoed-fix.md`, step 6).
+
+**Not chosen:** holding it to release it together with the three scan fixes still in retest, which would
+have kept production on a hand-pinned private image for longer.
+
+**Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 5 Dec 2026.

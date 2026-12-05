@@ -140,7 +140,9 @@ jobs:
     # 45, not 30: test_shots_offline.py adds ~10 min to the browser step (run 60677,
     # 16 Nov 2026: the step took 17:42, then the SQLite suite was cut off at 80%).
     # 60, not 45: a passing run took 41 min on 19 Nov 2026.
-    timeout-minutes: 60
+    # 90, not 60: on 5 Dec 2026 (runs 121527 and 121891) every test passed but the job was cut off
+    # at 60 min: the browser step took 38 min and the scaling step 15, before the SQLite suite.
+    timeout-minutes: 90
     # Public repo only, named (see `test`); skipped in the private copy.
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
     services:
