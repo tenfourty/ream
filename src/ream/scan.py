@@ -2486,6 +2486,9 @@ def _views(
     # the old rule, decoded with the six invisible characters 51f8d54 knew and with the full
     # list: each pair of a reader and a decode set a reference commit used is used here
     old_rule = _detag_old(raw_view, deadline)
+    # `_decode_twice` keeps the unescaped string alive while the first view is scanned, so a
+    # non-ASCII page holds one extra page-sized string (up to about 32 MB at the 8 MiB cap):
+    # accepted, for unescaping once instead of twice.
     for view in _decode_twice(old_rule, deadline, _INVISIBLE_OLD_RE, _INVISIBLE_RE):
         yield view, csp.Lines, True
     del old_rule
