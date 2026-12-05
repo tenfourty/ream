@@ -490,7 +490,9 @@ def _suppressing_docs(monkeypatch, reading):
     if reading in ("text view", "html-only view"):
         original = scan._detag
 
-        def detag(text, values=None, deadline=None, markup=None, only=False):
+        def detag(
+            text, values=None, deadline=None, markup=None, only=False, marker="\n"
+        ):
             if bool(only) == (reading == "html-only view"):
                 if reading == "html-only view" and values is not None:
                     # a tag holding a `<` is read by the tag reader whatever its names, and the
@@ -498,8 +500,10 @@ def _suppressing_docs(monkeypatch, reading):
                     # (`_AttributeValues.first`); this reading, without its `srcdoc` code, adds
                     # no document from it and must not take it from the readings that do
                     values = _NeverFirst(values)
-                return without_docs(original, text, values, deadline, markup, only)
-            return original(text, values, deadline, markup, only)
+                return without_docs(
+                    original, text, values, deadline, markup, only, marker
+                )
+            return original(text, values, deadline, markup, only, marker)
 
         monkeypatch.setattr(scan, "_detag", detag)
     elif reading == "html pass":
