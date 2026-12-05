@@ -250,7 +250,9 @@ def test_the_packaged_shapes_file_passes_every_load_time_guard():
     assert [name for name, _ in scan.parse_shapes(text)] == [
         name for name, _ in scan.SHAPES
     ]
-    assert len(scan.SHAPES) == 27  # +1 Slack token, 24 Sep 2026 (homelab-ij8.2)
+    assert (
+        len(scan.SHAPES) == 29
+    )  # +2 key-field shapes (runcove-0cn27.277); +1 Slack token, 24 Sep 2026
 
 
 # --- performance: each view is scanned once per shape, not once per line
@@ -350,6 +352,14 @@ SHAPE_FIXTURES: dict[str, tuple[str, str]] = {
     "preshared_key_field": (
         "PresharedKey = FAKEBASE64KEYDATA",
         "PresharedKeys rotate weekly",
+    ),
+    "key_field_fullwidth_equals": (
+        "PrivateKey \uff1d FAKEBASE64KEYDATA",
+        "PrivateKeystore \uff1d is a name",
+    ),
+    "key_field_secret": (
+        "PrivateKey: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfG=",
+        "the private key is stored in the vault",
     ),
     "credential_set_literal": (
         "the credential-set fake-creds-01 was rotated",
@@ -1452,7 +1462,7 @@ def test_a_shape_anchored_on_an_operator_still_fires_with_a_defang_right_after_i
     only here and only at this position; this is that finding made
     permanent."""
     positive, _ = SHAPE_FIXTURES[name]
-    operator_end = positive.index("=") + 1
+    operator_end = max(positive.find("="), positive.find("\uff1d")) + 1
     injected = positive[:operator_end] + _BIG_DEFANG_RUN + positive[operator_end:]
     findings = scan.scan(injected)
     assert any(f.shape == name for f in findings), (
@@ -1495,7 +1505,7 @@ def _property_corpus() -> list[str]:
         corpus.append(positive)
         corpus.append(_charref_encode(positive))
         if "=" in positive:
-            operator_end = positive.index("=") + 1
+            operator_end = max(positive.find("="), positive.find("\uff1d")) + 1
             corpus.append(
                 positive[:operator_end] + _BIG_DEFANG_RUN + positive[operator_end:]
             )
@@ -2695,3 +2705,439 @@ def test_tags_are_read_without_the_dash_rewrite_and_without_raw_text_in_the_html
     cdata = "<![CDATA[a>b]]>"
     assert scan._detag(cdata, None, None, cdata, True) == "b]]>"
     assert scan._detag(cdata, None, None, cdata) == "a>b"
+
+
+# --- a key after a placeholder, and the other spellings of a key field (runcove-0cn27.277) ---
+
+_WG = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfG="  # 44 characters, WireGuard-shaped, fake
+assert len(_WG) == 44
+
+_PLACEHOLDER_THEN_KEY = [
+    "PrivateKey = xxxxxxxx {K}",
+    "PrivateKey=REDACTED,{K}",
+    "PrivateKey = ${{WG_KEY}} {K}",
+    "<p>PrivateKey = <your-key> {K}</p>",
+    "PrivateKey = <your-key> {K}",
+    "PrivateKey = {{{{ vault_key }}}} {K}",
+    "PrivateKey = &lt;your-key&gt; {K}",
+    "PresharedKey = xxxxxxxx {K}",
+    "password=xxxxxxxx {K}",
+    "password=${{PW}} {K}",
+    "PrivateKey = xxxxxxxx" + " " * 300 + "{K}",
+    "PrivateKey = xxxxxxxx\t{K}",
+    "PrivateKey = xxxxxxxx ${{A}} {K}",
+    'PrivateKey = xxxxxxxx "{K}"',
+]
+
+_OTHER_SPELLINGS = [
+    "PrivateKey := {K}",
+    "PrivateKey: = {K}",
+    "Private Key = {K}",
+    "private_key = {K}",
+    "private-key = {K}",
+    "Preshared Key = {K}",
+    "preshared_key = {K}",
+    'preshared-key="{K}"',
+    '{{"PrivateKey": "{K}"}}',
+    '{{"private_key": "{K}"}}',
+    "PrivateKey: {K}",
+    "PresharedKey: {K}",
+    '"PrivateKey" = "{K}"',
+    "private_key: '{K}'",
+    "| PrivateKey | = | {K} |",
+    "| PrivateKey | {K} |",
+    "|PrivateKey|{K}|",
+    "<dt>PrivateKey</dt><dd>{K}</dd>",
+    "<td>PrivateKey</td><td>{K}</td>",
+    "PrivateKey ＝ {K}",
+    "PrivateKey＝{K}",
+    "wg set %i private-key <(echo {K})",
+    "wg set wg0 private-key /dev/stdin <<< {K}",
+]
+
+
+@pytest.mark.parametrize("body", _PLACEHOLDER_THEN_KEY + _OTHER_SPELLINGS)
+def test_a_wireguard_key_is_refused_however_the_field_is_spelled(body):
+    assert scan.scan(body.format(K=_WG)) != []
+
+
+_PLACEHOLDER_ONLY = [
+    "PrivateKey = xxxxxxxx",
+    "PrivateKey = ${WG_KEY}",
+    "PrivateKey = <your-key>",
+    "PrivateKey = <your-key-here-as-a-long-placeholder-name>",
+    "PrivateKey=REDACTED",
+    "PrivateKey = {{ vault_key }}",
+    "PrivateKey = &lt;your-key&gt;",
+    "<p>PrivateKey = <your-key></p>",
+    "<p>PrivateKey = &lt;your-key&gt; (from the vault)</p>",
+    "PrivateKey = xxxxxxxx  # replace with your own key from the vault",
+    "PresharedKey = xxxxxxxx",
+    "password=xxxxxxxx",
+    "password=${PW}",
+    "password=<your-password>",
+    "password=xxxxxxxx and then some prose about rotating credentials",
+    '{"PrivateKey": "xxxxxxxx"}',
+    '{"PrivateKey": "<your-key>"}',
+    '{"private_key": "${WG_KEY}"}',
+    "PrivateKey: xxxxxxxx",
+    "PrivateKey: <your-key>",
+    "PrivateKey: ${WG_KEY}",
+    '"PrivateKey" = "xxxxxxxx"',
+    '"PrivateKey" = "<your-key>"',
+    "PrivateKey := <your-key>",
+    "Private Key = <your-key>",
+    "private_key = xxxxxxxx",
+    "private-key = ${WG_KEY}",
+    "| PrivateKey | = | xxxxxxxx |",
+    "| PrivateKey | <your-key> |",
+    "<dt>PrivateKey</dt><dd>xxxxxxxx</dd>",
+    "PrivateKey ＝ <your-key>",
+    "wg set %i private-key <(echo <your-key>)",
+    "wg set wg0 private-key /dev/stdin <<< xxxxxxxx",
+    "the private key is stored in the vault",
+    "Private Key: stored in the vault, never in the repo",
+    "Your private key must be kept secret.",
+    "| Private key | rotated quarterly by the platform team |",
+    "<dt>Private key</dt><dd>kept offline in the safe</dd>",
+    "private_key is read from the environment at start-up",
+    "the private-key file is mode 0600",
+]
+
+
+@pytest.mark.parametrize("body", _PLACEHOLDER_ONLY)
+def test_a_placeholder_alone_or_plain_prose_about_a_key_is_allowed(body):
+    assert scan.scan(body) == []
+
+
+_LONG = 50_000
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "PrivateKey = xxxxxxxx " * (_LONG // 22),
+        "password=xxxxxxxx " * (_LONG // 18),
+        "PrivateKey = <a> " * (_LONG // 17),
+        "private key " * (_LONG // 12),
+        "private_key" + " " * _LONG + "x",
+        "private-key:" + " " * _LONG + "x",
+        '"PrivateKey"' + " " * _LONG + "x",
+        "| PrivateKey |" + " |" * (_LONG // 2),
+        "PrivateKey" + "|" * _LONG,
+        "PrivateKey" + ":" * _LONG,
+        "PrivateKey = xxxxxxxx " + "-" * _LONG,
+        "PrivateKey: " + "A" * _LONG,
+        "PrivateKey: " + "A B " * (_LONG // 4),
+        "<dt>PrivateKey</dt>" + "<dd>" * (_LONG // 4),
+        "wg set private-key " + "<(" * (_LONG // 2),
+        "private-key " * (_LONG // 12),
+    ],
+)
+def test_the_key_field_shapes_stay_linear_on_a_long_line(body):
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 0.2, body[:30]
+
+
+# --- the review of the first fix (runcove-0cn27.277) ---
+
+_K = "A" * 43 + "="
+_P = "Ab" * 21 + "Q="  # a fake public key
+_SHA256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+_REVIEW_REFUSED = [
+    "<table>\n  <tr>\n    <td>PrivateKey</td>\n    <td>@K</td>\n  </tr>\n</table>",
+    "<dl>\n  <dt>PrivateKey</dt>\n  <dd>@K</dd>\n</dl>",
+    '{\n  "PrivateKey":\n    "@K"\n}',
+    '{\n  "private_key": "@K"\n}',
+    "<p>Private  Key: @K</p>",
+    "<p>Private\n  Key = @K</p>",
+    "<p>Preshared  Key: @K</p>",
+    "<p>Preshared\n  Key = @K</p>",
+    "<p>Private\n  Key ＝ @K</p>",
+    "password=REDACTED,@K",
+    "<p>password=&lt;your-password&gt; @K</p>",
+    "[Interface]\nPrivateKey = xxxxxxxx @K\n[Peer]\nPublicKey = @P",
+    "PrivateKey = ${WG_KEY} @K\nPublicKey = @P",
+    "PrivateKey = xxxxxxxx  # see /usr/local/share/doc @K",
+]
+
+
+@pytest.mark.parametrize("body", _REVIEW_REFUSED)
+def test_review_a_key_is_refused_across_lines_and_in_spaced_names(body):
+    assert scan.scan(body.replace("@K", _K).replace("@P", _P)) != []
+
+
+_REVIEW_ALLOWED = [
+    "[Interface]\nPrivateKey = xxxxxxxx\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = @P",
+    "PrivateKey = &lt;your-key&gt;\nPublicKey = @P",
+    '<input placeholder="password=&lt;your-password&gt;">'
+    + "<p>text</p>\n" * 40
+    + '<a href="/docs/configuration/secrets/management/overview?a=1&amp;b=2">x</a>',
+    '<abbr title="PrivateKey &amp; PublicKey">x</abbr><p>text</p>\n<code title="@P&amp;">y</code>',
+    "wg set wg0 listen-port 51820 private-key /path/to/private-key peer @P allowed-ips 10.0.0.0/24",
+    '{"private_key": "${WG_KEY}", "public_key": "@P"}',
+    "| PrivateKey | <your-key> | PublicKey | @P |",
+    'PrivateKey = &lt;your-key&gt;\n<script integrity="sha384-'
+    + "Ab" * 30
+    + '"></script>',
+    'PrivateKey = &lt;your-key&gt; <img src="data:image/png;base64,'
+    + "iVBOR" * 20
+    + '">',
+    "PrivateKey = xxxxxxxx  # see /usr/local/share/doc/wireguard/examples",
+    "PrivateKey = xxxxxxxx  # see /usr/local/share/doc/wireguard/examples/",
+    "password=&lt;pw&gt; the digest of the file is " + _SHA256,
+    "password=xxxxxxxx the digest of the file is " + _SHA256,
+]
+
+
+@pytest.mark.parametrize("body", _REVIEW_ALLOWED)
+def test_review_a_placeholder_and_a_public_key_or_markup_are_allowed(body):
+    assert scan.scan(body.replace("@P", _P)) == []
+
+
+def test_review_the_look_ahead_is_linear_in_runs_of_almost_a_key():
+    body = "password=xxxxxxxx " * 7 + ("A" * 31 + ".<b></b>") * 8_000
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 1.0
+    base = "password=xxxxxxxx " * 7 + ("A" * 31 + ".") * 8_000
+    start = time.thread_time()
+    scan.scan(base)
+    assert time.thread_time() - start < 1.0
+
+
+# --- the delta review of ec9df74 (runcove-0cn27.277) ---
+
+_KS = "AbC/dEf/GhI/jKl/" + "M" * 27 + "="  # a key with four slashes
+_H = "0123456789abcdef" * 4  # 64 hex characters
+assert len(_KS) == 44 and len(_H) == 64
+
+_DELTA_REFUSED = [
+    "PrivateKey_peer1 = @K",
+    "private_key (peer A): @K",
+    "PrivateKey (peer A) = @K",
+    "PrivateKey for the public gateway: @K",
+    "| PrivateKey (peer laptop) | @K |",
+    "<tr><td>PrivateKey for peer laptop</td><td>@K</td></tr>",
+    "password=REDACTED,@KS",
+    "PrivateKey = xxxxxxxx" + " " * 60 + "@KS",
+    "password=REDACTED,@H",
+    "token=${T} " + "0123456789abcdef" * 2 + "01234567",
+    "password=" + "x" * 200 + "@K",
+    "PrivateKey = " + "x" * 200 + "@K",
+    "password=" + "x" * 199 + "@K",
+    "password=" + "x" * 201 + "@K",
+]
+
+
+@pytest.mark.parametrize("body", _DELTA_REFUSED)
+def test_delta_a_key_is_refused(body):
+    assert scan.scan(body.replace("@KS", _KS).replace("@K", _K).replace("@H", _H)) != []
+
+
+_DELTA_ALLOWED = [
+    "password=&lt;pw&gt; sha256: @H",
+    "password=xxxxxxxx md5 @H",
+    "wg set wg0 private-key /path/to/private-key peer @P allowed-ips 10.0.0.0/24",
+    "| PrivateKey | <your-key> | Public Key | @P |",
+    "password=" + "x" * 300,
+]
+
+
+@pytest.mark.parametrize("body", _DELTA_ALLOWED)
+def test_delta_a_digest_or_public_key_after_a_placeholder_is_allowed(body):
+    assert scan.scan(body.replace("@H", _H).replace("@P", _P)) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "password=xxxxxxxx " + "/usr/local/share/doc/wg/" * 2000,
+        "password=xxxxxxxx " + (_H + " ") * 700,
+        "password=xxxxxxxx " + ("digest " + _H + " ") * 600,
+        "password=xxxxxxxx " + ("A" * 31 + "/") * 1500,
+        "password=" * 5000,
+        "password=" + "x" * 50_000,
+        "password=" + "x" * 150 + ("password=" + "x" * 150) * 300,
+    ],
+    ids=["paths", "hex", "digest-words", "slashes", "flood", "long-run", "cut-flood"],
+)
+def test_delta_the_look_ahead_stays_linear(body):
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 0.5
+
+
+# --- the third delta read of 13e2cdb (runcove-0cn27.277) ---
+
+_THIRD_REFUSED = [
+    "WEBHOOK_HASH_SECRET=REDACTED,@H",
+    "VAULT_TOKEN=${VAULT_TOKEN} # HashiCorp Vault, the live one is @H",
+    "sha256 of the page, " + "word " * 30 + "password=REDACTED,@H",
+    "password=" + "x" * 5000 + "@K",
+    "PrivateKey = " + "x" * 5000 + "@K",
+    "password="
+    + "x" * 5000,  # past the bound a value is never a placeholder: fails closed
+]
+
+
+@pytest.mark.parametrize("body", _THIRD_REFUSED[:-1])
+def test_third_a_key_after_a_word_that_only_looks_like_a_digest_is_refused(body):
+    assert scan.scan(body.replace("@K", _K).replace("@H", _H)) != []
+
+
+def test_third_a_digest_listing_after_two_placeholders_is_allowed():
+    body = "password=xxxxxxxx sha256 " + _H + " token=${T} md5 " + _H
+    assert scan.scan(body) == []
+
+
+def _cpu(body: str) -> float:
+    start = time.thread_time()
+    scan.scan(body)
+    return time.thread_time() - start
+
+
+_SEVEN = "password=xxxxxxxx token=xxxxxxxx secret=xxxxxxxx PrivateKey = xxxxxxxx " * 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _SEVEN + ("A" * 31 + ".") * 8_000,
+        _SEVEN + ("A" * 31 + ".<b></b>") * 6_000,
+        _SEVEN + "sha256 " + ("0123456789abcdef0123 ") * 10_000,
+        _SEVEN + "sha256 " + ("0123456789abcdef0123.") * 10_000,
+        "secret=xxxxxxxx " + ("a" * 25 + " ") * 9_000,
+        "PrivateKey = xxxxxxxx " + ("a" * 25 + "=" + " ") * 9_000,
+        "PrivateKey = xxxxxxxx " + ("A" * 31 + "/") * 9_000,
+        ("token=xxxxxxxx digest " + _H + " ") * 800,
+        ("PrivateKey = xxxxxxxx md5 " + _H + " ") * 800,
+        "password=" + "x" * 150 + ("password=" + "x" * 150) * 300,
+    ],
+    ids=[
+        "short runs",
+        "short runs and tags",
+        "hex 20 with a digest word",
+        "hex 20 dotted",
+        "plain words",
+        "padded 26",
+        "slashes",
+        "digest listing token",
+        "digest listing key",
+        "cut flood",
+    ],
+)
+def test_third_the_look_ahead_is_cheap_on_runs_of_almost_a_key(body):
+    assert _cpu(body) < 1.0
+
+
+def test_third_one_look_ahead_over_a_long_line_looks_at_the_clock(monkeypatch):
+    body = "password=xxxxxxxx " + ("A" * 31 + ".") * 100_000
+    ahead = scan._Ahead(scan._Deadline(0.0, 100.0))
+    with pytest.raises(scan.ScanTimeout):
+        ahead.key_after(body, 17)
+
+
+# --- the look-ahead after a placeholder: entities, separators, digest words (runcove-0cn27.277) ---
+
+_FRESH_KEY = "".join(chr(65 + (i * 7) % 26) + str(i % 10) for i in range(22)) + "="
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "password=xxxxxxxx &lt;- the real one: <code>@K</code>",
+        "password=xxxxxxxx &lt;- the real one: @K",
+        "password=xxxxxxxx &lt;b&gt; <code>@K</code>",
+        "<p>password=xxxxxxxx &#60;- the real one:</p><code>@K</code>",
+        "password=xxxxxxxx \x1f @K",
+        "password=xxxxxxxx <- @K",
+        "password=xxxxxxxx < @K",
+        "password=xxxxxxxx <= @K",
+        "password=xxxxxxxx <3 @K",
+        "password=xxxxxxxx <- the real one: @K",
+        "password=xxxxxxxx <- " + "Zq9" * 11,
+        "password=xxxxxxxx < " + "Zq9" * 11,
+        "password=xxxxxxxx <= " + "Zq9" * 11,
+        "password=xxxxxxxx <3 " + "Zq9" * 11,
+        "password=xxxxxxxx sha1 password=xxxxxxxx " + "0123456789abcdef" * 2,
+    ],
+)
+def test_a_key_after_a_placeholder_is_refused_past_an_escaped_angle_or_a_stray_separator(
+    body,
+):
+    assert scan.scan(body.replace("@K", _FRESH_KEY)) != []
+
+
+def test_a_real_tag_still_ends_the_raw_look_ahead():
+    # the long run is an attribute value: the page never shows it, so only the tag stop in the
+    # raw view keeps it from being read as a key after the placeholder
+    body = 'password=xxxxxxxx <a href="' + "Zq9" * 11 + '">link</a>'
+    assert scan.scan(body) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<input value="password=xxxxxxxx <b @K">',
+        '<p title="password=xxxxxxxx <b @K">',
+        "<p title='password=xxxxxxxx <b @K'>",
+        '<p title="password=xxxxxxxx<b @K">',
+    ],
+    ids=["input-value", "title", "single-quoted", "no-space"],
+)
+def test_a_key_after_a_placeholder_in_a_quoted_value_with_a_less_than_is_refused(body):
+    # a `<` inside a quoted attribute value is text, not a tag: the value goes to the attribute
+    # view, where the look-ahead has no tag stop
+    assert scan.scan(body.replace("@K", _FRESH_KEY)) != []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'password=xxxxxxxx <input value="@K">',
+        "password=xxxxxxxx\f@K",
+        '<p title="password=xxxxxxxx <b" data-x="@K">',
+        "<!-- password=xxxxxxxx <b @K -->",
+        "<?x password=xxxxxxxx <b @K>",
+        "password=xxxxxxxx\x1d@K",
+        "password=xxxxxxxx\x1e@K",
+    ],
+    ids=[
+        "later-tag-value",
+        "form-feed",
+        "same-tag-later-attribute",
+        "comment",
+        "bogus-comment",
+        "group-separator",
+        "record-separator",
+    ],
+)
+def test_named_limits_of_the_look_ahead_stay_clean(body):
+    # NAMED LIMITS (module docstring): the look-ahead ends at a real tag and at any line end, so
+    # these are known misses, pinned so a change to them is a decision
+    assert scan.scan(body.replace("@K", _FRESH_KEY)) == []
+
+
+def test_a_digest_after_a_placeholder_and_a_tag_is_still_allowed():
+    assert scan.scan("password=xxxxxxxx sha1 " + "0123456789abcdef" * 2) == []
+    assert scan.scan("password=xxxxxxxx <b>sha256</b> " + "0123456789abcdef" * 4) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "password=xxxxxxxx " + "sha1 " * 51_000 + "0123456789abcdef" * 2,
+        ("password=xxxxxxxx sha1 " * 11_000) + "0123456789abcdef" * 2,
+    ],
+    # only "placeholders-and-words" fails on the regression this guards (bbaed91); "words"
+    # passes there too and is kept as a baseline
+    ids=["words", "placeholders-and-words"],
+)
+def test_the_digest_word_look_ahead_is_linear_at_the_size_cap(body):
+    assert len(body) < 256 * 1024
+    start = time.thread_time()
+    scan.scan(body)
+    assert time.thread_time() - start < 3.0

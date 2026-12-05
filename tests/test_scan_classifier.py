@@ -457,6 +457,19 @@ def test_srcdoc_documents_past_the_cap_are_refused_and_small_pages_stay_cheap():
 _SUPPRESSED = ("text view", "html-only view", "html pass", "exact parse")
 
 
+class _NeverFirst:
+    """An `_AttributeValues` that never says a tag is the first read: it does not mark one read."""
+
+    def __init__(self, values):
+        self._values = values
+
+    def first(self, at):
+        return True
+
+    def __getattr__(self, name):
+        return getattr(self._values, name)
+
+
 def _suppressing_docs(monkeypatch, reading):
     """One reading made to find no `srcdoc`, in memory: a mutant of the scan. The reading's
     `srcdoc` condition is switched off (the names never match during its call), as if the code
@@ -479,6 +492,12 @@ def _suppressing_docs(monkeypatch, reading):
 
         def detag(text, values=None, deadline=None, markup=None, only=False):
             if bool(only) == (reading == "html-only view"):
+                if reading == "html-only view" and values is not None:
+                    # a tag holding a `<` is read by the tag reader whatever its names, and the
+                    # first reading to reach it marks it read for the others
+                    # (`_AttributeValues.first`); this reading, without its `srcdoc` code, adds
+                    # no document from it and must not take it from the readings that do
+                    values = _NeverFirst(values)
                 return without_docs(original, text, values, deadline, markup, only)
             return original(text, values, deadline, markup, only)
 

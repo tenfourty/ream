@@ -40,7 +40,7 @@ body with nothing to strip gains nothing from a second pass.
 A tag is deleted whole, so an attribute value a browser shows (`<input value="-----BEGIN&#32;RSA
 PRIVATE KEY-----">`) is not in the text view. A THIRD view holds those values, decoded as the text
 view decodes, only for those the raw view does not already read as a browser does (a character
-reference or a non-ASCII character in them), each followed by U+001F, and a finding in it is
+reference, a `<` or a non-ASCII character in them), each followed by U+001F, and a finding in it is
 reported on the line of the tag the value was found in (`_AttributeValues`, `_ValueLines`). They are
 kept out of the text view because a tag is deleted to glue the text either side of it
 (`AKIA<b title="x">IOSFODNN7EXAMPLE` is one token); it costs about one byte of memory for each
@@ -76,6 +76,18 @@ NAMED LIMITS, what the guarantee does not reach:
     raw text a browser never shows (`<noembed>`, `<noframes>`, `<title><iframe srcdoc=...>`), so an
     honest page that holds iframe-like text there can be refused (never a miss: no real iframe
     needs it, `tests/test_scan_classifier.py`);
+  - the look-ahead after a placeholder (`password=xxxxxxxx <key>`, `_Ahead`) misses: a base64url
+    key (`-` or `_`); an unpadded run under 32 characters; a run with more than three `/`; a hex
+    key after a digest word (`sha256`, `md5`, `hash`...); any key after a digest on the same line;
+    a key in a later tag's attribute value (`password=xxxxxxxx <input value="K">`, `title`, `alt`,
+    `href`); a key in a later attribute of the SAME tag after a `<letter` in the first value
+    (`<p title="password=xxxxxxxx <b" data-x="K">`); a key in a comment or bogus comment after a
+    `<letter` (`<!-- password=xxxxxxxx <b K -->`, `<?x password=xxxxxxxx <b K>`); and a key after
+    a line end, which is any source `\n`, `\r`, `\f`, `\v`, `\x1c`, `\x1d`, `\x1e`, `\x85`,
+    U+2028 or U+2029 (all of `_OTHER_LINE_ENDS`), even where a browser shows it on the same line.
+    The look-ahead also costs CPU: a page dense with attribute values that hold a `<` takes
+    1.5 to 4.5 times the CPU it did before (measured 4 Dec 2026), and the densest under the 8 MiB body cap are refused at the
+    CPU limit (`ScanTimeout`, failing closed);
   - text a script assembles (`"AK" + "IA..."`, `String.fromCharCode`) once the page runs;
   - text a stylesheet assembles, and CSS `content:` (a pseudo-element shows text that is in no
     node of the DOM, and no scan of the page's text can see it).
@@ -156,6 +168,7 @@ _ASSIGNMENT_SHAPES = frozenset(
         "secret_assignment",
         "private_key_field",
         "preshared_key_field",
+        "key_field_fullwidth_equals",
     }
 )
 
@@ -752,6 +765,8 @@ _EMPTY_BEFORE_SEPARATOR = re.compile(rf"[;,]{_ENDS}")
 # the token starts (not from the operator, so leading whitespace cannot push
 # the value out of reach).
 _VALUE_WINDOW = 200
+# how far past the window a value that goes on is read
+_VALUE_MORE = 4096
 
 _MAX_LINES_PER_SHAPE = 5
 _MAX_RAW_MATCHES_PER_SHAPE = 500
@@ -983,7 +998,10 @@ class _TagReader:
         # `once`: a tag read by the tag reader itself (the same match from the same offset in
         # every reading); a tag read by the old rule inside what never closes is not
         if values is not None and (
-            "&" in tag or not tag.isascii() or _SRCDOC_WORD.search(tag)
+            "&" in tag
+            or not tag.isascii()
+            or "<" in tag[1:]
+            or _SRCDOC_WORD.search(tag)
         ):
             name = _TAG_NAME.match(tag, 1)
             if name and (not once or values.first(offset)):
@@ -1002,7 +1020,9 @@ class _TagReader:
                             _ATTR_NAME.match(value.group()).group(1)
                         )
                     )
-                    if word and (is_doc or "&" in word or not word.isascii()):
+                    if word and (
+                        is_doc or "&" in word or "<" in word or not word.isascii()
+                    ):
                         self.line += text.count("\n", self.position, offset)
                         self.position = offset
                         extra += raw.count("\n", done, start)
@@ -1014,7 +1034,7 @@ class _TagReader:
                             values.add_doc(
                                 self.line + extra, html.unescape(tag[start:end])
                             )
-                        if "&" in word or not word.isascii():
+                        if "&" in word or "<" in word or not word.isascii():
                             values.add(self.line + extra, word, deadline)
         return "\n" * raw.count("\n")
 
@@ -1042,7 +1062,7 @@ def _detag(
     For the same reason an attribute value is never put back into the text
     (`AKIA<b title="x">IOSFODNN7EXAMPLE` must stay one token). With `values`, each
     attribute value that the raw view does not already read as the browser does -- one
-    with a character reference or a non-ASCII character in it -- is added to it, with its
+    with a character reference, a non-ASCII character or a `<` in it -- is added to it, with its
     line, for `_attribute_view` to read as a view of its own.
     """
     # `markup` is what tags are READ in: `text` with only the line ends and spaces an HTML
@@ -1120,7 +1140,7 @@ def _detag(
                     plain = 0
                     if (
                         values is None
-                        or not ("&" in tag or not tag.isascii())
+                        or not ("&" in tag or not tag.isascii() or "<" in tag[1:])
                         and not _srcdoc_word(tag)
                     ):
                         # nothing for the tag reader to add: only its newlines are kept
@@ -1481,8 +1501,12 @@ def _detag_html(
             else:
                 streak += 1
             if "=" in tag or "\n" in tag:
+                # this gate must stay in step with `_TagReader.read` and `_detag` (tests cover both)
                 if values is None or not (
-                    "&" in tag or not tag.isascii() or _srcdoc_word(tag)
+                    "&" in tag
+                    or not tag.isascii()
+                    or "<" in tag[1:]
+                    or _srcdoc_word(tag)
                 ):
                     # nothing for the tag reader to add: only its newlines are kept
                     # counted in `text`, not in `tag` (see `_detag`)
@@ -1939,7 +1963,7 @@ def _attribute_view(
     return _decode(values.text.getvalue(), deadline), values.lines
 
 
-def _value_after(text: str, start: int) -> str:
+def _value_span(text: str, start: int) -> "tuple[str, int]":
     """The value token following an assignment match that ends at `start`:
     bounded at the next whitespace, quote, `&`, `;`, `,`, whole HTML tag, or
     the end of a `_VALUE_WINDOW`-character window. For placeholder classification only --
@@ -1962,6 +1986,8 @@ def _value_after(text: str, start: int) -> str:
     HTML tag in first place that is not placeholder-shaped (`</td>`) is not
     a value either; a tag later on ends one (see _VALUE_BOUNDARY).
 
+    Returns the token and the offset where it ends (`start` for an empty one).
+
     A `${...}`/`{{...}}`/`<...>`/`&lt;...&gt;` wrapper's OWN closing
     delimiter is found first, and the boundary search resumes only after
     it: `{{ vault_secret }}` has a plain space inside the braces that is not
@@ -1976,13 +2002,13 @@ def _value_after(text: str, start: int) -> str:
     # the operator is followed by whitespace, a quote or an `&` at all.
     end = len(text)
     if start == end:
-        return ""
+        return "", start
     first = text[start]
     pos = start
     if first in _SKIPPABLE or first == "&":
         pos = _VALUE_START.match(text, start).end()
         if pos == end:
-            return ""
+            return "", start
         first = text[pos]
     limit = pos + _VALUE_WINDOW
     # Where the boundary search starts: past the first character when that
@@ -1990,12 +2016,12 @@ def _value_after(text: str, start: int) -> str:
     skip = pos
     if first == "&":
         if _EMPTY_BEFORE_AMPERSAND.match(text, pos, limit):
-            return ""
+            return "", start
         close = text.find("&gt;", pos, limit) if text.startswith("&lt;", pos) else -1
         skip = close + 4 if close != -1 else pos + 1
     elif first in ";,":
         if _EMPTY_BEFORE_SEPARATOR.match(text, pos):
-            return ""
+            return "", start
         skip = pos + 1
     elif first == "$" and text.startswith("${", pos):
         close = text.find("}", pos, limit)
@@ -2012,13 +2038,135 @@ def _value_after(text: str, start: int) -> str:
             and _PLACEHOLDER.fullmatch(text, pos, close + 1) is None
             and _OLD_TAG.fullmatch(text, pos, close + 1)
         ):
-            return ""
+            return "", start
         skip = close + 1 if close != -1 else pos
     boundary = _VALUE_BOUNDARY.search(text, skip, limit)
-    return text[pos : boundary.start() if boundary else limit]
+    if boundary:
+        end_of_token = boundary.start()
+    elif limit < end:
+        # cut by the window: the token goes on (`password=` + 200 `x` + a key is one token,
+        # not a placeholder with a key after it). Read on, up to a bound; one longer than
+        # that is never a placeholder to the caller's `fullmatch` of its first part.
+        more = _VALUE_BOUNDARY.search(text, limit, limit + _VALUE_MORE)
+        if more:
+            end_of_token = more.start()
+        elif limit + _VALUE_MORE < end:
+            # no end within the bound: never a placeholder (a NUL cannot be in one)
+            return text[pos : limit + _VALUE_MORE] + "\0", limit + _VALUE_MORE
+        else:
+            end_of_token = end
+    else:
+        end_of_token = end
+    return text[pos:end_of_token], end_of_token
 
 
-def _is_placeholder(shape: str, match: re.Match, text: str) -> bool:
+def _value_after(text: str, start: int) -> str:
+    """The value token alone (see `_value_span`)."""
+    return _value_span(text, start)[0]
+
+
+# What a placeholder must not be followed by, on its own line, to excuse the field: a run that
+# looks like a key (`_Ahead`), as `PrivateKey = xxxxxxxx <key>` or `password=REDACTED,<key>`
+# has one. A line ends at `\n`; in the RAW view (the only one where a tag is still in the text,
+# the others are read with tags deleted and entities decoded, so a `<` there is the page's own
+# text, as `&lt;-` is) also at a `<` that OPENS MARKUP, one followed by a letter, `/`, `!` or `?`
+# (the HTML tokenizer's tag-open rule in the data state; a `<` followed by anything else, as in
+# `<- `, `< `, `<=` or `<3`, is shown as text and does not end it; a `<` inside a quoted attribute
+# value is text too, and such a value is read whole in the attribute view, `_TagReader.read`); the text view deletes tags and glues the
+# pieces, so a key split by one is read there. In the attribute view (and only there) U+001F
+# also ends it, as it separates the attribute values there. A run is tried only where it
+# starts (the look-behind), so a run is read once however it ends.
+_KEY_RUN = r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{20,}={0,2}"
+_KEY_AHEADS = {
+    (tags, sep): re.compile(
+        "\n|"
+        + ("<(?=[A-Za-z/!?])|" if tags else "")
+        + ("\x1f|" if sep else "")
+        + _KEY_RUN
+    )
+    for tags in (False, True)
+    for sep in (False, True)
+}
+_HEX = re.compile(r"[0-9A-Fa-f]+")
+# The gap of a `key_field_secret` match ends in `public key` or `peer` (and nothing but
+# punctuation after it): the value is the other side's public key. A name that only mentions
+# a peer (`PrivateKey_peer1`, `PrivateKey (peer A)`, `for the public gateway`) is not that.
+_PUBLIC_OR_PEER = re.compile(r"(?:\bpublic[ _-]?key\b|\bpeer\b)\W*\Z", re.IGNORECASE)
+# A word that says the hex run after it is a digest, not a key.
+_DIGEST_WORD = re.compile(
+    r"\b(?:sha1|sha256|sha384|sha512|md5|digest|checksum|integrity|hash)\b",
+    re.IGNORECASE,
+)
+
+
+class _Ahead:
+    """Whether a key-like run follows an offset on its line, for the placeholders of ONE view.
+
+    A key-like run is a padded run of 20 or more base64 characters, or an unpadded one of 32 or
+    more that is not a path (more than three `/`) and not a digest (pure hex with a digest word
+    between the placeholder and it: that run ends the search, answering "no"; a key after a
+    digest on the same line is not read). A shorter unpadded run is skipped before anything
+    else is done with it.
+
+    `finditer` visits matches in increasing order, so the answer found is reused for every later
+    start up to where it was decided (for a digest, up to its word, so a placeholder after the
+    word reads it afresh), and a line of a placeholder flood is read once, not once per
+    placeholder. Every search steps over text once (`position` only moves forward), and the
+    loop looks at the clock."""
+
+    __slots__ = ("deadline", "from_", "hit", "key", "last_word", "pattern")
+
+    def __init__(
+        self,
+        deadline: "_Deadline | None" = None,
+        tags: bool = False,
+        separators: bool = False,
+    ) -> None:
+        self.deadline = deadline
+        self.pattern = _KEY_AHEADS[(tags, separators)]
+        self.from_ = 0
+        self.hit = -1
+        self.key = False
+        # a hex run decided by its digest words: where the LAST word before it starts (-1: none)
+        self.last_word = -1
+
+    def key_after(self, text: str, start: int) -> bool:
+        if self.from_ <= start <= self.hit:
+            # past the last digest word before the run, a start reads the run as a key
+            return self.key or (self.last_word >= 0 and self.last_word < start)
+        position = start
+        self.last_word = -1
+        while True:
+            _check_deadline(self.deadline)
+            found = self.pattern.search(text, position)
+            if found is None:
+                self.hit, self.key = len(text), False
+                break
+            run = found.group()
+            if run[0] in "\n<\x1f":  # a line end, a tag or a separator
+                self.hit, self.key = found.start(), False
+                break
+            core = run.rstrip("=")
+            if len(core) == len(run):  # unpadded
+                if len(run) < 32 or run.count("/") > 3:
+                    position = found.end()
+                    continue
+                if _HEX.fullmatch(run):
+                    for word in _DIGEST_WORD.finditer(text, position, found.start()):
+                        self.last_word = word.start()
+                    if self.last_word >= 0:
+                        # a digest for every start up to its last word, a key after it
+                        self.hit, self.key = found.start(), False
+                        break
+            self.hit, self.key = found.start(), True
+            break
+        self.from_ = start
+        return self.key or (self.last_word >= 0 and self.last_word < start)
+
+
+def _is_placeholder(
+    shape: str, match: re.Match, text: str, ahead: "_Ahead | None" = None
+) -> bool:
     """Whether `match`'s value is plainly a placeholder. Scoped deliberately
     to shapes that actually have a value to classify (see
     `_ASSIGNMENT_SHAPES`); every other shape always returns False here --
@@ -2030,13 +2178,24 @@ def _is_placeholder(shape: str, match: re.Match, text: str) -> bool:
     VALUE read back for classification must keep its original case and
     content, not the lowered stand-in used only to locate it.
     """
+    if shape == "key_field_secret":
+        # the key after a gap that says `public` or `peer` is the other side's public key
+        return _PUBLIC_OR_PEER.search(match.group("gap")) is not None
     named = match.groupdict().get("value")
     if named is not None:
         value = named.strip(" \t\r\n'\"")
     elif shape in _ASSIGNMENT_SHAPES:
         # _value_after's token never starts or ends with whitespace or a
         # quote, so there is nothing to strip.
-        value = _value_after(text, match.end())
+        value, end = _value_span(text, match.end())
+        # A placeholder excuses the field only when nothing key-like follows it on its line:
+        # `PrivateKey = xxxxxxxx <key>` and `password=REDACTED,<key>` are not placeholders.
+        if (
+            value
+            and _PLACEHOLDER.fullmatch(value) is not None
+            and (ahead if ahead is not None else _Ahead()).key_after(text, end)
+        ):
+            return False
     else:
         return False
     return not value or _PLACEHOLDER.fullmatch(value) is not None
@@ -2181,6 +2340,8 @@ def _search_view(
     lines_of: Callable[[str], Any],
     result: _ShapeResult,
     deadline: "_Deadline | None" = None,
+    raw: bool = False,
+    attributes: bool = False,
 ) -> None:
     """Search one view for one shape, adding to `result`.
 
@@ -2194,9 +2355,11 @@ def _search_view(
     # offset order, so each counter makes one forward pass over its view.
     counter = lines_of(view)
     search_text = lowered if needs_lowered else view
+    # a `<` ends the look-ahead only in the raw view, U+001F only in the attribute view
+    ahead = _Ahead(deadline, raw, attributes)
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
-        if _is_placeholder(name, match, view):
+        if _is_placeholder(name, match, view, ahead):
             continue
         result.real_examined += 1
         result.lines.setdefault(counter.of(match.start()), None)
@@ -2513,7 +2676,7 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
 
 
 def _read_views(text, deadline, shapes, results, scanned) -> None:
-    for view, lines_of, dedupe in _views(text, deadline):
+    for index, (view, lines_of, dedupe) in enumerate(_views(text, deadline)):
         if dedupe:
             # a view equal to one scanned is dropped at once: one scan less
             identity = (len(view), hash(view))
@@ -2536,6 +2699,8 @@ def _read_views(text, deadline, shapes, results, scanned) -> None:
                     lines_of,
                     result,
                     deadline,
+                    raw=index == 0,
+                    attributes=not dedupe,
                 )
         del view, lowered  # not held while the next view is made
         if results and all(result.done for result in results):
