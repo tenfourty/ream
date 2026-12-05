@@ -2585,7 +2585,9 @@ def _search_view(
 # It is the same ten seconds as the other readers' backstop (`htmlbound.WALL_FACTOR` times
 # `renderfind.SCAN_SECONDS`). It is checked before each shape and at each match, so one regex
 # search already running is not cut short (each is linear in a page the size cap bounds); a
-# scan past it raises `ScanTimeout`.
+# scan past it raises `ScanTimeout`. A limit, not a guarantee: a hostile page that splits into several
+# views is scanned once per view, so its cost can multiply past the bound (as before the spaced shapes);
+# the deadline then refuses it.
 SCAN_CPU_SECONDS = 10.0
 # The wall-clock backstop: one scan may hold its slot for at most this many seconds per slot
 # (`REAM_SCAN_SLOTS` of them, read at the scan), counted from taking the slot. A scan whose

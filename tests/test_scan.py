@@ -2541,7 +2541,8 @@ def test_the_typed_prefixed_and_indexed_forms_are_refused(name, form):
         "package {n}: machine=laptop-1 office=api",  # log prose, no spaces round the sign
         "{n}: machine=laptop-1",
         '    "per_{n} = 4\\nallow"',  # an escaped line break is not part of a value
-        "per_{n} = abcdefg1\\nallow",
+        "{n} = 12345678\\n",  # all digits, then an escaped line break
+        "{n} = abc\\defghi1",  # the backslash ends a run of fewer than 8
         "{n} = rf'(?:abc123xyz)'",  # a regex literal
         '{n} = "(?:abc123xyz)"',
         '{n} = """(?:abc123xyz)"""',
@@ -2574,6 +2575,11 @@ def test_prose_numbers_and_regex_literals_are_not_refused_by_the_spaced_shape(
         "{n} === {v}",
         "{n}: = {v}",
         "{n} => {v}",
+        "per_{n} = abcdefg1\\nallow",  # a backslash right after the value does not hide it
+        '{{"env": "API_{n} = Xk9fakeNotReal1\\nDEBUG = 1"}}',
+        '"{n} = Xk9fakeNotReal1\\r\\n"',
+        '<script>x="{n} = Xk9fakeNotReal1&a"</script>',
+        "{n} = Xk9fakeNotReal1\\nfoo",
     ],
 )
 def test_the_bounds_of_the_spaced_shape_hit_side(name, body):
@@ -2588,7 +2594,7 @@ def test_the_hostile_bodies_scaled_to_the_largest_page_stay_inside_the_scan_boun
     from ream import store
 
     mib = 1024 * 1024
-    for unit in ("~T~===rb", "~T~＝＝＝rb", "~E~=>rb", "~T~: a=rb"):
+    for unit in ("~T~===rb", "~T~＝＝＝rb", "~E~=>rb", "~T~: a=rb", "~T~ = a1bbbbbb\\"):
         body = _n(unit) * (mib // len(unit))
         began = time.thread_time()
         scan.scan(body)
