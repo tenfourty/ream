@@ -646,6 +646,10 @@ def _patch() -> dict:
 
         # "clear the stack back to a table / table body / table row context" also stops at a
         # template (13.2.6.4.9, .13, .14)
+        # The stops are HTML elements: a foreign element of the same name (an svg `thead` left
+        # open in a table) is not one. Matching on the name alone stopped at it, and the
+        # caller, which asks the scope (by namespace) for that name, found none and left the
+        # token unconsumed.
         def clearing(stops):
             def clear(self):
                 stack = self.tree.openElements

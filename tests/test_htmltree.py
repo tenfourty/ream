@@ -290,6 +290,40 @@ def test_an_html_template_still_stops_the_clearing_of_the_stack_to_a_row():
     )
 
 
+# 10 (continued). clearing the stack back to a table, table body or table row context stops at an HTML
+#    element of those names, not at a foreign one: an svg `thead` left open in a table body made
+#    `</table>` clear nothing, find no HTML `thead` in scope and reprocess the token without end
+_FOREIGN_TBODY = "<table><tbody> <svg>B</th><tbody><thead></table>--></table><colgroup><input>"
+
+
+@pytest.mark.parametrize("tail", ["", "<noscript></noscript>"])
+def test_a_foreign_table_part_in_a_table_body_lets_an_end_table_close_the_table(tail):
+    import time
+
+    start = time.perf_counter()
+    out = _plain(_FOREIGN_TBODY + tail)
+    assert time.perf_counter() - start < 1.0
+    # the svg is foster-parented before the table, whose own tbody is closed by `</table>`
+    assert out.startswith(
+        "<body><svg>B<tbody><thead></thead></tbody></svg><table><tbody> </tbody></table>"
+    )
+    assert "--&gt;<input>" in out
+
+
+@pytest.mark.parametrize("part", ["tbody", "thead", "tfoot"])
+@pytest.mark.parametrize(
+    "closer", ["</table>", "</tbody>", "</thead>", "</tfoot>", "</tr>"]
+)
+@pytest.mark.parametrize("opener", ["<tbody>", "<tr>", "<table><tbody><tr>"])
+def test_a_foreign_table_part_is_never_a_stop_for_any_end_tag(part, closer, opener):
+    import time
+
+    page = f"<table>{opener} <svg>B</th><{part}><thead><tr><td>{closer}--></table>x{closer}y"
+    start = time.perf_counter()
+    htmltree.parse(page, scan._Deadline(10.0, 30.0), patched=True)
+    assert time.perf_counter() - start < 1.0
+
+
 # 11. `<![CDATA[` in an integration point: a section to the specification, a bogus comment to
 #     Chromium (`parse(cdata_comment=True)`)
 @pytest.mark.parametrize(
