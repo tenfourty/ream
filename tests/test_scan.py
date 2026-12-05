@@ -2058,6 +2058,161 @@ def test_a_key_field_with_a_placeholder_value_is_still_exempt_with_no_gap(field)
     assert scan.scan(f"<td>{field}</td><td>=xxxxxxxx</td>") == []
 
 
+_SPACED_NAMES = [
+    ("password", "password_assignment"),
+    ("passwd", "passwd_assignment"),
+    ("pass", "pass_assignment"),
+]
+_SPACED_OPERATORS = [
+    "=",
+    " =",
+    "= ",
+    " = ",
+    "  =  ",
+    "\t=\t",
+    ":=",
+    " := ",
+    ": =",
+    " : = ",
+    "&nbsp;=&nbsp;",
+]
+
+
+@pytest.mark.parametrize(("name", "shape"), _SPACED_NAMES)
+@pytest.mark.parametrize("operator", _SPACED_OPERATORS)
+def test_a_password_assignment_is_caught_with_spaces_around_its_operator(
+    name, shape, operator
+):
+    body = f"{name}{operator}hunter2isnotreal99"
+    assert shape in [f.shape for f in scan.scan(body)]
+    upper = f"<pre>DB_{name.upper()}{operator}hunter2isnotreal99</pre>"
+    assert shape in [f.shape for f in scan.scan(upper)]
+
+
+@pytest.mark.parametrize(("name", "shape"), _SPACED_NAMES)
+@pytest.mark.parametrize(
+    "template",
+    [
+        "<td>{n}</td><td> = hunter2isnotreal99</td>",
+        "<p>{n}</p><p>= hunter2isnotreal99</p>",
+        "<code>{n}</code> = <code>hunter2isnotreal99</code>",
+        "{n}" + " " * 300 + "= hunter2isnotreal99",
+        "{n} = " + " " * 300 + "hunter2isnotreal99",
+        "{n} =\nhunter2isnotreal99",
+        '{n} = "hunter2isnotreal99"',
+    ],
+    ids=[
+        "cells",
+        "paragraphs",
+        "code",
+        "long gap",
+        "long gap after",
+        "next line",
+        "quoted",
+    ],
+)
+def test_a_spaced_password_assignment_is_caught_across_markup_and_long_gaps(
+    name, shape, template
+):
+    assert shape in [f.shape for f in scan.scan(template.format(n=name))]
+
+
+@pytest.mark.parametrize(("name", "shape"), _SPACED_NAMES)
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{n}=<placeholder> K",
+        "{n}=<YOUR_PASSWORD_HERE> and then K",
+        "{n}=${{PW}}hunter2isnotreal99",
+        "{n}=xxxxxxxx",
+        "{n}=\nhunter2isnotreal99",
+        "{n}=<br>\nhunter2isnotreal99",
+        "{n}=changeme2026!Xq9",
+        "{n}=<REDACTED> k2Lq9fakeXv",
+    ],
+)
+def test_a_spaced_password_assignment_reads_its_value_as_the_unspaced_one_does(
+    name, shape, template
+):
+    plain = template.format(n=name)
+    unspaced = [f.shape for f in scan.scan(plain)]
+    for operator in (" = ", "\t=\t", " := ", " : = ", "  =", "=  "):
+        spaced = plain.replace("=", operator, 1)
+        assert [f.shape for f in scan.scan(spaced)] == unspaced, spaced
+
+
+@pytest.mark.parametrize(("name", "shape"), _SPACED_NAMES)
+@pytest.mark.parametrize(
+    "operator", ["=", " = ", "  =  ", "\t=\t", " := ", " : = ", "&nbsp;=&nbsp;"]
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "<YOUR_PASSWORD_HERE>",
+        "&lt;your-password&gt;",
+        "${PASSWORD}",
+        "{{ vault_pw }}",
+        "********",
+        "xxxxxxxx",
+        "changeme",
+        "REDACTED",
+        "",
+    ],
+)
+def test_a_spaced_password_assignment_with_a_placeholder_value_is_exempt(
+    name, shape, operator, value
+):
+    assert scan.scan(f"{name}{operator}{value}") == []
+    assert scan.scan(f"<pre>{name}{operator}{value}</pre>") == []
+
+
+@pytest.mark.parametrize(("name", "shape"), _SPACED_NAMES)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "{n}\n= hunter2isnotreal99",  # a line break is not a gap: two lines, no assignment
+        "{n}: hunter2isnotreal99",  # a bare colon is not an operator (YAML, a table label)
+        "{n} hunter2isnotreal99",
+        "{n} is = hunter2isnotreal99",
+        "{n}less = true",
+        "{n}\n\n  = hunter2isnotreal99",
+    ],
+)
+def test_a_password_name_not_joined_to_its_operator_on_one_line_is_no_assignment(
+    name, shape, body
+):
+    assert shape not in [f.shape for f in scan.scan(body.format(n=name))]
+
+
+@pytest.mark.parametrize(
+    ("body", "shape"),
+    [
+        ("password === hunter2isnotreal99", "password_assignment"),
+        ("password == hunter2isnotreal99", "password_assignment"),
+        ("pass => hunter2isnotreal99", "pass_assignment"),
+    ],
+)
+def test_a_comparison_or_an_arrow_after_a_password_name_is_refused_on_purpose(
+    body, shape
+):
+    # a comparison against a literal is a hard-coded secret
+    assert shape in [f.shape for f in scan.scan(body)]
+
+
+def test_spaced_password_shapes_stay_linear_on_hostile_bodies():
+    for body in (
+        "password" + " " * 1_000_000,
+        "password" + " " * 500_000 + ":" + " " * 500_000,
+        "password :" * 100_000,
+        "pass " * 200_000,
+        ("password" + " " * 40 + "\n") * 20_000,
+    ):
+        start = time.perf_counter()
+        scan.scan(body)
+        elapsed = time.perf_counter() - start
+        assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
+
+
 def test_header_shapes_cost_no_page_length_copy():
     # A page with "begin" in it once built four more page-length strings. The peak with the
     # word must stay near the peak without it (the same page, one letter changed).
