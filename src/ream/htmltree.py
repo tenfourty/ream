@@ -65,6 +65,18 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
      default as the specification does; a caller that must find what either shows parses twice
      (`<math><mtext>AKIA<![CDATA[x]]>IOS...` is `AKIAxIOS...` in one and `AKIAIOS...` in the
      other).
+  12. `</td>`, `</th>` in a cell and `</caption>` in a caption (13.2.6.4.14, .11, and the cell
+     they close for a table-part start tag): pop to an HTML element of that name; html5lib popped
+     to the first node of that name, which an svg or math `td`, `th` or `caption` is, leaving the
+     real cell or caption open and the parse in foreign content while a browser is in HTML.
+
+The other pops by name (`</p>`, a block, `li`, a heading, `applet`/`marquee`/`object`, the table
+end tag) are not patched: each is guarded by a scope test that is namespace-aware and whose
+boundary list includes every element that can hold such a foreign element open under an
+integration point (`desc`, `foreignObject`, `annotation-xml`, `mi`...); the table scope is the one
+whose boundaries are only `html`, `table` and `template`, which is why 12 and the clears (item 10)
+are needed. That is an argument, not a proof, and a new row in `tests/test_htmltree.py` is the way
+to show it wrong.
 
 Not patched, and so a limit of this parse (the scan names them in its own docstring): `<template for>`
 and fragment parsing.
@@ -669,6 +681,46 @@ def _patch() -> dict:
         phases["inRow"].clearStackToTableRowContext = clearing(
             ("tr", "html", "template")
         )
+
+    # 12. `</td>`, `</th>` in a cell and `</caption>` in a caption pop to an HTML element of that
+    # name (13.2.6.4.14, .11). html5lib pops to the first node of that NAME, so an svg or math
+    # `td`, `th` or `caption` (left open by `<td><svg><td>`) ended the pop with the real cell
+    # still open: html5lib stayed in foreign content while a browser is back in HTML.
+    if 12 not in _SKIP:
+        in_cell, in_caption = phases["inCell"], phases["inCaption"]
+
+        def end_cell(self, token):
+            name = token["name"]
+            tree = self.tree
+            if not tree.elementInScope(name, variant="table"):
+                self.parser.parseError("unexpected-end-tag", {"name": name})
+                return
+            tree.generateImpliedEndTags(name)
+            if tree.openElements[-1].nameTuple != (_HTML, name):
+                self.parser.parseError("unexpected-cell-end-tag", {"name": name})
+            while tree.openElements.pop().nameTuple != (_HTML, name):
+                pass
+            tree.clearActiveFormattingElements()
+            self.parser.phase = self.parser.phases["inRow"]
+
+        def end_caption(self, token):
+            tree = self.tree
+            if not tree.elementInScope("caption", variant="table"):
+                self.parser.parseError()  # the fragment case
+                return
+            tree.generateImpliedEndTags()
+            if tree.openElements[-1].nameTuple != (_HTML, "caption"):
+                self.parser.parseError("expected-one-end-tag-but-got-another")
+            while tree.openElements.pop().nameTuple != (_HTML, "caption"):
+                pass
+            tree.clearActiveFormattingElements()
+            self.parser.phase = self.parser.phases["inTable"]
+
+        in_cell.endTagTableCell = end_cell
+        for name in ("td", "th"):
+            handlers(in_cell, "endTagHandler")[name] = end_cell
+        in_caption.endTagCaption = end_caption
+        handlers(in_caption, "endTagHandler")["caption"] = end_caption
 
     # 6. foreign content: `</br>` and `</p>`
     if 6 not in _SKIP:

@@ -458,6 +458,10 @@ PATCH_PAGES = {
     8: "<svg><![CDATA[x]]></svg><p>x<template><col><textarea></template>" + _KS,
     9: f"<div><template><tr>{AWS[4:]}<td>AKIA</td></tr></template></div><p>q</p>",
     10: f"<table><tr><math><template><mtext>AKIA<tr><td>x</td></tr>{AWS[4:]}",
+    # a table start tag at the desc closes the HTML cell, not the svg one; the textarea after it
+    # is a real one (and the key in it a decoded reference), not part of a CDATA section
+    12: "<table><tr><td><svg><td><desc><tr>"
+    "<textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>",
 }
 _PATCH_SHAPE = {8: "rsa_private_key_header"}
 

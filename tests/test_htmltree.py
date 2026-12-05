@@ -322,6 +322,8 @@ def test_a_foreign_table_part_is_never_a_stop_for_any_end_tag(part, closer, open
     start = time.perf_counter()
     htmltree.parse(page, scan._Deadline(10.0, 30.0), patched=True)
     assert time.perf_counter() - start < 1.0
+    # and the tree has no HTML table part inside a foreign one (a name-only stop put them there)
+    assert _misplaced(page) == []
 
 
 # 11. `<![CDATA[` in an integration point: a section to the specification, a bogus comment to
@@ -381,3 +383,90 @@ def test_the_cdata_probe_notes_only_a_cdata_opener_in_an_integration_point():
     assert not noted("<svg>a<![CDATA[x]]>b")  # a section in both readings
     assert not noted("<div>a<![CDATA[x]]>b")
     assert not noted("<math><mtext>a<!-- c -->b")
+
+
+# 12. `</td>`, `</th>` (in a cell) and `</caption>` (in a caption) pop to an HTML element of that
+#    name. html5lib popped to the first node of that NAME: an svg `td` or `caption` left open
+#    ended the pop with the real cell open, in foreign content, where a browser is in HTML.
+_KEY = "<textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>"
+_CELL = "<table><tr><td><svg><td><desc><tr>"
+_CAPTION = "<table><caption><svg><caption><desc><td>"
+
+
+def test_an_svg_cell_does_not_end_the_pop_of_an_end_cell():
+    # the `<tr>` at the desc closes the HTML cell (13.2.6.4.14): the real td and its svg go,
+    # a second row opens, and the textarea is foster-parented before the table
+    assert _plain(_CELL + _KEY) == (
+        "<body><textarea>&lt;![CDATA[ AKIAQWERTZUIOPASDF2H ]]&gt;</textarea>"
+        "<table><tbody><tr><td><svg><td><desc></desc></td></svg></td></tr><tr></tr>"
+        "</tbody></table></body>"
+    )
+
+
+def test_an_svg_caption_does_not_end_the_pop_of_an_end_caption():
+    # the `<td>` at the desc closes the HTML caption and opens an implied tbody and tr
+    assert _plain(_CAPTION + _KEY) == (
+        "<body><table><caption><svg><caption><desc></desc></caption></svg></caption>"
+        "<tbody><tr><td><textarea>&lt;![CDATA[ AKIAQWERTZUIOPASDF2H ]]&gt;</textarea>"
+        "</td></tr></tbody></table></body>"
+    )
+
+
+@pytest.mark.parametrize("page", [_CELL + _KEY, _CAPTION + _KEY])
+def test_the_scan_finds_a_key_in_a_textarea_after_an_svg_cell_or_caption(page):
+    assert [f.shape for f in scan.scan(page)] == ["aws_access_key_id"]
+
+
+# the row and table clears of "clearing" (the item-5 block) stop at HTML elements: the svg
+# `tr`/`html` below stay on the stack until the HTML part is reached, the tree of the spec
+def test_an_svg_row_is_not_the_stop_of_the_row_clear():
+    assert _plain("<table><tr><svg><tr><desc><td>x") == (
+        "<body><svg><tr><desc></desc></tr></svg>"
+        "<table><tbody><tr><td>x</td></tr></tbody></table></body>"
+    )
+
+
+def test_an_svg_html_element_is_not_the_stop_of_the_table_clear():
+    assert _plain("<table><svg><html><desc><tr>x") == (
+        "<body><svg><html><desc></desc></html></svg>x"
+        "<table><tbody><tr></tr></tbody></table></body>"
+    )
+
+
+def _misplaced(page: str) -> list[str]:
+    """Every HTML table part whose parent is not the one the spec inserts it under (a
+    foreign parent shows as a name with a namespace)."""
+    tree = htmltree.parse(page, scan._Deadline(10.0, 30.0), patched=True)
+    parent = {child: node for node in tree.iter() for child in node}
+    allowed = {
+        "td": {"tr", "template"},
+        "th": {"tr", "template"},
+        "tr": {"tbody", "thead", "tfoot", "template"},
+        "tbody": {"table", "template"},
+        "thead": {"table", "template"},
+        "tfoot": {"table", "template"},
+        "caption": {"table", "template"},
+    }
+    return [
+        f"{node.tag} in {parent[node].tag}"
+        for node in tree.iter()
+        if node.tag in allowed and parent[node].tag not in allowed[node.tag]
+    ]
+
+
+# (an END tag inside the svg is read as foreign content, which pops to the svg cell: only a start
+# tag at the integration point reaches the HTML cell's close)
+@pytest.mark.parametrize("cell", ["td", "th"])
+def test_a_start_tag_at_an_integration_point_closes_the_html_cell(cell):
+    other = "td" if cell == "th" else "th"
+    assert _plain(f"<table><tr><{cell}><svg><{cell}><desc><{other}>x") == (
+        f"<body><table><tbody><tr><{cell}><svg><{cell}><desc></desc></{cell}></svg></{cell}>"
+        f"<{other}>x</{other}></tr></tbody></table></body>"
+    )
+
+
+def test_a_start_tag_at_an_integration_point_closes_the_html_caption():
+    assert _plain("<table><caption><svg><caption><desc><tr>x") == (
+        "<body>x<table><caption><svg><caption><desc></desc></caption></svg></caption>"
+        "<tbody><tr></tr></tbody></table></body>"
+    )
