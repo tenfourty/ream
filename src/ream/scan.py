@@ -65,9 +65,13 @@ html5lib's tokens (`tests/test_scan_classifier.py`), html5lib's text against the
 (`tests/test_scan_chromium.py`, run in CI on every change).
 
 NAMED LIMITS, what the guarantee does not reach:
-  - foster parenting: a `table` makes a parser move text to before it, so the DOM joins what the
-    source separates (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`). A known miss,
-    runcove-0cn27.285 (an `xfail(strict=True)` row in `tests/test_scan_chromium.py`);
+  - foster parenting is read, not a limit: a page where a table's structure tag is followed by text
+    or a start tag that is not the table's own, or a table tag has no `>`, or a comment after one
+    holds a table tag (it may have begun inside a quoted value) (`_may_foster`), takes the
+    exact path and is also read as html5lib's finished tree gives its text, in DOM order
+    (`_dom_texts`), which is what a browser joins
+    (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`; runcove-0cn27.285,
+    `tests/test_scan_exact.py`, `tests/test_scan_chromium.py`);
   - the hidden-element split: a key a hidden element (`<style>`, `<script>`, a `display:none`
     one) cuts in two (`-----BEGIN RSA <style>x</style>PRIVATE KEY-----`) is read as two runs on a
     page that needs neither the HTML pass nor the exact path, and joined only on one that does
@@ -277,8 +281,7 @@ _PLACEHOLDER = re.compile(
 # memory is one view; the lines and the count of real matches of each shape carry across views in
 # this order, and a view equal to one scanned is skipped. The decode set of each view is in
 # `_views`: a pair of a reader and a decode set an earlier commit used is used still.
-# LIMITS of all of this (the docstring): foster parenting (runcove-0cn27.285), text a script or a
-# stylesheet assembles, and CSS `content:`.
+# LIMITS of all of this (the docstring): text a script or a stylesheet assembles, and CSS `content:`.
 _NAME = r"/?[A-Za-z][^\t\n\f />]*+"
 _ATTR_SRC = (
     r"[\t\n\f /]*+[^\t\n\f />][^\t\n\f />=]*+[\t\n\f ]*+"
@@ -1724,6 +1727,154 @@ def _decode(
     return _dashes_as_hyphen(text_view, deadline)
 
 
+_TABLE_START = re.compile(r"<(?:table|template)", re.IGNORECASE | re.ASCII)
+_TAG_END = r"(?:>|(?:" + _ATTR_PLAIN + r")*+[\t\n\f /]*+>)"
+_BREAK = r"(?=[\t\n\f\r />])"
+# the same, for an end tag the skip passes over: a value (quoted or not) that holds a `<` is refused,
+# so the skip stops before that end tag. A quoted value may run over real markup (`</x a="<tr>...">`
+# where the page's table is inside the quotes), so the walk cannot tell where the tokenizer is
+# after it: `_may_foster` answers True there (the HTML reading decides) and never resumes past
+# that `<`; each refusal reads only to the first `<`
+_ATTR_NO_LT = (
+    _ATTR_SRC % r""""[^"<]*+"|'[^'<]*+'|(?!["'])(?![^\t\n\f ><]*+<)[^\t\n\f >]*+"""
+)
+_TAG_END_NO_LT = r"(?:>|(?:" + _ATTR_NO_LT + r")*+[\t\n\f /]*+>)"
+# the tags after which text is fostered: those that open a table, a section, a row or a column
+# (a caption holds its own text: only the tag that ends it is one), and those that end a cell, a row, a section, a column group or a caption (the `>` of a
+# tag read as the tokenizer reads it, quoted values and all)
+_TABLE_OPEN = re.compile(
+    r"<(?:table|tbody|thead|tfoot|tr|colgroup|col)(?=[\t\n\f\r />])"
+    r"|</(?:td|th|tr|tbody|thead|tfoot|colgroup|caption)(?=[\t\n\f\r />])",
+    re.IGNORECASE | re.ASCII,
+)
+# the rest of such a tag, read from the end of its name. It is tried once for each tag, and a tag
+# with no end is not searched past again (`_may_foster`): a failed try reads to the page's end
+_TABLE_TAG_REST = re.compile(_TAG_END, re.IGNORECASE | re.ASCII)
+# what a table's insertion modes ignore and so leave it where it is: white space and the end tags
+# that are not a table's own (`</>` and `</` with no letter are comments). A table's own end tags
+# are left for `_TABLE_OPEN` to find, which keeps the skip linear: no end tag is read twice
+_AFTER_TABLE_TAG = re.compile(
+    r"[ \t\n\f\r\x00]*+(?:</(?:(?!(?:table|td|th|tr|tbody|thead|tfoot|colgroup|caption)"
+    + _BREAK
+    + r")[A-Za-z][^\t\n\f />]*+"
+    + _TAG_END_NO_LT
+    + r"|[^A-Za-z>][^>]*+>|>)[ \t\n\f\r\x00]*+)*+",
+    re.IGNORECASE | re.ASCII,
+)
+# a start tag that leaves the table where it is, or opens a cell, and so fosters nothing
+_NOT_FOSTERED = re.compile(
+    r"<(?:table|tbody|thead|tfoot|tr|td|th|colgroup|col|caption)" + _BREAK,
+    re.IGNORECASE | re.ASCII,
+)
+_COMMENT_END = re.compile(r"--!?>")
+# what `_AFTER_TABLE_TAG` leaves for the next search when it stops at a `</`: a table's own end tag
+# (found by `_TABLE_OPEN`) and `</` with no letter (a comment). Any other end tag it stopped at was
+# refused (a `<` in a value, or no `>`): the walk cannot tell where the tokenizer is after it
+_OWN_END = re.compile(
+    r"</(?:table|td|th|tr|tbody|thead|tfoot|colgroup|caption)"
+    + _BREAK
+    + r"|</[^A-Za-z]",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
+    """Whether a table on the page may move text (foster parenting): after a tag of a table's
+    structure (the tag that opens a table, a section, a row, a column or a caption, or ends a
+    cell, row, section or caption), the next thing that is not white space, a comment or an end
+    tag is text, or a start tag that is not a table's own (a row, a cell, a section or a column's
+    start tag leaves the table as it is; a script, a style and a template do not: they end back in it). It over-reads on purpose (a `</td>` outside a table
+    is one too, and so is one in a comment). Text is fostered only while the insertion mode is a
+    table's, and what leaves it there is such a tag, then white space, a comment or an ignored end
+    tag. The `</table>` that ends a table is not one: what follows it is not the table's. One
+    pass: a table's own end tags are not skipped, so no tag is read twice, and the end of a comment
+    is looked for once for all the comments that begin before it ends; the clock is read every 256
+    steps."""
+    if _TABLE_START.search(markup) is None:
+        return False
+    skip = _AFTER_TABLE_TAG.match
+    not_fostered = _NOT_FOSTERED.match
+    length = len(markup)
+    # the last comment end looked for: searched from `origin`, found at `start`..`end` (-1: none
+    # to the page's end). It is the answer for any comment that begins between `origin` and `start`
+    origin, start, end = length + 1, -1, -1  # nothing looked for yet
+    ticks = 0
+    tag_end = _TABLE_TAG_REST.match
+    next_tag = _TABLE_OPEN.search
+    pos = 0
+    while True:
+        ticks += 1
+        if not ticks & 0xFF:
+            _check_deadline(deadline)
+        found = next_tag(markup, pos)
+        if found is None:
+            return False
+        closed = tag_end(markup, found.end())
+        if closed is None:
+            # a tag with no `>` after it: the tokenizer reads it to the page's end, unless it
+            # began inside a comment that ends first. Trying the next tag would read to the end
+            # again for each one (quadratic), so read it as text: the exact path decides
+            return True
+        if "<" in markup[found.start() + 1 : closed.end()]:
+            # a tag whose quoted value holds a `<` may be one that began inside a comment and runs
+            # past its end, over the real tags there; matches do not overlap, so read it as text
+            return True
+        at = closed.end()
+        # the next search starts where the skip stops, never inside what it skipped (`</p <tr>`:
+        # a table name in an end tag's attributes is not a tag), so no text is read twice. The skip
+        # does not pass an end tag whose value holds a `<` (`_TAG_END_NO_LT`): it stops before
+        # it, and the loop below answers True for any such end tag other than a table's own (one
+        # of `_OWN_END`), which it leaves to the next search
+        pos = at
+        while True:
+            ticks += 1
+            if not ticks & 0xFF:
+                _check_deadline(deadline)
+            at = skip(markup, at).end()
+            if at >= length:
+                pos = length
+                break
+            if markup[at] != "<":
+                return True  # text
+            following = markup[at + 1 : at + 2]
+            if following == "/":
+                if _OWN_END.match(markup, at) is None:
+                    # an end tag the skip refused (`</x a="<">`, `</p title="a<b">`): its value
+                    # may run over real markup, so the walk's place is not the tokenizer's. Read
+                    # it as text, the exact path decides; stopping at once keeps the walk linear
+                    return True
+                pos = at  # a table's own end tag: left to the next match
+                break
+            if markup.startswith("!--", at + 1):
+                if markup.startswith((">", "->"), at + 4):
+                    at += 5 if markup[at + 4] == ">" else 6  # `<!-->` and `<!--->`
+                    continue
+                if not (origin <= at + 4 and (end == -1 or at + 4 <= start)):
+                    found_end = _COMMENT_END.search(markup, at + 4)
+                    origin = at + 4
+                    start, end = (
+                        (found_end.start(), found_end.end()) if found_end else (-1, -1)
+                    )
+                # a table tag inside the comment may be a real one, if the comment began where
+                # no comment does (inside a quoted value): read it as text, the exact path decides.
+                # The walk moves past the comment, so no tag is read twice
+                if end == -1:
+                    # a comment to the page's end, if it is one: search on inside it (each tag
+                    # there reaches this same comment, which is cached, and stops)
+                    pos = at + 4
+                    break
+                if next_tag(markup, at + 4, start) is not None:
+                    return True
+                at = end
+                continue
+            if following.isascii() and following.isalpha():
+                if not_fostered(markup, at):
+                    pos = at
+                    break
+                return True  # a start tag that is not the table's own
+            return True  # `<` as text, or a `<!` or `<?` we do not read: over-read
+
+
 _SELECT_START = re.compile(r"<select", re.IGNORECASE | re.ASCII)
 # The exact path's input cap: the sum, over its parses, of the characters it hands html5lib. A
 # parse reads about 4.6 s and 94 MiB per MiB (`sections.SECTION_PAGE_MAX`), and a page may need up
@@ -1764,6 +1915,7 @@ _NEVER_SHOWN = frozenset(
     ]
 )
 _SHOWN_RAW = frozenset(["textarea", "xmp", "plaintext"])
+_NEVER_SHOWN_OR_RAW = _NEVER_SHOWN | _SHOWN_RAW
 
 
 class _TokenViews:
@@ -1815,11 +1967,53 @@ class _TokenViews:
         return ["".join(chars) for chars in self.chars]
 
 
+def _dom_texts(root, deadline: "_Deadline | None") -> "list[str]":
+    """The text of a finished tree in DOM order, as `_TokenViews` reads the tokens: three ways
+    (all of it; without what a browser never shows; without every raw-text element's), a piece
+    of text counted under the element it sits in. A comment's own text is not text; its tail is.
+    The walk has no recursion (a page's depth is its own) and reads the clock as it goes. The
+    lines of this text are its own, as a view's are (the newlines it holds)."""
+    chars: list[list[str]] = [[], [], []]
+
+    def add(owner: str, piece: "str | None") -> None:
+        if piece:
+            chars[0].append(piece)
+            if owner not in _NEVER_SHOWN:
+                chars[1].append(piece)
+                if owner not in _NEVER_SHOWN_OR_RAW:
+                    chars[2].append(piece)
+
+    def name_of(element) -> str:
+        tag = element.tag
+        return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+    add(name_of(root), root.text)
+    stack = [(root, iter(root))]
+    ticks = 0
+    while stack:
+        ticks += 1
+        if not ticks & 0x1FFF:
+            _check_deadline(deadline)
+        element, children = stack[-1]
+        child = next(children, None)
+        if child is None:
+            stack.pop()
+            if stack:  # the tail of an element just left is text of its parent
+                add(name_of(stack[-1][0]), element.tail)
+        elif isinstance(child.tag, str):
+            add(name_of(child), child.text)
+            stack.append((child, iter(child)))
+        else:  # a comment or an instruction: only its tail
+            add(name_of(element), child.tail)
+    return ["".join(c) for c in chars]
+
+
 def _exact_views(
     text: str,
     markup: str,
     deadline: "_Deadline | None",
     page_values: "_AttributeValues | None" = None,
+    dom_order: bool = False,
 ) -> "list[tuple[str, Callable[[str], Any], bool]]":
     """The page as a bounded html5lib parse reads it (`htmltree`), for a page the one-pass reading
     cannot decide (`_detag_html`'s `needs_exact`): `(view, line counter, dedupe)` for the text of the
@@ -1832,7 +2026,12 @@ def _exact_views(
     over `EXACT_INPUT_MAX` characters in all its parses, past the node and attribute
     caps or the thread's CPU clock (`ScanTooComplex`: a page that can never fit, so no retry), past the
     wall backstop (`ScanTimeout`, which measures contention, so a retry may help), or if html5lib raises anything at all (`ScanTooComplex`). None is a
-    pass, and the simple views alone are never taken for the answer."""
+    pass, and the simple views alone are never taken for the answer.
+
+    With `dom_order` (the page may foster text, `_may_foster`) the text of the finished tree is read
+    too, in DOM order and three ways as the tokens are (`_dom_texts`): the tokenizer meets text in
+    source order, and a table's foster parenting moves it to before the table, so only the tree
+    joins what a browser joins."""
     from ream import htmltree
 
     scripting_variants = (True, False) if _NOSCRIPT_START.search(markup) else (True,)
@@ -1855,7 +2054,7 @@ def _exact_views(
                 for relaxed in select_variants:
                     reader = _TokenViews(seen)
                     try:
-                        htmltree.parse(
+                        tree = htmltree.parse(
                             markup,
                             deadline,
                             scripting=scripting,
@@ -1878,6 +2077,12 @@ def _exact_views(
                         views.append(
                             (_post_decode(text_view, deadline), csp.Lines, True)
                         )
+                    if dom_order:
+                        for text_view in _dom_texts(tree, deadline):
+                            views.append(
+                                (_post_decode(text_view, deadline), csp.Lines, True)
+                            )
+                    del tree
                     # one list of values for all the parses: a value is held once
                     values.text.write(reader.values.text.getvalue())
                     values.lines.extend(reader.values.lines)
@@ -2432,7 +2637,10 @@ TOO_COMPLEX = (
     "<annotation-xml>, an HTML element such as <div>, <p>, <span>, <b>, <i> or <br>, or an "
     "end tag of an element not open inside it, anywhere before such a script or style; "
     "a CDATA section inside an <svg>, "
-    "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; more than "
+    "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; a <table> with "
+    "text or another element directly between its rows or cells (an &nbsp; between </td> and "
+    "<td>: put it inside a cell, or split the page), or a table tag with no '>' (a quote left "
+    "open); more than "
     "128 iframe srcdocs, or srcdocs nested more than three deep. To fix it: move inline "
     "scripts above the first <select> (or load them as a separate file), or split the page "
     "into several smaller pages, or move large SVGs out of it, or drop the inline srcdoc and "
@@ -2619,13 +2827,15 @@ def _views(
         )
         del markup
     markup = _markup_view(text, deadline)
-    if _html_pass_needed(markup):
+    foster = _may_foster(markup, deadline)
+    html_pass = _html_pass_needed(markup)
+    if foster or html_pass:
         # one reading by HTML rules with the foreign and select states classified; scripts
         # running or not only when the page has a `<noscript`
         exact = _template_then_col(markup)
         for scripting in (
             ()
-            if exact
+            if exact or not html_pass
             else (True, False)
             if _NOSCRIPT_START.search(markup)
             else (True,)
@@ -2639,9 +2849,11 @@ def _views(
             for view in views:
                 yield _decode(view, deadline), csp.Lines, True
             del view, views
+        if foster:
+            exact = True  # only the tree joins what a table moves (runcove-0cn27.285)
         if exact:
             # the tree decides how the page tokenizes: read it as html5lib does, or refuse
-            yield from _exact_views(text, markup, deadline, values)
+            yield from _exact_views(text, markup, deadline, values, dom_order=foster)
     del markup
     del raw_view
     attributes = _attribute_view(values, deadline)

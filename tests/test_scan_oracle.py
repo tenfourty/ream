@@ -4,8 +4,8 @@ The text is read as a browser's page text is: every element's text and tail in D
 joined across elements with nothing between them, `title`, `textarea`, `select`, `script` and
 `style` text included (what a person copies from the page or a script reads out of it), and each
 attribute value apart. Pages are seeded, built from tags that change how a page tokenizes and
-fake keys split across elements. Known limits, left out of the pieces: foster parenting (a
-`table`: runcove-0cn27.285), text a script or a stylesheet assembles."""
+fake keys split across elements. Known limit, left out of the pieces: text a script or a stylesheet assembles. (Foster parenting, a
+`table` moving text, is read: `tests/test_scan_exact.py`, runcove-0cn27.285.)"""
 
 import random
 

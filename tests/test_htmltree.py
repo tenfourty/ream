@@ -223,3 +223,49 @@ def test_a_colgroup_stays_open_across_an_inner_template_without_an_assertion():
         "<tr><td>1</td></tr></table>"
     )
     assert "<td>1</td>" in got, got
+
+
+# 9. foster parenting in a template: the spec puts the text at the end of the template's contents
+def test_text_fostered_in_a_template_goes_to_the_end_of_its_contents():
+    tree = htmltree.parse(
+        "<div><template><tr>B<td>A</td></tr></template></div><p>q</p>",
+        scan._Deadline(10.0, 30.0),
+        patched=True,
+    )
+    texts = scan._dom_texts(tree, None)[0]
+    # Chromium's order (checked in Chromium 1217); html5lib put the `B` after the `q`
+    assert texts == "ABq"
+
+
+def _whole(page: str) -> str:
+    """The whole document as tags and text (the head too: a template before the body is in it)."""
+    import re
+    import xml.etree.ElementTree as ET
+
+    tree = htmltree.parse(page, scan._Deadline(10.0, 30.0), patched=True)
+    out = ET.tostring(tree, encoding="unicode", method="html")
+    return re.sub(r' xmlns:\w+="[^"]*"|ns0:', "", out)
+
+
+def test_an_element_fostered_in_a_template_goes_to_its_end():
+    # the `<b>` is fostered (a tag in a row's place); it ends inside the template, after the
+    # row (stock html5lib, and the patch without the template as foster parent, put it after `</body>`)
+    out = _whole("<template><tr><b>x</b><td>A</td></tr></template>")
+    assert out.index("<b>") < out.index("</template>"), out
+    assert out.index("</tr>") < out.index("<b>"), out
+
+
+def test_the_adoption_agency_with_a_template_foster_parent_appends():
+    # `insertBefore(node, None)` on the template (html5lib's etree node could not take None and
+    # the parse died with an AttributeError, a refusal of the scan)
+    for page in (
+        "<table><tr><td><template><tr><a>x<p>y</a><td>z</td></tr></template></td></tr></table>",
+        "<template><tr><a>x<p>y</a>",
+    ):
+        out = _whole(page)
+        assert out.index("<p><a>y</a></p>") < out.index("</template>"), out
+
+
+def test_a_page_the_adoption_agency_fosters_into_a_template_scans_clean():
+    page = "<table><tr><td><template><tr><a>x<p>y</a><td>z</td></tr></template></td></tr></table>"
+    assert scan.scan(page) == []

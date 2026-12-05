@@ -512,8 +512,8 @@ def _suppressing_docs(monkeypatch, reading):
     else:
         original_exact = scan._exact_views
 
-        def exact(text, markup, deadline, page_values=None):
-            return original_exact(text, markup, deadline)
+        def exact(text, markup, deadline, page_values=None, dom_order=False):
+            return original_exact(text, markup, deadline, None, dom_order)
 
         monkeypatch.setattr(scan, "_exact_views", exact)
 
