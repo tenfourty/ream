@@ -49,6 +49,23 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
      `insertBefore(node, None)` on that template, which html5lib's etree node cannot do: it appends
      (the DOM's meaning of a null reference).
 
+  10. "clear the stack back to a table / table body / table row context" (13.2.6.4.9, .13, .14) stops
+     at an HTML `table`, `tbody`, `tr`, `template` or `html` element only. html5lib (and item 5's
+     copy) stopped at any element of that NAME, so a MathML or SVG `template` or `tr` (what
+     `<math><svg><template>` makes) held a row's start tag inside the foreign element, where
+     Chromium pops it: the text after it sat inside `<math>` in the tree, and after it in the page
+     (`<table><tr><math><mtext>AKIA<tr><td>x</td></tr>IOS...`: the tree is read in DOM order, so
+     the key was in two pieces);
+  11. `<![CDATA[` where the current node is an HTML or MathML text integration point (`mi`, `mo`,
+     `mn`, `ms`, `mtext`, `annotation-xml`, SVG `desc`, `title`, `foreignObject`): the
+     specification reads a CDATA section there (13.2.5.42; its text is the node's), as Chrome 157
+     does, and older Chromium builds (1217) a bogus comment (its text is not text, and it ends at
+     the first `>`). Browsers differ, as
+     with `select` (item 7), so `parse(cdata_comment=True)` reads it as Chromium does and the
+     default as the specification does; a caller that must find what either shows parses twice
+     (`<math><mtext>AKIA<![CDATA[x]]>IOS...` is `AKIAxIOS...` in one and `AKIAIOS...` in the
+     other).
+
 Not patched, and so a limit of this parse (the scan names them in its own docstring): `<template for>`
 and fragment parsing.
 """
@@ -107,6 +124,7 @@ MAX_TREE_ATTRS = 300_000
 @functools.cache
 def _watched_class():
     from html5lib import _tokenizer
+    from html5lib.constants import tokenTypes
 
     class _WatchedTokenizer(_tokenizer.HTMLTokenizer):
         # html5lib's loop reads `self.state` once per step and calls it, so reading it
@@ -138,6 +156,33 @@ def _watched_class():
                 if on_token is not None:
                     on_token(item, self)
                 yield item
+
+        def markupDeclarationOpenState(self):
+            probe = self._cdata_probe
+            if self._cdata_comment or probe is not None:
+                char = self.stream.char()
+                self.stream.unget(char)
+                open_elements = self.parser.tree.openElements
+                if (
+                    char == "["
+                    and open_elements
+                    and _integration_point(open_elements[-1])
+                ):
+                    if probe is not None:
+                        probe.append(
+                            True
+                        )  # the page reads differently with `cdata_comment`
+                    if self._cdata_comment:
+                        # item 11: `<![CDATA[` is a bogus comment in an integration point
+                        self.tokenQueue.append(
+                            {
+                                "type": tokenTypes["ParseError"],
+                                "data": "expected-dashes-or-doctype",
+                            }
+                        )
+                        self.state = self.bogusCommentState
+                        return True
+            return super().markupDeclarationOpenState()
 
     return _WatchedTokenizer
 
@@ -195,12 +240,34 @@ def _in_scope(tree, deadline, original, *args, **kwargs):
 
 # the token types of a start and an end tag (`html5lib.constants.tokenTypes`): 3 and 4
 _TAG_TOKENS = frozenset([3, 4])
+_MATHML = "http://www.w3.org/1998/Math/MathML"
+_SVG = "http://www.w3.org/2000/svg"
+_INTEGRATION_POINTS = {
+    _MATHML: frozenset(["mi", "mo", "mn", "ms", "mtext", "annotation-xml"]),
+    _SVG: frozenset(["foreignobject", "desc", "title"]),
+}
+
+
+def _integration_point(node) -> bool:
+    """Whether `node` is a MathML text integration point or an HTML integration point
+    (annotation-xml whatever its encoding: over-read)."""
+    names = _INTEGRATION_POINTS.get(node.namespace)
+    return names is not None and node.name.lower() in names
+
+
 # what `parse(relaxed_select=True)` calls a `select` tag, to the tree builder: a name no page
 # can write (a tag name has no space), so the legacy select mode never sees it
 RELAXED_SELECT = "relaxed select"
 
 
-def _watch(tokenizer, deadline, on_token=None, rename_select=False) -> None:
+def _watch(
+    tokenizer,
+    deadline,
+    on_token=None,
+    rename_select=False,
+    cdata_comment=False,
+    cdata_probe=None,
+) -> None:
     """Make `tokenizer` (html5lib's) ask about `deadline` every `_CHECK_EVERY` steps.
     Done by changing its class, because html5lib makes the tokenizer itself and offers
     no way to give it another. Also stops the input stream from queueing one parse error
@@ -216,6 +283,8 @@ def _watch(tokenizer, deadline, on_token=None, rename_select=False) -> None:
     tokenizer._deadline = deadline
     tokenizer._on_token = on_token
     tokenizer._rename_select = rename_select
+    tokenizer._cdata_comment = cdata_comment
+    tokenizer._cdata_probe = cdata_probe
     tokenizer.stream.reportCharacterErrors = None
 
 
@@ -580,7 +649,11 @@ def _patch() -> dict:
         def clearing(stops):
             def clear(self):
                 stack = self.tree.openElements
-                while stack[-1].name not in stops:
+                html = self.tree.defaultNamespace
+                # 10: an HTML element of those names; a foreign `template` or `tr` is popped
+                while stack[-1].name not in stops or (
+                    10 not in _SKIP and stack[-1].namespace != html
+                ):
                     stack.pop()
 
             return clear
@@ -724,6 +797,8 @@ def parse(
     relaxed_select: bool = False,
     on_token=None,
     patched: bool = False,
+    cdata_comment: bool = False,
+    cdata_probe: list | None = None,
 ):
     """`body` read by html5lib (stock, or with `patched` our own copy of its insertion modes with
     the patches of the docstring: html5lib itself is never changed), stopped past `deadline` (there is no
@@ -732,7 +807,7 @@ def parse(
         `TreeCapExceeded` (a `scan.ScanTimeout`; the scan's exact path tells it apart). The size of `body` is the caller's to bound (it differs: a section reading, the scan's
         exact path). `scripting` is whether scripts run (it makes `noscript` raw text);
         `on_token(token, tokenizer)` is called for every token the tokenizer makes, before the tree builder
-        sees it (`relaxed_select`: see the docstring, item 7). html5lib's own exceptions are not
+        sees it (`relaxed_select`: see the docstring, item 7; `cdata_comment`, item 11; `cdata_probe`, a list that gets an item when a `<![CDATA[` met an integration point, so the caller knows whether a second parse with `cdata_comment` can read differently). html5lib's own exceptions are not
         caught here."""
     import html5lib
     from html5lib import html5parser
@@ -753,7 +828,14 @@ def parse(
                 }
 
         def mainLoop(self):
-            _watch(self.tokenizer, deadline, on_token, relaxed_select)
+            _watch(
+                self.tokenizer,
+                deadline,
+                on_token,
+                relaxed_select,
+                cdata_comment,
+                cdata_probe,
+            )
             _counted(self.tree, deadline)
             self.tree.reconstructActiveFormattingElements = functools.partial(
                 _reconstruct, self.tree, deadline

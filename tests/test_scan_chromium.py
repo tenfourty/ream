@@ -35,7 +35,7 @@ from ream import devtools, rendercore, scan, scanslots, thumbs
 html5lib = pytest.importorskip("html5lib")
 
 from test_scan_classifier import _SPLIT
-from test_scan_exact import FOSTER_PAGES
+from test_scan_exact import CDATA_PAGES, FOSTER_PAGES, JOIN_PAGES
 from test_scan_oracle import _dom_text, _pages
 
 AWS = "AKIA" + "IOSFODNN7EXAMPLE"
@@ -355,6 +355,32 @@ def test_a_key_a_table_foster_parents_together_chromium_shows_is_found(
     # most rows show the key whole in Chromium's DOM; one it reads differently is not checked
     assert checked >= len(pages) - 3, checked
     assert not missed, missed
+
+
+@_NEEDS_BROWSER
+@pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
+def test_a_key_a_dropped_or_a_tag_s_line_feed_joins_chromium_shows_is_found(
+    chromium, request
+):
+    # runcove-0cn27.306: the line feed after `<pre>`, `<listing>` and `<textarea>`, a line
+    # feed inside a tag, a CDATA section where Chromium reads a comment, a MathML template
+    pages = list(JOIN_PAGES.values())
+    checked, missed = _compare(
+        pages,
+        chromium.shown,
+        _reporter(request, chromium.scripting),
+        [f"join: {name}" for name in JOIN_PAGES],
+    )
+    # nearly every row shows the key whole in Chromium's DOM: a row where it does not is not
+    # checked (a row the scan refuses is not a miss, but these are small and not refused). The
+    # CDATA rows show it whole only where the browser reads a bogus comment (Chromium 1217 does;
+    # Chrome 157 reads a section, `AKIAxIOS...`): the scan reads both ways and finds the key under
+    # either (`test_scan_exact.py`), so whether they are checked is the browser's, not the scan's
+    # so only the rows that are not CDATA ones are held to the old bound (four may be unchecked)
+    cdata_checked, _ = _compare(list(CDATA_PAGES.values()), chromium.shown)
+    assert checked - cdata_checked >= len(pages) - len(CDATA_PAGES) - 4, checked
+    assert not missed, missed
+    assert not any(_outcome(page) is None for page in pages)
 
 
 # ---- no browser needed: the same comparison, html5lib standing in ---------------------------

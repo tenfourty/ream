@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from ream import scan
+from ream import scan, store
 
 FAKE_AWS = "AKIA" + "IOSFODNN7EXAMPLE"
 FAKE_PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----"
@@ -4341,3 +4341,20 @@ def test_the_defang_keeps_leading_zero_and_all_zero_references_as_before():
             scan._defang_huge_decimal_charrefs(body)
         ) == scan.html.unescape(old(body))
     assert scan._text_view("AKI&#00000065;IOSF") == "AKIAIOSF"
+
+
+@pytest.mark.parametrize("opening", ["&#x", "&#"], ids=["hex", "decimal"])
+def test_many_tags_sharing_one_end_read_a_long_run_of_zeros_once(opening):
+    """255 `<pre` tags with no gap close at one `>`, which a reference `&#x000...` follows: each tag
+    used to read the run again (`_marked_newlines`), 47 s of CPU for 8 MiB with the clock asked
+    once. Scaled from this page to the largest body the service stores, the whole reading is
+    well inside the bound."""
+    size = 1 << 20
+    page = ("<pre" + "/<pre" * 255 + "/>" + opening + "0" * size)[:size]
+    began = time.thread_time()
+    assert scan._marked_newlines(page, scan._Deadline(1e9, 1e9)) is None
+    scaled = (time.thread_time() - began) * (store.MAX_BODY_BYTES / size)
+    assert scaled < scan.SCAN_CPU_SECONDS / 4, scaled
+    ended = page[:-1] + "a" if opening == "&#x" else page[:-2] + "10"
+    marked = scan._marked_newlines(ended, None)
+    assert marked is not None and marked.count(scan._DROPPED_LF) == 1
