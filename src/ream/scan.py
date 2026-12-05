@@ -82,6 +82,13 @@ NAMED LIMITS, what the guarantee does not reach:
     first one's line numbers; on the exact path the finished tree is always read in DOM order too,
     since the token views are padded to the lines their text began on, which puts a tag's line feed
     back (`<style><!--</style><svg><style>AKIA<b a="<"\n>IOS...`; runcove-0cn27.306);
+  - the line number of a key found by the joined readings is exact only where the reading's text
+    differs from the page's by line feeds alone: where a reference or a rewrite across a tag's
+    line feed changes more (`&not<b\n>in;`), the number is the reading's own and can be one line
+    off the key's real line (the key is found and the page refused; runcove-0cn27.306); a page
+    that holds the control character `\x02` itself (`_DROPPED_LF`) beside a line feed a browser
+    drops is read as if its own `\x02` stood for one too: a line may be reported that holds no
+    key (a false positive, never a miss);
   - a CDATA section where the current node is an integration point (`<math><mtext>`, an SVG
     `desc`, `title` or `foreignObject`) is a section to the specification and a bogus comment to
     Chromium: a page on the exact path whose first parse met one is parsed both ways
@@ -123,6 +130,7 @@ import functools
 import html
 import io
 import itertools
+import operator
 import re
 import string
 import time
@@ -1129,8 +1137,7 @@ def _detag(
                 _check_deadline(deadline)
             start, end = found.span()
             if tag_pattern is run_pattern:
-                if found.lastindex == 1:  # a run of plain tags, dropped
-                    _check_deadline(deadline)
+                if found.lastindex == 1:  # a run of plain tags, dropped (ticked above)
                     if start > copied:
                         out.append(text[copied:start])
                     copied = end
@@ -1884,8 +1891,12 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
 _LF_START = re.compile(
     r"<(?:pre|listing|textarea)(?=[\t\n\f\r />])", re.IGNORECASE | re.ASCII
 )
-_LF_AFTER = re.compile(
-    r"\n|&(?:#0*10(?![0-9]);?|#[xX]0*[aA](?![0-9A-Fa-f]);?|NewLine;)", re.ASCII
+_LF_AFTER_SRC = r"\n|&(?:#0*10(?![0-9]);?|#[xX]0*[aA](?![0-9A-Fa-f]);?|NewLine;)"
+# `_LF_START`, then (group 1) the rest of the tag and (group 2) the line feed after it, each unset
+# where it is not there: one match for each such tag, with no second call to read the rest
+_LF_TAG_AND_LF = re.compile(
+    _LF_START.pattern + r"(?:(?=(" + _TAG_END + r")((?-i:" + _LF_AFTER_SRC + r"))?))?",
+    re.IGNORECASE | re.ASCII,
 )
 # stands in the page for each line feed a browser drops, so a view of the page keeps where it was
 # (`_unmarked`): a control character, which no rewrite of a view touches
@@ -1906,29 +1917,27 @@ def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
     if "\r" in text:
         _check_deadline(deadline)
         text = text.replace("\r\n", "\n").replace("\r", "\n")
-    tag_end = _TABLE_TAG_REST.match
-    line_feed = _LF_AFTER.match
     size = len(text)
     spent, allowed = 0, 8 * size + 65536
-    cuts: set[tuple[int, int]] = set()
-    for ticks, found in enumerate(_LF_START.finditer(text), 1):
-        if not ticks & 0xFF:
-            _check_deadline(deadline)
-        closed = tag_end(text, found.end())
-        if closed is None:
-            spent += size - found.start()
-        else:
-            spent += closed.end() - found.start()
-            gone = line_feed(text, closed.end())
-            if gone:
-                cuts.add((closed.end(), gone.end()))
+    cuts: list[tuple[int, int]] = []
+    found = _LF_TAG_AND_LF.finditer(text)
+    while True:
+        # sixteen at a time, each as its spans in one call: the clock and the bound are asked
+        # often enough (a tag with no end reads to the page's end, so sixteen of them are at most
+        # sixteen readings of the page past the bound), and no call is made for each group
+        spans = [m.regs for m in itertools.islice(found, 16)]
+        if not spans:
+            break
+        _check_deadline(deadline)
+        spent += sum((r[1][1] if r[1][1] >= 0 else size) - r[0][0] for r in spans)
+        cuts.extend([(r[1][1], r[2][1]) for r in spans if r[2][1] >= 0])
         if spent > allowed:
             raise ScanTooComplex
     if not cuts:
         return None
     pieces: list[str] = []
     at = 0
-    for start, end in sorted(cuts):
+    for start, end in cuts:  # in page order: the matches do not overlap
         pieces.append(text[at:start])
         pieces.append(_DROPPED_LF)
         at = end
@@ -1946,20 +1955,21 @@ def _unmarked(
     if _DROPPED_LF not in view:
         return view, lines_of
     pieces = view.split(_DROPPED_LF)
-    marks: list[int] = []  # in the view without them: the offset each stood before
-    marked: list[int] = []  # in the view with them
-    total = 0
-    for turn, piece in enumerate(pieces[:-1]):
-        if not turn & 0xFFF:
-            _check_deadline(deadline)
-        total += len(piece)
-        marks.append(total)
-        marked.append(total + len(marks) - 1)
-    removed = list(marks)
-    for turn, offset in enumerate(getattr(lines_of, "removed", ())):
-        if not turn & 0xFFF:
-            _check_deadline(deadline)
-        removed.append(offset - bisect.bisect_left(marked, offset))
+    _check_deadline(deadline)
+    # in the view without them: the offset each stood before
+    marks = list(itertools.accumulate(map(len, pieces[:-1])))
+    # in the view with them
+    marked = list(map(operator.add, marks, range(len(marks))))
+    removed = marks
+    offsets = getattr(lines_of, "removed", ())
+    for at in range(0, len(offsets), 4096):
+        _check_deadline(deadline)
+        removed.extend(
+            [
+                offset - bisect.bisect_left(marked, offset)
+                for offset in offsets[at : at + 4096]
+            ]
+        )
     removed.sort()
     return "".join(pieces), lambda t, r=removed: _JoinedLines(csp.Lines(t), r)
 
