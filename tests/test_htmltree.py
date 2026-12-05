@@ -627,3 +627,38 @@ def test_the_scan_finds_a_key_after_an_end_tag_naming_its_integration_point(
     name = point.split()[0]
     page = f"<{root}><{point}><{inner}></{name}>z" + _KEY
     assert [f.shape for f in scan.scan(page)] == ["aws_access_key_id"]
+
+
+# 1 (again). the eight special integration points stop an end tag for an element outside them
+_POINT_ROWS = [(root, point) for root, points in _POINTS.items() for point in points]
+
+
+def _special_row(root, point):
+    name = point.split()[0]
+    quoted = point.replace("=text/html", '="text/html"')
+    page = f"<x><{root}><{point}><b></x>z"
+    want = f"<body><x><{root}><{quoted}><b>z</b></{name}></{root}></x></body>"
+    return page, want
+
+
+@pytest.mark.parametrize(("root", "point"), _POINT_ROWS)
+def test_an_end_tag_for_an_outer_element_stops_at_each_special_integration_point(
+    root, point
+):
+    page, want = _special_row(root, point)
+    assert _plain(page) == want
+
+
+@pytest.mark.parametrize(("root", "point"), _POINT_ROWS)
+def test_each_special_integration_point_is_needed_for_that_row(
+    monkeypatch, root, point
+):
+    # with the added special elements left out the `</x>` walks past the integration point
+    page, want = _special_row(root, point)
+    monkeypatch.setattr(htmltree, "_SPECIAL_SVG", "")
+    monkeypatch.setattr(htmltree, "_SPECIAL_MATHML", "")
+    monkeypatch.setattr(htmltree, "_private", None)
+    try:
+        assert _plain(page) != want
+    finally:
+        htmltree._private = None  # the next parse builds the full set again
