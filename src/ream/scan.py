@@ -2890,6 +2890,12 @@ def _scan(text: str, deadline: "_Deadline | None" = None) -> list[Finding]:
     return _collect(shapes, results)
 
 
+# A text a shape cannot match without. `credential_fullwidth_equals` has no literal to start
+# its search on (a `(?i:)` group must be ASCII, and this one holds the fullwidth sign), so it was
+# tried at every position of every page; a page without the sign now skips it with one search.
+_NEEDS_TEXT = {"credential_fullwidth_equals": "\uff1d"}
+
+
 def _read_views(text, deadline, shapes, results, scanned) -> None:
     for index, (view, lines_of, dedupe) in enumerate(_views(text, deadline)):
         if dedupe:
@@ -2905,6 +2911,9 @@ def _read_views(text, deadline, shapes, results, scanned) -> None:
         ):
             if not result.done:
                 _check_deadline(deadline)
+                needed = _NEEDS_TEXT.get(name)
+                if needed is not None and needed not in view:
+                    continue  # a shape that cannot match without this text is not tried
                 _search_view(
                     name,
                     fast_pattern,

@@ -2504,6 +2504,100 @@ def test_the_spaced_and_fullwidth_shapes_stay_linear_on_hostile_bodies():
         assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
 
 
+@pytest.mark.parametrize("name", ["~T~", "~E~", "~P~"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        'const {n}: &\'static str = "{v}";',  # Rust, a lifetime in the type
+        '{n}: std::string::String = "{v}"',  # a path in the type
+        '{n}?: string = "{v}"',  # TypeScript optional
+        'private {n}!: string = "{v}"',  # definite assignment
+        '{n} = """{v}"""',
+        "{n} = '''{v}'''",
+        '{n} = @"{v}"',  # C# verbatim
+        '{n} = u8"{v}"',  # C++ prefixes
+        '{n} = L"{v}"',
+        '{n} ＝ u8"{v}"',
+        "{n} = rb'{v}'",
+        'config["{n}"] = "{v}"',  # a quoted name in an index
+        "os.environ['API_{n}'] = '{v}'",
+        "$config['{n}'] = '{v}';",
+        "{n} === {v}",
+        "{n}: = {v}",
+        "{n}: str = {v}",
+    ],
+)
+def test_the_typed_prefixed_and_indexed_forms_are_refused(name, form):
+    found = [f.shape for f in scan.scan(_n(form.format(n=name, v=_CRED)))]
+    assert "credential_field_value" in found or "credential_fullwidth_equals" in found
+
+
+@pytest.mark.parametrize("name", ["~T~", "~E~", "~P~"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "creation{n} = 1644442601",  # a number is not a credential
+        "{n} = 12345678",
+        "package {n}: machine=laptop-1 office=api",  # log prose, no spaces round the sign
+        "{n}: machine=laptop-1",
+        '    "per_{n} = 4\\nallow"',  # an escaped line break is not part of a value
+        "per_{n} = abcdefg1\\nallow",
+        "{n} = rf'(?:abc123xyz)'",  # a regex literal
+        '{n} = "(?:abc123xyz)"',
+        '{n} = """(?:abc123xyz)"""',
+        "{n} = abcdefg",
+        '{n} = "abcdefg"',  # seven characters
+        "{n} = a1bbbbb",
+        "{n}: " + "A" * 41 + " = {v}",  # the type is over 40 characters
+        "{n} = " + "a" * 128 + "1",  # the only digit is the 129th character
+        '{n} = "' + "a" * 128 + '1"',
+    ],
+)
+def test_prose_numbers_and_regex_literals_are_not_refused_by_the_spaced_shape(
+    name, body
+):
+    found = [f.shape for f in scan.scan(_n(body.format(n=name, v=_CRED)))]
+    assert "credential_field_value" not in found
+    assert "credential_fullwidth_equals" not in found
+
+
+@pytest.mark.parametrize("name", ["~T~", "~E~", "~P~"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "{n} = a1bbbbbb",  # eight characters
+        '{n} = "a1bbbbbb"',
+        "{n}: " + "A" * 40 + " = {v}",  # a type of 40 characters
+        "{n} = " + "a" * 127 + "1",  # the digit is the 128th character
+        '{n} = "' + "a" * 127 + '1"',
+        "{n} == {v}",
+        "{n} === {v}",
+        "{n}: = {v}",
+        "{n} => {v}",
+    ],
+)
+def test_the_bounds_of_the_spaced_shape_hit_side(name, body):
+    found = [f.shape for f in scan.scan(_n(body.format(n=name, v=_CRED)))]
+    assert "credential_field_value" in found
+
+
+def test_the_hostile_bodies_scaled_to_the_largest_page_stay_inside_the_scan_bound():
+    # one MiB of each, scaled to the largest body the service stores, on the thread's own CPU
+    # time (what the scan bound counts): the look-ahead once retried at every `=` count and
+    # prefix, 16 s for the ASCII body and 14 s for the fullwidth one at 8 MiB
+    from ream import store
+
+    mib = 1024 * 1024
+    for unit in ("~T~===rb", "~T~＝＝＝rb", "~E~=>rb", "~T~: a=rb"):
+        body = _n(unit) * (mib // len(unit))
+        began = time.thread_time()
+        scan.scan(body)
+        scaled = (time.thread_time() - began) * (store.MAX_BODY_BYTES / len(body))
+        assert scaled < scan.SCAN_CPU_SECONDS, (
+            f"{unit!r}: {scaled:.1f}s at the largest body"
+        )
+
+
 def test_header_shapes_cost_no_page_length_copy():
     # A page with "begin" in it once built four more page-length strings. The peak with the
     # word must stay near the peak without it (the same page, one letter changed).
