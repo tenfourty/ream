@@ -83,7 +83,12 @@ an end tag the spec ignores (`</x>`, and `</a>` or `</font>` out of scope) walke
 integration point, popped a foreign element of that name and left html5lib in foreign content
 while a browser stays in HTML.
 
-The other pops by name (`</p>`, a block, `li`, a heading, `applet`/`marquee`/`object`, the table
+  14. the "any other end tag" of body matches an HTML element of that name only (html5lib matched
+     the name first, so `<svg><desc><b></desc>` popped the desc, an integration point, and the
+     parse stayed in foreign content while a browser stays in HTML).
+
+Both pops of an unmatched end tag, in body and past an integration point, are now
+namespace-aware. The other pops by name (`</p>`, a block, `li`, a heading, `applet`/`marquee`/`object`, the table
 end tag) are not patched: each is guarded by a scope test that is namespace-aware, and the
 boundary list of the default scope has every element that can hold such a foreign element open
 under an integration point (`desc`, `foreignObject`, `annotation-xml`, `mi`...); the table scope
@@ -742,6 +747,29 @@ def _patch() -> dict:
             handlers(in_cell, "endTagHandler")[name] = end_cell
         in_caption.endTagCaption = end_caption
         handlers(in_caption, "endTagHandler")["caption"] = end_caption
+
+    # 14. an unmatched end tag in body (13.2.6.4.7, "any other end tag") matches an HTML element of
+    # its name only; html5lib matched the name alone before looking at special, so `</desc>` inside
+    # a `desc` popped it and left the parse in foreign content while a browser stays in HTML
+    if 14 not in _SKIP:
+        frozen_special = frozenset(special)
+
+        def end_other(self, token):
+            tree, name = self.tree, token["name"]
+            for node in tree.openElements[::-1]:
+                if node.nameTuple == (_HTML, name):
+                    tree.generateImpliedEndTags(exclude=name)
+                    if tree.openElements[-1].nameTuple != (_HTML, name):
+                        self.parser.parseError("unexpected-end-tag", {"name": name})
+                    while tree.openElements.pop() != node:
+                        pass
+                    break
+                if node.nameTuple in frozen_special:
+                    self.parser.parseError("unexpected-end-tag", {"name": name})
+                    break
+
+        body.endTagOther = end_other
+        end.default = end_other
 
     # 13. an end tag `br` in body acts as a `br` start tag, which sets frameset-ok to "not ok"
     # (13.2.6.4.7); html5lib's `endTagBr` did not, so `</br><frameset>` replaced the body, and

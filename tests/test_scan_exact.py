@@ -464,6 +464,9 @@ PATCH_PAGES = {
     "<textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>",
     # `</br>` makes a later `<frameset>` ignored, so the key is in the body, not dropped
     13: "</br><frameset><textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>",
+    # an end tag naming the desc it is inside pops nothing, so the textarea is a real one
+    14: "<svg><desc><b></desc>z"
+    "<textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>",
 }
 _PATCH_SHAPE = {8: "rsa_private_key_header"}
 

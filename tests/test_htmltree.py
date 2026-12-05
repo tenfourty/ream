@@ -592,3 +592,38 @@ def test_an_end_table_or_tbody_closes_the_html_cell_and_caption():
         "<body><table><caption><svg><caption><desc></desc></caption></svg></caption>"
         "</table>x</body>"
     )
+
+
+# 14. an end tag naming the integration point it is inside is an unmatched end tag, ignored: it
+#     pops no foreign element (html5lib matched the name first and left the parse in foreign
+#     content, so the textarea after it was read as CDATA)
+_POINTS = {
+    "svg": ["desc", "title"],
+    "math": ["mi", "mo", "mn", "ms", "mtext", "annotation-xml encoding=text/html"],
+}
+_INSIDE = [
+    (root, point, inner)
+    for root, points in _POINTS.items()
+    for point in points
+    for inner in ("b", "x")
+]
+
+
+@pytest.mark.parametrize(("root", "point", "inner"), _INSIDE)
+def test_an_end_tag_naming_the_integration_point_is_ignored(root, point, inner):
+    name = point.split()[0]
+    page = f"<{root}><{point}><{inner}></{name}>z" + _KEY
+    quoted = point.replace("=text/html", '="text/html"')
+    got = _plain(page)
+    assert got == (
+        f"<body><{root}><{quoted}><{inner}>z{_TEXTAREA}</{inner}></{name}></{root}></body>"
+    ), got
+
+
+@pytest.mark.parametrize(("root", "point", "inner"), _INSIDE)
+def test_the_scan_finds_a_key_after_an_end_tag_naming_its_integration_point(
+    root, point, inner
+):
+    name = point.split()[0]
+    page = f"<{root}><{point}><{inner}></{name}>z" + _KEY
+    assert [f.shape for f in scan.scan(page)] == ["aws_access_key_id"]
