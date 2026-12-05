@@ -2251,6 +2251,15 @@ def _n(body):
         "<td>~P~:</td>\n<td>{v}</td>".replace("</td>\n<td>", " "),
         "~P~:&nbsp;{v}",
         "~P~:</td><td>{v}</td>",  # the text view joins the cells
+        '"~P~": "&Xk9fakeNotReal"',
+        '"~P~": "!Xk9fakeNotReal"',
+        '"~P~": "*Xk9fakeNotReal"',
+        "~P~: '&Xk9fakeNotReal'",
+        "~P~: '*Xk9fakeNotReal'",
+        '~P~: "!Xk9fakeNotReal"',
+        "DB_~U~: '&Xk9fakeNotReal'",
+        "~P~: '(Xk9fakeNotReal'",
+        '{{"~P~": "&Xk9fakeNotReal"}}',
     ],
 )
 def test_a_password_set_with_a_bare_colon_and_a_credential_shaped_value_is_refused(
@@ -2290,6 +2299,9 @@ def test_the_bare_colon_password_value_may_be_a_digit_or_a_symbol_run(value):
         "~P~: *****",
         "~P~: ********1",
         "~P~: !vault2026x",
+        '"~P~": "${DB_PW2}"',
+        '~P~: "$DB_PW2xx"',
+        "~P~: '<Xk9fakeNotReal>'",
         "let v = r~P~::prompt_~P~2026()",
         "~P~: *anchor2026",
         "~P~: [REDACTED2026]",
