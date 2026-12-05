@@ -1647,15 +1647,19 @@ def _raw_text_readings(out: list, raws: list) -> "tuple[str, str, str]":
 # holds no long digit run until the tags between the digits are gone, so
 # checking before `_detag` would walk straight past it.
 _MAX_LEGIT_DECIMAL_CHARREF_DIGITS = 7
-_DECIMAL_CHARREF = re.compile(r"&#([0-9]+)(;?)")
+# Only a reference of eight or more digits can need a rewrite (a shorter one is at most 7
+# significant digits as it stands), so only those reach Python code: a page of millions of
+# ordinary references costs the regex engine one scan, not a call each.
+_DECIMAL_CHARREF = re.compile(
+    rf"&#([0-9]{{{_MAX_LEGIT_DECIMAL_CHARREF_DIGITS + 1},}})(;?)"
+)
 
 
 def _defang_huge_decimal_charrefs(
     detagged: str, deadline: "_Deadline | None" = None
 ) -> str:
     def _replace(match: re.Match) -> str:
-        # One read of the clocks per reference: a page of very many of them is a Python
-        # call each, so this is where a slow host passes the bound if nothing looks.
+        # One read of the clocks per rewritten reference (only long ones reach here).
         _check_deadline(deadline)
         digits, semicolon = match.group(1), match.group(2)
         significant = digits.lstrip("0") or "0"
@@ -1678,6 +1682,28 @@ _INVISIBLE_OLD_RE = re.compile(
 )  # 51f8d54's six
 
 
+_UNESCAPE_CHUNK = 64 * 1024
+
+
+def _unescape(text: str, deadline: "_Deadline | None") -> str:
+    """`html.unescape`, with the clocks read between pieces of about 64 KiB. Each piece
+    starts at an ampersand, so no reference is split and the result is the whole's."""
+    if deadline is None or len(text) <= _UNESCAPE_CHUNK:
+        out = html.unescape(text)
+        _check_deadline(deadline)
+        return out
+    pieces = []
+    start, end = 0, len(text)
+    while start < end:
+        stop = text.find("&", start + _UNESCAPE_CHUNK)
+        if stop < 0:
+            stop = end
+        pieces.append(html.unescape(text[start:stop]))
+        _check_deadline(deadline)
+        start = stop
+    return "".join(pieces)
+
+
 def _decode(
     detagged: str,
     deadline: "_Deadline | None" = None,
@@ -1692,8 +1718,7 @@ def _decode(
     # not have, and every finding after it was reported one line too far down.
     # A space separates exactly as the newline would, so nothing hides behind it.
     detagged = _ENCODED_NEWLINE.sub(" ", detagged)
-    text_view = html.unescape(detagged)
-    _check_deadline(deadline)
+    text_view = _unescape(detagged, deadline)
     if not text_view.isascii():
         text_view = invisible.sub("", text_view)
     text_view = _other_spaces_as_space(text_view, deadline, _TEXT_VIEW_SPACES)

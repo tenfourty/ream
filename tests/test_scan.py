@@ -2695,3 +2695,27 @@ def test_tags_are_read_without_the_dash_rewrite_and_without_raw_text_in_the_html
     cdata = "<![CDATA[a>b]]>"
     assert scan._detag(cdata, None, None, cdata, True) == "b]]>"
     assert scan._detag(cdata, None, None, cdata) == "a>b"
+
+
+def test_ordinary_numeric_references_do_not_reach_the_rewrite_callback(monkeypatch):
+    # The defang only has work for a reference of 8+ digits; a page of ordinary ones must not
+    # cost a Python call each (a 1 MiB page of them took 3.5 s of CPU, 4 MiB timed out).
+    calls = []
+    monkeypatch.setattr(scan, "_check_deadline", lambda d: calls.append(1))
+    scan._defang_huge_decimal_charrefs(
+        "&#20013;&#65;&#0000065" * 5000, scan._Deadline(10.0, 10.0)
+    )
+    assert calls == []
+    text = "&#00000000065;&#99999999;x&#12345678"
+    assert scan._defang_huge_decimal_charrefs(text) == "&#65;�x�"
+
+
+def test_chunked_unescape_equals_one_unescape_and_reads_the_clocks_between_pieces():
+    text = ("a&amp;#65;&#20013;&NewLine;&notit;&#x41" + "&" * 3 + "z" * 70_000) * 4
+    deadline = scan._Deadline(10.0, 10.0)
+    assert scan._unescape(text, deadline) == scan.html.unescape(text)
+    with pytest.raises(scan.ScanTimeout):
+        scan._unescape(text, _past_deadline())
+    # a reference straddling the chunk size is not split
+    text = "x" * (scan._UNESCAPE_CHUNK - 3) + "&#20013;&amp;" * 3
+    assert scan._unescape(text, deadline) == scan.html.unescape(text)
