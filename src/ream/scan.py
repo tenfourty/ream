@@ -1710,7 +1710,7 @@ _BREAK = r"(?=[\t\n\f\r />])"
 # over real markup (`</x a="<tr>...">` where the page's table is inside the quotes), and the walk's
 # resume point never passes a `<` it did not classify; each refusal reads only to the first `<`
 _ATTR_NO_LT = (
-    _ATTR_SRC % r""""[^"<]*+"|'[^'<]*+'|(?!["'])(?![^\t\n\f >]*+<)[^\t\n\f >]*+"""
+    _ATTR_SRC % r""""[^"<]*+"|'[^'<]*+'|(?!["'])(?![^\t\n\f ><]*+<)[^\t\n\f >]*+"""
 )
 _TAG_END_NO_LT = r"(?:>|(?:" + _ATTR_NO_LT + r")*+[\t\n\f /]*+>)"
 # the tags after which text is fostered: those that open a table, a section, a row or a column
@@ -1741,6 +1741,15 @@ _NOT_FOSTERED = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _COMMENT_END = re.compile(r"--!?>")
+# what `_AFTER_TABLE_TAG` leaves for the next search when it stops at a `</`: a table's own end tag
+# (found by `_TABLE_OPEN`) and `</` with no letter (a comment). Any other end tag it stopped at was
+# refused (a `<` in a value, or no `>`): the walk cannot tell where the tokenizer is after it
+_OWN_END = re.compile(
+    r"</(?:table|td|th|tr|tbody|thead|tfoot|colgroup|caption)"
+    + _BREAK
+    + r"|</[^A-Za-z]",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
@@ -1802,7 +1811,12 @@ def _may_foster(markup: str, deadline: "_Deadline | None") -> bool:
                 return True  # text
             following = markup[at + 1 : at + 2]
             if following == "/":
-                pos = at  # a table's own end tag, or one with no `>`: left to the next match
+                if _OWN_END.match(markup, at) is None:
+                    # an end tag the skip refused (`</x a="<">`, `</p title="a<b">`): its value
+                    # may run over real markup, so the walk's place is not the tokenizer's. Read
+                    # it as text, the exact path decides; stopping at once keeps the walk linear
+                    return True
+                pos = at  # a table's own end tag: left to the next match
                 break
             if markup.startswith("!--", at + 1):
                 if markup.startswith((">", "->"), at + 4):

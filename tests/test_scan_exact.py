@@ -574,6 +574,10 @@ FOSTER_AWS = {
     "after a fake row tag and an end tag whose value spans the real table, in a comment": f'<!-- <tr></x a=" --> <table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table><i title="y">',
     "after a fake row tag and an end tag whose value spans the real table, single quotes": f"<p title=\"<tr></x a='\"> <table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table><i title='y'>",
     "after a fake row tag and an end tag whose value spans the real table, in two values": f'<p title="<tr><!--">x</p><b title="--></x a="> <table>AKIA<tr><td>x</td></tr>{AWS[4:]}</table><i title="y">',
+    "after an end tag whose quoted value holds a less-than sign": f'<p>AKIA<table><tr><td>x</td></tr></x a="<">{AWS[4:]}</table>',
+    "after an end tag of a non-table element with a less-than sign in a value": f'<p>AKIA<table><tr><td>x</td></tr></p title="a<b">{AWS[4:]}</table>',
+    "after an end tag whose value holds a row and a second end tag's quote": f"<p>AKIA<table><tr><td>x</td></tr></x a='<tr></y b=\"'>{AWS[4:]}\"</table>",
+    "after end tags, one with a carriage return before its quote": f'AKIA<table></x a=\r"></p></y b="\'>{AWS[4:]}<textarea>-->',
     "in a colgroup": f"<table><colgroup><col>AKIA<col></colgroup><tr><td>x</td></tr>{AWS[4:]}</table>",
 }
 FOSTER_HEADER = {
@@ -858,6 +862,12 @@ _FOSTER_ADVERSARIAL = {
     ),
     "one long quoted value of less-than signs": lambda n: (
         "<table><tr></x a='" + "<" * n
+    ),
+    "end tags of other elements after a table, each with a quoted less-than sign": lambda n: (
+        "<table>" + '</x a="<">' * (n // 10)
+    ),
+    "an end tag with a less-than sign after a long run of ignored ones": lambda n: (
+        "<table>" + "</p>" * (n // 4) + '</x a="<">'
     ),
     "fake rows and real tables alternating": lambda n: (
         '<p title="<tr></x a="> <table>A<tr><td>x</td></tr>B</table><i title="y">'
