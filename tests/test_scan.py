@@ -2558,6 +2558,10 @@ def test_the_typed_prefixed_and_indexed_forms_are_refused(name, form):
         "{n} = request.args",
         "{n} = abcdefgh.",  # no digit or symbol
         "{n} = abcdefg1.x",  # a dotted value is still no value
+        "{n} = abcdefg1.x1",
+        "{n} = abcdefg1._x",
+        '{{"cell": "{n} = \\\\"&lt;your-token-1&gt;\\\\""}}',  # an escaped quoted placeholder
+        '{n} = \\"&lt;your-token-1&gt;\\"',
         '{{"cell": "{n} = \\"$VALUE1\\""}}',
         '{{"cell": "{n} = \\"${{X}}\\""}}',
     ],
@@ -2591,6 +2595,15 @@ def test_prose_numbers_and_regex_literals_are_not_refused_by_the_spaced_shape(
         "Set {n} = Xk9fakeNotReal1.",  # a sentence's full stop does not hide it
         "Set {n} = Xk9fakeNotReal1...",
         "Set {n} = Xk9fakeNotReal1. Then",
+        "{n} = Xk9fakeNotReal1.\\n",  # a literal backslash and n after the full stop
+        "({n} = Xk9fakeNotReal1.)",
+        "{n} = Xk9fakeNotReal1.,",
+        "{n} = Xk9fakeNotReal1.;",
+        "{n} = Xk9fakeNotReal1.`",
+        "[{n} = Xk9fakeNotReal1.]",
+        '{{"cell": "{n} = b\\"Xk9fakeNotReal1\\""}}',  # a prefix before an escaped quote
+        '{{"cell": "{n} = f\\"Xk9fakeNotReal1\\""}}',
+        '{{"cell": "{n} = \\\\"Xk9fakeNotReal1\\\\""}}',  # an escaped backslash before the quote
         '{{"cell": "API_{n} = \\"Xk9fakeNotReal1\\"\\n"}}',  # quotes escaped in a JSON string
         '{{"cell": "{n} = \\\'Xk9fakeNotReal1\\\'"}}',
         '{{"cell": "{n} = \\"\\"\\"Xk9fakeNotReal1\\"\\"\\""}}',
@@ -2644,6 +2657,8 @@ def test_the_trailing_full_stop_and_escaped_quote_bodies_stay_linear():
     for body in (
         "~T~ = a1bbbbbb." * (mib // 15),
         "~T~ = a1bbbbbb" + "." * mib,
+        "~T~ = a1bbbbbb" + ".)" * (mib // 2),
+        "~T~ = b" + '\\\\"' * (mib // 3),
         "~T~ = " + "a" * 127 + "1" + "." * mib,
         "~T~ = 1" + "." * mib,
         ('~T~ = \\"') * (mib // 9),

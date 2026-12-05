@@ -2391,7 +2391,7 @@ def _is_placeholder(
     if named is not None:
         # the invisible characters the text view strips are not part of the value either
         # (`password=<U+200F>${VAR}` is the placeholder `${VAR}`, as the unspaced shapes read it)
-        value = _INVISIBLE_RE.sub("", named).strip(" \t\r\n'\"")
+        value = _INVISIBLE_RE.sub("", named).strip(" \t\r\n'\"\\")
     elif shape in _ASSIGNMENT_SHAPES:
         # _value_after's token never starts or ends with whitespace or a
         # quote, so there is nothing to strip.
