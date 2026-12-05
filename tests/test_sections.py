@@ -1025,8 +1025,8 @@ def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(c
             sections.slots(page)
     spent = time.thread_time() - cpu
     assert scan.SCAN_CPU_SECONDS <= spent < scan.SCAN_CPU_SECONDS + 3
-    # CPU is the bound; wall only has to be sane on a loaded runner.
-    assert time.monotonic() - wall < 3 * scan.SCAN_CPU_SECONDS
+    # CPU is the bound; wall only has to be sane on a loaded runner (31.9 s seen on sec CI, 5 Dec 2026).
+    assert time.monotonic() - wall < 6 * scan.SCAN_CPU_SECONDS
     assert scanslots.in_use() == 0
 
 
@@ -1102,7 +1102,10 @@ def test_the_errors_one_step_queues_are_drained_under_the_clock(monkeypatch):
         real(deadline)
 
     monkeypatch.setattr(scan, "_check_deadline", check)
-    sections._parse(page, sections._deadline())
+    # This test measures the gaps between looks, not the limit: the bare parse is some
+    # 7.9 s of CPU (9.2 s under this wrapper), so on a loaded host the real 10 s budget
+    # tipped it into a timeout. It gets its own large budget.
+    sections._parse(page, scan._Deadline(60.0, 600.0))
     assert max(gaps) < 1.0
     assert len(gaps) > 500_000 // sections._CHECK_EVERY
 
