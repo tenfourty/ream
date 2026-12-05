@@ -66,7 +66,8 @@ html5lib's tokens (`tests/test_scan_classifier.py`), html5lib's text against the
 
 NAMED LIMITS, what the guarantee does not reach:
   - foster parenting is read, not a limit: a page where a table's structure tag is followed by text
-    or a start tag that is not the table's own, or a table tag has no `>` (`_may_foster`), takes the
+    or a start tag that is not the table's own, or a table tag has no `>`, or a comment after one
+    holds a table tag (it may have begun inside a quoted value) (`_may_foster`), takes the
     exact path and is also read as html5lib's finished tree gives its text, in DOM order
     (`_dom_texts`), which is what a browser joins
     (`<table>AKIA<tr><td>x</td></tr>IOSFODNN7EXAMPLE</table>`; runcove-0cn27.285,
