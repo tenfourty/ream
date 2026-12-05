@@ -2552,6 +2552,14 @@ def test_the_typed_prefixed_and_indexed_forms_are_refused(name, form):
         "{n}: " + "A" * 41 + " = {v}",  # the type is over 40 characters
         "{n} = " + "a" * 128 + "1",  # the only digit is the 129th character
         '{n} = "' + "a" * 128 + '1"',
+        "{n} = 12345678.",  # all digits, then a full stop
+        "{n} = 12345678...",
+        "{n} = self.tok2.x",
+        "{n} = request.args",
+        "{n} = abcdefgh.",  # no digit or symbol
+        "{n} = abcdefg1.x",  # a dotted value is still no value
+        '{{"cell": "{n} = \\"$VALUE1\\""}}',
+        '{{"cell": "{n} = \\"${{X}}\\""}}',
     ],
 )
 def test_prose_numbers_and_regex_literals_are_not_refused_by_the_spaced_shape(
@@ -2580,6 +2588,12 @@ def test_prose_numbers_and_regex_literals_are_not_refused_by_the_spaced_shape(
         '"{n} = Xk9fakeNotReal1\\r\\n"',
         '<script>x="{n} = Xk9fakeNotReal1&a"</script>',
         "{n} = Xk9fakeNotReal1\\nfoo",
+        "Set {n} = Xk9fakeNotReal1.",  # a sentence's full stop does not hide it
+        "Set {n} = Xk9fakeNotReal1...",
+        "Set {n} = Xk9fakeNotReal1. Then",
+        '{{"cell": "API_{n} = \\"Xk9fakeNotReal1\\"\\n"}}',  # quotes escaped in a JSON string
+        '{{"cell": "{n} = \\\'Xk9fakeNotReal1\\\'"}}',
+        '{{"cell": "{n} = \\"\\"\\"Xk9fakeNotReal1\\"\\"\\""}}',
     ],
 )
 def test_the_bounds_of_the_spaced_shape_hit_side(name, body):
@@ -2602,6 +2616,56 @@ def test_the_hostile_bodies_scaled_to_the_largest_page_stay_inside_the_scan_boun
         assert scaled < scan.SCAN_CPU_SECONDS, (
             f"{unit!r}: {scaled:.1f}s at the largest body"
         )
+
+
+def test_a_page_of_several_views_stays_inside_the_scan_bound():
+    # a page that splits into several views (escaped, entity-coded, fullwidth) costs about three
+    # times one view; the hostile units are repeated with an entity and an escaped-quote tail so
+    # that every view is long. Scaled to the largest stored body on the thread's own CPU time.
+    from ream import store
+
+    mib = 1024 * 1024
+    for unit in (
+        '~T~ = a1bbbbbb\\"&amp;lt;&#61;',
+        '~T~ ＝ a1bbbbbb.&amp;#x3d;\\"',
+        '~E~ = \\"a1bbbbbb.&amp;',
+    ):
+        body = _n(unit) * (mib // len(unit))
+        began = time.thread_time()
+        scan.scan(body)
+        scaled = (time.thread_time() - began) * (store.MAX_BODY_BYTES / len(body))
+        assert scaled < scan.SCAN_CPU_SECONDS, (
+            f"{unit!r}: {scaled:.1f}s at the largest body"
+        )
+
+
+def test_the_trailing_full_stop_and_escaped_quote_bodies_stay_linear():
+    mib = 1024 * 1024
+    for body in (
+        "~T~ = a1bbbbbb." * (mib // 15),
+        "~T~ = a1bbbbbb" + "." * mib,
+        "~T~ = " + "a" * 127 + "1" + "." * mib,
+        "~T~ = 1" + "." * mib,
+        ('~T~ = \\"') * (mib // 9),
+        "~T~ = " + '\\"' * (mib // 2),
+        "~E~ ＝ " + '\\"' * (mib // 2),
+    ):
+        start = time.perf_counter()
+        scan.scan(_n(body))
+        elapsed = time.perf_counter() - start
+        assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
+
+
+def test_an_invisible_character_does_not_excuse_a_real_looking_named_value():
+    # `_is_placeholder` strips invisible characters from a named value; a real-looking value
+    # with one in it (or before it) is still refused
+    for body in (
+        "~T~ = \u200bXk9fakeNotReal1",
+        "~T~ = Xk9fake\u200bNotReal1",
+        '~T~ = "\u200bXk9fakeNotReal1"',
+    ):
+        found = [f.shape for f in scan.scan(_n(body))]
+        assert "credential_field_value" in found, body
 
 
 def test_header_shapes_cost_no_page_length_copy():
