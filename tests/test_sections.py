@@ -1025,8 +1025,8 @@ def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(c
             sections.slots(page)
     spent = time.thread_time() - cpu
     assert scan.SCAN_CPU_SECONDS <= spent < scan.SCAN_CPU_SECONDS + 3
-    # CPU is the bound; wall only has to be sane on a loaded runner.
-    assert time.monotonic() - wall < 3 * scan.SCAN_CPU_SECONDS
+    # CPU is the bound; wall only has to be sane on a loaded runner (31.9 s seen on sec CI, 5 Dec 2026).
+    assert time.monotonic() - wall < 6 * scan.SCAN_CPU_SECONDS
     assert scanslots.in_use() == 0
 
 
