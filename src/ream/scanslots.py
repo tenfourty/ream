@@ -56,7 +56,6 @@ command-line tools import the readers that call it.
 from __future__ import annotations
 
 import contextlib
-import gc
 import threading
 import time
 from collections.abc import Iterator
@@ -126,6 +125,3 @@ def slot(size: int | None = None, wait: float | None = None) -> Iterator[None]:
         with _changed:
             _taken -= 1
             _changed.notify()
-        # html5lib's trees are cyclic garbage that waits for a generation-2 collection
-        # (about 30 MB per large scan): collect now, outside the lock so no scan waits on it.
-        gc.collect()

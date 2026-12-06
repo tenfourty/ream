@@ -201,24 +201,6 @@ def test_a_scan_inside_a_scan_takes_no_second_slot():
         assert scanslots.in_use() == 0
 
 
-def test_a_taken_slot_is_followed_by_a_collection_and_a_small_page_is_not(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        scanslots.gc, "collect", lambda: calls.append(scanslots.in_use())
-    )
-    with scanslots.slot(10):  # a small page takes no slot
-        pass
-    assert calls == []
-    with scanslots.slot(BIG):
-        with scanslots.slot(BIG):  # inside a scan: no second slot, no collection
-            pass
-        assert calls == []
-    assert calls == [0]  # after the slot was given back
-    with pytest.raises(KeyError), scanslots.slot(BIG):
-        raise KeyError("x")
-    assert calls == [0, 0]
-
-
 def test_a_slot_is_given_back_when_the_scan_raises():
     with settings.override(scan_slots="1"):
         with pytest.raises(KeyError), scanslots.slot(BIG):
