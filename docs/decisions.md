@@ -1995,10 +1995,10 @@ two, #bot-security, 6 Dec 2026.
 **Chosen:** (1) `token_assignment` excuses a value that is exactly `allowed`, `true`, `false`, `none`, `null`,
 `nil` or `placeholder` (any case; `scan._TOKEN_SETTING_WORDS`), so a table cell `flux_token=allowed` publishes.
 It is a whole-value match of fixed words on that one shape (`password=`, `secret=` and the key fields keep
-the shorter `_PLACEHOLDER` list), with the same rule as every placeholder that a key following it on its line
-still refuses; `allowed2026` or any value with a digit or more characters is still found. No entropy scoring.
-(2) A 422 from a scan carries `near` for an assignment shape (the key as written and its operator, such as
-`flux_token=`, never the value), and for a markdown publish, update or preview each entry has
+the shorter `_PLACEHOLDER` list), with the same rule as every placeholder: a key-shaped run after it on its line (20 or more base64
+characters with padding, or 32 or more without) still refuses it, a shorter value after it does not; `allowed2026` or any value with a digit or more characters is still found. No entropy scoring.
+(2) A 422 from a scan carries `near` for an assignment shape (only the key as written and its operator, such as
+`Token=`: the text the shape matched, no prefix and nothing around it, never a value), and for a markdown publish, update or preview each entry has
 `line_of: "rendered_html"` and the detail a `note` saying the line counts the rendered page, not the
 markdown source.
 

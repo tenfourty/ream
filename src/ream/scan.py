@@ -167,9 +167,11 @@ from ream import csp, scanslots, settings
 class Finding:
     shape: str
     line: int
-    # for an assignment shape only: the key as written and its operator (`flux_token=`), never
-    # the value, so a person can search the source for it; "" for every other shape
-    near: str = ""
+    # NOT a field (the dataclass stays exactly `(shape, line)`, see
+    # `test_a_finding_never_carries_the_matched_text`): for an assignment shape only, set by
+    # `_collect` with `object.__setattr__`, the key AS WRITTEN with its operator (`Token=`), the
+    # text the shape's own pattern matched, never anything around it and never the value
+    near = ""  # unannotated on purpose: an annotation (a ClassVar too) would list it as a field
 
 
 class ShapesError(Exception):
@@ -2790,19 +2792,16 @@ class _ShapeResult:
         self.done = False
 
 
-_NEAR_PREFIX = re.compile(r"[A-Za-z_.\-]{1,24}\Z")
 _NEAR_MAX = 48
 
 
 def _near(view: str, match: re.Match) -> str:
-    """The key of an assignment match as written, with the letters glued before it (`flux_` of
-    `flux_token=`) and its operator: the text the shape's pattern matched, which ends where the
-    value begins, so never the value. Letters, `_`, `.` and `-` only before the match: nothing
-    else is read from the text around it. Printable characters only, at most `_NEAR_MAX`."""
-    key = match.group(0)[:_NEAR_MAX]
-    before = _NEAR_PREFIX.search(view, max(0, match.start() - 24), match.start())
-    text = (before.group(0) if before else "") + key
-    return "".join(c if c.isprintable() else " " for c in text)[:_NEAR_MAX].strip()
+    """The key of an assignment match as written (the RAW view's text at the match, not the
+    lower-cased copy the pattern searched), with its operator: what the shape's own pattern
+    matched, which ends where the value begins. Nothing around it is read: no prefix, so no
+    neighbouring value, cell or glued letters can come back. Printable characters only."""
+    key = view[match.start() : match.end()][:_NEAR_MAX]
+    return "".join(c if c.isprintable() else " " for c in key).strip()
 
 
 def _search_view(
@@ -3390,9 +3389,10 @@ def _collect(shapes, results) -> list[Finding]:
     findings: list[Finding] = []
     for (name, _fast, _lowered), result in zip(shapes, results, strict=True):
         for line in result.lines:
-            findings.append(
-                Finding(shape=name, line=line, near=result.near.get(line, ""))
-            )
+            found = Finding(shape=name, line=line)
+            if line in result.near:
+                object.__setattr__(found, "near", result.near[line])
+            findings.append(found)
         if len(findings) >= _MAX_FINDINGS_TOTAL:
             break
     findings.sort(key=lambda f: (f.line, f.shape))

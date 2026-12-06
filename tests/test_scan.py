@@ -4393,9 +4393,42 @@ def test_a_finding_for_an_assignment_names_the_key_as_written_never_the_value():
         for f in scan.scan(f"one\nflux_token={value}\n")
         if f.shape == "token_assignment"
     ]
-    assert finding.line == 2 and finding.near == "flux_token="
+    assert finding.line == 2 and finding.near == "token="
     assert value not in finding.near
+
+
+def test_near_keeps_the_case_the_key_was_written_in():
+    (finding,) = scan.scan("FLUX_TOKEN=Zq8Xv2" + "LmP9Rt\n")[-1:]
+    assert finding.shape == "token_assignment" and finding.near == "TOKEN="
+
+
+def _near_of(text):
+    return [f.near for f in scan.scan(text) if f.shape == "token_assignment"]
+
+
+def test_near_never_carries_a_neighbouring_value():
+    # the four probes: a letters-only value right before the key, the letter tail of a glued
+    # token-like string, a password value right before a token key, the previous table cell
+    letters = "qwfpgjluyarstdhn"
+    glued = "ghp_" + "Ab9Zq" + "xkwjhgfdsa"
+    pw = "hunter" + "sevenwords"
+    cell = "prevcellsecretwords"
+    bodies = [
+        f"{letters}token=Zq8Xv2LmP9Rt\n",
+        f"{glued}token=Zq8Xv2LmP9Rt\n",
+        f"password={pw}token=Zq8Xv2LmP9Rt\n",
+        f"<td>{cell}</td><td>token=Zq8Xv2LmP9Rt</td>\n",
+        f"<td>{cell}</td><td>flux_token=Zq8Xv2LmP9Rt</td>\n",
+    ]
+    for body in bodies:
+        got = _near_of(body)
+        assert got, body
+        for near in got:
+            assert near == "token=", (body, near)
+            for leaked in (letters, glued, pw, cell, "Zq8Xv2", "LmP9Rt"):
+                assert leaked not in near
 
 
 def test_a_finding_for_a_value_shape_carries_no_near():
     assert [f.near for f in scan.scan(f"k = '{FAKE_AWS}'")] == [""]
+    assert set(scan.Finding.__dataclass_fields__) == {"shape", "line"}

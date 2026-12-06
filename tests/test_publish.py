@@ -1163,7 +1163,7 @@ def test_a_markdown_refusal_says_its_lines_are_the_rendered_html_and_names_the_k
     assert response.status_code == 422
     detail = response.json()["detail"]
     entry = next(r for r in detail["refused"] if r["shape"] == "token_assignment")
-    assert entry["near"] == "flux_token=" and entry["line_of"] == "rendered_html"
+    assert entry["near"] == "token=" and entry["line_of"] == "rendered_html"
     assert "rendered" in detail["note"] and "markdown source" in detail["note"]
     assert value not in response.text
 
