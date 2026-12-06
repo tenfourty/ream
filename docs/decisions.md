@@ -1963,3 +1963,29 @@ ream-homelab pin, merged by hand (runbook `docs/agent/runbooks/embargoed-fix.md`
 have kept production on a hand-pinned private image for longer.
 
 **Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 5 Dec 2026.
+
+## Seven secret-scan fixes are released together (6 Dec 2026)
+
+**Chosen:** seven scan fixes are published in one release, once the last two of them had passed security's
+live retest on the hand-pinned private image (6 Dec 2026). Before that, each had run in production on that
+image and security had retested it there. The seven:
+- a placeholder can no longer hide a key that follows it on the same line, and JSON, YAML and colon key fields are read;
+- an age identity is refused;
+- text that a browser joins across a table's foster parenting is read;
+- a password assignment with spaces around `=` is refused;
+- a password set with a bare colon (YAML, JSON, compose) is refused;
+- a key split by a line feed that a browser drops after `pre`, `listing` or `textarea`, or by CDATA in MathML
+  text inside a table, is read;
+- spaced, typed, quoted, prefixed and indexed token, secret and password assignments are refused.
+
+Public `main` moved by a fast-forward from `d434101` to the private copy's `main` (`07bd171`), the commit
+production already runs. The working clone's local `sec/*` refs were deleted first, as the runbook requires.
+The private branches of fixes still under embargo stay on the private copy and are not in this release.
+Production returns to public images through the usual ream-homelab pin, merged by hand (runbook
+`docs/agent/runbooks/embargoed-fix.md`, step 6). With this release the tools' own `--check` reads the
+same shapes as the service again, once they update themselves.
+
+**Not chosen:** releasing the fixes one at a time, or keeping them private for longer.
+
+**Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 5 Dec 2026; security's live retest of the last
+two, #bot-security, 6 Dec 2026.
