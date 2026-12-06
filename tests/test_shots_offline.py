@@ -25,11 +25,14 @@ class _Listener:
     it can be, so a `localhost` that resolves to either is caught; counts every
     connection and datagram."""
 
-    def __init__(self, hold: bool = False):
+    def __init__(self, hold: bool = False, release_on_probe: bool = False):
         # With `hold`, a GET of /hold is counted (as "GET /hold") and kept open
         # until a datagram arrives: the page's load then waits for it. For the
         # WebRTC probe only, on both sides.
         self.hold = hold
+        # Also release the parked /hold when any other connection arrives (the
+        # control's way landed), for the ways that connect after the load.
+        self.release_on_probe = release_on_probe
         self.parked: list[socket.socket] = []
         self.tcp = socket.create_server(("127.0.0.1", 0))
         self.port = self.tcp.getsockname()[1]
@@ -68,6 +71,8 @@ class _Listener:
                     continue
                 self.seen.append(first.decode("latin-1") or "<no bytes>")
                 conn.close()
+                if self.release_on_probe:
+                    self._release()
 
     def _release(self):
         while self.parked:
@@ -170,6 +175,7 @@ def _picture(path: str, page: str, element: str | None = None) -> bytes | None:
 # arrives (or the shot's settle bound, 6 s, passes): the real signal, not a sleep.
 # The as-shipped runs use SPIN_WEBRTC below instead: with the block on, /hold is
 # refused at once and would not hold the load.
+HELD_WAYS = {"websocket", "worker_websocket", "prefetch"}
 HOLD = '<script src="{b}/hold"></script>'
 
 # The as-shipped run cannot use HOLD: with the block on that request is refused at
@@ -211,7 +217,11 @@ def _try_spin(path: str, tries: int) -> list[str]:
 
 
 def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
-    listener = _Listener(hold=hold)
+    # Held ways (the control only): the connection leaves after the load, so a picture
+    # taken at load can end the browser first (runs 127783 and 127786, a slow runner).
+    # Their page holds the load open until the listener has heard the way itself.
+    held = hold and way in HELD_WAYS
+    listener = _Listener(hold=hold, release_on_probe=held)
     try:
         # Each way twice: to the listener by address, and by the name `localhost`.
         page = "<!doctype html><p>out</p>" + "".join(
@@ -226,7 +236,11 @@ def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
             if way != "meta_refresh":
                 assert png is not None, f"{path}: no picture"
             time.sleep(0.5)  # a connection still in flight as the browser exits
-            if ("<udp>" in listener.seen) if hold else listener.seen:
+            if held:
+                done = any(x != "GET /hold" for x in listener.seen)
+            else:
+                done = ("<udp>" in listener.seen) if hold else listener.seen
+            if done:
                 break
     finally:
         listener.close()
@@ -241,11 +255,12 @@ def test_the_probe_fires_with_the_block_off(path, way, block_off):
     # the listener hears it (HOLD), and the control needs that datagram itself: the
     # /hold request alone does not pass it.
     hold = way == "webrtc"
-    seen = _try(path, way, 3, hold)
-    needed = "<udp>" if hold else None
-    assert (needed in seen) if needed else seen, (
-        f"{path} {way}: the probe never reached the listener"
-    )
+    seen = _try(path, way, 3, hold or way in HELD_WAYS)
+    if way in HELD_WAYS:
+        ok = any(x != "GET /hold" for x in seen)
+    else:
+        ok = ("<udp>" in seen) if hold else bool(seen)
+    assert ok, f"{path} {way}: the probe never reached the listener"
 
 
 @needs_browser
