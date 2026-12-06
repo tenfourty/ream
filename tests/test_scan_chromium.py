@@ -161,6 +161,7 @@ _READ_JS = """(() => {
 
 _BROWSER_SECONDS = 600
 _PAGE_SECONDS = 30
+_CLOSE_SECONDS = 15
 
 
 class _Chromium:
@@ -260,11 +261,18 @@ class _Chromium:
             value = got["result"]["value"]
             return [*value["pieces"], *value["values"]]
         finally:
-            pipe.deadline = time.monotonic() + _BROWSER_SECONDS
+            # Closing the tab is a command like any other: a browser that has stopped
+            # answering must fail here within seconds (the pipe's own Timeout, "the browser
+            # did not answer in time"), not hold the job until pytest's timeout, as it did
+            # with the whole-browser deadline (runcove-5t3oj.191).
+            pipe.deadline = time.monotonic() + _CLOSE_SECONDS
             try:
                 pipe.call("Target.closeTarget", {"targetId": target})
+            except devtools.Timeout:
+                raise
             except devtools.DevToolsError:
                 pass
+            pipe.deadline = time.monotonic() + _BROWSER_SECONDS
 
 
 @pytest.fixture(
