@@ -17,7 +17,9 @@ here:
    full image finds none. That check runs after the tags are pushed: if it fails, the images stay
    published but `core-lock` is skipped for that commit, and a re-run does not recover it (the re-run
    finds the pushed tag and reuses it, so `core_ref` is empty). Only a new commit on main unblocks the
-   deploy.
+   deploy. The same holds when a test job fails (a flake) after `image` has pushed: `core-lock` needs
+   the test jobs, so it is skipped, and the re-run that turns the tests green reuses the tag (run
+   126026, 6 Dec 2026).
    **Under the Ream names too (step 3 of the rename).** The step `push Ream-named images` also pushes each
    image under its new name, with the same digest: `runcove/ream:<sha12>`, `runcove/ream-core:<sha12>` and
    `runcove/ream-renderer:<sha12>`. It tags each from the digest the old step read back, pushes, reads the
