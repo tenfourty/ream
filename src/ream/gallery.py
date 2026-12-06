@@ -1516,8 +1516,8 @@ window.addEventListener("message",function(event){
   }catch(e){}
 });
 // The hello (the other half of the shim's reports). This file is `defer`red and
-// served `no-cache`, so on a slow fetch the page's `load`, `resize` and
-// ResizeObserver reports can all arrive before the listener above exists, and
+// served `no-cache`, so on a slow fetch every size report the shim sends on the
+// page's load can arrive before the listener above exists, and
 // the shim never sends again unless the page's size changes: the frame then
 // stays at its 78vh default. So say hello now that someone is listening, and
 // again when the frame loads (a renewed or reloaded frame is a fresh shim); the

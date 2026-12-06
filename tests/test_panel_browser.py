@@ -1080,9 +1080,9 @@ def test_a_frame_whose_reports_came_before_the_gallery_script_still_gets_sized(
             pg.wait_for_timeout(50)
         assert held, "the gallery never asked for /gallery.js"
         # The page has reported, with nobody listening yet.
-        pg.wait_for_function("window.__states > 0", timeout=10000)
+        pg.wait_for_function("() => window.__states > 0", timeout=10000)
         assert pg.evaluate(
-            "document.getElementById('artifact-frame').style.height"
+            "() => document.getElementById('artifact-frame').style.height"
         ) in ("", None), "the frame was sized before the script ran"
         held[0].continue_()
         _frame_height_settled(pg)
