@@ -510,16 +510,34 @@ _SCAN_FAILED_DETAIL = (
 )
 
 
-def _refused_detail(field: str, findings) -> dict:
+_LINES_OF_RENDERED = (
+    "the line numbers count the HTML this service rendered from your markdown "
+    "(with its page head), not your markdown source, and a line of the source "
+    "cannot be named soundly; where a finding has `near`, search your source "
+    "for that text (the key as written, never its value)."
+)
+
+
+def _refused_detail(field: str, findings, *, converted: bool = False) -> dict:
     """The scanner's findings, already de-duplicated and capped, as the
     structured 422 body: where a shape fired, and in which field, never what
-    it matched."""
-    return {
-        "refused": [
-            {"field": field, "shape": finding.shape, "line": finding.line}
-            for finding in findings
-        ]
-    }
+    it matched. `near` (an assignment shape only) is the key as written with
+    its operator, never the value. `converted`: the text scanned is what the
+    service rendered from another format, so its lines are not the source's
+    (runcove-5t3oj.161.14)."""
+    converted = converted and field == "body"
+    refused = []
+    for finding in findings:
+        entry = {"field": field, "shape": finding.shape, "line": finding.line}
+        if finding.near:
+            entry["near"] = finding.near
+        if converted:
+            entry["line_of"] = "rendered_html"
+        refused.append(entry)
+    detail: dict = {"refused": refused}
+    if converted:
+        detail["note"] = _LINES_OF_RENDERED
+    return detail
 
 
 # Source reads for GET /questions are not cut at the page size: the ranking is
@@ -1074,7 +1092,10 @@ def publish_page(
         ) from exc
     except store.SecretFound as found:
         raise HTTPException(
-            422, _refused_detail(found.field, found.findings)
+            422,
+            _refused_detail(
+                found.field, found.findings, converted=payload.format == "markdown"
+            ),
         ) from found
     except store.ScanFailed as exc:
         raise HTTPException(
@@ -1169,7 +1190,10 @@ def update_page(
         ) from exc
     except store.SecretFound as found:
         raise HTTPException(
-            422, _refused_detail(found.field, found.findings)
+            422,
+            _refused_detail(
+                found.field, found.findings, converted=payload.format == "markdown"
+            ),
         ) from found
     except store.ScanFailed as exc:
         raise HTTPException(
@@ -2652,7 +2676,12 @@ def agent_router(
             ) from exc
         except store.SecretFound as found:
             raise HTTPException(
-                422, _refused_detail(found.field, found.findings)
+                422,
+                _refused_detail(
+                    found.field,
+                    found.findings,
+                    converted=payload.format == "markdown",
+                ),
             ) from found
         except store.ScanFailed as exc:
             raise HTTPException(

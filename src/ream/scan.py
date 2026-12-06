@@ -167,6 +167,9 @@ from ream import csp, scanslots, settings
 class Finding:
     shape: str
     line: int
+    # for an assignment shape only: the key as written and its operator (`flux_token=`), never
+    # the value, so a person can search the source for it; "" for every other shape
+    near: str = ""
 
 
 class ShapesError(Exception):
@@ -242,6 +245,17 @@ _PLACEHOLDER = re.compile(
         |redacted
     )""",
     re.IGNORECASE | re.VERBOSE,
+)
+
+# Words that say a setting is on, off or empty, not what a credential is (runcove-5t3oj.161.14:
+# a table cell `flux_token=allowed` was refused). They excuse ONE shape, `token_assignment`, whose
+# key `token=` also names settings (`flux_token=allowed`, `skip_token=false`); the other
+# assignment shapes (`password=`, `secret=`, the key fields) keep the shorter list above. A
+# whole-value `fullmatch` of a few fixed words, no entropy scoring: a real token (any digit, any
+# length past these words, mixed case) is not one of them, and `allowed2026` or `allowedXq9`
+# stay found. The same nothing-key-like-follows rule applies as for `_PLACEHOLDER`.
+_TOKEN_SETTING_WORDS = re.compile(
+    r"allowed|true|false|none|null|nil|placeholder", re.IGNORECASE
 )
 
 # Where a tag, a comment or a CDATA section ends is read the way the HTML tokenizer reads it, so
@@ -2636,6 +2650,12 @@ def _is_placeholder(
             return False
     else:
         return False
+    if (
+        shape == "token_assignment"
+        and _TOKEN_SETTING_WORDS.fullmatch(value) is not None
+    ):
+        # a bare word, not a credential, unless a key follows it on its line (`token=none,<key>`)
+        return not (ahead if ahead is not None else _Ahead()).key_after(text, end)
     return not value or _PLACEHOLDER.fullmatch(value) is not None
 
 
@@ -2761,12 +2781,28 @@ class _ShapeResult:
     real secret cannot let the real one through unexamined). `done` once either bound is
     reached, after which no further view is searched for this shape."""
 
-    __slots__ = ("done", "lines", "real_examined")
+    __slots__ = ("done", "lines", "near", "real_examined")
 
     def __init__(self) -> None:
         self.lines: dict[int, None] = {}
+        self.near: dict[int, str] = {}
         self.real_examined = 0
         self.done = False
+
+
+_NEAR_PREFIX = re.compile(r"[A-Za-z_.\-]{1,24}\Z")
+_NEAR_MAX = 48
+
+
+def _near(view: str, match: re.Match) -> str:
+    """The key of an assignment match as written, with the letters glued before it (`flux_` of
+    `flux_token=`) and its operator: the text the shape's pattern matched, which ends where the
+    value begins, so never the value. Letters, `_`, `.` and `-` only before the match: nothing
+    else is read from the text around it. Printable characters only, at most `_NEAR_MAX`."""
+    key = match.group(0)[:_NEAR_MAX]
+    before = _NEAR_PREFIX.search(view, max(0, match.start() - 24), match.start())
+    text = (before.group(0) if before else "") + key
+    return "".join(c if c.isprintable() else " " for c in text)[:_NEAR_MAX].strip()
 
 
 def _search_view(
@@ -2800,7 +2836,10 @@ def _search_view(
         if _is_placeholder(name, match, view, ahead):
             continue
         result.real_examined += 1
-        result.lines.setdefault(counter.of(match.start()), None)
+        line = counter.of(match.start())
+        result.lines.setdefault(line, None)
+        if name in _ASSIGNMENT_SHAPES and line not in result.near:
+            result.near[line] = _near(view, match)
         if (
             len(result.lines) >= _MAX_LINES_PER_SHAPE
             or result.real_examined >= _MAX_RAW_MATCHES_PER_SHAPE
@@ -3351,7 +3390,9 @@ def _collect(shapes, results) -> list[Finding]:
     findings: list[Finding] = []
     for (name, _fast, _lowered), result in zip(shapes, results, strict=True):
         for line in result.lines:
-            findings.append(Finding(shape=name, line=line))
+            findings.append(
+                Finding(shape=name, line=line, near=result.near.get(line, ""))
+            )
         if len(findings) >= _MAX_FINDINGS_TOTAL:
             break
     findings.sort(key=lambda f: (f.line, f.shape))

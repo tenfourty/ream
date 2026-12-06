@@ -4358,3 +4358,44 @@ def test_many_tags_sharing_one_end_read_a_long_run_of_zeros_once(opening):
     ended = page[:-1] + "a" if opening == "&#x" else page[:-2] + "10"
     marked = scan._marked_newlines(ended, None)
     assert marked is not None and marked.count(scan._DROPPED_LF) == 1
+
+
+# runcove-5t3oj.161.14: a table cell `flux_token=allowed` was refused.
+@pytest.mark.parametrize(
+    "word", ["allowed", "true", "False", "none", "null", "placeholder"]
+)
+def test_a_token_setting_word_is_no_token_value(word):
+    assert scan.scan(f"<td><code>flux_token={word}</code></td>") == []
+    assert scan.scan(f"flux_token={word}\n") == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["allowed2026", "allowedXq9Lm", "Zq8Xv2LmP9", "allowed-by-ops", "nonexistent"],
+)
+def test_a_value_that_only_starts_like_a_setting_word_is_still_found(value):
+    assert "token_assignment" in [f.shape for f in scan.scan(f"flux_token={value}\n")]
+
+
+def test_the_setting_words_excuse_only_the_token_shape():
+    assert scan.scan("password=allowed\n") != []
+    assert scan.scan("secret=true\n") != []
+
+
+def test_a_setting_word_with_a_key_after_it_on_its_line_is_still_found():
+    assert scan.scan("token=none," + FAKE_AWS + "\n") != []
+
+
+def test_a_finding_for_an_assignment_names_the_key_as_written_never_the_value():
+    value = "Zq8Xv2" + "LmP9Rt"
+    (finding,) = [
+        f
+        for f in scan.scan(f"one\nflux_token={value}\n")
+        if f.shape == "token_assignment"
+    ]
+    assert finding.line == 2 and finding.near == "flux_token="
+    assert value not in finding.near
+
+
+def test_a_finding_for_a_value_shape_carries_no_near():
+    assert [f.near for f in scan.scan(f"k = '{FAKE_AWS}'")] == [""]

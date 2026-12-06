@@ -1989,3 +1989,21 @@ same shapes as the service again, once they update themselves.
 
 **Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 5 Dec 2026; security's live retest of the last
 two, #bot-security, 6 Dec 2026.
+
+## A setting word is no token value, and a markdown refusal says its lines are the rendered page (6 Dec 2026)
+
+**Chosen:** (1) `token_assignment` excuses a value that is exactly `allowed`, `true`, `false`, `none`, `null`,
+`nil` or `placeholder` (any case; `scan._TOKEN_SETTING_WORDS`), so a table cell `flux_token=allowed` publishes.
+It is a whole-value match of fixed words on that one shape (`password=`, `secret=` and the key fields keep
+the shorter `_PLACEHOLDER` list), with the same rule as every placeholder that a key following it on its line
+still refuses; `allowed2026` or any value with a digit or more characters is still found. No entropy scoring.
+(2) A 422 from a scan carries `near` for an assignment shape (the key as written and its operator, such as
+`flux_token=`, never the value), and for a markdown publish, update or preview each entry has
+`line_of: "rendered_html"` and the detail a `note` saying the line counts the rendered page, not the
+markdown source.
+
+**Not chosen:** mapping a rendered line back to a source line (the renderer rewrites tables, wraps the page
+and adds a head, so a mapping is not sound); a broader word list or a length/entropy rule (it would excuse
+more real values for little gain).
+
+**Evidence:** homelab's report, #bot-artifacts, 3 Dec 2026 (runcove-5t3oj.161.14).

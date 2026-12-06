@@ -1143,3 +1143,37 @@ def test_a_page_whose_forms_cannot_be_read_is_refused_with_what_to_do(client, db
         assert "split the page" in detail["detail"]
     listed = client.get("/api/v1/pages", headers=auth(token)).json()
     assert len(listed if isinstance(listed, list) else listed["pages"]) == 1
+
+
+def test_a_markdown_refusal_says_its_lines_are_the_rendered_html_and_names_the_key(
+    client, db
+):
+    token, _ = keys.mint(db, agent="ops-seat")
+    value = "Zq8Xv2" + "LmP9Rt"
+    source = (
+        "# Notes\n\n"
+        + "text\n\n" * 20
+        + f"| a | b |\n|---|---|\n| `flux_token={value}` | x |\n"
+    )
+    response = client.post(
+        "/api/v1/pages",
+        json={"body": source, "format": "markdown"},
+        headers=auth(token),
+    )
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    entry = next(r for r in detail["refused"] if r["shape"] == "token_assignment")
+    assert entry["near"] == "flux_token=" and entry["line_of"] == "rendered_html"
+    assert "rendered" in detail["note"] and "markdown source" in detail["note"]
+    assert value not in response.text
+
+
+def test_a_markdown_cell_with_a_setting_word_is_published(client, db):
+    token, _ = keys.mint(db, agent="ops-seat")
+    source = "# Notes\n\n| a | b |\n|---|---|\n| `flux_token=allowed` | x |\n"
+    response = client.post(
+        "/api/v1/pages",
+        json={"body": source, "format": "markdown"},
+        headers=auth(token),
+    )
+    assert response.status_code in (200, 201), response.text
