@@ -83,9 +83,12 @@ RUN echo "base layer for ${IMAGE_REFRESH}" && apt-get update \
  && apt-get install -y --no-install-recommends tini \
  && rm -rf /var/lib/apt/lists/*
 
+# glibc gives each worker thread its own malloc arena and never returns that memory: the
+# threads that scan large pages held 638 MB in 21 arenas of an idle process. Two arenas cap it.
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2
 
 USER 10001:10001
 EXPOSE 8000
