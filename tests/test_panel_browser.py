@@ -1034,6 +1034,77 @@ def test_a_page_that_asks_for_a_window_high_frame_gets_one_and_never_grows_it(
     assert errors == []
 
 
+def test_a_frame_whose_reports_came_before_the_gallery_script_still_gets_sized(
+    browser, served, db
+):
+    """The handshake (runcove-5t3oj.192). /gallery.js is `defer`red and `no-cache`, so
+    on a slow fetch (seen in Safari) the page's `load` and ResizeObserver reports all
+    arrive before its listener exists and are dropped; the shim reports again only when
+    the page's size changes, so the frame stayed at its 78vh default for good. Here the
+    script is held back until the page has reported, then let through: the gallery says
+    hello, the shim reports again, and the frame ends at the page's height.
+
+    Without the hello this fails at the wait for the frame's height: nothing ever
+    sizes it."""
+    origin, _ = served
+    page = store.publish(
+        db,
+        "seat",
+        "Tall",
+        '<!doctype html><html><head><title>T</title></head><body style="margin:0">'
+        '<div style="height:2000px">tall</div></body></html>',
+    )
+    ctx = browser.new_context(viewport={"width": 1400, "height": 800})
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    # Counts the page's reports as the gallery window receives them, from before any
+    # script of its own runs: a report counted here and not acted on is one dropped.
+    ctx.add_init_script(
+        """if (window.top === window) {
+             window.__states = 0;
+             addEventListener('message', e => {
+               if (e.data && e.data.type === 'artifact-state') window.__states++;
+             }, true);
+           }"""
+    )
+    held = []
+    ctx.route(
+        lambda url: url == f"{origin}/gallery.js", lambda route: held.append(route)
+    )
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        pg.goto(f"{origin}/a/{page.id}", wait_until="commit")
+        deadline = time.monotonic() + 10
+        while not held and time.monotonic() < deadline:
+            pg.wait_for_timeout(50)
+        assert held, "the gallery never asked for /gallery.js"
+        # The page has reported, with nobody listening yet.
+        pg.wait_for_function("window.__states > 0", timeout=10000)
+        assert pg.evaluate(
+            "document.getElementById('artifact-frame').style.height"
+        ) in ("", None), "the frame was sized before the script ran"
+        held[0].continue_()
+        _frame_height_settled(pg)
+        pg.wait_for_function(
+            """() => Math.abs(document.getElementById('artifact-frame')
+                       .getBoundingClientRect().height - 2000) <= 2""",
+            timeout=10000,
+        )
+        got = pg.evaluate(
+            """() => {
+              const f = document.getElementById('artifact-frame');
+              return {style: parseFloat(f.style.height),
+                      box: f.getBoundingClientRect().height, innerHeight}
+            }"""
+        )
+        assert abs(got["style"] - 2000) <= 2, got
+        assert got["box"] > got["innerHeight"] * 0.78 + 100, "still the 78vh default"
+    finally:
+        ctx.close()
+    assert errors == []
+
+
 def test_the_connect_page_fits_a_phone_without_clipping_its_boxes(browser, served):
     """At 390px the code boxes and the paste box stay inside the window: the
     page does not scroll sideways and no box or card reaches past the right

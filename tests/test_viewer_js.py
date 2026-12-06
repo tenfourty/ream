@@ -147,3 +147,36 @@ def test_the_live_comments_loop_renews_and_catches_up_when_actually_run(tmp_path
     assert "0 failed" in result.stdout
     passed = int(result.stdout.rsplit("\n", 2)[-2].split(" passed")[0].strip())
     assert passed >= 48, result.stdout
+
+
+def test_the_frame_handshake_is_written_on_both_sides(monkeypatch):
+    """The hello (runcove-5t3oj.192). gallery.js is deferred and served no-cache, so
+    on a slow fetch every height report of the page arrives before its listener
+    exists and the frame stays at 78vh. The script says hello once it listens (and
+    on the frame's load); the page shim answers only the gallery's window.
+
+    Text-level, so the two ends cannot drift apart unnoticed; what each does when
+    run is in `viewer.test.mjs` and `shim.test.mjs`, and in a browser in
+    `test_panel_browser.py`."""
+    from ream.content import _viewer_report
+
+    monkeypatch.setenv("REAM_GALLERY_ORIGIN", "https://artifacts.tenfourty.site")
+    # Gallery half: posted to the content origin the listener checks, never "*",
+    # after the listener is attached, and again on the frame's load.
+    listener = _GALLERY_JS.index('window.addEventListener("message"')
+    hello = _GALLERY_JS.index('{type:"artifact-hello"},contentOrigin)')
+    assert listener < hello
+    assert '"artifact-hello"},"*"' not in _GALLERY_JS
+    assert 'iframe.addEventListener("load",hello)' in _GALLERY_JS
+    assert "event.origin!==contentOrigin" in _GALLERY_JS
+    # Shim half: inside the message listener, after its origin check, and only for
+    # the window that embeds the page; the answer is the usual `send`.
+    shim = _viewer_report()
+    origin_check = shim.index(
+        'if(e.origin!=="https://artifacts.tenfourty.site")return;'
+    )
+    answer = shim.index(
+        'if(d&&d.type==="artifact-hello"){if(e.source===parent)send();return}'
+    )
+    assert origin_check < answer
+    assert shim.index('addEventListener("message"') < origin_check
