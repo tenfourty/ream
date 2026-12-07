@@ -2000,7 +2000,8 @@ characters with padding, or 32 or more without) still refuses it, a shorter valu
 (2) A 422 from a scan carries `near` for an assignment shape (only the key as written and its operator, such as
 `Token=`: the text the shape matched, no prefix and nothing around it, never a value), and for a markdown publish, update or preview each entry has
 `line_of: "rendered_html"` and the detail a `note` saying the line counts the rendered page, not the
-markdown source.
+markdown source. (7 Dec 2026, runcove-5t3oj.199: a section or edits update's 422 says the same with its own note, that
+the lines count the whole page's HTML after the update, and `update_page`'s MCP description says so in one sentence.)
 
 **Not chosen:** mapping a rendered line back to a source line (the renderer rewrites tables, wraps the page
 and adds a head, so a mapping is not sound); a broader word list or a length/entropy rule (it would excuse

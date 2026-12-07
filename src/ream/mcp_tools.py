@@ -1513,7 +1513,7 @@ _SECTION_FIELDS = {
         "prepend or remove; body is the fragment; section_revision). A page or element "
         "that moved on since you read it is refused. A whole-page body must be the whole "
         "page: a read_page answer with partial true is not one. Or small edits by quoted text "
-        "(edits, instead of body). "
+        "(edits, instead of body). A secret-scan refusal counts lines of the whole page's rendered HTML. "
         "Not for renaming, filing, pinning, archiving or who can read it: use organise_page."
     ),
     read_only=False,

@@ -1913,6 +1913,11 @@ def test_every_tool_says_what_it_is_not_for_and_names_real_tools():
         assert len(text) <= 600, (name, len(text))
 
 
+def test_update_page_says_a_scan_refusal_counts_the_rendered_html():
+    text = mcp.TOOLS["update_page"].description
+    assert "secret-scan refusal counts lines of the whole page's rendered HTML" in text
+
+
 def test_ask_and_the_guide_say_a_question_must_stand_alone():
     assert "stand alone" in mcp.TOOLS["ask"].description
     guide = " ".join(onboarding.skill_md(PUBLIC).split())

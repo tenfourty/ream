@@ -459,6 +459,25 @@ def test_cli_section_needs_exactly_one_operation(live, key_file, capsys):
 # --- what is stored beside the page faces the same checks ---------------------
 
 
+def test_a_section_refusal_says_its_lines_are_the_whole_pages_html(client, db, page):
+    """The scan reads the whole page after the update, so a line is that page's, not the
+    fragment's or the markdown's (runcove-5t3oj.199); a markdown fragment too."""
+    aid, token = page
+    value = "Zq8Xv2" + "LmP9Rt"
+    for payload in (
+        {"html": f"<p>`flux_token={value}`</p>"},
+        {"html": f"flux_token={value}", "format": "markdown"},
+    ):
+        r = section(client, aid, token, "log", op="append", **payload)
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        entry = next(e for e in detail["refused"] if e["shape"] == "token_assignment")
+        assert entry["line_of"] == "rendered_html" and entry["near"] == "token="
+        assert "whole page" in detail["note"] and "after this update" in detail["note"]
+        assert value not in r.text
+    assert body_of(db, aid) == PAGE
+
+
 def test_a_secret_in_the_note_is_refused_as_a_page_secret_is(client, db, page):
     aid, token = page
     secret = "AKIA" + "IOSFODNN7EXAMPLE"

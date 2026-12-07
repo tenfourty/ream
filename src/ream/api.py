@@ -519,20 +519,32 @@ _LINES_OF_RENDERED = (
 )
 
 
-def _refused_detail(field: str, findings, *, converted: bool = False) -> dict:
+_LINES_OF_UPDATED_PAGE = (
+    "the line numbers count the HTML of the whole page as it would stand after this "
+    "update (what read_page shows), not your fragment, markdown or edits; where a "
+    "finding has `near`, search for that text (the key as written, never its value)."
+)
+
+
+def _refused_detail(
+    field: str, findings, *, converted: bool = False, whole_page: bool = False
+) -> dict:
     """The scanner's findings, already de-duplicated and capped, as the
     structured 422 body: where a shape fired, and in which field, never what
     it matched. `near` (an assignment shape only) is the key as written with
     its operator, never the value. `converted`: the text scanned is what the
     service rendered from another format, so its lines are not the source's
-    (runcove-5t3oj.161.14)."""
-    converted = converted and field == "body"
+    (runcove-5t3oj.161.14). `whole_page`: a section or edits update, whose scan reads
+    the whole page after the change, so its lines are that page's HTML, not the
+    fragment's or the edits' (runcove-5t3oj.199)."""
+    whole_page = whole_page and field == "body"
+    converted = converted and field == "body" and not whole_page
     refused = []
     for finding in findings:
         entry = {"field": field, "shape": finding.shape, "line": finding.line}
         if finding.near:
             entry["near"] = finding.near
-        if converted:
+        if converted or whole_page:
             entry["line_of"] = "rendered_html"
         refused.append(entry)
     detail: dict = {"refused": refused}
@@ -542,6 +554,8 @@ def _refused_detail(field: str, findings, *, converted: bool = False) -> dict:
         detail["hint"] = hint
     if converted:
         detail["note"] = _LINES_OF_RENDERED
+    elif whole_page:
+        detail["note"] = _LINES_OF_UPDATED_PAGE
     return detail
 
 
@@ -1935,7 +1949,9 @@ def section_refusal(exc: Exception) -> HTTPException:
             422, {"field": exc.field, "detail": f"{exc.field} is not valid UTF-8"}
         )
     if isinstance(exc, store.SecretFound):
-        return HTTPException(422, _refused_detail(exc.field, exc.findings))
+        return HTTPException(
+            422, _refused_detail(exc.field, exc.findings, whole_page=True)
+        )
     if isinstance(exc, store.ScanFailed):
         return HTTPException(503, {"field": exc.field, "detail": _SCAN_FAILED_DETAIL})
     if isinstance(exc, store.NotFound):
