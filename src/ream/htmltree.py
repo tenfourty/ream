@@ -59,7 +59,7 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
   11. `<![CDATA[` where the current node is an HTML or MathML text integration point (`mi`, `mo`,
      `mn`, `ms`, `mtext`, `annotation-xml`, SVG `desc`, `title`, `foreignObject`): the
      specification reads a CDATA section there (13.2.5.42; its text is the node's), as Chrome 157
-     does, and older Chromium builds (1217) a bogus comment (its text is not text, and it ends at
+     does, and older Chromium builds (such as 1217) a bogus comment (its text is not text, and it ends at
      the first `>`). Browsers differ, as
      with `select` (item 7), so `parse(cdata_comment=True)` reads it as Chromium does and the
      default as the specification does; a caller that must find what either shows parses twice

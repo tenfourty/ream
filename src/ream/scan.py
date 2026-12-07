@@ -109,6 +109,18 @@ NAMED LIMITS, what the guarantee does not reach:
     that holds the control character `\x02` itself (`_DROPPED_LF`) beside a line feed a browser
     drops is read as if its own `\x02` stood for one too: a line may be reported that holds no
     key (a false positive, never a miss);
+  - the line counter of the dropped-line-feed reading counts a line feed written as a reference
+    (`<pre>&#10;`) as one that stood in the page, though the page's own text holds none there, so a
+    key found after it can be reported one line late (the key is found and the page refused);
+  - a table page is parsed twice on the exact path (the tree as html5lib builds it and in DOM
+    order) under the one CPU deadline, so an honest page of tables is refused `ScanTooComplex`
+    about twice as soon as before (200 KB took 5.15 s; about
+    450 KB and more are refused): it fails closed;
+  - a NUL before the line feed after `<pre>` is not read as the line feed a browser drops: this
+    cannot be reached while `db.refuse_unstorable` refuses a NUL (inferred from the call sites);
+  - the dropped-line-feed reading costs CPU: 8 MiB of repeated `<pre>\n` took 7.2 to 9.5 s against
+    3.6 s before it, and the longest gap between two clock checks was 0.58 s, in the decodes of
+    `_two_readings` (it fails closed);
   - a CDATA section where the current node is an integration point (`<math><mtext>`, an SVG
     `desc`, `title` or `foreignObject`) is a section to the specification and to Chrome 157, and a
     bogus comment to older builds (Chromium 1217): a page on the exact path whose first parse met one is parsed both ways
@@ -1890,8 +1902,9 @@ def _raw_text_readings(out: list, raws: list) -> "tuple[str, str, str]":
 # leading zeros (`&#00000065;` is `A`, and real content is encoded that
 # way) -- 24 lost detections across 8 secret families, all through the one
 # form a length-preserving substitution cannot touch. Leading zeros carry
-# no information: stripping them is a pure string operation (`str.lstrip`),
-# never an `int()` conversion, so it is exactly as cheap on a 4301-zero run
+# no information: stripping them is a pure string operation (the regexes
+# `_HUGE_DECIMAL_CHARREF` and `_LEADING_ZEROS_CHARREF`, below), never an `int()`
+# conversion, so it is exactly as cheap on a 4301-zero run
 # as on none -- CPython's limit is on the conversion, not on counting
 # characters, which is the trap in doing this any other way (`int(digits)`
 # to normalise it would hit the very crash this function exists to avoid).
@@ -2229,9 +2242,8 @@ def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
     size = len(text)
     spent, allowed = 0, 8 * size + 65536
     cuts: dict[int, int] = {}  # where a cut starts -> where it ends
-    seen: set[int] = (
-        set()
-    )  # tag ends whose line feed is read: the runs after distinct ends do not overlap
+    # tag ends whose line feed is read: the runs after distinct ends do not overlap
+    seen: set[int] = set()
     # no tag that begins after the page's last `>` has an end, and none has a line feed after it:
     # they are not looked for, nor counted (honest prose that names `<pre ` or `<textarea ` and
     # has no `>` after it is not refused for it), and no tag reads past that `>` for an end

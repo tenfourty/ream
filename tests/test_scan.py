@@ -1830,7 +1830,18 @@ def test_a_past_deadline_stops_the_text_view_of_an_entity_heavy_page(monkeypatch
     assert scan._scan(page) == []  # the same page, with no deadline, is scanned
 
 
-def test_a_past_deadline_stops_the_numeric_reference_rewrite():
+def test_a_past_deadline_stops_the_numeric_reference_rewrite(monkeypatch):
+    # the rewrite itself, not only the reading that calls it: it asks the clock before each of
+    # its two substitutions, and the second ask is what stops the second one
+    with pytest.raises(scan.ScanTimeout):
+        scan._defang_huge_decimal_charrefs("&#65;" * 1000, _past_deadline())
+    asked = []
+    real = scan._check_deadline
+    monkeypatch.setattr(
+        scan, "_check_deadline", lambda d: (asked.append(d), real(d))[1]
+    )
+    scan._defang_huge_decimal_charrefs("&#65;" * 3, scan._Deadline(1e9, 1e9))
+    assert len(asked) == 2
     with pytest.raises(scan.ScanTimeout):
         scan._text_view("&#65;" * 1000, _past_deadline())
     assert scan._text_view("&#65;" * 3) == "AAA"

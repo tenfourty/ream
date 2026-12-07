@@ -381,9 +381,10 @@ def test_a_key_a_dropped_or_a_tag_s_line_feed_joins_chromium_shows_is_found(
     )
     # nearly every row shows the key whole in Chromium's DOM: a row where it does not is not
     # checked (a row the scan refuses is not a miss, but these are small and not refused). The
-    # CDATA rows show it whole only where the browser reads a bogus comment (Chromium 1217 does;
-    # Chrome 157 reads a section, `AKIAxIOS...`): the scan reads both ways and finds the key under
-    # either (`test_scan_exact.py`), so whether they are checked is the browser's, not the scan's
+    # CDATA rows show it whole only where the browser reads a bogus comment (older builds do,
+    # such as 1217; a build that reads a section shows `AKIAxIOS...`): the scan reads both ways
+    # and finds the key under either (`test_scan_exact.py`), so whether they are checked is the
+    # browser's, not the scan's, and this holds whichever way the CI browser reads them
     # so only the rows that are not CDATA ones are held to the old bound (four may be unchecked)
     cdata_checked, _ = _compare(list(CDATA_PAGES.values()), chromium.shown)
     assert checked - cdata_checked >= len(pages) - len(CDATA_PAGES) - 4, checked
