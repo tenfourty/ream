@@ -2007,3 +2007,37 @@ and adds a head, so a mapping is not sound); a broader word list or a length/ent
 more real values for little gain).
 
 **Evidence:** homelab's report, #bot-artifacts, 3 Dec 2026 (runcove-5t3oj.161.14).
+
+## Placeholders in documentation pages publish; a real secret still refuses (7 Dec 2026)
+
+**Chosen:** an honest page that documents secret shapes with obvious placeholders publishes, in three
+narrow ways (runcove-5t3oj.139, slices 2-4), each a whole-value or whole-block match with no entropy scoring:
+(2) the value of an assignment is excused when it is exactly one word of a closed list (value, string,
+removed, hidden, masked, omitted, `...`, `…`; any ASCII case, or between backticks), compiled
+`re.ASCII | re.IGNORECASE` so `maſked`, `hıdden`, a Cyrillic `а` or fullwidth letters are not the word; never a
+prefix, suffix or inner run (`value2`, `my-value`, `sk-live-...`, `ghp_abc…`), and a key-shaped run after it on its
+line still refuses it. (3) `url_query_secret` joins the assignment shapes, so the same excuse and the same
+look-ahead apply to `?token=VALUE`; `?token=VALUE&key=<real>` still refuses for its second match. (4) A PEM-style
+private-key block (the five `BEGIN ... PRIVATE` header shapes, the PGP one included) is excused only as a whole
+block: ASCII hyphens only, the footer label byte-identical to the header's, the footer within the header plus at
+most three lines, and between them exactly one listed word after spaces and line ends are cut off (base64,
+Proc-Type, DEK-Info, a second word, a second BEGIN, or a tag the text view deletes, leaving an empty body, all
+refuse). The excuse covers only that block: a real block elsewhere is its own match and refuses. Each view is
+judged alone and any refusing view refuses the page. A look-alike dash or a character reference near a
+`BEGIN` or `END` on its own line (the views rewrite dashes and decode references, so they cannot see them)
+turns every block excuse off for the scan, as does a page with more than 2000 of those words. The refusal's `hint`
+says what is excused.
+
+**Not chosen:** a per-publish acknowledgement flag (an agent adds it on its first 422, and a real key then
+passes); an unscanned form for documentation (it breaks the guarantee that text in the DOM is scanned); the
+earlier design's per-call `accept_shapes` (superseded by the above, which needs no flag).
+
+**Security's conditions (met as written, `tests/test_scan_placeholder_words.py`):** the whole value span exactly
+one listed word; ASCII-only case folding; the near-miss and key-after rows; a block body that is exactly one word,
+a footer with the same label, ASCII hyphens, a three-line window, a nested BEGIN refused, the excuse limited to its
+block, a real block after a placeholder one refused.
+
+**Evidence:** security's design read, #bot-security, 7 Dec 2026 (items 1-3 yes, 4 yes with these conditions);
+the GitGuardian second opinion (`ggshield secret scan path`) reported no incident on the placeholder forms and one on an
+openssl-generated throwaway RSA key, noted on runcove-5t3oj.139 the same day, so the second scanner does not
+refuse these pages.
