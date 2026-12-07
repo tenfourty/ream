@@ -276,14 +276,14 @@ _EXCUSE_FORMS = (
     "so escape the angle brackets."
 )
 _EXCUSE_SAME_LINE = (
-    " A key-shaped run after the placeholder on the same line is still refused."
+    "A key-shaped run after the placeholder on the same line is still refused."
 )
 _EXCUSE_SETTING_WORDS = (
-    " For token= the words allowed, true, false, none, null, nil and placeholder also count as "
+    "For token= the words allowed, true, false, none, null, nil and placeholder also count as "
     "the value (a setting, not a credential)."
 )
 _EXCUSE_URL = (
-    " In a URL the placeholder goes in the password part, between the colon and the @."
+    "In a URL the placeholder goes in the password part, between the colon and the @."
 )
 # One constant for every shape no placeholder excuses: a header, a key format, a bare key name.
 NO_EXCUSE_HINT = (
@@ -292,18 +292,22 @@ NO_EXCUSE_HINT = (
     "key, header or credential-shaped text."
 )
 
-# shape name -> its one hint, for the shapes a placeholder value can excuse.
-EXCUSE_HINTS = {
+# shape name -> the named pieces of its hint, for the shapes a placeholder value can excuse: the
+# forms first, then what is particular to the shape. `refusal_hint` says each piece once.
+_EXCUSE_PIECES = {
     **{
-        name: _EXCUSE_FORMS + _EXCUSE_SAME_LINE
+        name: (_EXCUSE_FORMS, _EXCUSE_SAME_LINE)
         for name in sorted(_ASSIGNMENT_SHAPES - {"token_assignment"})
     },
-    "token_assignment": _EXCUSE_FORMS + _EXCUSE_SAME_LINE + _EXCUSE_SETTING_WORDS,
-    "password_colon_value": _EXCUSE_FORMS,
-    "credential_field_value": _EXCUSE_FORMS,
-    "credential_fullwidth_equals": _EXCUSE_FORMS,
-    "url_inline_credentials": _EXCUSE_FORMS + _EXCUSE_URL,
+    "token_assignment": (_EXCUSE_FORMS, _EXCUSE_SAME_LINE, _EXCUSE_SETTING_WORDS),
+    "password_colon_value": (_EXCUSE_FORMS,),
+    "credential_field_value": (_EXCUSE_FORMS,),
+    "credential_fullwidth_equals": (_EXCUSE_FORMS,),
+    "url_inline_credentials": (_EXCUSE_FORMS, _EXCUSE_URL),
 }
+
+# shape name -> its one hint, for the shapes a placeholder value can excuse.
+EXCUSE_HINTS = {name: " ".join(pieces) for name, pieces in _EXCUSE_PIECES.items()}
 
 # The shapes no placeholder excuses (`key_field_secret` has only the public/peer exception).
 # Every shape in `SHAPES` is in this set or in `EXCUSE_HINTS`; a new shape fails
@@ -336,7 +340,7 @@ NO_EXCUSE_SHAPES = frozenset(
 
 
 def refusal_hint(shapes) -> str:
-    """The hints for the shapes a refusal names, each distinct sentence once, in the order of the
+    """The hints for the shapes a refusal names, each distinct piece once, in the order of the
     shape list (not of the findings), joined by a space: the placeholder forms (`_EXCUSE_FORMS`)
     are said once however many excusable shapes fired, then each shape's own addition. A shape in
     neither table (a plug-in's) adds nothing. Constant text; nothing of the page."""
@@ -345,14 +349,13 @@ def refusal_hint(shapes) -> str:
     for name, _compiled in SHAPES:
         if name not in found:
             continue
-        text = EXCUSE_HINTS.get(name) or (
-            NO_EXCUSE_HINT if name in NO_EXCUSE_SHAPES else ""
-        )
-        if text.startswith(_EXCUSE_FORMS):
-            pieces = [_EXCUSE_FORMS, text[len(_EXCUSE_FORMS) :].strip()]
+        if name in _EXCUSE_PIECES:
+            pieces = _EXCUSE_PIECES[name]
+        elif name in NO_EXCUSE_SHAPES:
+            pieces = (NO_EXCUSE_HINT,)
         else:
-            pieces = [text]
-        parts.extend(piece for piece in pieces if piece and piece not in parts)
+            pieces = ()
+        parts.extend(piece for piece in pieces if piece not in parts)
     return " ".join(parts)
 
 

@@ -4,7 +4,7 @@ found (`scan.refusal_hint`), never page content, and no verdict changes (runcove
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import keys, scan
+from ream import api, keys, scan
 from ream.app import create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>Board</title></head><body>hi</body></html>"
@@ -100,27 +100,125 @@ def test_every_shape_has_a_hint_or_is_listed_as_excused_by_nothing():
     assert scan._ASSIGNMENT_SHAPES <= set(scan.EXCUSE_HINTS)
 
 
-@pytest.mark.parametrize(
-    "form",
-    [
+# One line that makes each excusable shape fire when `{v}` is a real-looking value.
+TEMPLATES = {
+    "password_assignment": "password={v}",
+    "passwd_assignment": "passwd={v}",
+    "pass_assignment": "pass={v}",
+    "token_assignment": "token={v}",
+    "secret_assignment": "secret={v}",
+    "private_key_field": "PrivateKey = {v}",
+    "preshared_key_field": "PresharedKey = {v}",
+    "key_field_fullwidth_equals": "PrivateKey\uff1d{v}",
+    "password_colon_value": "password: {v}",
+    "credential_field_value": "token := {v}",
+    "credential_fullwidth_equals": "password\uff1d{v}",
+    "url_inline_credentials": "http://user:{v}@host/",
+}
+# Every form the hint names, with the cases it says are all read the same.
+FORMS = [
+    "&lt;your-token&gt;",
+    "&lt;your token.v1&gt;",
+    "${VAR}",
+    "{{VAR}}",
+    "xxxx",
+    "XXXX",
+    "***",
+    "****",
+    "changeme",
+    "Changeme",
+    "example",
+    "EXAMPLE",
+    "redacted",
+    "REDACTED",
+]
+KEY = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC2dE4fG6hI8jK0l="
+
+
+def _shapes(line):
+    return {f.shape for f in scan.scan(f"<p>{line}</p>")}
+
+
+def test_the_templates_cover_every_shape_that_has_the_excuse_text():
+    assert set(TEMPLATES) == set(scan.EXCUSE_HINTS)
+
+
+@pytest.mark.parametrize("shape", sorted(TEMPLATES))
+def test_each_template_fires_its_shape_on_a_real_value(shape):
+    assert shape in _shapes(TEMPLATES[shape].format(v=VALUE))
+
+
+@pytest.mark.parametrize("shape", sorted(TEMPLATES))
+def test_every_excusable_shape_names_the_forms(shape):
+    hint = scan.EXCUSE_HINTS[shape]
+    for named in (
         "&lt;your-token&gt;",
         "${VAR}",
         "{{VAR}}",
         "xxxx",
         "****",
-        "changeme",
-        "example",
-        "REDACTED",
-    ],
-)
-def test_each_form_the_hint_lists_is_in_fact_excused(form):
-    assert scan.scan(f"<p>password={form}</p>") == []
+        "any case",
+    ):
+        assert named in hint
+    for word in ("changeme", "example", "redacted"):
+        assert word in hint
 
 
-def test_what_the_hint_says_is_still_refused_is_refused():
-    key = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC2dE4fG6hI8jK0l="
-    after = scan.scan(f"<p>password=REDACTED,{key}</p>")
-    assert "password_assignment" in {f.shape for f in after}
-    unescaped = scan.scan(f"<p>password=<redacted>\n{VALUE}</p>")
-    assert [f.shape for f in unescaped] == ["password_assignment"]
-    assert scan.scan(f"<p>password=&lt;redacted&gt;\n{VALUE}</p>") == []
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("shape", sorted(TEMPLATES))
+def test_each_form_the_hint_names_is_in_fact_excused_for_each_shape(shape, form):
+    assert _shapes(TEMPLATES[shape].format(v=form)) == set()
+
+
+@pytest.mark.parametrize("shape", sorted(scan._ASSIGNMENT_SHAPES))
+def test_a_key_after_the_placeholder_on_its_line_is_still_refused(shape):
+    assert "same line" in scan.EXCUSE_HINTS[shape]
+    line = TEMPLATES[shape].format(v="REDACTED") + "," + KEY
+    assert shape in _shapes(line)
+
+
+def test_an_unescaped_placeholder_is_hidden_and_the_escaped_one_is_not():
+    assert "<redacted>" in scan.EXCUSE_HINTS["password_assignment"]
+    assert _shapes(f"password=<redacted>\n{VALUE}") == {"password_assignment"}
+    assert _shapes(f"password=&lt;redacted&gt;\n{VALUE}") == set()
+
+
+SETTING_WORDS = ["allowed", "true", "false", "none", "null", "nil", "placeholder"]
+
+
+@pytest.mark.parametrize("word", SETTING_WORDS + [w.upper() for w in SETTING_WORDS])
+def test_the_setting_words_the_hint_names_are_excused_for_token_only(word):
+    assert word.lower() in scan.EXCUSE_HINTS["token_assignment"]
+    assert _shapes(f"token={word}") == set()
+    assert "secret_assignment" in _shapes(f"secret={word}")
+    assert "password_assignment" in _shapes(f"password={word}")
+    assert "token_assignment" in _shapes(f"token={word},{KEY}")
+
+
+def test_the_url_placeholder_goes_between_the_colon_and_the_at_sign():
+    assert "between the colon and the @" in scan.EXCUSE_HINTS["url_inline_credentials"]
+    assert _shapes("http://user:${PASS}@host/") == set()
+    assert "url_inline_credentials" in _shapes(f"http://user:{VALUE}@host/")
+
+
+@pytest.mark.parametrize("name", [name for name, _ in scan.SHAPES])
+def test_no_hint_carries_a_marker_from_the_page(name):
+    marker = "zebrafish-marker-7f3"
+    finding = scan.Finding(shape=name, line=4)
+    object.__setattr__(
+        finding, "near", marker
+    )  # the one place the page's own text may ride
+    detail = api._refused_detail("body", [finding])
+    assert marker not in detail.get("hint", "")
+    assert marker not in scan.refusal_hint([name])
+    assert detail["refused"][0]["shape"] == name
+
+
+def test_a_shape_in_neither_table_adds_no_hint_and_does_not_crash():
+    finding = scan.Finding(shape="acme-plug-in-token", line=3)
+    assert api._refused_detail("body", [finding]) == {
+        "refused": [{"field": "body", "shape": "acme-plug-in-token", "line": 3}]
+    }
+    named = scan.Finding(shape="rsa_private_key_header", line=1)
+    both = api._refused_detail("body", [finding, named])
+    assert both["hint"] == scan.NO_EXCUSE_HINT
