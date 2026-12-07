@@ -40,10 +40,15 @@ every scan through `settings.current()`). When all are taken it waits up to
   garbage-collection pass after the parse; 0.23 s inside the parse), so a slot may
   be held a fraction of a second past it;
 * the secret scan (`scan.scan`, through `store._check_secrets`) is one of those: a body it
-  could not scan (no slot in time, or the scan itself ran past `scan.SCAN_CPU_SECONDS` of
-  its thread's CPU time or the wall backstop, `scan.ScanTimeout`) is never stored, the request answers 503 as above, and it is not counted
-  as a scanner failure. On an update it waits after the page's owner is checked, with that
-  request's database connection open (no transaction, no lock held).
+  could not scan is never stored and is not counted as a scanner failure, and the request
+  answers 503. Which 503 depends on why: no slot in time, or the scan ran past
+  `scan.SCAN_CPU_SECONDS` of its thread's CPU time or the wall backstop (`scan.ScanTimeout`),
+  is as above, with `Retry-After`; a page the scan cannot read exactly within its bounds (the
+  exact reading's input cap, node and attribute caps, the CPU clock firing inside it, an
+  html5lib exception, too many srcdocs: `scan.ScanTooComplex`, code `page_too_complex`) is
+  answered with NO `Retry-After`, since retrying the same page will not help. On an update
+  it waits after the page's owner is checked, with that request's database connection open (no
+  transaction, no lock held).
 
 A thread that already holds a slot takes no second one, so a scan made of smaller scans
 (the publish checks read forms inside theirs) never waits on itself. A slot is held only

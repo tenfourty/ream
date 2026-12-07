@@ -174,7 +174,9 @@ def test_the_node_cap_is_a_refusal(monkeypatch):
 
 def test_a_cap_refusal_is_too_complex_not_a_timeout(monkeypatch):
     """The node and attribute caps end a parse that no retry will fit: `ScanTooComplex` (no
-    `Retry-After`, code `page_too_complex`), never `ScanTimeout`. The clock stays a timeout."""
+    `Retry-After`, code `page_too_complex`), never `ScanTimeout`. A clock that has run out
+    BEFORE the exact reading stays a timeout (so does the wall backstop inside it); the CPU clock
+    firing inside the exact parse is too complex too (see the tests of that clock below)."""
     from ream import htmltree
 
     page = "<select></select><script>a<b</script>" + "<i>" * 40
@@ -189,7 +191,7 @@ def test_a_cap_refusal_is_too_complex_not_a_timeout(monkeypatch):
         scan._scan(page.replace("<i>", "<i a=1 b=2>"), None)
     monkeypatch.setattr(htmltree, "MAX_TREE_ATTRS", 300_000)
     scan._scan(page, None)  # the same page under the real caps is read
-    with pytest.raises(scan.ScanTimeout):  # and the clock is still a timeout
+    with pytest.raises(scan.ScanTimeout):  # a clock out before the exact reading
         scan._scan(page, scan._Deadline(-1.0, -1.0))
 
 
@@ -264,6 +266,25 @@ def test_each_named_island_breaker_before_a_script_needs_the_exact_reading(
     )  # after the script: the one-pass reading decides
 
 
+# One row for EVERY name `scan._ISLAND_BREAKS` holds, taken from the set itself: a break added to
+# the code is a row here at once, and fails if it does not send a later script with a `<` to the
+# exact reading. No end tag after the name (`</br>` or `</p>` is a break of its own, and a raw-text
+# name's content would run on); the island is closed straight after.
+@pytest.mark.parametrize("name", sorted(scan._ISLAND_BREAKS))
+def test_every_island_break_before_a_script_needs_the_exact_reading(monkeypatch, name):
+    monkeypatch.setattr(scan, "EXACT_INPUT_MAX", 10)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan(f"<svg><{name}></svg>" + _LATER_SCRIPT, None)
+
+
+def test_the_set_of_island_breaks_is_not_empty():
+    # the rows above come from it: an emptied set must not turn them into no rows and a pass
+    assert len(scan._ISLAND_BREAKS) > 50
+    assert {"title", "desc", "div", "font", "select", "frameset", "plaintext"} <= (
+        scan._ISLAND_BREAKS
+    )
+
+
 @pytest.mark.parametrize("quiet", ["<svg><a></a></svg>", "<svg><g><path/></g></svg>"])
 def test_an_svg_without_a_breaker_does_not_need_the_exact_reading(monkeypatch, quiet):
     """Pins that the text does not say "any HTML element": an `<a>` in an svg breaks nothing."""
@@ -287,6 +308,17 @@ def test_the_refusal_text_names_the_island_breakers():
     ):
         assert name in text
     assert "any HTML element" not in text
+
+
+@pytest.mark.parametrize("name", sorted(scan._ISLAND_BREAKS))
+def test_the_refusal_text_names_every_island_break(name):
+    """Each name `_ISLAND_BREAKS` holds is in the text, by its own tag or, for the HTML elements
+    that break out of foreign content (`_BREAKOUT`), under "an HTML element such as"."""
+    text = str(scan.ScanTooComplex()).lower()
+    if name in scan._BREAKOUT:
+        assert "an html element such as" in text
+    else:
+        assert f"<{name}>" in text
 
 
 @pytest.mark.parametrize(
