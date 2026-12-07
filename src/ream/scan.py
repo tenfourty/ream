@@ -10,6 +10,10 @@ scanner that leaks the credential it caught is worse than no scanner. Do not
 add a field, a log line, or an exception message anywhere in this module that
 carries scanned text.
 
+A refusal's 422 body also carries a `hint` (`refusal_hint`, from `EXCUSE_HINTS` and `NO_EXCUSE_HINT`): constant
+text naming the placeholder forms this scanner accepts for the shapes found, or saying no placeholder excuses
+them; it is built from the shape names alone and changes no verdict.
+
 `scan()` checks two VIEWS of the body against every shape, once each (not
 line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
 width-stripped TEXT view. In both views each other space character (a non-breaking
@@ -259,6 +263,98 @@ _PLACEHOLDER = re.compile(
 _TOKEN_SETTING_WORDS = re.compile(
     r"allowed|true|false|none|null|nil|placeholder", re.IGNORECASE
 )
+
+# What a refused agent is told about the honest way out (the 422's `hint`, `api._refused_detail`):
+# constant text only, never page content, and it changes no verdict. It states only what
+# `_PLACEHOLDER` and `_is_placeholder` accept today, so a change to either changes the words here
+# (`tests/test_refusal_hint.py` pins the forms).
+_EXCUSE_FORMS = (
+    "If this is an example and not a real value, write a placeholder as the whole value: "
+    "&lt;your-token&gt; (HTML-escaped; letters, digits, spaces and _ . - between the brackets), "
+    "${VAR}, {{VAR}}, three or more x or * (xxxx, ****), or one of the words changeme, "
+    "example or redacted (any case). An unescaped <redacted> is read as an HTML tag and hidden, "
+    "so escape the angle brackets."
+)
+_EXCUSE_SAME_LINE = (
+    " A key-shaped run after the placeholder on the same line is still refused."
+)
+_EXCUSE_SETTING_WORDS = (
+    " For token= the words allowed, true, false, none, null, nil and placeholder also count as "
+    "the value (a setting, not a credential)."
+)
+_EXCUSE_URL = (
+    " In a URL the placeholder goes in the password part, between the colon and the @."
+)
+# One constant for every shape no placeholder excuses: a header, a key format, a bare key name.
+NO_EXCUSE_HINT = (
+    "No placeholder excuses this shape: describe the thing in words instead "
+    "(say that a private key or an access key goes here) and leave out any real or sample "
+    "key, header or credential-shaped text."
+)
+
+# shape name -> its one hint, for the shapes a placeholder value can excuse.
+EXCUSE_HINTS = {
+    **{
+        name: _EXCUSE_FORMS + _EXCUSE_SAME_LINE
+        for name in sorted(_ASSIGNMENT_SHAPES - {"token_assignment"})
+    },
+    "token_assignment": _EXCUSE_FORMS + _EXCUSE_SAME_LINE + _EXCUSE_SETTING_WORDS,
+    "password_colon_value": _EXCUSE_FORMS,
+    "credential_field_value": _EXCUSE_FORMS,
+    "credential_fullwidth_equals": _EXCUSE_FORMS,
+    "url_inline_credentials": _EXCUSE_FORMS + _EXCUSE_URL,
+}
+
+# The shapes no placeholder excuses (`key_field_secret` has only the public/peer exception).
+# Every shape in `SHAPES` is in this set or in `EXCUSE_HINTS`; a new shape fails
+# `tests/test_refusal_hint.py` until it is put in one.
+NO_EXCUSE_SHAPES = frozenset(
+    {
+        "authorization_header",
+        "bearer_token",
+        "api_key_literal",
+        "apikey_literal",
+        "x_auth_token_header",
+        "age_encrypted_header",
+        "pgp_private_key_header",
+        "openssh_private_key_header",
+        "rsa_private_key_header",
+        "ec_private_key_header",
+        "key_field_secret",
+        "credential_set_literal",
+        "url_query_secret",
+        "aws_access_key_id",
+        "private_key_header",
+        "mailgun_sending_key",
+        "mailgun_private_key",
+        "slack_token",
+        "mcp_access_token",
+        "mcp_refresh_token",
+        "age_secret_key",
+    }
+)
+
+
+def refusal_hint(shapes) -> str:
+    """The hints for the shapes a refusal names, each distinct sentence once, in the order of the
+    shape list (not of the findings), joined by a space: the placeholder forms (`_EXCUSE_FORMS`)
+    are said once however many excusable shapes fired, then each shape's own addition. A shape in
+    neither table (a plug-in's) adds nothing. Constant text; nothing of the page."""
+    found = set(shapes)
+    parts: list[str] = []
+    for name, _compiled in SHAPES:
+        if name not in found:
+            continue
+        text = EXCUSE_HINTS.get(name) or (
+            NO_EXCUSE_HINT if name in NO_EXCUSE_SHAPES else ""
+        )
+        if text.startswith(_EXCUSE_FORMS):
+            pieces = [_EXCUSE_FORMS, text[len(_EXCUSE_FORMS) :].strip()]
+        else:
+            pieces = [text]
+        parts.extend(piece for piece in pieces if piece and piece not in parts)
+    return " ".join(parts)
+
 
 # Where a tag, a comment or a CDATA section ends is read the way the HTML tokenizer reads it, so
 # what the text view deletes is what a browser does not show. This is the one place that decides

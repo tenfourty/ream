@@ -75,6 +75,7 @@ from ream import (
     renderfind,
     renderwire,
     review,
+    scan,
     scanslots,
     sections,
     shots,
@@ -535,6 +536,10 @@ def _refused_detail(field: str, findings, *, converted: bool = False) -> dict:
             entry["line_of"] = "rendered_html"
         refused.append(entry)
     detail: dict = {"refused": refused}
+    # the honest way out, constant text per shape found (`scan.refusal_hint`): no verdict changes
+    hint = scan.refusal_hint(finding.shape for finding in findings)
+    if hint:
+        detail["hint"] = hint
     if converted:
         detail["note"] = _LINES_OF_RENDERED
     return detail
