@@ -259,6 +259,19 @@ def test_a_look_alike_dash_in_the_header_or_footer_is_refused(dash):
     assert block_shapes(block("value", footer=FOOTER[:5] + dash + FOOTER[6:])) != set()
 
 
+@pytest.mark.parametrize("length", [55, 58, 60])
+def test_a_look_alike_dash_after_a_longest_label_is_refused(length):
+    # security, 7 Dec: the dash check must reach the trailing hyphens of a label of up to
+    # `_BLOCK_LABEL_MAX` characters (BEGIN, a space, the label and five hyphens).
+    label = "X" * (length - 12) + " PRIVATE KEY"
+    assert len(label) == length <= scan._BLOCK_LABEL_MAX
+    head, foot = f"-----BEGIN {label}", f"-----END {label}"
+    # the label is accepted with ASCII hyphens, so the refusals below are the dashes'
+    assert block_shapes(f"{head}-----\nvalue\n{foot}-----") == set()
+    assert block_shapes(f"{head}" + "\u2014" * 5 + f"\nvalue\n{foot}-----") != set()
+    assert block_shapes(f"{head}-----\nvalue\n{foot}" + "\u2014" * 5) != set()
+
+
 def test_a_dash_as_a_character_reference_is_refused():
     for ref in ("&#8212;", "&#x2013;", "&mdash;", "&minus;", "&hyphen;", "&#45;"):
         assert block_shapes(block("value", header=ref + HEADER[1:])) != set(), ref

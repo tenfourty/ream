@@ -2799,7 +2799,8 @@ class _BlockContext:
     hyphen (`_DASHES`) and decodes references, so a view cannot tell `-----` from `\u2014-----`;
     this reads the page itself, once, and only when a block match asks. Fails closed: past
     `_MARKS_MAX` markers, or with a `&` or a dash character from 12 characters before a literal
-    `BEGIN` or `END` (not before the start of its line) to the end of its line (60 characters at most), no block is excused. One
+    `BEGIN` or `END` (not before the start of its line) to the end of its line (`_BLOCK_LABEL_MAX` + 12 characters at most, so a longest label's trailing
+    hyphens are read too), no block is excused. One
     forward pass, the clocks read at each marker."""
 
     __slots__ = ("_clean", "deadline", "text")
@@ -2825,7 +2826,7 @@ class _BlockContext:
             if count > self._MARKS_MAX:
                 return False
             low = max(text.rfind("\n", 0, mark.start()) + 1, mark.start() - 12)
-            high = min(len(text), mark.end() + 60)
+            high = min(len(text), mark.end() + _BLOCK_LABEL_MAX + 12)
             stop = text.find("\n", mark.end(), high)
             if stop != -1:
                 high = stop
