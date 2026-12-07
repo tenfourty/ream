@@ -175,7 +175,14 @@ def _picture(path: str, page: str, element: str | None = None) -> bytes | None:
 # arrives (or the shot's settle bound, 6 s, passes): the real signal, not a sleep.
 # The as-shipped runs use SPIN_WEBRTC below instead: with the block on, /hold is
 # refused at once and would not hold the load.
-HELD_WAYS = {"websocket", "worker_websocket", "prefetch"}
+#
+# Every way but two is held the same way (runcove-5t3oj.201): each connects on its own
+# schedule, after or beside the load, so on a slow runner the browser could exit
+# before the listener heard it and the positive control would miss. Held, the load
+# waits (bounded by the shot's settle) until the listener hears the way itself. Not
+# held: webrtc (its own datagram wait, above) and meta_refresh, which navigates only
+# after the load, so a held load would delay the very request it waits for.
+HELD_WAYS = set(WAYS) - {"webrtc", "meta_refresh"}
 HOLD = '<script src="{b}/hold"></script>'
 
 # The as-shipped run cannot use HOLD: with the block on that request is refused at
