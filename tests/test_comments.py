@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import comments, keys, store
+from ream import comments, keys, scan, store
 from ream.app import create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>Board</title></head><body>hi</body></html>"
@@ -319,7 +319,8 @@ def test_a_comment_carrying_a_secret_is_refused_422_like_a_publish(client, db):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail == {
-        "refused": [{"field": "body", "shape": "aws_access_key_id", "line": 1}]
+        "refused": [{"field": "body", "shape": "aws_access_key_id", "line": 1}],
+        "hint": scan.refusal_hint(["aws_access_key_id"]),
     }
     assert secret not in response.text
 

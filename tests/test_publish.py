@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ream import db as dbmod
-from ream import keys, store
+from ream import keys, scan, store
 from ream.app import create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>Board</title></head><body>hi</body></html>"
@@ -129,7 +129,8 @@ def test_a_body_with_a_secret_is_refused_and_says_where_not_what(client, db):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail == {
-        "refused": [{"field": "body", "shape": "aws_access_key_id", "line": 1}]
+        "refused": [{"field": "body", "shape": "aws_access_key_id", "line": 1}],
+        "hint": scan.refusal_hint(["aws_access_key_id"]),
     }
     assert secret not in response.text
 
@@ -261,7 +262,8 @@ def test_a_secret_in_the_title_is_refused_even_with_a_clean_body(client, db):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail == {
-        "refused": [{"field": "title", "shape": "aws_access_key_id", "line": 1}]
+        "refused": [{"field": "title", "shape": "aws_access_key_id", "line": 1}],
+        "hint": scan.refusal_hint(["aws_access_key_id"]),
     }
     assert secret not in response.text
 

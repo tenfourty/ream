@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import decisions, keys, store
+from ream import decisions, keys, scan, store
 from ream.app import create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>Board</title></head><body>hi</body></html>"
@@ -220,7 +220,8 @@ def test_a_secret_in_the_question_is_refused_422(client, db):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail == {
-        "refused": [{"field": "question", "shape": "aws_access_key_id", "line": 1}]
+        "refused": [{"field": "question", "shape": "aws_access_key_id", "line": 1}],
+        "hint": scan.refusal_hint(["aws_access_key_id"]),
     }
     assert secret not in response.text
 
