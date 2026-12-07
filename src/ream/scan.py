@@ -2317,7 +2317,8 @@ def _unmarked(
 _SELECT_START = re.compile(r"<select", re.IGNORECASE | re.ASCII)
 _FOREIGN_START = re.compile(r"<(?:svg|math)", re.IGNORECASE | re.ASCII)
 # The exact path's input cap: the sum, over its parses, of the characters it hands html5lib. A
-# parse reads about 4.6 s and 94 MiB per MiB (`sections.SECTION_PAGE_MAX`), and a page may need up
+# parse reads about 4.6 s and 94 MiB per MiB (`sections.SECTION_PAGE_MAX`'s figure, for attribute-heavy
+# markup, not yet re-measured for this path), and a page may need up
 # to eight (scripts on and off, the legacy select and the current spec's, and each of those again
 # with a CDATA opener read as Chromium does where the first parse met one in an integration point:
 # `_exact_views` adds each parse's length as it is made and refuses past the cap, so that one is
