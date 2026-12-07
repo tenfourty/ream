@@ -10,6 +10,13 @@ scanner that leaks the credential it caught is worse than no scanner. Do not
 add a field, a log line, or an exception message anywhere in this module that
 carries scanned text.
 
+A placeholder excuses what it stands in for only as a whole (runcove-5t3oj.139): an assignment's value that is
+`_PLACEHOLDER`'s form or exactly one word of the closed list `_PLACEHOLDER_WORD` (ASCII case folding only; the
+`url_query_secret` shape is an assignment shape too), or a whole private-key block `_placeholder_block` reads
+(`_BLOCK_SHAPES`: header, at most three lines holding one listed word, a footer with the same label, ASCII
+hyphens only, with `_BlockContext` refusing every block excuse near a look-alike dash or a character
+reference). The excuse is per match and per view; any refusing view refuses.
+
 A refusal's 422 body also carries a `hint` (`refusal_hint`, from `EXCUSE_HINTS` and `NO_EXCUSE_HINT`): constant
 text naming the placeholder forms this scanner accepts for the shapes found, or saying no placeholder excuses
 them; it is built from the shape names alone and changes no verdict.
@@ -215,6 +222,23 @@ _ASSIGNMENT_SHAPES = frozenset(
         "private_key_field",
         "preshared_key_field",
         "key_field_fullwidth_equals",
+        # a URL query's `?token=VALUE`: the match ends at the `=`, so it has a value like the rest
+        # (runcove-5t3oj.139, slice 3); `?token=VALUE&key=<real>` is two matches, the second refused
+        "url_query_secret",
+    }
+)
+
+# The shapes of a private-key block's header (`-----BEGIN <label>-----`): they have no value, but
+# the block they open is excused when it is the whole block and its only content is one placeholder
+# word (`_placeholder_block`, runcove-5t3oj.139 slice 4). Every other header shape (`age_encrypted_
+# header`) is never excused.
+_BLOCK_SHAPES = frozenset(
+    {
+        "pgp_private_key_header",
+        "openssh_private_key_header",
+        "rsa_private_key_header",
+        "ec_private_key_header",
+        "private_key_header",
     }
 )
 
@@ -253,6 +277,31 @@ _PLACEHOLDER = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+# The closed list of words a documentation page writes in place of a value (runcove-5t3oj.139,
+# slice 2): the whole value is exactly one of these (or the word between backticks), never a prefix,
+# suffix or inner run of a longer one (`value2`, `my-value`, `sk-live-...` and `ghp_abc…` are
+# values). ASCII case folding ONLY (`re.ASCII`): under Unicode folding `maſked` and `hıdden` would
+# read as the words, as would any look-alike letter; here they do not (Cyrillic and fullwidth
+# letters never did). Angle brackets, escaped or not, are `_PLACEHOLDER`'s `<...>` form already.
+_WORD_LIST = r"(?:value|string|removed|hidden|masked|omitted|\.\.\.|…)"
+_PLACEHOLDER_WORD = re.compile(
+    rf"{_WORD_LIST}|`{_WORD_LIST}`", re.ASCII | re.IGNORECASE
+)
+# The body of a placeholder block may carry the wrappers a reader sees as shown text.
+_BLOCK_BODY_WORD = re.compile(
+    rf"{_WORD_LIST}|<{_WORD_LIST}>|&lt;{_WORD_LIST}&gt;|\"{_WORD_LIST}\"|'{_WORD_LIST}'|`{_WORD_LIST}`",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _placeholder_value(value: str) -> bool:
+    """Whether a whole value is a placeholder: one of `_PLACEHOLDER`'s forms or one listed word."""
+    return (
+        _PLACEHOLDER.fullmatch(value) is not None
+        or _PLACEHOLDER_WORD.fullmatch(value) is not None
+    )
+
+
 # Words that say a setting is on, off or empty, not what a credential is (runcove-5t3oj.161.14:
 # a table cell `flux_token=allowed` was refused). They excuse ONE shape, `token_assignment`, whose
 # key `token=` also names settings (`flux_token=allowed`, `skip_token=false`); the other
@@ -272,8 +321,9 @@ _EXCUSE_FORMS = (
     "If this is an example and not a real value, write a placeholder as the whole value: "
     "&lt;your-token&gt; (HTML-escaped; letters, digits, spaces and _ . - between the brackets), "
     "${VAR}, {{VAR}}, three or more x or * (xxxx, ****), or one of the words changeme, "
-    "example or redacted (any case). An unescaped <redacted> is read as an HTML tag and hidden, "
-    "so escape the angle brackets."
+    "example or redacted, or one of the words value, string, removed, hidden, masked, omitted, "
+    "... or \u2026 (the whole value, any case, or between backticks). An unescaped <redacted> is "
+    "read as an HTML tag and hidden, so escape the angle brackets."
 )
 _EXCUSE_SAME_LINE = (
     "A key-shaped run after the placeholder on the same line is still refused."
@@ -281,6 +331,20 @@ _EXCUSE_SAME_LINE = (
 _EXCUSE_SETTING_WORDS = (
     "For token= the words allowed, true, false, none, null, nil and placeholder also count as "
     "the value (a setting, not a credential)."
+)
+_EXCUSE_QUERY = (
+    "In a URL query the placeholder is the whole value after the = (?token=VALUE); a second "
+    "parameter after it is read on its own."
+)
+_EXCUSE_BLOCK = (
+    "A private-key block is excused only when it is the whole block and holds one placeholder "
+    "word: the header line -----BEGIN LABEL----- and, within at most three lines, the footer "
+    "-----END LABEL----- with the same label (five plain ASCII hyphens each, capital letters and "
+    "single spaces in the label), and between them only one of the words value, string, removed, "
+    "hidden, masked, omitted, ... or \u2026 (any case; or in escaped angle brackets, quotes or "
+    "backticks). Any other text there, an unescaped <tag> (it is hidden, leaving the block empty), "
+    "a second BEGIN, a different footer label or a Unicode dash is refused, and so is a real block "
+    "elsewhere on the page."
 )
 _EXCUSE_URL = (
     "In a URL the placeholder goes in the password part, between the colon and the @."
@@ -297,9 +361,13 @@ NO_EXCUSE_HINT = (
 _EXCUSE_PIECES = {
     **{
         name: (_EXCUSE_FORMS, _EXCUSE_SAME_LINE)
-        for name in sorted(_ASSIGNMENT_SHAPES - {"token_assignment"})
+        for name in sorted(
+            _ASSIGNMENT_SHAPES - {"token_assignment", "url_query_secret"}
+        )
     },
     "token_assignment": (_EXCUSE_FORMS, _EXCUSE_SAME_LINE, _EXCUSE_SETTING_WORDS),
+    "url_query_secret": (_EXCUSE_FORMS, _EXCUSE_SAME_LINE, _EXCUSE_QUERY),
+    **{name: (_EXCUSE_BLOCK,) for name in sorted(_BLOCK_SHAPES)},
     "password_colon_value": (_EXCUSE_FORMS,),
     "credential_field_value": (_EXCUSE_FORMS,),
     "credential_fullwidth_equals": (_EXCUSE_FORMS,),
@@ -309,7 +377,8 @@ _EXCUSE_PIECES = {
 # shape name -> its one hint, for the shapes a placeholder value can excuse.
 EXCUSE_HINTS = {name: " ".join(pieces) for name, pieces in _EXCUSE_PIECES.items()}
 
-# The shapes no placeholder excuses (`key_field_secret` has only the public/peer exception).
+# The shapes no placeholder excuses (`key_field_secret` has only the public/peer exception; the five
+# private-key headers are excused only as a whole placeholder block, `_BLOCK_SHAPES`).
 # Every shape in `SHAPES` is in this set or in `EXCUSE_HINTS`; a new shape fails
 # `tests/test_refusal_hint.py` until it is put in one.
 NO_EXCUSE_SHAPES = frozenset(
@@ -320,15 +389,9 @@ NO_EXCUSE_SHAPES = frozenset(
         "apikey_literal",
         "x_auth_token_header",
         "age_encrypted_header",
-        "pgp_private_key_header",
-        "openssh_private_key_header",
-        "rsa_private_key_header",
-        "ec_private_key_header",
         "key_field_secret",
         "credential_set_literal",
-        "url_query_secret",
         "aws_access_key_id",
-        "private_key_header",
         "mailgun_sending_key",
         "mailgun_private_key",
         "slack_token",
@@ -2713,8 +2776,100 @@ class _Ahead:
         return self.key or (self.last_word >= 0 and self.last_word < start)
 
 
+# A placeholder BLOCK (runcove-5t3oj.139, slice 4): `-----BEGIN <label>-----`, one placeholder word,
+# `-----END <label>-----`. Everything is exact and bounded: the label is capital letters with single
+# spaces and at most `_BLOCK_LABEL_MAX` long, the five hyphens on each side are ASCII and no sixth
+# one touches them, the footer's label is the header's byte for byte, the footer starts within
+# `_BLOCK_WINDOW` characters of the header's end and at most `_BLOCK_NEWLINES` line ends after it
+# (the header, at most three lines, the footer), and what lies between them, with spaces and line
+# ends cut off both sides, is exactly one word of the closed list (`_BLOCK_BODY_WORD`). So a body
+# with base64, `Proc-Type`, `DEK-Info`, a second word, a second BEGIN or any tag left in the view
+# is not excused, and an unescaped `<value>` that the text view deleted leaves an empty body, which
+# is not a word either. Each view is judged on its own and any refusing view refuses the page.
+# The excuse is for the block it was read from: a real block elsewhere is its own match.
+_BLOCK_LABEL_MAX = 60
+_BLOCK_WINDOW = 160
+_BLOCK_NEWLINES = 4
+_BLOCK_HEADER = re.compile(r"-----BEGIN ([A-Z]+(?: [A-Z]+)*)-----")
+
+
+class _BlockContext:
+    """What a scan knows of the ORIGINAL page for the block excuse: whether any look-alike dash or
+    character reference sits where a block's hyphens are. Every view rewrites a Unicode dash to a
+    hyphen (`_DASHES`) and decodes references, so a view cannot tell `-----` from `\u2014-----`;
+    this reads the page itself, once, and only when a block match asks. Fails closed: past
+    `_MARKS_MAX` markers, or with a `&` or a dash character from 12 characters before a literal
+    `BEGIN` or `END` (not before the start of its line) to the end of its line (60 characters at most), no block is excused. One
+    forward pass, the clocks read at each marker."""
+
+    __slots__ = ("_clean", "deadline", "text")
+
+    _MARKS_MAX = 2000
+    _MARK = re.compile(r"BEGIN|END")
+    _SUSPECT = re.compile("[&" + "".join(re.escape(char) for char in _DASHES) + "]")
+
+    def __init__(self, text: str, deadline: "_Deadline | None" = None) -> None:
+        self.text = text
+        self.deadline = deadline
+        self._clean: bool | None = None
+
+    def ascii_hyphens(self) -> bool:
+        if self._clean is None:
+            self._clean = self._read()
+        return self._clean
+
+    def _read(self) -> bool:
+        text = self.text
+        for count, mark in enumerate(self._MARK.finditer(text), 1):
+            _check_deadline(self.deadline)
+            if count > self._MARKS_MAX:
+                return False
+            low = max(text.rfind("\n", 0, mark.start()) + 1, mark.start() - 12)
+            high = min(len(text), mark.end() + 60)
+            stop = text.find("\n", mark.end(), high)
+            if stop != -1:
+                high = stop
+            if self._SUSPECT.search(text, low, high):
+                return False
+        return True
+
+
+def _placeholder_block(
+    text: str, match: re.Match, context: "_BlockContext | None"
+) -> bool:
+    """Whether the header `match` opens a whole placeholder block (see above). Never reads past
+    `_BLOCK_WINDOW` characters of `text` beyond the header."""
+    if context is None or not context.ascii_hyphens():
+        return False
+    begin = text.find("BEGIN", match.start(), match.end())
+    start = begin - 5
+    if begin == -1 or start < 0 or (start > 0 and text[start - 1] == "-"):
+        return False
+    header = _BLOCK_HEADER.match(text, start, start + _BLOCK_LABEL_MAX + 20)
+    if header is None or len(header.group(1)) > _BLOCK_LABEL_MAX:
+        return False
+    after = header.end()
+    if after < len(text) and text[after] == "-":
+        return False
+    footer = f"-----END {header.group(1)}-----"
+    at = text.find(footer, after, after + _BLOCK_WINDOW + len(footer))
+    if at == -1:
+        return False
+    stop = at + len(footer)
+    if stop < len(text) and text[stop] == "-":
+        return False
+    body = text[after:at]
+    if body.count("\n") > _BLOCK_NEWLINES:
+        return False
+    return _BLOCK_BODY_WORD.fullmatch(body.strip(" \n")) is not None
+
+
 def _is_placeholder(
-    shape: str, match: re.Match, text: str, ahead: "_Ahead | None" = None
+    shape: str,
+    match: re.Match,
+    text: str,
+    ahead: "_Ahead | None" = None,
+    block: "_BlockContext | None" = None,
 ) -> bool:
     """Whether `match`'s value is plainly a placeholder. Scoped deliberately
     to shapes that actually have a value to classify (see
@@ -2727,6 +2882,8 @@ def _is_placeholder(
     VALUE read back for classification must keep its original case and
     content, not the lowered stand-in used only to locate it.
     """
+    if shape in _BLOCK_SHAPES:
+        return _placeholder_block(text, match, block)
     if shape == "key_field_secret":
         # the key after a gap that says `public` or `peer` is the other side's public key
         return _PUBLIC_OR_PEER.search(match.group("gap")) is not None
@@ -2745,7 +2902,7 @@ def _is_placeholder(
         # `PrivateKey = xxxxxxxx <key>` and `password=REDACTED,<key>` are not placeholders.
         if (
             value
-            and _PLACEHOLDER.fullmatch(value) is not None
+            and _placeholder_value(value)
             and (ahead if ahead is not None else _Ahead()).key_after(text, end)
         ):
             return False
@@ -2757,7 +2914,7 @@ def _is_placeholder(
     ):
         # a bare word, not a credential, unless a key follows it on its line (`token=none,<key>`)
         return not (ahead if ahead is not None else _Ahead()).key_after(text, end)
-    return not value or _PLACEHOLDER.fullmatch(value) is not None
+    return not value or _placeholder_value(value)
 
 
 # What `str.splitlines` ends a line at, other than "\n" and "\r\n" (which `replace`
@@ -2914,6 +3071,7 @@ def _search_view(
     deadline: "_Deadline | None" = None,
     raw: bool = False,
     attributes: bool = False,
+    block: "_BlockContext | None" = None,
 ) -> None:
     """Search one view for one shape, adding to `result`.
 
@@ -2931,7 +3089,7 @@ def _search_view(
     ahead = _Ahead(deadline, raw, attributes)
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
-        if _is_placeholder(name, match, view, ahead):
+        if _is_placeholder(name, match, view, ahead, block):
             continue
         result.real_examined += 1
         line = counter.of(match.start())
@@ -3451,6 +3609,7 @@ _NEEDS_TEXT = {"credential_fullwidth_equals": "\uff1d"}
 
 
 def _read_views(text, deadline, shapes, results, scanned) -> None:
+    block = _BlockContext(text, deadline)
     for index, (view, lines_of, dedupe) in enumerate(_views(text, deadline)):
         if dedupe:
             # a view equal to one scanned is dropped at once: one scan less
@@ -3479,6 +3638,7 @@ def _read_views(text, deadline, shapes, results, scanned) -> None:
                     deadline,
                     raw=index == 0,
                     attributes=not dedupe,
+                    block=block,
                 )
         del view, lowered  # not held while the next view is made
         if results and all(result.done for result in results):
