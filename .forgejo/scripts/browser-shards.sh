@@ -7,9 +7,12 @@
 #
 #   browser-shards.sh run <1..7>   run that shard (pytest, serially; the job sets REAM_REQUIRE_BROWSER)
 #   browser-shards.sh check        collect every shard and the whole list: each browser test must be in
-#                                  exactly one shard (collecting needs no browser)
+#                                  exactly one shard (collecting needs no browser), and the `browser` job's
+#                                  `matrix.shard` in ci.yml must be exactly 1..SHARDS
+#   browser-shards.sh check-ci [<ci.yml>]   only the ci.yml half of `check` (needs no uv project, no pytest)
 #
-# To change the number of shards, edit SHARDS, `shard_args` and the `shard` list of the job in ci.yml together.
+# To change the number of shards, edit SHARDS, `shard_args` and the `shard` list of the job in ci.yml together;
+# `check` fails if they differ.
 set -euo pipefail
 
 ALL=(tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_marks.py
@@ -68,6 +71,54 @@ shard_args() {
   esac
 }
 
+# matrix_list <ci.yml> <job> <key> <str|int> <expected...>: the job's `strategy.matrix.<key>` list must be exactly
+# the expected values (any order, no duplicates, right type) and be the matrix's only key (an `include` or
+# `exclude` would change the legs). Parsed with PyYAML as workflow-runner-guard.sh does (python3 if it has
+# it, else uv with the same pinned pyyaml). Fails closed: a missing file, job, key or parser is a failure.
+matrix_list() {
+  local py
+  if python3 -I -c 'import yaml' >/dev/null 2>&1; then
+    py=(python3 -I)
+  elif command -v uv >/dev/null 2>&1; then
+    py=(uv run --no-project --quiet --with 'pyyaml==6.0.3' python -I)
+  else
+    echo "browser-shards: no PyYAML (python3 without yaml, and no uv) to read $1" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2016 # the single quotes hold Python, not shell
+  "${py[@]}" -c '
+import sys
+import yaml
+
+path, job, key, kind, *want = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as f:
+        doc = yaml.safe_load(f)
+    matrix = doc["jobs"][job]["strategy"]["matrix"]
+    got = matrix[key]
+except Exception as e:
+    sys.exit(f"cannot read jobs.{job}.strategy.matrix.{key} of {path}: {type(e).__name__}: {e}")
+if not isinstance(matrix, dict) or list(matrix) != [key]:
+    sys.exit(f"jobs.{job}.strategy.matrix must hold only `{key}` (it holds {list(matrix)!r})")
+want_type = int if kind == "int" else str
+if not isinstance(got, list) or any(type(v) is not want_type for v in got):
+    sys.exit(f"jobs.{job}.strategy.matrix.{key} must be a list of {kind} values, not {got!r}")
+if len(set(got)) != len(got) or sorted(map(str, got)) != sorted(want):
+    sys.exit(f"jobs.{job}.strategy.matrix.{key} is {got!r}; the script has {want!r}")
+' "$@"
+}
+
+# check_ci [<ci.yml>]: the `browser` job's `matrix.shard` is exactly 1..SHARDS.
+check_ci() {
+  local ci="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)/.forgejo/workflows/ci.yml}"
+  # shellcheck disable=SC2046 # one word per shard
+  matrix_list "$ci" browser shard int $(seq 1 "$SHARDS") || {
+    echo "browser-shards: ci.yml's browser matrix is not 1..$SHARDS (SHARDS)" >&2
+    return 1
+  }
+  echo "browser-shards: ci.yml's browser job runs shards 1..$SHARDS"
+}
+
 collect() { uv run pytest --collect-only -q -p no:cacheprovider "$@" 2>&1 | grep '::' || true; }
 
 case "${1:-}" in
@@ -80,7 +131,9 @@ case "${1:-}" in
     [ "${#args[@]}" -gt 0 ] || { echo "browser-shards: shard $n has no tests" >&2; exit 2; }
     exec uv run pytest -v -n0 -p no:cacheprovider --durations=30 --timeout=120 --timeout-method=thread "${args[@]}"
     ;;
+  check-ci) check_ci "${2:-}" ;;
   check)
+    check_ci || exit 1
     want=$(collect "${ALL[@]}" | sort)
     [ -n "$want" ] || { echo "browser-shards: collected nothing" >&2; exit 1; }
     got=""
@@ -98,5 +151,5 @@ case "${1:-}" in
     fi
     echo "browser-shards: $(echo "$want" | grep -c .) tests, each in exactly one of $SHARDS shards"
     ;;
-  *) echo "usage: browser-shards.sh run <n> | check" >&2; exit 2 ;;
+  *) echo "usage: browser-shards.sh run <n> | check | check-ci [<ci.yml>]" >&2; exit 2 ;;
 esac

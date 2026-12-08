@@ -18,7 +18,9 @@ The script never exits non-zero for an answer it could not get.
 A run counts only when ALL of these hold: workflow ci.yml, event push, branch `ci/...` (never main,
 so a skipped main run can never vouch for another), run status success, its commit's tree equal to
 ours, and its jobs (latest attempt of each name) hold a `test` job (the gate) with status success,
-`lint` success and at least one `suite (..)` and one `browser (..)`, every one of those success.
+at least one `lint (..)` (a leg of its matrix: `lint (ggshield)`, `lint (runner-guard)`, `lint (rest)`), one
+`suite (..)` and one `browser (..)` (`browser (1)` to `browser (7)`), every one of those success: one failed,
+skipped or cancelled leg anywhere and the answer is "run".
 
 Environment: GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME,
 GITHUB_TOKEN (the job's own token: NOT read only, Forgejo's actions token may write; this script only
@@ -230,10 +232,12 @@ C_MAIN, C_CI, C_OTHER = "a" * 40, "b" * 40, "c" * 40  # commits
 
 def _jobs(**over):
     base = {
-        "lint": "success",
+        "lint (ggshield)": "success",
+        "lint (runner-guard)": "success",
+        "lint (rest)": "success",
         "suite (1)": "success",
         "suite (2)": "success",
-        "browser (1)": "success",
+        **{f"browser ({i})": "success" for i in range(1, 8)},
         "test": "success",
         "image": "skipped",
     }
@@ -364,9 +368,37 @@ def selftest():
         "no browser job at all -> run",
         False,
         [_run(1, C_CI)],
-        {1: _jobs(**{"browser (1)": None})},
+        {1: _jobs(**{f"browser ({i})": None for i in range(1, 8)})},
     )
-    case("lint skipped -> run", False, [_run(1, C_CI)], {1: _jobs(lint="skipped")})
+    for leg in ("ggshield", "runner-guard", "rest"):
+        for bad in ("failure", "skipped", "cancelled"):
+            case(
+                f"lint ({leg}) {bad}, the other legs green -> run",
+                False,
+                [_run(1, C_CI)],
+                {1: _jobs(**{f"lint ({leg})": bad})},
+            )
+    case(
+        "no lint job at all -> run",
+        False,
+        [_run(1, C_CI)],
+        {
+            1: _jobs(
+                **{
+                    "lint (ggshield)": None,
+                    "lint (runner-guard)": None,
+                    "lint (rest)": None,
+                }
+            )
+        },
+    )
+    for shard in (1, 4, 7):
+        case(
+            f"browser ({shard}) failed, the other shards green -> run",
+            False,
+            [_run(1, C_CI)],
+            {1: _jobs(**{f"browser ({shard})": "failure"})},
+        )
     case(
         "first run's gate bad, a second run good -> skip",
         True,

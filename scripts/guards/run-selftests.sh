@@ -17,8 +17,11 @@
 # Every check is in exactly one of the first three: `--check-parts` proves it (and CI runs it), so a
 # check added later cannot be left out of every job. `--list` prints the labels a run would run.
 #
+# `--check-parts` also reads ci.yml: the `lint` job's `matrix.part` list must be exactly these three parts, so a
+# part added here and not there (or the reverse) fails instead of silently never running.
+#
 # Usage: scripts/guards/run-selftests.sh [--no-lefthook] [--part all|ggshield|runner-guard|rest] [--list]
-#        scripts/guards/run-selftests.sh --check-parts
+#        scripts/guards/run-selftests.sh --check-parts [--ci-file <ci.yml>]
 set -uo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && pwd)
@@ -28,11 +31,17 @@ SKIP_LEFTHOOK=0
 PART=all
 LIST=0
 CHECK_PARTS=0
+PARTS="ggshield runner-guard rest"
+CI_FILE=".forgejo/workflows/ci.yml"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --no-lefthook) SKIP_LEFTHOOK=1 ;;
     --list) LIST=1 ;;
     --check-parts) CHECK_PARTS=1 ;;
+    --ci-file)
+      shift
+      CI_FILE="${1:?--ci-file wants a path}"
+      ;;
     --part)
       shift
       PART="${1:-}"
@@ -47,17 +56,59 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+# matrix_list <ci.yml> <job> <key> <str|int> <expected...>: the job's `strategy.matrix.<key>` list must be exactly
+# the expected values (any order, no duplicates, right type) and be the matrix's only key (an `include` or
+# `exclude` would change the legs). Parsed with PyYAML as workflow-runner-guard.sh does (python3 if it has
+# it, else uv with the same pinned pyyaml). Fails closed: a missing file, job, key or parser is a failure.
+matrix_list() {
+  local py
+  if python3 -I -c 'import yaml' >/dev/null 2>&1; then
+    py=(python3 -I)
+  elif command -v uv >/dev/null 2>&1; then
+    py=(uv run --no-project --quiet --with 'pyyaml==6.0.3' python -I)
+  else
+    echo "run-selftests: no PyYAML (python3 without yaml, and no uv) to read $1" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2016 # the single quotes hold Python, not shell
+  "${py[@]}" -c '
+import sys
+import yaml
+
+path, job, key, kind, *want = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as f:
+        doc = yaml.safe_load(f)
+    matrix = doc["jobs"][job]["strategy"]["matrix"]
+    got = matrix[key]
+except Exception as e:
+    sys.exit(f"cannot read jobs.{job}.strategy.matrix.{key} of {path}: {type(e).__name__}: {e}")
+if not isinstance(matrix, dict) or list(matrix) != [key]:
+    sys.exit(f"jobs.{job}.strategy.matrix must hold only `{key}` (it holds {list(matrix)!r})")
+want_type = int if kind == "int" else str
+if not isinstance(got, list) or any(type(v) is not want_type for v in got):
+    sys.exit(f"jobs.{job}.strategy.matrix.{key} must be a list of {kind} values, not {got!r}")
+if len(set(got)) != len(got) or sorted(map(str, got)) != sorted(want):
+    sys.exit(f"jobs.{job}.strategy.matrix.{key} is {got!r}; the script has {want!r}")
+' "$@"
+}
+
 if [ "$CHECK_PARTS" -eq 1 ]; then
   # The labels of `all` must be the labels of the three parts together, each in exactly one.
   all=$("$0" --no-lefthook --list | grep '^check: ' | sort)
-  parts=$(for p in ggshield runner-guard rest; do "$0" --no-lefthook --part "$p" --list; done | grep '^check: ' | sort)
+  parts=$(for p in $PARTS; do "$0" --no-lefthook --part "$p" --list; done | grep '^check: ' | sort)
   n=$(printf '%s\n' "$all" | grep -c .)
   if [ "$n" -lt 10 ] || [ "$all" != "$parts" ]; then
     echo "✖ run-selftests parts are not a partition of the checks ($n in all):" >&2
     diff <(printf '%s\n' "$all") <(printf '%s\n' "$parts") >&2
     exit 1
   fi
-  echo "✔ run-selftests: $n checks, each in exactly one of ggshield, runner-guard, rest"
+  # shellcheck disable=SC2086 # PARTS is a list of words
+  matrix_list "$CI_FILE" lint part str $PARTS || {
+    echo "✖ run-selftests: ci.yml's lint matrix is not the script's parts ($PARTS)" >&2
+    exit 1
+  }
+  echo "✔ run-selftests: $n checks, each in exactly one of ${PARTS// /, }; ci.yml's lint matrix runs exactly those parts"
   exit 0
 fi
 
