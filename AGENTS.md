@@ -193,25 +193,25 @@ read the same on both (`docs/agent/specs/2026-10-09-sqlite-design.md`). CI runs 
 The browser tests (comments panel, hover cards, thumbnails, shim placement) need a headless
 chromium: `REAM_BROWSER=<path>`, or `chromium`/`chrome-headless-shell` on PATH; without one they
 skip (`-rs` names them). CI installs Debian's chromium and runs the browser test files (those listed in `.forgejo/scripts/browser-shards.sh`
-for ci.yml, and in the `browser tests` step of `sec.yml`) serially within a job: in ci.yml in three `browser` jobs (shards
-of that list; the `lint` job's `browser-shards.sh check` fails if a browser test is in no shard or two), in sec.yml in a step of its `test-sqlite` job, with `REAM_REQUIRE_BROWSER=1` (the parallel runs hide the browser: `REAM_BROWSER=/nonexistent/browser`), which
+for ci.yml, and in the `browser tests` step of `sec.yml`) serially within a job: in ci.yml in seven `browser` jobs (shards
+of that list, some files dealt out by test item; the `lint (rest)` job's `browser-shards.sh check` fails if a browser test is in no shard or two), in sec.yml in a step of its `test-sqlite` job, with `REAM_REQUIRE_BROWSER=1` (the parallel runs hide the browser: `REAM_BROWSER=/nonexistent/browser`), which
 makes a missing browser fail the run at start instead of skipping -- so a green run of the full suite means they ran (a main run that skipped the tests, below, vouches only through the `ci/` run it matched, which ran them).
 
-**ci.yml's layout** (runcove-5t3oj.208; one serial pass took 78 min): `lint` (ruff, the guard selftests, the shard check), `suite` x4
+**ci.yml's layout** (runcove-5t3oj.208; one serial pass took 78 min): `lint` x3, in parallel (`scripts/guards/run-selftests.sh --part`: `ggshield` is the ggshield-gate selftest, `runner-guard` the workflow-runner-guard selftest, `rest` is ruff, every other guard selftest and scan, the script selftests, the shard check and `run-selftests.sh --check-parts`, which fails if a guard check is in no part or two; sec.yml runs them all in one step), `suite` x4
 (a quarter each, `REAM_TEST_SHARD=i/4`, of the scaling tests, the suite on Postgres and on SQLite, and both again with
 `REAM_PLUGINS=none` and no plug-in installed, which proves core stands alone and was the `core-bare` job; a shard keeps every 4th
-test of the sorted list, except in the scaling step, where the tests are dealt out by their seconds, longest first (`REAM_TEST_SHARD_BY=time`); `tests/conftest.py` `_select_shard`, proven a partition by `tests/test_shard.py`), `browser` x3, and `test`, a
+test of the sorted list, except in the scaling step, where the tests are dealt out by their seconds, longest first (`REAM_TEST_SHARD_BY=time`); `tests/conftest.py` `_select_shard`, proven a partition by `tests/test_shard.py`), `browser` x7 (about 400 s of test work each; the dealing and its estimated seconds are in `.forgejo/scripts/browser-shards.sh`), and `test`, a
 gate that is green only when those are: `core-lock` needs `test` and `image`, and `core-lock` is the check homelab's CI watcher
-(`scripts/forge-ci-check.sh`) judges for this repo; the gate keeps the name `test` for continuity. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists (and the `/4`) together. A plug-in's breaker state and failure counts are shared
+(`scripts/forge-ci-check.sh`) judges for this repo; the gate keeps the name `test` for continuity. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists (and the `/4`, or the browser `SHARDS` and matrix) together. A run holds 14 slots (lint 3, suite 4, browser 7), plus two for seconds. A plug-in's breaker state and failure counts are shared
 through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 
 **A push to `main` skips the tests when a `ci/*` run already passed its exact tree** (runcove-5t3oj.208; docs/decisions.md,
 8 Dec 2026): we land by fast-forward, so main's re-run proves nothing new. The `prior-pass` job
 (`.forgejo/scripts/prior-pass.py`, selftest `--selftest`, also run in that job) asks the forge's API, with the job's own token (not read only: Forgejo's actions token may write; the script sends only GETs and refuses redirects),
 for a successful `ci.yml` push run on a branch under `ci/` whose commit has the same git TREE as the pushed commit (a rebase
-changes the sha, not the tree) created within 7 days (a missing or unparseable date does not count) and whose jobs show `test` (the gate), `lint`, and every `suite` and `browser` shard `success`. A run on
-`main` never counts. Only on a positive match is `skip=true`: `lint`, `suite` and `browser` then skip, `test` accepts exactly that
-(all three skipped, `prior-pass` succeeded, `skip` true), and `image` and `core-lock` run as before. **Fail closed:** no token, a
+changes the sha, not the tree) created within 7 days (a missing or unparseable date does not count) and whose jobs show `test` (the gate), every `lint` part, and every `suite` and `browser` shard `success`. A run on
+`main` never counts. Only on a positive match is `skip=true`: every `lint` part, `suite` and `browser` then skip, `test` accepts exactly that
+(all of them skipped, `prior-pass` succeeded, `skip` true), and `image` and `core-lock` run as before. **Fail closed:** no token, a
 network error, a timeout, an HTTP error, an answer of an unexpected shape, a run still going, anything else but a match gives
 `skip=false` and the whole suite runs (a failed lookup of one candidate commit skips that candidate only); a ci/ branch, a manual dispatch and a [skip ci] commit never skip. Because the tree matches, that
 run used this very workflow file and these very tests. If the `prior-pass` JOB itself fails (checkout, its timeout, its selftest), the test jobs are skipped and `test` goes red, on any ref, `ci/` branches included. A rebase or an edit to any file, a doc included, is a new tree and runs the suite.

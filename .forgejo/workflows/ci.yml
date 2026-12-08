@@ -34,15 +34,17 @@ jobs:
   # slot cannot run them quickly: run 1596 (8 Dec 2026) took 78 min, the longest job being the
   # browser tests (46 min, serial) and `test-sqlite` (scaling tests 20 min, then the SQLite suite
   # 10 min). The jobs, each profiled from that run (runcove-5t3oj.208):
-  #   lint     the commit guards' selftests and ruff (~9 min of which the guard selftests are 8)
+  #   lint     x3 in parallel (`part`): the ggshield-gate selftest (~5 min), the workflow-runner-guard
+  #            selftest (~2.5 min), and everything else (ruff, the other guard selftests and scans, the
+  #            script selftests, the shard checks; ~3 min). One serial job took 9m51 (run 1606)
   #   suite    x4 shards of everything that is not a browser test: the scaling tests, the suite on
   #            Postgres, on SQLite, and both again with REAM_PLUGINS=none (what `core-bare` was)
-  #   browser  x3 shards of the browser tests (.forgejo/scripts/browser-shards.sh)
+  #   browser  x7 shards of the browser tests, ~400 s of test work each (.forgejo/scripts/browser-shards.sh)
   #   test     a gate: green only when all of the above are. `core-lock` needs it, and
   #            `core-lock` is the check homelab's CI watcher judges; it keeps the name `test` for
   #            continuity and now means "every test job passed".
-  # Eight slots (lint 1, suite 4, browser 3) plus `prior-pass` and the gate (each holds one for seconds) per run; a push to main whose tree already passed on a ci/ branch
-  # runs none of the eight (`prior-pass`, below); the pool has 20 shared by the house.
+  # Fourteen slots (lint 3, suite 4, browser 7) plus `prior-pass` and the gate (each holds one for seconds) per run; a push to main whose tree already passed on a ci/ branch
+  # runs none of the fourteen (`prior-pass`, below); the pool has 20 shared by the house.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
   # Asks whether a `ci/*` run already passed the whole gate for this exact git tree (runcove-5t3oj.208:
   # we land on main by fast-forward, so main's own re-run proves nothing new). Only on a push to main can
@@ -75,13 +77,20 @@ jobs:
     # tests stop queueing behind every image build (runcove-5t3oj.41).
     runs-on: docker-light
     # A hung job fails here instead of holding a builder for the runner's default of hours.
-    # The guard selftests take ~8 min on a 2-CPU slot; 30 leaves room for the slow runner of
-    # 25 Nov 2026 (about 1/10 of contested CPU).
+    # The slowest part (the ggshield-gate selftest) takes ~5 min on a 2-CPU slot; 30 leaves room for the
+    # slow runner of 25 Nov 2026 (about 1/10 of contested CPU).
     timeout-minutes: 30
     # Public repo only, named: the private copy (runcove-sec/artifacts-sec) never runs this file, and
     # scripts/guards/workflow-runner-guard.sh refuses a job that does not carry this gate first.
     needs: prior-pass
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    # Three parallel jobs (run 1606: one serial job took 9m51, 8 of them two guard selftests). Each
+    # selftest runs in exactly one part, none is skipped: `run-selftests.sh --check-parts` (in `rest`)
+    # fails if a check is in no part or two, and the gate `test` needs all three.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ggshield, runner-guard, rest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
@@ -93,8 +102,12 @@ jobs:
 
       - run: uv sync --frozen --all-extras
 
-      - run: uv run ruff check src tests
-      - run: uv run ruff format --check src tests
+      - name: ruff check
+        if: matrix.part == 'rest'
+        run: uv run ruff check src tests
+      - name: ruff format
+        if: matrix.part == 'rest'
+        run: uv run ruff format --check src tests
 
       # The commit guards (lefthook.yml, scripts/guards/) only protect a clone
       # that ran `lefthook install`, so a guard nobody installed is no guard at
@@ -104,24 +117,35 @@ jobs:
       # lefthook binary: it prints a loud NOT PROVEN line for the dispatch
       # regression rather than passing silently. Needs bash, git and uv (the workflow-runner guard reads
       # YAML with PyYAML, from uv when the runner image has none).
-      - name: guard selftests
-        run: scripts/guards/run-selftests.sh --no-lefthook
+      # Each part runs only its own checks (`--part ggshield`, `runner-guard`, `rest`); a part that
+      # runs no check fails.
+      - name: guard selftests (${{ matrix.part }})
+        run: scripts/guards/run-selftests.sh --no-lefthook --part ${{ matrix.part }}
+
+      - name: guard selftest parts cover every check
+        if: matrix.part == 'rest'
+        run: scripts/guards/run-selftests.sh --check-parts
 
       - name: pin-pr selftest
+        if: matrix.part == 'rest'
         run: .forgejo/scripts/pin-pr.sh --selftest
 
       - name: core-lock-pr selftest
+        if: matrix.part == 'rest'
         run: .forgejo/scripts/core-lock-pr.sh --selftest
 
       - name: sec-private-check selftest
+        if: matrix.part == 'rest'
         run: .forgejo/scripts/sec-private-check.sh --selftest
 
       - name: sec-public-main-check selftest
+        if: matrix.part == 'rest'
         run: .forgejo/scripts/sec-public-main-check.sh --selftest
 
       # The browser shards must be a partition of the browser tests: a test in no shard would
       # silently never run. Collecting needs no browser.
       - name: browser shards cover every browser test
+        if: matrix.part == 'rest'
         env:
           REAM_BROWSER: /nonexistent/browser
         run: .forgejo/scripts/browser-shards.sh check
@@ -264,14 +288,14 @@ jobs:
           REAM_TEST_DB: sqlite
         run: uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=30
 
-  # The browser tests, in jobs of their own (runcove-5t3oj.206), cut over three slots by
+  # The browser tests, in jobs of their own (runcove-5t3oj.206), cut over seven slots by
   # .forgejo/scripts/browser-shards.sh (runcove-5t3oj.208). Run serially they took 42-68 min, 27 of
   # them in tests/test_scan_chromium.py alone. sec.yml keeps its browser step inside its own
   # `test-sqlite` job.
   browser:
     runs-on: docker-light
     # A hung job fails here instead of holding a builder for the runner's default of hours.
-    # A shard is about a third of the 46 min (run 1596) plus ~2 min of set-up; 45 leaves room for
+    # A shard is ~400 s of test work (a seventh of ~2,750 s, run 1606) plus ~2 min of set-up; 45 leaves room for
     # a slow runner (the whole step took 68 min on one on 8 Dec 2026, main run #1591).
     timeout-minutes: 45
     needs: prior-pass
@@ -280,7 +304,7 @@ jobs:
       fail-fast: false
       matrix:
         # Browser-shards.sh has the same count (SHARDS), edited with it.
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     services:
       postgres:
         image: postgres:18@sha256:e754b839f447639b7004895f4d8a4bfcb4e9dbe3a1bc035f27f646562a16fd61
@@ -343,7 +367,7 @@ jobs:
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && always()"
     steps:
       # Two ways to be green, and nothing else is: `prior-pass` said `true` (a ci/ run already passed this
-      # exact tree: the test jobs were skipped, all three, and only `true` from a job that itself
+      # exact tree: the test jobs were skipped, all of them, and only `true` from a job that itself
       # succeeded counts), or every test job succeeded. A skipped job with `skip` not `true`, a failed
       # `prior-pass` and any other mix are red.
       - name: every test job passed, or a ci/ run already passed this tree
