@@ -45,19 +45,16 @@ here:
    overwritten.
 3. ream-homelab's CI runs the combined suite; green, the PR merges by itself. Red, it stays open
    for this office.
-4. ream-homelab's pin job builds the deployed image and opens the homelab pin PR; the homelab
-   maintainer merges it, and that deploys. When ream-homelab has a `renderer.lock`, the same pin PR
-   also moves the renderer pod's image (`renderer.yaml`, both containers) to it, and the pin job
-   prints a second line, `PUBLISHED renderer image=... digest=...`. The app's `PUBLISHED image=...`
-   line is unchanged. With no `renderer.lock`, or while `renderer.yaml` still holds the placeholder
-   image, the pin PR changes the app's line only. The renderer moves only when `renderer.lock`'s tag
-   equals `core.lock`'s (else it is left alone and the PR says so). The two repos can land in either
-   order only while `renderer.yaml` has the placeholder: in the same change that replaces it, the
-   homelab repo must remove the kustomize `replacements` that copy the app image onto the renderer
-   pod and teach its pin lander that the artifacts target may change `renderer.yaml`
-   (homelab bead homelab-q9dof). That has landed. **The two digests are
+4. ream-homelab's `image` job builds the deployed image, and its last step, `flux tags`, pushes it as a
+   `main-<stamp>-<sha12>` pair (the app image and, when `renderer.lock`'s tag equals `core.lock`'s, the renderer image)
+   to the private `ream-deploy` org, printing a `flux-tags: TAGGED image=... digest=...` line per tag. Production follows
+   those pairs: homelab's lander on baba deploys only a complete pair and commits its image lines to homelab main, and
+   Flux deploys them. There is no pin PR any more (ream-homelab's `pin` job is removed, runcove-5t3oj.209), so no merge by the
+   homelab maintainer is needed. The renderer moves only when `renderer.lock`'s tag equals `core.lock`'s; when it lags,
+   only an app tag is pushed, the lander skips a lone tag, and nothing deploys until the two locks match again.
+   **The two digests are
    now checked in two places.** Here, the core step of the `image` job refuses a core digest equal to the
-   full image's, which is the renderer's. In ream-homelab, the pin (`pin-pr.sh --check-renderer-lock`) is to
+   full image's, which is the renderer's. In ream-homelab, `pin-pr.sh --check-renderer-lock` is to
    refuse a `renderer.lock` whose digest equals `core.lock`'s (that check is added in ream-homelab,
    separately from this repo's change, and agreed with homelab). Homelab's `ream-renderer-pod-guard.sh`
    checks only the renderer image's repository name (`artifacts-renderer:<12 hex>@sha256:`); it does not
@@ -71,6 +68,9 @@ not set". Core's own `pin` job and `pin-pr.sh` are off; `pin-pr.sh` stays only f
 the `test` job and for a rollback.
 
 ## Roll back
+
+Production's rollback is homelab's hand pin of an earlier image (homelab's rollback notes), not a change here. The rest of
+this section is about core's own, switched-off `pin` job.
 
 Core's `pin` job, if switched back on, pins `runcove/artifacts:<sha12>`, a plain `full` image with the
 browser and without ream-homelab's plug-ins layer, so it is not a rollback for the deployed service
