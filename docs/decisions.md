@@ -2042,3 +2042,29 @@ block, a real block after a placeholder one refused.
 the GitGuardian second opinion (`ggshield secret scan path`) reported no incident on the placeholder forms and one on an
 openssl-generated throwaway RSA key, noted on runcove-5t3oj.139 the same day, so the second scanner does not
 refuse these pages.
+
+## Theming: one standard colour set, published pages keep their look, the mark may be replaced (8 Dec 2026)
+
+The owner's answers to three theming questions (runcove-5t3oj.89; design
+`docs/agent/specs/2026-12-08-theming-design.md`, questions 1, 2 and 4).
+
+**Chosen (question 1, a):** the gallery and pages share one set of standard colour values, taken from
+`design.py`. The standard `muted` (grey secondary text) is darkened to meet WCAG AA 4.5:1 on `paper` and
+`card`, in both schemes. Pages that link `/_shared.css` shift slightly, once, when this lands; that is
+accepted.
+
+**Not chosen:** (b) keep two standard sets, one for the gallery and one for pages (a theme would then have
+two bases to override, and the two drift); (c) one set with `muted` left at about 3.5:1.
+
+**Chosen (question 2, a):** a theme change leaves pages already published as they were made. Only pages that
+link `/_shared.css` follow a theme change, within its cache time; templates and markdown pages take the theme
+in force when they are made and then keep it.
+
+**Not chosen:** (b) inject the active theme into every stored page at serve time (it rewrites what an agent
+published, and an agent page that hard-codes colours would come out mixed).
+
+**Chosen (question 4, a):** a themed install may replace the Ream mark entirely, with its own drawing (one
+required, for 32 px and up, and an optional small one: question 5, decided by this office). The product name
+stays `REAM_PRODUCT`'s and is not part of a theme.
+
+**Not chosen:** (b) a replaced mark keeps a small Ream credit beside it.

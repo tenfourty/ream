@@ -1,6 +1,6 @@
 # Theming: an install gives Ream its own look (design, 8 Dec 2026)
 
-Tracker: runcove-5t3oj.89. Status: design; the owner's choices (below) pending. Lines marked
+Tracker: runcove-5t3oj.89. Status: design; slices 1, 2 and 4 built; questions 1, 2 and 4 answered (a). Lines marked
 *unverified* were not read when this was written.
 
 ## Decision
@@ -99,7 +99,7 @@ editing the file and restarting; ETags are content hashes, so pods agree.
 - **Templates and markdown pages:** `templates.body()` inserts the block at serve time (checked-in
   templates untouched; *unverified* against `tests/test_templates.py`); markdown pages are themed at
   publish, then frozen.
-- **Pages already published:** untouched (question 2).
+- **Pages already published:** untouched (question 2, answered a).
 - **Agents:** `GET /api/v1/theme`, the MCP `get_theme` tool, `ream theme [--css]`; one static
   sentence in `agents.txt` and `skill.md` ("link `/_shared.css` to take this deployment's look;
   `GET /api/v1/theme` says what it is"), no values in the text.
@@ -143,7 +143,10 @@ the theme is the operator's, as `agents.set_person` is; no agent sets it.
    `docs/agent/runbooks/theming.md`, an `AGENTS.md` row, a `decisions.md` entry, one line in
    `plugins.md` that a theme is not a plug-in.
 
-## The owner's choices (pending)
+## The owner's choices
+
+Answered by the owner 8 Dec 2026: 1 (a), 2 (a) and 4 (a) (`docs/decisions.md`, "Theming: one standard
+colour set"). 3 (a) and 5 (a) decided by this office (reversible).
 
 1. Standard values, gallery and pages: (a) one set from `design.py`, standard `muted` raised to AA
    4.5 (linked pages shift once); (b) two bases kept; (c) one set, `muted` unchanged.
