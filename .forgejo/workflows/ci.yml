@@ -142,7 +142,10 @@ jobs:
     # 60, not 45: a passing run took 41 min on 19 Nov 2026.
     # 90, not 60: on 5 Dec 2026 (runs 121527 and 121891) every test passed but the job was cut off
     # at 60 min: the browser step took 38 min and the scaling step 15, before the SQLite suite.
-    timeout-minutes: 90
+    # 120, not 90: healthy runs take 71-79 min, and on 8 Dec 2026 (main run #1591, branch run #1590)
+    # a slow runner stretched the browser step to 68 min, so the job would have needed ~95.
+    # Splitting the browser step into its own job is the lasting fix (runcove-5t3oj.206).
+    timeout-minutes: 120
     # Public repo only, named (see `test`); skipped in the private copy.
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
     services:
