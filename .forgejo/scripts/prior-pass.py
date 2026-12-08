@@ -37,11 +37,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 WORKFLOW = "ci.yml"
 PAGE = 50  # runs per page
-MAX_PAGES = 4  # 200 runs back is far beyond a ci/ run that is still the one that vouches
+MAX_PAGES = (
+    4  # 200 runs back is far beyond a ci/ run that is still the one that vouches
+)
 MAX_CANDIDATES = 40  # commits whose tree is fetched
 MAX_AGE = timedelta(days=7)  # a vouching run older than this does not count
 REQUEST_SECONDS = 20
@@ -54,7 +57,13 @@ class Unsure(Exception):
 
 
 def _jobs_list(doc):
-    jobs = doc if isinstance(doc, list) else doc.get("jobs") if isinstance(doc, dict) else None
+    jobs = (
+        doc
+        if isinstance(doc, list)
+        else doc.get("jobs")
+        if isinstance(doc, dict)
+        else None
+    )
     if not isinstance(jobs, list):
         raise Unsure("jobs answer is not a list")
     return jobs
@@ -64,7 +73,11 @@ def gate_passed(doc):
     """True when the jobs of one run show the whole gate green; Unsure when the shape is unexpected."""
     latest = {}
     for j in _jobs_list(doc):
-        if not isinstance(j, dict) or not isinstance(j.get("name"), str) or not isinstance(j.get("status"), str):
+        if (
+            not isinstance(j, dict)
+            or not isinstance(j.get("name"), str)
+            or not isinstance(j.get("status"), str)
+        ):
             raise Unsure("a job without name or status")
         attempt = j.get("attempt", 1)
         if not isinstance(attempt, int):
@@ -84,7 +97,9 @@ def gate_passed(doc):
 
 def _fresh(r, now):
     try:
-        t = datetime.fromisoformat(str(r.get("created")).replace("Z", "+00:00"))
+        t = datetime.fromisoformat(
+            str(r.get("created"))
+        )  # Python 3.11+ reads a trailing Z
     except ValueError:
         return False
     if t.tzinfo is None:
@@ -94,7 +109,10 @@ def _fresh(r, now):
 
 def decide(get, env, now=None):
     """(skip, reason). `get(path)` returns parsed JSON of an API path or raises."""
-    if env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_REF") != "refs/heads/main":
+    if (
+        env.get("GITHUB_EVENT_NAME") != "push"
+        or env.get("GITHUB_REF") != "refs/heads/main"
+    ):
         return False, "not a push to main"
     sha = env.get("GITHUB_SHA", "")
     if not SHA.fullmatch(sha):
@@ -111,12 +129,14 @@ def decide(get, env, now=None):
             raise Unsure("a commit with no tree sha")
         return tree
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     ours = tree_of(sha)
     seen = {}
     checked = 0
     for page in range(1, MAX_PAGES + 1):
-        doc = get(f"{base}/actions/runs?limit={PAGE}&page={page}&status=success&event=push&workflow_id={WORKFLOW}")
+        doc = get(
+            f"{base}/actions/runs?limit={PAGE}&page={page}&status=success&event=push&workflow_id={WORKFLOW}"
+        )
         runs = doc["workflow_runs"]
         if not isinstance(runs, list):
             raise Unsure("runs answer is not a list")
@@ -141,12 +161,15 @@ def decide(get, env, now=None):
                 checked += 1
                 try:
                     seen[rsha] = tree_of(rsha)
-                except Exception:  # this candidate is unknown, not a reason to stop looking at the others
+                except Exception:  # noqa: BLE001 -- this candidate is unknown, not a reason to stop looking at the others
                     seen[rsha] = None
             if seen[rsha] != ours:
                 continue
             if gate_passed(get(f"{base}/actions/runs/{r['id']}/jobs")):
-                return True, f"tree {ours} passed the full gate on {ref} (run {r['id']}, commit {rsha})"
+                return (
+                    True,
+                    f"tree {ours} passed the full gate on {ref} (run {r['id']}, commit {rsha})",
+                )
     return False, f"no passing ci/ run for tree {ours} ({checked} commits looked at)"
 
 
@@ -159,7 +182,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def make_get(env, _allow_http=False):
     server, token = env.get("GITHUB_SERVER_URL", ""), env.get("GITHUB_TOKEN", "")
-    if not (server.startswith("https://") or (_allow_http and server.startswith("http://127.0.0.1"))) or not token:
+    if (
+        not (
+            server.startswith("https://")
+            or (_allow_http and server.startswith("http://127.0.0.1"))
+        )
+        or not token
+    ):
         raise Unsure("no https server url or no token")
     deadline = time.monotonic() + TOTAL_SECONDS
     opener = urllib.request.build_opener(_NoRedirect)
@@ -168,7 +197,7 @@ def make_get(env, _allow_http=False):
         left = deadline - time.monotonic()
         if left <= 0:
             raise Unsure("out of time")
-        req = urllib.request.Request(
+        req = urllib.request.Request(  # noqa: S310 -- the server url is checked to be https (or the selftest's loopback) in make_get
             server.rstrip("/") + "/api/v1" + path,
             headers={"Authorization": "token " + token, "Accept": "application/json"},
         )
@@ -183,7 +212,7 @@ def make_get(env, _allow_http=False):
 def main(env):
     try:
         skip, why = decide(make_get(env), env)
-    except BaseException as e:  # fail closed on everything, a bug in this script included
+    except BaseException as e:  # noqa: BLE001 -- fail closed on everything, a bug in this script included
         skip, why = False, f"could not tell ({type(e).__name__}: {str(e)[:120]})"
     print(f"prior-pass: skip={'true' if skip else 'false'}: {why}")
     out = env.get("GITHUB_OUTPUT")
@@ -200,16 +229,41 @@ C_MAIN, C_CI, C_OTHER = "a" * 40, "b" * 40, "c" * 40  # commits
 
 
 def _jobs(**over):
-    base = {"lint": "success", "suite (1)": "success", "suite (2)": "success", "browser (1)": "success", "test": "success", "image": "skipped"}
+    base = {
+        "lint": "success",
+        "suite (1)": "success",
+        "suite (2)": "success",
+        "browser (1)": "success",
+        "test": "success",
+        "image": "skipped",
+    }
     base.update(over)
-    return [{"name": n, "status": s, "attempt": 1} for n, s in base.items() if s is not None]
+    return [
+        {"name": n, "status": s, "attempt": 1} for n, s in base.items() if s is not None
+    ]
 
 
-NOW = datetime(2026, 12, 8, 20, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 8, 20, 0, tzinfo=UTC)
 
 
-def _run(rid, sha, ref="ci/x", status="success", event="push", wf="ci.yml", created="2026-12-08T18:48:31Z"):
-    return {"id": rid, "commit_sha": sha, "prettyref": ref, "status": status, "event": event, "workflow_id": wf, "created": created}
+def _run(
+    rid,
+    sha,
+    ref="ci/x",
+    status="success",
+    event="push",
+    wf="ci.yml",
+    created="2026-12-08T18:48:31Z",
+):
+    return {
+        "id": rid,
+        "commit_sha": sha,
+        "prettyref": ref,
+        "status": status,
+        "event": event,
+        "workflow_id": wf,
+        "created": created,
+    }
 
 
 def _env(**over):
@@ -231,7 +285,11 @@ def _fake(runs, jobs, trees, boom=None, pages=None):
         if m:
             return {"commit": {"tree": {"sha": trees[m.group(1)]}}}
         if "/actions/runs?" in path:
-            assert "status=success" in path and "event=push" in path and "workflow_id=ci.yml" in path, path
+            assert (  # noqa: S101 -- selftest fake, not a runtime check
+                "status=success" in path
+                and "event=push" in path
+                and "workflow_id=ci.yml" in path
+            ), path
             n = int(re.search(r"page=(\d+)", path).group(1))
             return {"workflow_runs": (pages or {1: runs}).get(n, [])}
         m = re.fullmatch(r"/repos/runcove/ream/actions/runs/(\d+)/jobs", path)
@@ -247,11 +305,21 @@ def selftest():
     ok_jobs = {1: _jobs(), 2: _jobs(), 3: _jobs()}
     fails = []
 
-    def case(name, want, runs, jobs=None, env=None, trees_=None, boom=None, getter=None, pages=None):
+    def case(
+        name,
+        want,
+        runs,
+        jobs=None,
+        env=None,
+        trees_=None,
+        boom=None,
+        getter=None,
+        pages=None,
+    ):
         get = getter or _fake(runs, jobs or ok_jobs, trees_ or trees, boom, pages)
         try:
             got, why = decide(get, env or _env(), NOW)
-        except BaseException as e:  # as main() does
+        except BaseException as e:  # noqa: BLE001 -- as main() does
             got, why = False, "raised " + type(e).__name__
         mark = "ok  " if got == want else "FAIL"
         print(f"  {mark} {name}: skip={got} ({why})")
@@ -261,47 +329,170 @@ def selftest():
     print("prior-pass selftest")
     case("tree match on a ci/ run -> skip", True, [_run(1, C_CI)])
     case("same sha -> skip", True, [_run(1, C_MAIN)])
-    case("tree match found past a non-matching run", True, [_run(1, C_OTHER), _run(2, C_CI)])
+    case(
+        "tree match found past a non-matching run",
+        True,
+        [_run(1, C_OTHER), _run(2, C_CI)],
+    )
     case("no run for the tree -> run", False, [_run(1, C_OTHER)])
     case("no runs at all -> run", False, [])
     case("run still running -> run", False, [_run(1, C_CI, status="running")])
     case("run failed -> run", False, [_run(1, C_CI, status="failure")])
-    case("run on main ignored (a skipped main run cannot vouch)", False, [_run(1, C_CI, ref="main")])
+    case(
+        "run on main ignored (a skipped main run cannot vouch)",
+        False,
+        [_run(1, C_CI, ref="main")],
+    )
     case("run on a branch not under ci/ ignored", False, [_run(1, C_CI, ref="sec/x")])
-    case("run on ci-like name without the slash ignored", False, [_run(1, C_CI, ref="ci-x")])
+    case(
+        "run on ci-like name without the slash ignored",
+        False,
+        [_run(1, C_CI, ref="ci-x")],
+    )
     case("other workflow ignored", False, [_run(1, C_CI, wf="sec.yml")])
     case("pull_request event ignored", False, [_run(1, C_CI, event="pull_request")])
     case("gate job failed -> run", False, [_run(1, C_CI)], {1: _jobs(test="failure")})
     case("gate job skipped -> run", False, [_run(1, C_CI)], {1: _jobs(test="skipped")})
     case("gate job missing -> run", False, [_run(1, C_CI)], {1: _jobs(test=None)})
-    case("run success but a suite shard failed -> run", False, [_run(1, C_CI)], {1: _jobs(**{"suite (2)": "failure"})})
-    case("no browser job at all -> run", False, [_run(1, C_CI)], {1: _jobs(**{"browser (1)": None})})
+    case(
+        "run success but a suite shard failed -> run",
+        False,
+        [_run(1, C_CI)],
+        {1: _jobs(**{"suite (2)": "failure"})},
+    )
+    case(
+        "no browser job at all -> run",
+        False,
+        [_run(1, C_CI)],
+        {1: _jobs(**{"browser (1)": None})},
+    )
     case("lint skipped -> run", False, [_run(1, C_CI)], {1: _jobs(lint="skipped")})
-    case("first run's gate bad, a second run good -> skip", True, [_run(1, C_CI), _run(3, C_CI)], {1: _jobs(test="failure"), 3: _jobs()})
-    case("rerun: latest attempt wins (failed then success)", True, [_run(1, C_CI)], {1: _jobs() + [{"name": "test", "status": "failure", "attempt": 0}]})
-    case("rerun: latest attempt wins (success then failed)", False, [_run(1, C_CI)], {1: _jobs() + [{"name": "test", "status": "failure", "attempt": 2}]})
-    case("jobs answer of the wrapped shape -> skip", True, [_run(1, C_CI)], {1: {"jobs": _jobs()}})
-    case("jobs answer of an unexpected shape -> run", False, [_run(1, C_CI)], {1: {"nope": 1}})
+    case(
+        "first run's gate bad, a second run good -> skip",
+        True,
+        [_run(1, C_CI), _run(3, C_CI)],
+        {1: _jobs(test="failure"), 3: _jobs()},
+    )
+    case(
+        "rerun: latest attempt wins (failed then success)",
+        True,
+        [_run(1, C_CI)],
+        {1: _jobs() + [{"name": "test", "status": "failure", "attempt": 0}]},
+    )
+    case(
+        "rerun: latest attempt wins (success then failed)",
+        False,
+        [_run(1, C_CI)],
+        {1: _jobs() + [{"name": "test", "status": "failure", "attempt": 2}]},
+    )
+    case(
+        "jobs answer of the wrapped shape -> skip",
+        True,
+        [_run(1, C_CI)],
+        {1: {"jobs": _jobs()}},
+    )
+    case(
+        "jobs answer of an unexpected shape -> run",
+        False,
+        [_run(1, C_CI)],
+        {1: {"nope": 1}},
+    )
     case("job with no status -> run", False, [_run(1, C_CI)], {1: [{"name": "test"}]})
-    case("API error on the runs list -> run", False, [_run(1, C_CI)], boom="/actions/runs?")
+    case(
+        "API error on the runs list -> run",
+        False,
+        [_run(1, C_CI)],
+        boom="/actions/runs?",
+    )
     case("API error on a jobs list -> run", False, [_run(1, C_CI)], boom="/jobs")
-    case("API error on our own commit -> run", False, [_run(1, C_CI)], boom=f"/git/commits/{C_MAIN}")
-    case("API error on the only candidate commit -> run", False, [_run(1, C_CI)], boom=f"/git/commits/{C_CI}")
-    case("API error on one candidate, a later one matches -> skip", True, [_run(1, C_OTHER), _run(2, C_CI)], boom=f"/git/commits/{C_OTHER}")
-    case("match on page 2 -> skip", True, [], pages={1: [_run(1, C_OTHER)], 2: [_run(2, C_CI)]})
-    case("run 8 days old -> run", False, [_run(1, C_CI, created="2026-11-30T19:00:00Z")])
-    case("run just under 7 days old -> skip", True, [_run(1, C_CI, created="2026-12-01T20:30:00Z")])
-    case("run with no date -> run", False, [{k: v for k, v in _run(1, C_CI).items() if k != "created"}])
-    case("run with an unparseable date -> run", False, [_run(1, C_CI, created="yesterday")])
-    case("run with a date and no zone -> run", False, [_run(1, C_CI, created="2026-12-08T18:00:00")])
-    case("run dated in the future -> run", False, [_run(1, C_CI, created="2027-01-01T00:00:00Z")])
-    case("unparseable runs answer -> run", False, [], getter=lambda p: "garbage" if "actions/runs?" in p else {"commit": {"tree": {"sha": T1}}})
-    case("commit answer with no tree -> run", False, [], getter=lambda p: {"commit": {}})
-    case("tree that is not a sha -> run", False, [_run(1, C_CI)], trees_={C_MAIN: "nope", C_CI: "nope"})
-    case("not a push (workflow_dispatch) -> run", False, [_run(1, C_CI)], env=_env(GITHUB_EVENT_NAME="workflow_dispatch"))
-    case("a ci/ branch push never skips", False, [_run(1, C_CI)], env=_env(GITHUB_REF="refs/heads/ci/x"))
+    case(
+        "API error on our own commit -> run",
+        False,
+        [_run(1, C_CI)],
+        boom=f"/git/commits/{C_MAIN}",
+    )
+    case(
+        "API error on the only candidate commit -> run",
+        False,
+        [_run(1, C_CI)],
+        boom=f"/git/commits/{C_CI}",
+    )
+    case(
+        "API error on one candidate, a later one matches -> skip",
+        True,
+        [_run(1, C_OTHER), _run(2, C_CI)],
+        boom=f"/git/commits/{C_OTHER}",
+    )
+    case(
+        "match on page 2 -> skip",
+        True,
+        [],
+        pages={1: [_run(1, C_OTHER)], 2: [_run(2, C_CI)]},
+    )
+    case(
+        "run 8 days old -> run", False, [_run(1, C_CI, created="2026-11-30T19:00:00Z")]
+    )
+    case(
+        "run just under 7 days old -> skip",
+        True,
+        [_run(1, C_CI, created="2026-12-01T20:30:00Z")],
+    )
+    case(
+        "run with no date -> run",
+        False,
+        [{k: v for k, v in _run(1, C_CI).items() if k != "created"}],
+    )
+    case(
+        "run with an unparseable date -> run",
+        False,
+        [_run(1, C_CI, created="yesterday")],
+    )
+    case(
+        "run with a date and no zone -> run",
+        False,
+        [_run(1, C_CI, created="2026-12-08T18:00:00")],
+    )
+    case(
+        "run dated in the future -> run",
+        False,
+        [_run(1, C_CI, created="2027-01-01T00:00:00Z")],
+    )
+    case(
+        "unparseable runs answer -> run",
+        False,
+        [],
+        getter=lambda p: (
+            "garbage" if "actions/runs?" in p else {"commit": {"tree": {"sha": T1}}}
+        ),
+    )
+    case(
+        "commit answer with no tree -> run", False, [], getter=lambda p: {"commit": {}}
+    )
+    case(
+        "tree that is not a sha -> run",
+        False,
+        [_run(1, C_CI)],
+        trees_={C_MAIN: "nope", C_CI: "nope"},
+    )
+    case(
+        "not a push (workflow_dispatch) -> run",
+        False,
+        [_run(1, C_CI)],
+        env=_env(GITHUB_EVENT_NAME="workflow_dispatch"),
+    )
+    case(
+        "a ci/ branch push never skips",
+        False,
+        [_run(1, C_CI)],
+        env=_env(GITHUB_REF="refs/heads/ci/x"),
+    )
     case("a short sha -> run", False, [_run(1, C_CI)], env=_env(GITHUB_SHA="abc123"))
-    case("a bad repository name -> run", False, [_run(1, C_CI)], env=_env(GITHUB_REPOSITORY="a/b/../c"))
+    case(
+        "a bad repository name -> run",
+        False,
+        [_run(1, C_CI)],
+        env=_env(GITHUB_REPOSITORY="a/b/../c"),
+    )
     case("a non-dict run -> run", False, ["x"])
 
     # The candidate cap: the matching run is the third commit looked at, the cap is two.
@@ -310,8 +501,18 @@ def selftest():
     try:
         extra = "d" * 40
         t3 = {**trees, extra: T2, "e" * 40: T2}
-        case("cap of candidates reached before the match -> run", False, [_run(1, extra), _run(2, "e" * 40), _run(3, C_CI)], trees_=t3)
-        case("a match within the cap -> skip", True, [_run(1, extra), _run(2, C_CI)], trees_=t3)
+        case(
+            "cap of candidates reached before the match -> run",
+            False,
+            [_run(1, extra), _run(2, "e" * 40), _run(3, C_CI)],
+            trees_=t3,
+        )
+        case(
+            "a match within the cap -> skip",
+            True,
+            [_run(1, extra), _run(2, C_CI)],
+            trees_=t3,
+        )
     finally:
         MAX_CANDIDATES = saved
 
@@ -326,7 +527,9 @@ def selftest():
             hits.append((self.path, self.headers.get("Authorization")))
             if self.path.startswith("/api/v1/"):
                 self.send_response(302)
-                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/elsewhere")
+                self.send_header(
+                    "Location", f"http://127.0.0.1:{self.server.server_port}/elsewhere"
+                )
                 self.end_headers()
             else:
                 self.send_response(200)
@@ -339,7 +542,13 @@ def selftest():
     srv = HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        g = make_get({"GITHUB_SERVER_URL": f"http://127.0.0.1:{srv.server_port}", "GITHUB_TOKEN": "tok"}, _allow_http=True)
+        g = make_get(
+            {
+                "GITHUB_SERVER_URL": f"http://127.0.0.1:{srv.server_port}",
+                "GITHUB_TOKEN": "tok",
+            },
+            _allow_http=True,
+        )
         try:
             g("/x")
             refused = False
@@ -348,7 +557,9 @@ def selftest():
     finally:
         srv.shutdown()
     ok = refused and [h[0] for h in hits] == ["/api/v1/x"] and hits[0][1] == "token tok"
-    print(f"  {'ok  ' if ok else 'FAIL'} a redirect is refused, the target never asked: {hits}")
+    print(
+        f"  {'ok  ' if ok else 'FAIL'} a redirect is refused, the target never asked: {hits}"
+    )
     if not ok:
         fails.append("redirect")
     try:
@@ -366,13 +577,38 @@ def selftest():
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "out")
         for name, env, want in (
-            ("main(): no token -> skip=false", _env(GITHUB_SERVER_URL="https://example.invalid", GITHUB_TOKEN="", GITHUB_OUTPUT=out), "skip=false"),
-            ("main(): http server -> skip=false", _env(GITHUB_SERVER_URL="http://example.invalid", GITHUB_TOKEN="t", GITHUB_OUTPUT=out), "skip=false"),
-            ("main(): ci branch (with a server and token, the ref decides) -> skip=false", _env(GITHUB_REF="refs/heads/ci/x", GITHUB_SERVER_URL="https://example.invalid", GITHUB_TOKEN="t", GITHUB_OUTPUT=out), "skip=false"),
+            (
+                "main(): no token -> skip=false",
+                _env(
+                    GITHUB_SERVER_URL="https://example.invalid",
+                    GITHUB_TOKEN="",
+                    GITHUB_OUTPUT=out,
+                ),
+                "skip=false",
+            ),
+            (
+                "main(): http server -> skip=false",
+                _env(
+                    GITHUB_SERVER_URL="http://example.invalid",
+                    GITHUB_TOKEN="t",  # noqa: S106 -- a selftest fake token
+                    GITHUB_OUTPUT=out,
+                ),
+                "skip=false",
+            ),
+            (
+                "main(): ci branch (with a server and token, the ref decides) -> skip=false",
+                _env(
+                    GITHUB_REF="refs/heads/ci/x",
+                    GITHUB_SERVER_URL="https://example.invalid",
+                    GITHUB_TOKEN="t",  # noqa: S106 -- a selftest fake token
+                    GITHUB_OUTPUT=out,
+                ),
+                "skip=false",
+            ),
         ):
             open(out, "w").close()
             rc = main(env)
-            got = open(out).read().strip()
+            got = Path(out).read_text().strip()
             ok = rc == 0 and got == want
             print(f"  {'ok  ' if ok else 'FAIL'} {name}: exit {rc}, wrote {got!r}")
             if not ok:
