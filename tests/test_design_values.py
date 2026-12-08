@@ -34,6 +34,7 @@ def test_each_value_is_named_once_and_the_stylesheet_starts_from_them():
     names = [value.name for value in design.VALUES]
     assert len(names) == len(set(names))
     assert gallery._CSS == design.ROOT_CSS + gallery._RULES
+    assert gallery._css() == gallery._CSS  # no theme in force: the standard look
     for name in names:
         assert design.ROOT_CSS.count(f"--{name}:") == (
             1 if design.BY_NAME[name].dark is None else 2

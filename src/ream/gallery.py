@@ -64,6 +64,7 @@ from ream import (
     stamp,
     store,
     textvars,
+    theme,
     thumbs,
 )
 from ream import text as text_module
@@ -1300,7 +1301,26 @@ body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
   background:transparent;color:var(--danger);padding:var(--space-3) var(--space-5)}
 .destroyform .danger:hover{background:var(--danger);color:var(--on-danger)}
 """
+# The standard look's stylesheet. What a page carries is `_css()`: this, with the install's
+# theme block between the standard `:root` and the rules (so a themed value wins, and the
+# rules still read `var(--name)`).
 _CSS = design.ROOT_CSS + _RULES
+_themed: tuple[object, str] | None = None
+
+
+def _css() -> str:
+    """The gallery's stylesheet for the theme in force: `design.ROOT_CSS + theme.css() +
+    _RULES`. With no theme it is `_CSS`, byte for byte. Rebuilt only when the theme object
+    in force changes (compared by identity: a Theme holds dicts and has no hash)."""
+    global _themed
+    active = theme.active()
+    if active is None:
+        return _CSS
+    held = _themed
+    if held is None or held[0] is not active:
+        held = _themed = (active, design.ROOT_CSS + active.css() + _RULES)
+    return held[1]
+
 
 # On every page `_shell` makes, whatever else it loads: the menus close on a click away
 # (`_MENUS_JS`), so a page cannot have a menu that does not.
@@ -5091,7 +5111,7 @@ def _shell(
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(tab)}</title>"
         '<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">'
-        f"<style>{_CSS}{logo.PAGE_CSS}</style></head><body>"
+        f"<style>{_css()}{logo.PAGE_CSS}</style></head><body>"
         f"{top}"
         # The controls are their OWN row beneath the title, as the reference
         # has it: a 48px title row, 16px, then a 32px row of controls. They
