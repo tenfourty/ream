@@ -659,9 +659,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # the artifacts-decide help re-taken on 2 Dec 2026 (`answers --question ID` and the wait help naming it, so an office can read a question his Claude asked); nothing else moved (the news entry 2026-12-02b is added in front of the tail).
 # skill.md re-taken on 2 Dec 2026: the question-wake sentence names `ream answers <page> --question <id>` instead of "read it through Ream"; agents.txt, agent.json and the help digests did not move.
 # agents.txt, skill.md and the artifacts-publish help re-taken on 4 Dec 2026: a new page needs `--comments on|off` (usage line, --help, and the onboarding text say it is required, no longer 'coming'); agent.json, the artifacts-decide help and the news tail did not move.
+# agents.txt and skill.md re-taken on 8 Dec 2026 for theming (runcove-5t3oj.89): one line each pointing at `/_shared.css` and `GET /api/v1/theme`; agent.json did not move.
 GOLDEN = {
-    "agents.txt": "d9b698c15e25de5f31e88d7f129d87e177f4c265bd34fb9f837deecca88324d0",
-    "skill.md": "bf5831b7a83e2b995e97d61964d8c5414a7343582367155eaed21ef382437176",
+    "agents.txt": "5601634e1b795cd074bf3cbe223a4f0d784993d197dfc35b32b150053c516649",
+    "skill.md": "5c68d056d731cc1c4d7a9cd0f255ec03bf9fe19f1a1392c93c0af652b43ce276",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
