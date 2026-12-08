@@ -24,6 +24,14 @@ A superseded run still holds the runner. Cancel it before pushing again to the s
 
 Green alone does not say so: they skip without a browser. CI installs chromium (step "install
 chromium") and sets `REAM_REQUIRE_BROWSER=1`, so a missing browser fails the run at start.
-The "browser tests" step, in the `browser` job of ci.yml (in sec.yml, the `test-sqlite` job; the Postgres suite runs in `test`), runs with `-v`, so each test has its own line: grep the log for `chromium --version`,
+The "browser tests" step, in the three `browser` jobs of ci.yml (in sec.yml, the `test-sqlite` job; the Postgres suite runs in the `suite` jobs), runs with `-v`, so each test has its own line: grep the log for `chromium --version`,
 then count `test_panel_browser.*PASSED` (and `test_shim_marks`, `test_thumbs`,
 `test_thumbnail_wall`); none of them may appear in the `SKIPPED` summary.
+
+## Where the time goes
+
+Every pytest call in ci.yml ends with `--durations=30`: the 30 slowest tests of that step, under
+`slowest 30 durations`. A job's steps have no timestamps of their own in the log text: each line starts
+with one, so read a step's length from its first and last line (the `passed ... in` line of pytest).
+`Set-up` is everything before the first test line: checkout, `uv sync` and, in `browser`, the chromium
+install take about 20 s and 50 s on a warm runner.

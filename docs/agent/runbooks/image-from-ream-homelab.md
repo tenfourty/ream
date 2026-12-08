@@ -3,7 +3,7 @@
 Since 9 Nov 2026 (`docs/decisions.md`) production's image is built by `runcove/ream-homelab`, not
 here:
 
-1. A push to `main` here passes `test`, `test-sqlite` and `browser`; `image` builds two images from the
+1. A push to `main` here passes `test` (the gate over `lint`, the `suite` shards and the `browser` shards); `image` builds two images from the
    Dockerfile. `--target full` (its last stage, the image with the browser) is pushed as
    `runcove/artifacts:<sha12>` and, under the same digest, as `runcove/artifacts-renderer:<sha12>`
    (printing `PUBLISHED renderer image=... digest=...`; job output `renderer_ref`). `--target app` (no

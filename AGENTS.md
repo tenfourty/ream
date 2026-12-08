@@ -192,13 +192,17 @@ read the same on both (`docs/agent/specs/2026-10-09-sqlite-design.md`). CI runs 
 
 The browser tests (comments panel, hover cards, thumbnails, shim placement) need a headless
 chromium: `REAM_BROWSER=<path>`, or `chromium`/`chrome-headless-shell` on PATH; without one they
-skip (`-rs` names them). CI installs Debian's chromium and runs the browser test files (those named in the
-`browser tests` step of `.forgejo/workflows/ci.yml`, and of `sec.yml`) serially: in ci.yml in their own `browser` job
-(beside the Postgres suite's `test` job and `test-sqlite`; `pin` and `core-lock` need it), in sec.yml in a step of its `test-sqlite` job, with `REAM_REQUIRE_BROWSER=1` (the parallel runs hide the browser: `REAM_BROWSER=/nonexistent/browser`), which
+skip (`-rs` names them). CI installs Debian's chromium and runs the browser test files (those listed in `.forgejo/scripts/browser-shards.sh`
+for ci.yml, and in the `browser tests` step of `sec.yml`) serially within a job: in ci.yml in three `browser` jobs (shards
+of that list; the `lint` job's `browser-shards.sh check` fails if a browser test is in no shard or two), in sec.yml in a step of its `test-sqlite` job, with `REAM_REQUIRE_BROWSER=1` (the parallel runs hide the browser: `REAM_BROWSER=/nonexistent/browser`), which
 makes a missing browser fail the run at start instead of skipping -- so a green CI run means they ran.
 
-CI's `core-bare` job runs the whole suite on both databases with `REAM_PLUGINS=none` and no
-plug-in installed (core stands alone); a plug-in's breaker state and failure counts are shared
+**ci.yml's layout** (runcove-5t3oj.208; one serial pass took 78 min): `lint` (ruff, the guard selftests, the shard check), `suite` x4
+(a quarter each, `REAM_TEST_SHARD=i/4`, of the scaling tests, the suite on Postgres and on SQLite, and both again with
+`REAM_PLUGINS=none` and no plug-in installed, which proves core stands alone and was the `core-bare` job; a shard keeps every 4th
+test of the sorted list, `tests/conftest.py` `_select_shard`, proven a partition by `tests/test_shard.py`), `browser` x3, and `test`, a
+gate that is green only when those are: the deployment's pin lander names the check `test`, and `core-lock` needs `test` and
+`image`. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists (and the `/4`) together. A plug-in's breaker state and failure counts are shared
 through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 
 **On the management machine, never run the test suite** (Jeremy, 13 Oct 2026: no test-suite runs there). Push the
