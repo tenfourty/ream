@@ -4,8 +4,9 @@
 colours and fonts `design.Value.kind` marks `colour` or `font`, plus the page chart hue
 `bar`. It is data, not a plug-in: parsed and checked once, every problem listed at once, and
 a bad file stops start-up (no fallback to the standard look, which would leave the operator
-believing the install is branded). Slice 1: nothing reads `css()` yet, so nothing visible
-changes; `settings.problems()` and `artifacts-admin theme-check` use the checks.
+believing the install is branded). `css()` is the block the gallery's stylesheet, `/_shared.css`, the templates and markdown
+pages carry (slices 2 and 3); `settings.problems()` and `artifacts-admin theme-check` use the
+checks.
 
 The security core is the value grammar. A value is interpolated into CSS inside a `<style>`,
 so it is accepted only if it is exactly a colour (`#rgb`, `#rrggbb`, `#rrggbbaa`, or
@@ -40,7 +41,7 @@ _NAME = re.compile(r"[A-Za-z0-9 ._-]{1,64}")
 PAGE_COLOURS = {"bar": ("#067e66", "#069c97")}
 _BAR_SOFT_ALPHA = (0.14, 0.18)
 _BAR_SOFT_STANDARD = ("rgba(6,126,102,.14)", "rgba(6,156,151,.18)")
-_RULE_STANDARD = ("#191a17", "#e9eae4")
+_RULE_STANDARD = (design.light("ink"), design.dark("ink"))  # the page rule is the ink
 # Names a theme may not set though no design value carries them.
 _PAGE_LOCKED = frozenset({"bar-soft", "rule", "wait"})
 

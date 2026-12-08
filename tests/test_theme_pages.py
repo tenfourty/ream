@@ -67,9 +67,14 @@ def test_every_shared_name_is_in_the_sheet_once_per_scheme_it_has():
 
 def test_the_page_only_names_stay_the_pages_own():
     text = _on_disk()
-    for name in ("wait", "bar", "bar-soft", "rule"):
+    for name in ("wait", "bar", "bar-soft"):
         assert name not in design.BY_NAME
         assert text.count(f"--{name}:") == 2  # light and dark
+
+
+def test_the_page_rule_is_the_ink_in_both_schemes():
+    assert _on_disk().count("--rule:var(--ink);") == 2
+    assert theme._RULE_STANDARD == (design.light("ink"), design.dark("ink"))
 
 
 def test_the_three_hard_coded_stacks_are_tokens():
@@ -223,3 +228,11 @@ def test_a_rendered_markdown_page_inlines_the_themed_sheet():
     with theme.override(_themed()):
         page, _ = markdown.render_page(_DOC)
         assert templates.shared_css()[0] in page
+
+
+def test_a_template_without_the_end_marker_is_an_error_under_a_theme(monkeypatch):
+    monkeypatch.setattr(templates, "raw", lambda name: "<style>:root{}</style>")
+    with theme.override(None):
+        assert templates.body("project-status") == "<style>:root{}</style>"
+    with theme.override(_themed()), pytest.raises(ValueError, match="project-status"):
+        templates.body("project-status")

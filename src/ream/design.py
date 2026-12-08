@@ -39,10 +39,10 @@ VALUES: tuple[Value, ...] = (
     # Colours.
     Value("paper", "#fcfcfb", "#141619", "the page behind everything", kind=COLOUR),
     Value("ink", "#0b0b0b", "#e9eae4", "body text", kind=COLOUR),
-    # Darkened from claude.ai's own #898781 (3.5:1 on --paper, 3.6:1 on --card) to the
-    # least that is WCAG AA, 4.5:1 on both surfaces (docs/decisions.md, 8 Dec 2026); the
-    # dark value already clears it (6.4:1 on --paper, 5.8:1 on --card).
-    Value("muted", "#76756f", "#989a90", "secondary text", kind=COLOUR),
+    # Darkened from claude.ai's own #898781 (3.5:1 on --paper, 3.6:1 on --card) to
+    # #75736e, WCAG AA with a margin: 4.6:1 on --paper, 4.7:1 on --card (docs/decisions.md,
+    # 8 Dec 2026); the dark value already clears it (6.4:1 on --paper, 5.8:1 on --card).
+    Value("muted", "#75736e", "#989a90", "secondary text", kind=COLOUR),
     Value("card", "#fff", "#1c1f23", "a card, panel or dialog", kind=COLOUR),
     # A box set INTO the page rather than lifted off it: the connect page's prompt to
     # copy. A step from --paper in each theme (darker in light, lighter in dark), so it

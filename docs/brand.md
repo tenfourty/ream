@@ -92,7 +92,7 @@ another refuses a raw colour or font stack in the gallery's rules.
 |---|---|---|---|---|
 | `--paper` | `#fcfcfb` | `#141619` | the page behind everything | colour |
 | `--ink` | `#0b0b0b` | `#e9eae4` | body text | colour |
-| `--muted` | `#76756f` | `#989a90` | secondary text | colour |
+| `--muted` | `#75736e` | `#989a90` | secondary text | colour |
 | `--card` | `#fff` | `#1c1f23` | a card, panel or dialog | colour |
 | `--well` | `#f5f5f4` | `#1c1f23` | a box set into the page | colour |
 | `--line` | `rgba(11,11,11,.1)` | `#2b2e34` | hairlines and borders | colour |

@@ -31,13 +31,13 @@
      redefined for dark; never hard-code a colour in a rule below. The block
      between the "design tokens" comments is the gallery's own value table
      (src/ream/design.py), written in by scripts/sync-templates.py: change a
-     value there, never here. --wait, --bar, --bar-soft and --rule are the
-     pages' own. */
+     value there, never here. --wait, --bar and --bar-soft are the pages' own;
+     --rule is the ink. */
   :root{
     /* ==== design tokens (light): generated from design.py by scripts/sync-templates.py, do not edit ==== */
     --paper:#fcfcfb;
     --ink:#0b0b0b;
-    --muted:#76756f;
+    --muted:#75736e;
     --card:#fff;
     --line:rgba(11,11,11,.1);
     --accent:#0f6f63;
@@ -57,7 +57,7 @@
        lightness band, the chroma floor and >=3:1 contrast. Re-run the check
        before changing either. */
     --bar:#067e66; --bar-soft:rgba(6,126,102,.14);
-    --rule:#191a17;
+    --rule:var(--ink);
   }
   @media (prefers-color-scheme:dark){
     :root{
@@ -76,7 +76,7 @@
       /* ==== design tokens end ==== */
       --wait:#8fa6e0;
       --bar:#069c97; --bar-soft:rgba(6,156,151,.18);
-      --rule:#e9eae4;
+      --rule:var(--ink);
     }
   }
   *{box-sizing:border-box}

@@ -96,6 +96,10 @@ def body(name: str) -> str:
     text = textvars.render(raw(name))
     block = theme.css()
     if block:
+        if SHARED_END not in text:
+            raise ValueError(
+                f"template {name!r} has no {SHARED_END!r} line: the theme has nowhere to go"
+            )
         text = text.replace(SHARED_END, SHARED_END + "\n" + block.rstrip("\n"), 1)
     return text
 
