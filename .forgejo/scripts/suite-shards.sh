@@ -105,13 +105,24 @@ run_shard() {
   exec uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=30
 }
 
-collect() { uv run pytest --collect-only -q -p no:cacheprovider "$@" 2>&1 | grep '::' || true; }
+# The collected test ids, one a line. Fails closed: pytest's own exit status must be 0 (a collection error, a bad
+# marker or a crash is non-zero, and the ids it still printed are not the suite); an empty list is `check`'s to refuse.
+collect() {
+  local out rc=0
+  out=$(uv run pytest --collect-only -q -p no:cacheprovider "$@" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "suite-shards: pytest --collect-only $* exited $rc; its last lines:" >&2
+    printf '%s\n' "$out" | tail -n 15 >&2
+    return 1
+  fi
+  printf '%s\n' "$out" | grep '::' || true
+}
 
 check() {
   check_ci || return 1
   local d; d=$(mktemp -d); trap 'rm -rf "$d"' RETURN
-  collect >"$d/all"
-  collect -m scaling >"$d/scaling"
+  collect >"$d/all" || return 1
+  collect -m scaling >"$d/scaling" || return 1
   [ -s "$d/all" ] && [ -s "$d/scaling" ] || { echo "suite-shards: collected nothing" >&2; return 1; }
   # The shards are dealt by conftest's own function, on the ids collected here: every id in exactly one shard
   # of each kind (scaling: of the scaling tests, by seconds; the others: of all tests).
