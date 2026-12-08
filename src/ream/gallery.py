@@ -1570,8 +1570,15 @@ try{iframe.addEventListener("load",hello)}catch(e){}
 # iframe (a click in the framed page never reaches this document) shuts it too.
 _MENUS_JS = """(function(){
 "use strict";
+// Inside a menu is its button or its open panel, not the rest of the <details> box:
+// the page's title menu stretches across the bar, and blank bar beside the title is
+// "elsewhere on the page" to the reader.
+function inside(d,t){
+  var s=d.querySelector("summary"),p=d.querySelector(".mpanel");
+  return !!((s&&s.contains(t))||(p&&p.contains(t)));
+}
 function shut(e,focus){document.querySelectorAll("details.menu[open]").forEach(function(d){
-  if(e&&d.contains(e.target))return;
+  if(e&&inside(d,e.target))return;
   d.open=false;
   var b=d.querySelector(".mcopy");if(b)b.textContent="Copy";
   var s=d.querySelector("summary");

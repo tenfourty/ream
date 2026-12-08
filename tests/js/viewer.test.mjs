@@ -72,14 +72,19 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
     const copy = { textContent: "Copy" };
     const menu = { open: false, _inside: [], _copy: null,
       contains(t) { return t === menu || menu._inside.includes(t); },
-      querySelector(sel) { return sel === ".mcopy" ? menu._copy : null; } };
+      // The panel holds the link input; the summary holds nothing the cases click.
+      querySelector(sel) {
+        return sel === ".mcopy" ? menu._copy
+          : sel === ".mpanel" ? { contains: (t) => menu._inside.includes(t) }
+          : sel === "summary" ? { contains: (t) => t === menu.summary, focus() {} } : null;
+      } };
     const input = { value: "https://artifacts.tenfourty.site/a/abc",
       _selected: 0, _focused: 0, _on: {},
       addEventListener(t, fn) { this._on[t] = fn; },
       select() { this._selected++; }, focus() { this._focused++; } };
     input.parentNode = { appendChild(b) { menu._copy = b; input._button = b; } };
     menu._inside.push(input);
-    menu._copyTemplate = copy;
+    menu._copyTemplate = copy; menu.summary = { id: "summary" };
     return { menu, input };
   });
   // The open rename dialog, or nothing. `el` is null when it is closed, which
@@ -303,7 +308,7 @@ const good = (over = {}) => ({
   const g = build();
   const [a, b] = g.menus;
   a.menu.open = true; b.menu.open = true;
-  g.fire("click", { target: b.menu });
+  g.fire("click", { target: b.menu.summary });
   ok(a.menu.open === false && b.menu.open === true,
      "clicking one tile's dots is a click away from every other tile's");
 }
