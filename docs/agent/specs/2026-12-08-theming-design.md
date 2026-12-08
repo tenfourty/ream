@@ -141,7 +141,7 @@ the theme is the operator's, as `agents.set_person` is; no agent sets it.
 4. **Agent twin:** `GET /api/v1/theme`, `get_theme`, `ream theme`, the onboarding sentence.
 5. **Mark and favicon (built):** the SVG validator (`marksvg.py`), `[mark]` in `theme.py`, `logo.py` as functions of the theme (`css()`, `icon()`, `large()`, `small()`), the favicon's content ETag and 304, `mark` in `describe()`; `docs/brand.md`, "Theming an install".
 6. **Radius tokens**, only if question 3 says so.
-7. **Docs** in the same change as each slice: `brand.md` (Themable column, "Theming an install"),
+7. **Docs (written)** in the same change as each slice: `brand.md` (Themable column, "Theming an install"),
    `docs/agent/runbooks/theming.md`, an `AGENTS.md` row, a `decisions.md` entry, one line in
    `plugins.md` that a theme is not a plug-in.
 
