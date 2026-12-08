@@ -2524,6 +2524,46 @@ def test_a_reference_with_a_hard_coded_fallback_after_it_is_refused(tail, ref):
     assert "password_colon_value" in [f.shape for f in scan.scan(body)]
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        # a tail glued after a closing bracket, a comma or a quote
+        "~P~: op://a1/b/c)Hunter2fakeNotReal9",
+        "~P~: op://a1/b/c]Hunter2fakeNotReal9",
+        "~P~: op://a1/b/c}Hunter2fakeNotReal9",
+        "~P~: op://a1/b/c,]Hunter2fakeNotReal9",
+        "~P~: op://a1/b/c),Hunter2fakeNotReal9",
+        "~P~: 'op://a1/b/c)Hunter2fakeNotReal9'",
+        "~P~: 'op://a1/b/c]Hunter2fakeNotReal9'",
+        "~P~: process.env.X)Hunter2fakeNotReal9",
+        "~P~: process.env.X1]Hunter2fakeNotReal9",
+        "~P~: vault:a/b}Hunter2fakeNotReal9",
+        "~P~: vault:a1/b)Hunter2fakeNotReal9",
+        # a second password hidden in the same run
+        "~P~:op://a/b/c,~P~:Hunter2fakeNotReal9",
+        "~D~:op://a/b/c,~D~:Hunter2fakeNotReal9",
+        "~P~:op://a/b/c,~P~:<b></b>Hunter2fakeNotReal9",
+        "~P~:process.env.X1,~P~:Hunter2fakeNotReal9",
+        # tags deleted in the text view join what they separated
+        "<tr><td>~P~: op://Private/db/password</td><td>deadbeefcafe0123456789abcdef</td></tr>",
+        "<li>~P~: process.env.DB_PW</li><li>Hunter2fakeNotReal9</li>",
+        "<li>~P~: vault:secret/db</li><li>Hunter2fakeNotReal9</li>",
+        "<p>~P~: op://Private/db/password</p><p>Hunter2fakeNotReal9</p>",
+        "~P~: op://a1/b/c<br>Hunter2fakeNotReal9",
+        "~P~: op://a1/b/c<!-- -->Hunter2fakeNotReal9",
+        "<td>~P~:</td><td>op://a1/b/c</td><td>Hunter2fakeNotReal9</td>",
+        "~P~:&nbsp;op://a1/b/c<i></i>Hunter2fakeNotReal9",
+    ],
+)
+def test_a_reference_with_text_glued_on_in_any_view_is_still_refused(body):
+    assert "password_colon_value" in [f.shape for f in scan.scan(_n(body))]
+
+
+def test_a_reference_joined_in_the_text_view_is_not_excused_by_another_one_elsewhere():
+    body = _n("<p>op://a1/b/c</p><p>~P~: op://a1/b/c</p><p>Hunter2fakeNotReal9</p>")
+    assert "password_colon_value" in [f.shape for f in scan.scan(body)]
+
+
 def test_a_reference_does_not_excuse_the_next_password_on_the_line():
     body = _n("~P~: op://vault1/item/field ~P~: " + _COLON_VALUE)
     assert "password_colon_value" in [f.shape for f in scan.scan(body)]

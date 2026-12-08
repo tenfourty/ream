@@ -439,11 +439,10 @@ def refusal_hint(shapes) -> str:
 # references, not leaked values. A URL scheme can ALSO carry a real credential
 # (`https://user:pass@host`, `postgres://u:p@h`), so there is no exemption for "has a scheme":
 # the only values excused are the three forms below, each of a grammar that cannot hold userinfo
-# or any text but names, and each ANCHORED TO THE WHOLE VALUE. `_is_reference` runs on the
-# ORIGINAL text (so the scheme words are lowercase only: `OP://`, `Process.Env.` and a
-# look-alike letter are not references) from the first character of the value, and the value
-# must END where the run ends (`_REFERENCE_END`), so a reference followed by more text, or a
-# reference-shaped prefix glued to a real value, is not one and stays refused.
+# or any text but names, each ANCHORED TO THE WHOLE VALUE. The check (`_whole_reference`) runs
+# in code on the ORIGINAL text, not in the shape, which is searched in a lowered copy and may
+# not hold a negative look-ahead: so the scheme words are lowercase only (`OP://`, `Process.Env.`
+# and a look-alike letter are not references).
 #   op://  VAULT/ITEM[/SECTION]/FIELD   1Password: 3 or 4 names; a name is 1 to 64 of
 #                                       A-Z a-z 0-9 _ . -  (no @ : % ? # and no space)
 #   process.env.NAME                    one identifier of 1 to 64 of A-Z a-z 0-9 _, not
@@ -451,37 +450,91 @@ def refusal_hint(shapes) -> str:
 #   vault: or vault://  PATH[#KEY[#N]]  PATH is 2 to 8 names joined by `/`, KEY a name, N a
 #                                       version of 1 to 6 digits; no @ and no second colon, so
 #                                       `vault://user:pw@host` and `vault:v1:<ciphertext>` fail
-# What may follow the reference: its closing quote, then one `,` or `;`, then spaces and the end
-# of the line, a `<`, a `}`, a `]` or a `)`, or at least one space and a `#` comment; or a comma and
-# the NAME of the next field of the same line (`"user":`). Not `|| "x"` or `, "x"` (a hard-coded
-# fallback is a password): that is refused, the reference included.
+# The reference must be the WHOLE run the shape reads, and what may close it is fixed:
+#   - a quoted value: the reference, then the closing quote, at once;
+#   - an unquoted one: the reference, then any closing `)`, `]` or `}`, then at most one `,` or
+#     `;`, and then the run must END (a space, a line end, a `<` or the end of the page). Any
+#     other character glued on (`op://a/b/c)` and more text, `process.env.X,` and a second name and value)
+#     keeps the value refused, and so does a name over 64 or a fourth name.
+# After that: spaces, then the end of the line, a `<`, a `}`, a `]` or a `)`, or at least one
+# space and a `#` comment; or, when a `,` or `;` was read, the NAME of the next field
+# (`"user":`). Not `|| "x"` or `, "x"` (a hard-coded fallback is a password): that is refused,
+# the reference included.
+# In every view but the raw one the tags are deleted, which joins what they separated
+# (`op://a/b/c</td><td>more` reads `op://a/b/cmore`, one longer name). So outside the raw
+# view a reference is excused only if the very same reference, with a valid close, is also in the
+# raw view (`_raw_references`, kept in the shape's `_ShapeResult` for the views after it): the
+# joined string is not there. Past `_MAX_RAW_REFERENCES` the later views excuse none (they
+# refuse: a false positive, never a pass).
 # Every repeat is bounded and possessive, the names cannot run into the `/` or `#` that joins
-# them, and the check is one anchored `match` of at most about 600 characters, so it is linear;
-# a name cannot be longer than 64 so a long run is never a reference (it stays refused).
+# them, and each check is one anchored `match` of at most about 600 characters, so it is linear;
+# the raw view's collection is one `finditer` over three literal prefixes.
 # The names are not checked: `op://Xk9fakeNotReal1/a/b` is excused, the one doubt left
 # (a secret dressed as a reference; the grammar cannot carry userinfo or a second field).
 _REF_NAME = r"[A-Za-z0-9_.-]{1,64}+"
-_REFERENCE_END = (
-    r"""["']?+(?:[,;]?+(?:[ \t]*+(?:$|[\r<}\])])|[ \t]++\#)"""
-    r"""|,[ \t]*+["']?+[A-Za-z_][A-Za-z0-9_.-]{0,63}+["']?+[ \t]*+:)"""
-)
 _REFERENCE = re.compile(
     rf"""(?:
         op://{_REF_NAME}(?:/{_REF_NAME}){{2,3}}+
         |process\.env\.[A-Za-z_][A-Za-z0-9_]{{0,63}}+
         |vault:(?://)?{_REF_NAME}(?:/{_REF_NAME}){{1,7}}+(?:\#{_REF_NAME}(?:\#[0-9]{{1,6}}+)?+)?+
-    )(?={_REFERENCE_END})""",
-    re.MULTILINE | re.VERBOSE | re.ASCII,
+    )""",
+    re.VERBOSE | re.ASCII,
 )
+_REFERENCE_FIRST = ("op://", "process.env.", "vault:")
+_AFTER_BARE_REFERENCE = re.compile(
+    r"[)\]}]*+(?P<sep>[,;])?+(?=[ \t\r\n<]|$)", re.MULTILINE
+)
+_REFERENCE_TRAIL = re.compile(r"[ \t]*+(?:$|[\r<}\])])|[ \t]++\#", re.MULTILINE)
+_NEXT_FIELD = re.compile(
+    r"""[ \t]*+["']?+[A-Za-z_][A-Za-z0-9_.-]{0,63}+["']?+[ \t]*+:"""
+)
+_MAX_RAW_REFERENCES = 20000
 
 
-def _is_reference(match: re.Match, text: str) -> bool:
-    """Whether the value of a `password_colon_value` match is one of the references above, whole.
-    `text` is the original view (the match may have been found in the lowered copy)."""
+def _whole_reference(text: str, start: int, quoted: bool) -> str | None:
+    """The reference that is the whole value starting at `start` of `text` (the original view),
+    closed as the grammar above says, or None."""
+    found = _REFERENCE.match(text, start)
+    if found is None:
+        return None
+    pos = found.end()
+    if quoted:
+        if not text.startswith(("'", '"'), pos):
+            return None
+        pos += 1
+        comma = text.startswith((",", ";"), pos)
+        pos += comma
+    else:
+        after = _AFTER_BARE_REFERENCE.match(text, pos)
+        if after is None:
+            return None
+        pos, comma = after.end(), after.group("sep") is not None
+    if _REFERENCE_TRAIL.match(text, pos) or (comma and _NEXT_FIELD.match(text, pos)):
+        return found.group(0)
+    return None
+
+
+def _reference_of(match: re.Match, text: str) -> str | None:
+    """The whole reference that is the value of a `password_colon_value` match, or None."""
     start = match.start("value")
-    if text[start : start + 1] in ("'", '"'):
-        start += 1
-    return _REFERENCE.match(text, start) is not None
+    quoted = text.startswith(("'", '"'), start)
+    return _whole_reference(text, start + quoted, quoted)
+
+
+def _raw_references(view: str) -> set[str] | None:
+    """Every reference with a valid close in the raw view, wherever it stands (None: more than
+    `_MAX_RAW_REFERENCES` of them, so none is trusted in a later view)."""
+    found: set[str] = set()
+    if not any(first in view for first in _REFERENCE_FIRST):
+        return found
+    for each in _REFERENCE.finditer(view):
+        quoted = each.start() > 0 and view[each.start() - 1] in "'\""
+        whole = _whole_reference(view, each.start(), quoted)
+        if whole is not None:
+            found.add(whole)
+            if len(found) > _MAX_RAW_REFERENCES:
+                return None
+    return found
 
 
 # Where a tag, a comment or a CDATA section ends is read the way the HTML tokenizer reads it, so
@@ -3008,8 +3061,6 @@ def _is_placeholder(
         return _PUBLIC_OR_PEER.search(match.group("gap")) is not None
     named = match.groupdict().get("value")
     if named is not None:
-        if shape == "password_colon_value" and _is_reference(match, text):
-            return True
         # the invisible characters the text view strips are not part of the value either
         # (`password=<U+200F>${VAR}` is the placeholder `${VAR}`, as the unspaced shapes read it)
         # and neither are the quotes and backslashes around it (`token = \\"<your-token>\\"` is the
@@ -3160,9 +3211,11 @@ class _ShapeResult:
     real secret cannot let the real one through unexamined). `done` once either bound is
     reached, after which no further view is searched for this shape."""
 
-    __slots__ = ("done", "lines", "near", "real_examined")
+    __slots__ = ("done", "lines", "near", "raw_references", "real_examined")
 
     def __init__(self) -> None:
+        # the references of the raw view (`_raw_references`), for the views after it
+        self.raw_references: set[str] | None = set()
         self.lines: dict[int, None] = {}
         self.near: dict[int, str] = {}
         self.real_examined = 0
@@ -3208,8 +3261,20 @@ def _search_view(
     search_text = lowered if needs_lowered else view
     # a `<` ends the look-ahead only in the raw view, U+001F only in the attribute view
     ahead = _Ahead(deadline, raw, attributes)
+    colon = name == "password_colon_value"
+    if colon and raw:
+        result.raw_references = _raw_references(view)
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
+        if colon:
+            whole = _reference_of(match, view)
+            if whole is not None and (
+                raw
+                or (
+                    result.raw_references is not None and whole in result.raw_references
+                )
+            ):
+                continue
         if _is_placeholder(name, match, view, ahead, block):
             continue
         result.real_examined += 1
