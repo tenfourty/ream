@@ -2091,3 +2091,13 @@ changes when the automation replaces it.
 
 **Evidence:** the owner's lettered answer (b), decision d_01M9B62G5MPS848X7XDEZZ30DE, #hq-artifacts thread
 p1796712841810559, 8 Dec 2026.
+
+**Follow-up (8 Dec 2026): how it is done.** The goal and the choice above stand; the means changed. The
+homelab decided, with the owner's confirmation, that the cluster runs no Flux image automation and holds no
+key that can push to the homelab repo: ream-homelab's `main` build publishes each deployed image under an
+immutable tag, and the homelab's own lander on its management node checks that Ream's own build published it,
+commits only the image lines, and Flux deploys that commit. Merge to live is still under 10 minutes with no
+pin PR. Rolling back is pausing that lander and pinning the old image by hand, not pausing an automation. The
+homelab's reasons and what it did not choose are in its `docs/decisions.md`, "Ream deploys itself from its own
+build, through a baba job, with no deploy PR and no write key in the cluster" (8 Dec 2026, commit 121e5b63c).
+What this office owns is unchanged: a `main` that is safe to follow.
