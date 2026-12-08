@@ -98,5 +98,5 @@ def test_agents_txt_and_skill_md_say_where_the_look_is_and_hold_no_values():
             onboarding.agents_txt("https://r.example"),
             onboarding.skill_md("https://r.example"),
         ):
-            assert text.lower().count(_SENTENCE) == 1
+            assert text.lower().count(_SENTENCE.lower()) == 1
             assert "#0a5cc2" not in text and "acme" not in text
