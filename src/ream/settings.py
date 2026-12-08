@@ -793,6 +793,14 @@ def current() -> Settings:
     return Settings(**values)
 
 
+def theme_file() -> str:
+    """`current().theme_file` without building every setting: the gallery asks on each
+    render. The same precedence as `current()`: an override, else the environment."""
+    if "theme_file" in _overrides:
+        return _overrides["theme_file"]
+    return _env("theme_file")
+
+
 def defaulted() -> list[str]:
     """The variables a fresh install leaves to their defaults, by env name."""
     return [

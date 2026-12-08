@@ -311,6 +311,25 @@ def test_unknown_top_level_schema_and_name_are_refused():
     assert problems == [] and found.name == ""
 
 
+def test_schema_is_the_integer_one_and_nothing_that_equals_it():
+    for head in (b"schema = 1.0\n", b"schema = 1e0\n", b"schema = true\n"):
+        assert "schema must be the whole number 1" in _problems(head + b'name = "a"\n')
+    assert _problems(b"schema = 1\n") == []
+
+
+def test_a_toml_error_says_where_never_what_the_file_held():
+    marker = "hunter2zz"
+    pattern = re.compile(r"the file is not valid TOML( at line [0-9]+, column [0-9]+)?")
+    for data in (
+        f'schema = 1\nname = "{marker}\n'.encode(),
+        f"schema = 1\n{marker} = = 3\n".encode(),
+        f"schema = {marker}\n".encode(),
+        b"schema = 1\nschema = 1\n",
+    ):
+        (problem,) = _problems(data)
+        assert pattern.fullmatch(problem), problem  # older Pythons give no position
+
+
 def test_the_file_is_toml_utf8_and_small():
     assert "not valid TOML" in _problems(b"schema = ")[0]
     assert _problems(b"schema = 1\nschema = 1\n")[0].startswith(
@@ -512,6 +531,47 @@ def test_the_theme_file_setting_is_read_once_per_path(tmp_path):
             assert theme.active() is not first
             assert "#cccccc" in theme.css()
         assert theme.css() == ""
+    finally:
+        theme.reset()
+
+
+def test_a_reset_picks_up_a_new_file_and_the_setting_is_read_without_current(tmp_path):
+    one, two = tmp_path / "one.toml", tmp_path / "two.toml"
+    one.write_bytes(_file(light={"line": "#dddddd"}))
+    two.write_bytes(_file(light={"line": "#cccccc"}))
+    theme.reset()
+    try:
+        with settings.override(theme_file=str(one)):
+            assert settings.theme_file() == str(one)
+            first = theme.active()
+            assert "#dddddd" in theme.css()
+            assert theme.active() is first
+            one.write_bytes(_file(light={"line": "#bbbbbb"}))
+            assert theme.active() is first  # held until a reset
+            theme.reset()
+            assert "#bbbbbb" in theme.css()
+            with settings.override(theme_file=str(two)):  # another path: read again
+                assert "#cccccc" in theme.css()
+            with settings.override(theme_file=""):
+                assert theme.active() is None
+        assert settings.theme_file() == ""
+    finally:
+        theme.reset()
+
+
+def test_active_does_not_build_settings_each_call(tmp_path, monkeypatch):
+    path = tmp_path / "t.toml"
+    path.write_bytes(_file(light={"line": "#dddddd"}))
+    theme.reset()
+    try:
+        with settings.override(theme_file=str(path)):
+            theme.active()
+            monkeypatch.setattr(
+                settings, "current", lambda: pytest.fail("Settings built")
+            )
+            assert theme.active() is not None
+            with theme.override(None):
+                assert theme.active() is None
     finally:
         theme.reset()
 

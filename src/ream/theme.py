@@ -346,7 +346,10 @@ def check(data: bytes) -> tuple[Theme | None, list[str]]:
     except UnicodeDecodeError:
         return None, ["the file is not UTF-8"]
     except tomllib.TOMLDecodeError as exc:
-        return None, [f"the file is not valid TOML ({exc})"]
+        # tomllib's own message can quote a character of the file: say only where.
+        line, col = getattr(exc, "lineno", None), getattr(exc, "colno", None)
+        where = f" at line {line}, column {col}" if line and col else ""
+        return None, [f"the file is not valid TOML{where}"]
     problems: list[str] = []
     for key in raw:
         if key not in _TOP_KEYS:
@@ -358,7 +361,8 @@ def check(data: bytes) -> tuple[Theme | None, list[str]]:
                 else {}
             )
             problems.append(_unknown("the file's key", key, _TOP_KEYS, hint))
-    if raw.get("schema") != SCHEMA or isinstance(raw.get("schema"), bool):
+    version = raw.get("schema")
+    if type(version) is not int or version != SCHEMA:  # not 1.0, not True
         problems.append(f"schema must be the whole number {SCHEMA}")
     name = raw.get("name", "")
     if not isinstance(name, str) or (name and not _NAME.fullmatch(name)):
@@ -453,7 +457,7 @@ def active() -> Theme | None:
         return _forced  # type: ignore[return-value]
     from ream import settings
 
-    path = settings.current().theme_file
+    path = settings.theme_file()  # not `current()`: the gallery asks on every render
     if not path:
         return None
     if _loaded is None or _loaded[0] != path:
