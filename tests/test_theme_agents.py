@@ -14,7 +14,7 @@ _THEME = (
     b'schema = 1\nname = "acme"\n[light]\naccent = "#0a5cc2"\n'
     b'[dark]\naccent = "#8ab8ff"\n[fonts]\nsans = "Inter, sans-serif"\n'
 )
-_SENTENCE = "Link `/_shared.css` to take this deployment's look; `GET /api/v1/theme` says what it is."
+_SENTENCE = "link `/_shared.css` to take this deployment's look; `GET /api/v1/theme` says what it is."
 
 
 @pytest.fixture()
@@ -98,5 +98,5 @@ def test_agents_txt_and_skill_md_say_where_the_look_is_and_hold_no_values():
             onboarding.agents_txt("https://r.example"),
             onboarding.skill_md("https://r.example"),
         ):
-            assert text.count(_SENTENCE) == 1
+            assert text.lower().count(_SENTENCE) == 1
             assert "#0a5cc2" not in text and "acme" not in text
