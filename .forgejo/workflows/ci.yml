@@ -18,7 +18,9 @@ name: ci
 # queued for over an hour); main never cancels, as its runs build images and open core-lock PRs.
 # The expression form is the one Forgejo's reference documents for this key
 # (`cancel-in-progress: ${{ forgejo.ref_name != 'main' }}`); it is written as `!= 'main'`, not
-# `startsWith(... 'ci/')`, because a function is not shown there.
+# `startsWith(... 'ci/')`, because a function is not shown there. `github.ref_name` below is the
+# same value as `forgejo.ref_name`: in Forgejo `github` and `forgejo` are one context under two
+# names, and this file uses `github` throughout.
 concurrency:
   group: artifacts-${{ github.ref_name }}
   cancel-in-progress: ${{ github.ref_name != 'main' }}
@@ -162,8 +164,10 @@ jobs:
           print("core-bare: 0 plug-in entry points")
           PY
 
-      # How each step is cut (tests/conftest.py, _select_shard): REAM_TEST_SHARD=i/n keeps every
-      # n-th test of the sorted list, so a slow family spreads over the shards. A step that fails
+      # How each step is cut (tests/conftest.py, _select_shard): REAM_TEST_SHARD=i/n keeps shard i of n.
+      # The parallel steps below keep every n-th test of the sorted list (REAM_TEST_SHARD_BY unset =
+      # item), so a slow family spreads over the shards; the scaling step is cut by seconds instead
+      # (REAM_TEST_SHARD_BY=time, described at that step). A step that fails
       # does not hide the ones after it (`success() || failure()`), so one run shows every red.
       # -n auto, capped at 2: the runner slot gives each job 2 CPUs and ~1 GiB while xdist counts the
       # whole machine's cores, and more workers only queue behind each other and the Postgres service,
@@ -172,16 +176,17 @@ jobs:
       # --durations=30 prints the slowest tests, so the next cut can be chosen from a log.
 
       # The timing comparisons (tests marked `scaling`), serially: they skip in the parallel runs,
-      # where other workers share the 2 CPUs and make the 8x page look slower than it is. Cut by file,
-      # as a test's timing pair lives in one process, and dealt out longest first by a table of each
-      # file's seconds (`FILE_SECONDS` in tests/conftest.py): in run 1602, by file name, the step took
-      # 3, 1, 16 and 2 min on the four shards (the third shard's job took 33.5 min in all). The
-      # biggest file (test_htmlbound.py, ~14 min) is the floor of the slowest shard until it is cut
-      # by item.
+      # where other workers share the 2 CPUs and make the 8x page look slower than it is. Each
+      # test times its own pages (scalecheck.py keeps no state between tests), so the tests are
+      # dealt out one by one, longest first to the shard with the least seconds so far
+      # (REAM_TEST_SHARD_BY=time; `ITEM_SECONDS` and `FILE_SECONDS` in tests/conftest.py, from run
+      # 1602's --durations=30). In run 1602, cut by file, the step took 3, 1, 16 and 2 min on
+      # the four shards (the third shard's job took 33.5 min in all: test_htmlbound.py alone is
+      # ~14 min); by those tables each shard gets about 300 s (5 min) of tests, estimated, not yet run.
       - name: scaling tests
         env:
           REAM_TEST_SHARD: ${{ matrix.shard }}/4
-          REAM_TEST_SHARD_BY: file
+          REAM_TEST_SHARD_BY: time
           REAM_TEST_SHARD_MARK: scaling
           PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
           REAM_TEST_PG_THROWAWAY: "1"

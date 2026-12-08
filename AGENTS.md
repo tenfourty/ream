@@ -200,7 +200,7 @@ makes a missing browser fail the run at start instead of skipping -- so a green 
 **ci.yml's layout** (runcove-5t3oj.208; one serial pass took 78 min): `lint` (ruff, the guard selftests, the shard check), `suite` x4
 (a quarter each, `REAM_TEST_SHARD=i/4`, of the scaling tests, the suite on Postgres and on SQLite, and both again with
 `REAM_PLUGINS=none` and no plug-in installed, which proves core stands alone and was the `core-bare` job; a shard keeps every 4th
-test of the sorted list, `tests/conftest.py` `_select_shard`, proven a partition by `tests/test_shard.py`), `browser` x3, and `test`, a
+test of the sorted list, except in the scaling step, where the tests are dealt out by their seconds, longest first (`REAM_TEST_SHARD_BY=time`); `tests/conftest.py` `_select_shard`, proven a partition by `tests/test_shard.py`), `browser` x3, and `test`, a
 gate that is green only when those are: `core-lock` needs `test` and `image`, and `core-lock` is the check homelab's CI watcher
 (`scripts/forge-ci-check.sh`) judges for this repo; the gate keeps the name `test` for continuity. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists (and the `/4`) together. A plug-in's breaker state and failure counts are shared
 through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
