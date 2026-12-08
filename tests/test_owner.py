@@ -662,7 +662,7 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 8 Dec 2026 for theming (runcove-5t3oj.89): one line each pointing at `/_shared.css` and `GET /api/v1/theme`; agent.json did not move.
 GOLDEN = {
     "agents.txt": "5601634e1b795cd074bf3cbe223a4f0d784993d197dfc35b32b150053c516649",
-    "skill.md": "5c68d056d731cc1c4d7a9cd0f255ec03bf9fe19f1a1392c93c0af652b43ce276",
+    "skill.md": "b81a124092dc22e720bef117ab6d57f2427585237a1f3353ead3201afedc279e",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"

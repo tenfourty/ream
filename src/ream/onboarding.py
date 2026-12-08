@@ -1318,7 +1318,7 @@ the plain HTML. No workers, nothing fetched; a font is a data: URL (`embedded_fo
 ## Rules that save you
 
 - A page is one self-contained HTML file: no external scripts or stylesheets.
-- Link `/_shared.css` to take this deployment's look; `GET /api/v1/theme` says what it is.
+- The one exception: link `/_shared.css` to take this deployment's look; `GET /api/v1/theme` says what it is.
 - Fonts: a page may embed its own as data: URLs in @font-face (they count inside the page size
   limit); fonts from other sites are blocked. Publishing says `embedded_fonts` as a warning, since
   a custom font can make the text a person sees differ from your source text. The warning is
