@@ -297,7 +297,8 @@ def _try(path, kind, monkeypatch, tries, expect_reach=True):
             assert _run(path, listener, monkeypatch), f"{path} {kind}: no picture"
             if expect_reach or i == tries - 1:
                 end = time.monotonic() + 0.5  # a request in flight as the browser exits
-                while spec["ping"] not in listener.seen and time.monotonic() < end:
+                want = [spec["ping"], *([spec["also"]] if "also" in spec else [])]
+                while not all(w in listener.seen for w in want) and time.monotonic() < end:
                     time.sleep(0.02)
             if spec["ping"] in listener.seen:
                 break
