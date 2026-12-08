@@ -2101,3 +2101,19 @@ pin PR. Rolling back is pausing that lander and pinning the old image by hand, n
 homelab's reasons and what it did not choose are in its `docs/decisions.md`, "Ream deploys itself from its own
 build, through a baba job, with no deploy PR and no write key in the cluster" (8 Dec 2026, commit 121e5b63c).
 What this office owns is unchanged: a `main` that is safe to follow.
+
+## A push to main skips the tests when a ci/ run already passed its exact tree (8 Dec 2026)
+
+Agreed with the owner (runcove-5t3oj.208). Changes reach `main` by fast-forward from a `ci/*` branch whose run
+already ran the whole gate, so `main`'s own 30-minute re-run tests the same files again. Now a `prior-pass` job on
+a push to `main` asks the forge whether a successful `ci.yml` run on a `ci/*` branch passed the gate (`test`, `lint`,
+every `suite` and `browser` shard) for a commit with the same git tree, and if so the test jobs skip and the image
+build and `core-lock` go straight ahead. Otherwise `main` runs everything as before.
+
+**Why the tree, not the sha:** a rebase changes the sha and not the content; the tree is the content, so a match
+means the same workflow file and the same tests ran. **Why it fails closed:** a wrong skip ships untested code,
+a wrong run costs only time, so every error or doubt runs the suite. The script is
+`.forgejo/scripts/prior-pass.py`; details in `AGENTS.md`, "A push to `main` skips the tests...".
+
+**Not chosen:** trusting the branch's head sha alone (misses every rebase, so the saving would rarely happen);
+skipping on any green run of any ref (a skipped `main` run would then vouch for the next).

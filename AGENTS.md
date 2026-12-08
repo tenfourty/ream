@@ -205,6 +205,17 @@ gate that is green only when those are: `core-lock` needs `test` and `image`, an
 (`scripts/forge-ci-check.sh`) judges for this repo; the gate keeps the name `test` for continuity. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists (and the `/4`) together. A plug-in's breaker state and failure counts are shared
 through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 
+**A push to `main` skips the tests when a `ci/*` run already passed its exact tree** (runcove-5t3oj.208; docs/decisions.md,
+8 Dec 2026): we land by fast-forward, so main's re-run proves nothing new. The `prior-pass` job
+(`.forgejo/scripts/prior-pass.py`, selftest `--selftest`, also run in that job) asks the forge's API, with the job's own read token,
+for a successful `ci.yml` push run on a branch under `ci/` whose commit has the same git TREE as the pushed commit (a rebase
+changes the sha, not the tree) and whose jobs show `test` (the gate), `lint`, and every `suite` and `browser` shard `success`. A run on
+`main` never counts. Only on a positive match is `skip=true`: `lint`, `suite` and `browser` then skip, `test` accepts exactly that
+(all three skipped, `prior-pass` succeeded, `skip` true), and `image` and `core-lock` run as before. **Fail closed:** no token, a
+network error, a timeout, an HTTP error, an answer of an unexpected shape, a run still going, anything else but a match gives
+`skip=false` and the whole suite runs; a ci/ branch, a manual dispatch and a [skip ci] commit never skip. Because the tree matches, that
+run used this very workflow file and these very tests. A rebase or an edit to any file, a doc included, is a new tree and runs the suite.
+
 **On the management machine, never run the test suite** (Jeremy, 13 Oct 2026: no test-suite runs there). Push the
 change to a `ci/<name>` branch instead: CI runs the full suite on it and never builds an image or
 deploys from it. Land on `main` once that run is green, then delete the branch.

@@ -43,6 +43,31 @@ jobs:
   #            continuity and now means "every test job passed".
   # Eight slots (lint 1, suite 4, browser 3) plus the gate (which holds one for seconds) per run; the pool has 20 shared by the house.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
+  # Asks whether a `ci/*` run already passed the whole gate for this exact git tree (runcove-5t3oj.208:
+  # we land on main by fast-forward, so main's own re-run proves nothing new). Only on a push to main can
+  # the answer be `skip=true` (.forgejo/scripts/prior-pass.py: any doubt or error is `false`, the
+  # full suite runs); on every other ref it is `false` without asking. The test jobs below skip on
+  # `true`, `test` accepts that, and `image` and `core-lock` run as always. The `ci/` run's tree
+  # equals this commit's, so it ran this very workflow file and these very tests.
+  prior-pass:
+    runs-on: docker-light
+    timeout-minutes: 5
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
+    outputs:
+      skip: ${{ steps.ask.outputs.skip }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: has this tree passed on a ci/ branch
+        id: ask
+        env:
+          # The job's own token, read only; the script sends it only to GITHUB_SERVER_URL.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I .forgejo/scripts/prior-pass.py
+
+      - name: prior-pass selftest
+        run: python3 -I .forgejo/scripts/prior-pass.py --selftest
+
   lint:
     # docker-light, not docker: no docker-in-docker needed, and docker-light has more slots, so
     # tests stop queueing behind every image build (runcove-5t3oj.41).
@@ -53,7 +78,8 @@ jobs:
     timeout-minutes: 30
     # Public repo only, named: the private copy (runcove-sec/artifacts-sec) never runs this file, and
     # scripts/guards/workflow-runner-guard.sh refuses a job that does not carry this gate first.
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
+    needs: prior-pass
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
@@ -106,7 +132,8 @@ jobs:
     # Postgres suite on 6 Dec 2026, and a runner at 1/10 of contested CPU on 25 Nov 2026 that cut
     # a 40 min job off at 98%).
     timeout-minutes: 45
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
+    needs: prior-pass
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     strategy:
       fail-fast: false
       matrix:
@@ -245,7 +272,8 @@ jobs:
     # A shard is about a third of the 46 min (run 1596) plus ~2 min of set-up; 45 leaves room for
     # a slow runner (the whole step took 68 min on one on 8 Dec 2026, main run #1591).
     timeout-minutes: 45
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
+    needs: prior-pass
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     strategy:
       fail-fast: false
       matrix:
@@ -307,19 +335,29 @@ jobs:
   # What `core-lock` waits for (the check homelab's CI watcher judges; the name `test` is kept for continuity): green
   # only when every test job is. `always()` so it reports red, not skipped, when one of them fails.
   test:
-    needs: [lint, suite, browser]
+    needs: [prior-pass, lint, suite, browser]
     runs-on: docker-light
     timeout-minutes: 5
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && always()"
     steps:
-      - name: every test job passed
+      # Two ways to be green, and nothing else is: `prior-pass` said `true` (a ci/ run already passed this
+      # exact tree: the test jobs were skipped, all three, and only `true` from a job that itself
+      # succeeded counts), or every test job succeeded. A skipped job with `skip` not `true`, a failed
+      # `prior-pass` and any other mix are red.
+      - name: every test job passed, or a ci/ run already passed this tree
         env:
+          PRIOR: ${{ needs.prior-pass.result }}
+          SKIP: ${{ needs.prior-pass.outputs.skip }}
           LINT: ${{ needs.lint.result }}
           SUITE: ${{ needs.suite.result }}
           BROWSER: ${{ needs.browser.result }}
         run: |
-          echo "lint=$LINT suite=$SUITE browser=$BROWSER"
-          [ "$LINT" = success ] && [ "$SUITE" = success ] && [ "$BROWSER" = success ]
+          echo "prior-pass=$PRIOR skip=$SKIP lint=$LINT suite=$SUITE browser=$BROWSER"
+          if [ "$PRIOR" = success ] && [ "$SKIP" = true ]; then
+            [ "$LINT" = skipped ] && [ "$SUITE" = skipped ] && [ "$BROWSER" = skipped ]
+          else
+            [ "$LINT" = success ] && [ "$SUITE" = success ] && [ "$BROWSER" = success ]
+          fi
 
   # No `needs:` -- the image builds while the tests run. An image whose tests fail
   # is only ever pushed to the internal registry; `deploy` below waits for both.
