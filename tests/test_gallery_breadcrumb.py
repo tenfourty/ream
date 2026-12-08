@@ -77,8 +77,9 @@ def test_the_trail_is_not_shown_to_a_person_who_cannot_read_the_page(
         )
     assert nav(client.get(f"/a/{page.id}").text) is not None  # the owner reads it
     other = people.Person(id="someone", name="Someone", is_owner=False)
-    client.app.dependency_overrides[people.current] = lambda: other
-    assert nav(client.get(f"/a/{page.id}").text) is None
+    app = create_gallery_app(db=db)
+    app.dependency_overrides[people.current] = lambda: other
+    assert nav(TestClient(app).get(f"/a/{page.id}").text) is None
 
 
 def test_a_deep_trail_folds_its_middle_into_a_list():

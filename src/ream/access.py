@@ -29,6 +29,19 @@ def reads_sql(person: str, table: str = "artifact") -> tuple[str, tuple]:
     return clause, (person, person)
 
 
+def person_may_read(conn, person: str, artifact_id: str) -> bool:
+    """Whether `person` may read the page `artifact_id`: `reads_sql` run for one page. Call
+    sites outside this module ask here, so the clause is built in one place."""
+    clause, params = reads_sql(person)
+    return (
+        conn.execute(
+            f"select 1 from artifact where id = %s and {clause}",  # noqa: S608 -- `clause` is reads_sql's fixed text
+            (artifact_id, *params),
+        ).fetchone()
+        is not None
+    )
+
+
 def agent_reads_sql(
     agent: str, person: str | None, table: str = "artifact"
 ) -> tuple[str, tuple]:

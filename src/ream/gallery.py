@@ -7954,16 +7954,11 @@ def gallery_router(db: Database) -> APIRouter:
                 (artifact_id,),
             ).fetchone()
             # The trail names a folder only to a person who may read this page
-            # (`access.reads_sql`, the one read predicate): the folder is shown through
+            # (`access.person_may_read`, over the one read predicate): the folder is shown through
             # its page, as on the wall. The owner reads all.
             home = None
-            if row and row[9]:
-                ok, ok_params = access.reads_sql(person.id)
-                if conn.execute(
-                    f"select 1 from artifact where id = %s and {ok}",  # noqa: S608 -- `ok` is access.reads_sql's fixed clause
-                    (artifact_id, *ok_params),
-                ).fetchone():
-                    home = folders.get(conn, row[9])
+            if row and row[9] and access.person_may_read(conn, person.id, artifact_id):
+                home = folders.get(conn, row[9])
         if row is None:
             raise HTTPException(404, "no such page")
         trail = [(home[0], home[3])] if home else []
