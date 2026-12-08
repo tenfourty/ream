@@ -54,7 +54,9 @@ ATTRIBUTES = frozenset(
 # What the root svg may carry: its box, and the inherited paint of the whole drawing. Its
 # `width`, `height` and `class` are dropped (the gallery sizes and classes the mark itself).
 _ROOT_KEPT = ("fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin")
-_ROOT_DROPPED = frozenset({"width", "height", "class"})
+_ROOT_DROPPED = frozenset({"width", "height"})
+# The whitespace of an HTML attribute list, and nothing a Unicode `split()` would add.
+_ASCII_SPACE = " \t\n\f\r"
 
 _ANY_VALUE = re.compile(r"[A-Za-z0-9 \t\r\n.,#%()+_-]{0,8192}")
 _PATH_DATA = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9eE.,+ \t\r\n-]{0,12288}")
@@ -136,8 +138,7 @@ def _serialise(node: _Node) -> str:
 def _value_problem(name: str, value: str) -> str | None:
     """Why `value` may not be the value of attribute `name`, or None."""
     if name == "class":
-        tokens = value.split()
-        if not tokens or any(token not in CLASSES for token in tokens):
+        if value.strip(_ASCII_SPACE) not in CLASSES:
             return "may only be mark-i or mark-l"
         return None
     if name == "d":
@@ -145,7 +146,7 @@ def _value_problem(name: str, value: str) -> str | None:
     if name == "points":
         return None if _POINTS.fullmatch(value) else "is not a list of points"
     if name == "viewBox":
-        return None
+        return None if _viewbox(value) else "is not four numbers with a positive size"
     if _URL.search(value):
         return "may not hold url("
     if not _ANY_VALUE.fullmatch(value):
@@ -223,11 +224,19 @@ class _Reader:
                 continue
             if self.root is None and key in _ROOT_DROPPED:
                 continue
+            if self.root is None and key != "viewBox" and key not in _ROOT_KEPT:
+                self.note(f"attribute {key} on the root svg is not allowed")
+                continue
+            if self.root is not None and key == "viewBox":
+                self.note(
+                    f"attribute viewBox on {shown} is only allowed on the root svg"
+                )
+                continue
             problem = _value_problem(key, value)
             if problem:
                 self.note(f"attribute {key} on {shown} {problem}")
                 continue
-            kept[key] = value
+            kept[key] = value.strip(_ASCII_SPACE) if key == "class" else value
         node = _Node(local, kept)
         if self.stack:
             self.stack[-1].children.append(node)

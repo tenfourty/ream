@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import errno
 import hashlib
 import json
 import os
@@ -384,15 +385,36 @@ def _drawing(
         problems.append(f"{where}: can only be read when the theme comes from a file")
         return None
     path = os.path.join(base, value)
+    home = os.path.realpath(base)
+    if os.path.commonpath([home, os.path.realpath(path)]) != home:
+        problems.append(
+            f"{where}: resolves to a place outside the theme file's directory"
+        )
+        return None
+    # No-follow on the last part, no blocking on a pipe, and the kind and size read from the
+    # open descriptor, so what was checked is what is read.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
+        fd = os.open(path, flags)
+    except OSError as exc:
+        what = (
+            "is a symbolic link, which is not followed"
+            if exc.errno == errno.ELOOP
+            else f"cannot be read ({type(exc).__name__})"
+        )
+        problems.append(f"{where}: {what}")
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             problems.append(f"{where}: is not a file")
             return None
-        with open(path, "rb") as handle:
+        with os.fdopen(fd, "rb", closefd=False) as handle:
             data = handle.read(marksvg.MAX_BYTES + 1)
     except OSError as exc:
         problems.append(f"{where}: cannot be read ({type(exc).__name__})")
         return None
+    finally:
+        os.close(fd)
     found, issues = marksvg.check(data)
     problems.extend(f"{where}: {issue}" for issue in issues)
     return found

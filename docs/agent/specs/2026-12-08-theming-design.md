@@ -110,7 +110,7 @@ editing the file and restarting; ETags are content hashes, so pods agree.
 ## Agent equivalence
 
 `GET /api/v1/theme`, any valid key: `schema`, `name`, effective light and dark tokens, font stacks,
-`stylesheet: "/_shared.css"`, `etag`; `ETag` and `Cache-Control: private, max-age=300`. Read-only:
+`stylesheet: "/_shared.css"`, `mark` (whether the install has its own mark; the drawing is not sent), `etag`; `ETag` and `Cache-Control: private, max-age=300`. Read-only:
 the theme is the operator's, as `agents.set_person` is; no agent sets it.
 
 ## Security notes

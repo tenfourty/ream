@@ -167,6 +167,8 @@ small = "acme-mark-small.svg"   # optional: the drawing for sizes below 32 px
 ```
 
 - Both are paths relative to the theme file, inside its directory (no absolute path, no `..`).
+  A symbolic link is not followed, and a path that resolves outside the directory is refused:
+  copy the drawing in as a plain file.
   With no `small`, `file` is used everywhere; with one, `small` is the way back in the bar and
   the tab icon, and `file` is the wall's mark. The same rule as the standard mark: the large
   drawing is for 32 px and up, so make `small` if yours does not read below that.
@@ -176,8 +178,10 @@ small = "acme-mark-small.svg"   # optional: the drawing for sizes below 32 px
 - **What an SVG may hold.** At most 16 KiB. Elements `svg g path rect circle ellipse line
   polyline polygon`. Attributes `d points x y cx cy r rx ry width height viewBox fill stroke
   stroke-width stroke-linecap stroke-linejoin transform class`, and the `xmlns` declaration on
-  the root, which must be `http://www.w3.org/2000/svg`. The root needs a `viewBox`; its `width`
-  and `height` are ignored (the gallery sizes the mark). `class` may be only `mark-i` or
+  the root, which must be `http://www.w3.org/2000/svg`. The root needs a `viewBox` (allowed on
+  no other element); its `width` and `height` are ignored (the gallery sizes the mark), and of
+  the rest only `fill`, `stroke`, `stroke-width`, `stroke-linecap` and `stroke-linejoin` may
+  stand on the root: any other attribute there, `class` and `transform` included, is refused. `class` may be exactly one of `mark-i` or
   `mark-l`: they take the theme's `mark-ink` fill and `mark-lift` stroke, in the reader's light
   or dark setting, which is how a drawing follows the theme; a fixed `fill` or `stroke` colour
   stays as written in both.

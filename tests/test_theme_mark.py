@@ -148,6 +148,17 @@ CORPUS = {
     "empty class": _svg('<path d="M0 0" class=""/>'),
     "path data with a letter it may not have": _svg(f'<path d="M0 0 {MARKER}"/>'),
     "points with a letter": _svg(f'<polyline points="0,0 {MARKER}"/>'),
+    "viewBox on a g": _svg(
+        f'<g viewBox="&lt;/svg&gt;&lt;script&gt;{MARKER}()&lt;/script&gt; url(x) &quot;"/>'
+    ),
+    "viewBox on a path": _svg('<path viewBox="url(http://example.com/x)" d="M0 0"/>'),
+    "viewBox on a harmless g": _svg('<g viewBox="0 0 8 8"/>'),
+    "class with both": _svg('<path d="M0 0" class="mark-i mark-l"/>'),
+    "class with a no-break space": _svg('<path d="M0 0" class="mark-i\u00a0mark-l"/>'),
+    "class with a vertical tab": _svg('<path d="M0 0" class="mark-i\x0bmark-l"/>'),
+    "class on the root": _svg(root='viewBox="0 0 8 8" class="mark-i"'),
+    "transform on the root": _svg(root='viewBox="0 0 8 8" transform="scale(2)"'),
+    "x on the root": _svg(root='viewBox="0 0 8 8" x="2"'),
     "nested svg": _svg(f'<svg {NS} viewBox="0 0 1 1"/>'),
     "no namespace": b'<svg viewBox="0 0 8 8"><path d="M0 0"/></svg>',
     "wrong namespace": _svg(ns='xmlns="http://www.w3.org/1999/xhtml"'),
@@ -194,6 +205,22 @@ def test_every_problem_is_listed_together():
     assert len(problems) == 6, problems
 
 
+def test_a_lone_class_may_have_ascii_space_around_it():
+    found, problems = marksvg.check(_svg('<path d="M0 0" class=" mark-l\n"/>'))
+    assert problems == [] and found is not None
+    assert found.body == '<path d="M0 0" class="mark-l"/>'
+
+
+def test_the_root_ignores_only_its_width_and_height():
+    found, problems = marksvg.check(_svg("", 'viewBox="0 0 8 8" width="5" height="5"'))
+    assert problems == [] and found is not None and found.attrs == ""
+    problems = _problems(_svg("", 'viewBox="0 0 8 8" transform="x" class="mark-i"'))
+    assert problems == [
+        "attribute transform on the root svg is not allowed",
+        "attribute class on the root svg is not allowed",
+    ]
+
+
 def test_the_size_cap_is_16_kib_to_the_byte():
     head = _svg('<path d="M0 0"/>')
     exact = head.replace(b"</svg>", b" " * (marksvg.MAX_BYTES - len(head)) + b"</svg>")
@@ -203,15 +230,37 @@ def test_the_size_cap_is_16_kib_to_the_byte():
 
 
 def test_what_is_emitted_holds_nothing_outside_the_allowlist():
+    import re
     from xml.etree import ElementTree
 
-    found, problems = marksvg.check(GOOD.encode())
-    assert problems == [] and found is not None
-    tree = ElementTree.fromstring(f"<svg>{found.body}</svg>")  # noqa: S314
-    for element in tree.iter():
-        assert element.tag == "svg" or element.tag in marksvg.ELEMENTS
-        assert set(element.attrib) <= marksvg.ATTRIBUTES
-        assert (element.text or "").strip() == ""
+    everything = (
+        '<g transform="translate(1 2) rotate(3)" fill="rgb(1,2,3)" class="mark-i">'
+        '<path d="M0 0h1v1z" fill="none" stroke="#0a5cc2" stroke-width="2"'
+        ' stroke-linecap="round" stroke-linejoin="round"/>'
+        '<rect x="1" y="1" width="2" height="2" rx="1" ry="1" class="mark-l"/>'
+        '<ellipse cx="1" cy="1" rx="1" ry="2"/><circle cx="1" cy="1" r="1"/>'
+        '<line x="0" y="0"/><polyline points="0,0 1,1"/><polygon points="0,0 1,1 2,0"/>'
+        "</g>"
+    )
+    for source in (GOOD.encode(), _svg(everything)):
+        found, problems = marksvg.check(source)
+        assert problems == [] and found is not None
+        tree = ElementTree.fromstring(f"<svg>{found.body}</svg>")  # noqa: S314
+        for element in tree.iter():
+            assert element.tag == "svg" or element.tag in marksvg.ELEMENTS
+            assert set(element.attrib) <= marksvg.ATTRIBUTES - {"viewBox"}
+            assert (element.text or "").strip() == ""
+            for name, value in element.attrib.items():
+                assert not re.search(
+                    r"url|[<>&\"'\\]|javascript|var\(", value, re.IGNORECASE
+                ), (
+                    name,
+                    value,
+                )
+                assert name != "class" or value in marksvg.CLASSES
+    assert (
+        'viewBox="0 0 64 64"' == f'viewBox="{marksvg.check(GOOD.encode())[0].viewbox}"'
+    )
 
 
 # --- the theme file's [mark] table --------------------------------------------------
@@ -278,6 +327,47 @@ def test_a_bad_mark_is_refused_with_the_other_problems(tmp_path, mark, needle):
     with pytest.raises(theme.ThemeError) as raised:
         theme.load(str(path))
     assert raised.value.problems == problems
+
+
+def test_a_symbolic_link_is_not_followed(tmp_path):
+    path = _theme_dir(tmp_path, 'file = "link.svg"\n')
+    (tmp_path / "link.svg").symlink_to(tmp_path / "mark.svg")
+    assert theme.check_file(str(path))[1] == [
+        "[mark] file: is a symbolic link, which is not followed"
+    ]
+
+
+def test_a_symbolic_link_to_a_directory_that_leaves_the_theme_directory_is_refused(
+    tmp_path,
+):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "m.svg").write_bytes(GOOD.encode())
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "art").symlink_to(outside, target_is_directory=True)
+    (home / "theme.toml").write_text(
+        f'{OK}[mark]\nfile = "art/m.svg"\n', encoding="utf-8"
+    )
+    assert theme.check_file(str(home / "theme.toml"))[1] == [
+        "[mark] file: resolves to a place outside the theme file's directory"
+    ]
+
+
+def test_a_symbolic_link_to_a_directory_that_stays_inside_is_fine(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "m.svg").write_bytes(GOOD.encode())
+    (tmp_path / "art").symlink_to(tmp_path / "real", target_is_directory=True)
+    path = _theme_dir(tmp_path, 'file = "art/m.svg"\n')
+    assert theme.check_file(str(path))[1] == []
+
+
+def test_a_pipe_is_refused_without_blocking(tmp_path):
+    import os
+
+    path = _theme_dir(tmp_path, 'file = "pipe.svg"\n')
+    os.mkfifo(tmp_path / "pipe.svg")
+    assert theme.check_file(str(path))[1] == ["[mark] file: is not a file"]
 
 
 def test_the_mark_table_must_be_a_table(tmp_path):
