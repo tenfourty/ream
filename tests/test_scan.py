@@ -2541,6 +2541,11 @@ def test_a_reference_with_a_hard_coded_fallback_after_it_is_refused(tail, ref):
         "~P~: vault:a1/b)Hunter2fakeNotReal9",
         # a second password hidden in the same run
         "~P~:op://a/b/c,~P~:Hunter2fakeNotReal9",
+        "~P~: op://a1/b/c,Xk9fakeSecretValue123:",
+        "~P~: op://a1/b/c;Xk9fakeSecretValue123:",
+        "~P~: process.env.X1,Xk9fakeSecretValue123:",
+        "~P~: vault:a1/b,Xk9fakeSecretValue123:",
+        "~P~: op://a1/b/c),Xk9fakeSecretValue123:",
         "~D~:op://a/b/c,~D~:Hunter2fakeNotReal9",
         "~P~:op://a/b/c,~P~:<b></b>Hunter2fakeNotReal9",
         "~P~:process.env.X1,~P~:Hunter2fakeNotReal9",
