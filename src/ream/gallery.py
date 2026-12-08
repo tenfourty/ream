@@ -2952,7 +2952,7 @@ window.addEventListener("message",function(e){try{
 window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy())return;clearTimeout(ht);ht=0;pend=null;hide()});
 if(document.addEventListener){
   document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide();
-    else if(hc)pr=true});
+    else if(hc&&e.button===0)pr=true});
   var unpress=function(){if(!pr)return;pr=false;
     if(rs){rs=false;setTimeout(function(){if(!pr&&want===null)resync()},0)}};
   document.addEventListener("pointerup",unpress,true);document.addEventListener("pointercancel",unpress,true);
