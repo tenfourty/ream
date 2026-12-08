@@ -174,9 +174,10 @@ jobs:
       # The timing comparisons (tests marked `scaling`), serially: they skip in the parallel runs,
       # where other workers share the 2 CPUs and make the 8x page look slower than it is. Cut by file,
       # as a test's timing pair lives in one process, and dealt out longest first by a table of each
-      # file's seconds (`FILE_SECONDS` in tests/conftest.py): run 1602 took 3, 16 and 2 min on three
-      # shards and 34 min in all on the fourth, by file name. The biggest file (test_htmlbound.py,
-      # ~14 min) is the floor of the slowest shard until it is cut by item.
+      # file's seconds (`FILE_SECONDS` in tests/conftest.py): in run 1602, by file name, the step took
+      # 3, 1, 16 and 2 min on the four shards (the third shard's job took 33.5 min in all). The
+      # biggest file (test_htmlbound.py, ~14 min) is the floor of the slowest shard until it is cut
+      # by item.
       - name: scaling tests
         env:
           REAM_TEST_SHARD: ${{ matrix.shard }}/4
