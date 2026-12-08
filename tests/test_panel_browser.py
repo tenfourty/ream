@@ -598,6 +598,48 @@ def _settle_from_card(pg, db, ident, root_id, timeout=8000):
     raise AssertionError(f"no Reopen in {timeout} ms: {case}; card buttons={seen!r}")
 
 
+def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
+    browser, served, db
+):
+    """runcove-5t3oj.178: the card was redrawn by a live swap of the panel
+    (`ream-marks`) between mouse-down and mouse-up on Mark settled, so the
+    click never came. A swap now waits for the release; the click settles."""
+    origin, ident = served
+    root = _mark(db, ident, 3, "FIRSTNOTE shorten this")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1400)
+    try:
+        _frame_height_settled(pg)
+        pg.frames[1].wait_for_function(
+            "() => CSS.highlights.get('ar-comment')"
+            " && CSS.highlights.get('ar-comment').size === 1",
+            timeout=10000,
+        )
+        _rest_on(pg, 3)
+        btn = pg.locator(".hovercard").get_by_role("button", name="Mark settled")
+        box = btn.bounding_box()
+        pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        pg.mouse.down()
+        pg.evaluate(
+            "() => document.dispatchEvent(new CustomEvent('ream-marks',"
+            " {detail: JSON.parse(document.getElementById('artifact-marks').textContent)}))"
+        )
+        pg.mouse.up()
+        pg.wait_for_function(
+            "() => [...document.querySelectorAll('.hovercard .hcact button')]"
+            ".some(b => b.textContent === 'Reopen')",
+            timeout=8000,
+        )
+        row = [
+            r
+            for r in comments.list_for_artifact(db, ident, include_resolved=True)
+            if r.id == root.id
+        ]
+        assert row and row[0].resolved_at is not None
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_the_card_replies_and_settles_in_place(browser, served, db):
     """9 Nov 2026: the card over marked words does what the panel does. A reply
     typed in it and sent with Enter lands in the thread and the card shows it;

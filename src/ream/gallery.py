@@ -2826,13 +2826,18 @@ if(P&&B&&B.classList){
 // returns it. In full screen it lives inside the full-screen element, the one part of
 // the page that is drawn.
 var hc=null,hid=null,hr=null,want=null,ht=0,hg=0,pend=null;
+// A PRESS ON THE CARD IS NEVER REDRAWN FROM UNDER THE FINGER (runcove-5t3oj.178): a click is a
+// press and a release on the same element, so a live swap of the panel (`resync`) that rebuilt
+// the card between the two lost the click. `pr` is true from a pointer press inside the card to
+// its release; a resync then waits (`rs`) and runs once the click has been delivered.
+var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
 function busy(){var i=hc&&hc.querySelector?hc.querySelector("input[name=body]"):null;
   return !!(i&&(document.activeElement===i||i.value))}
 function thread(id){if(!P||!P.querySelectorAll)return null;var ls=P.querySelectorAll("li.thread");
   for(var i=0;i<ls.length;i++)if(ls[i].getAttribute("data-mark-id")===id)return ls[i];return null}
 function fin(v){return typeof v==="number"&&isFinite(v)}
-function hide(){clearTimeout(hg);hg=0;if(hc){drop(hc);hc=null;hid=null}}
+function hide(){clearTimeout(hg);hg=0;if(hc){drop(hc);hc=null;hid=null}pr=false;rs=false}
 function grace(){clearTimeout(hg);hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
 // BACK AND FORWARD. The frame lists the placed marks top to bottom (`order` on
 // `artifact-marks-placed`); the sequence is those still open in the panel. Going
@@ -2925,7 +2930,7 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
 // The panel was swapped (an action here, a reply by the agent): redraw the open card from
 // it, keeping a reply being written. A card with a draft is left alone unless it asked
 // for the refresh itself.
-function resync(){try{if(!hc||!hid||!hr)return;var id=hid,i=hc.querySelector("input[name=body]"),
+function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,i=hc.querySelector("input[name=body]"),
     dv=i?i.value:"",fo=!!i&&document.activeElement===i;
   if(want!==id&&(dv||fo))return;want=null;
   if(!thread(id)){hide();return}
@@ -2946,7 +2951,11 @@ window.addEventListener("message",function(e){try{
 }catch(x){}});
 window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy())return;clearTimeout(ht);ht=0;pend=null;hide()});
 if(document.addEventListener){
-  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide()});
+  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide();
+    else if(hc)pr=true});
+  var unpress=function(){if(!pr)return;pr=false;
+    if(rs){rs=false;setTimeout(function(){if(!pr&&want===null)resync()},0)}};
+  document.addEventListener("pointerup",unpress,true);document.addEventListener("pointercancel",unpress,true);
   // The card and the selection bar move with full screen: outside the
   // full-screen element nothing is drawn. The bar's old place is wrong now.
   document.addEventListener("fullscreenchange",function(){
