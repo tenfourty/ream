@@ -770,7 +770,7 @@ drivers; CI only (not on the management machine).
    process counter by its own wording and has no breaker meaning. CI job `core-bare`
    (`.forgejo/workflows/ci.yml`): asserts no `ream.plugins`/`artifacts.plugins` entry point is
    installed, sets `REAM_PLUGINS=none`, and runs the whole suite on Postgres and on SQLite
-   (the browser tests stay in `test-sqlite`). `pin` does not list it in `needs` yet: the pin
+   (the browser tests stay in their own `browser` job; before 8 Dec 2026, in `test-sqlite`). `pin` does not list it in `needs` yet: the pin
    lander names its required checks in the homelab repo, so making it required (7.3) is that
    change, not this one. `core-with-house` was left out in step 8 (below).
 8. **The plug-in repo and its pipeline** (homelab office creates the repo; lander change). It

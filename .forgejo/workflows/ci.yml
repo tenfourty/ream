@@ -104,7 +104,7 @@ jobs:
 
       - name: tests
         env:
-          # The browser tests run in `test-sqlite`. Name no browser here (an explicit
+          # The browser tests run in the `browser` job. Name no browser here (an explicit
           # path that is no file means "none"), so these parallel runs never find one.
           REAM_BROWSER: /nonexistent/browser
           # connect_timeout=30: production keeps its 5 s bound (db.py), but this
@@ -128,10 +128,11 @@ jobs:
     # Postgres service container, and docker-light has five slots where docker has
     # one, so tests stop queueing behind every image build (runcove-5t3oj.41).
     # Its own job, beside `test` (runcove-5t3oj.82): the Postgres suite alone takes
-    # ~170 s, so the browser tests and the SQLite suite run alongside it on a second
-    # docker-light slot instead of after it. Its Postgres service is for the browser
-    # tests, which run on Postgres. Only `test` is named in the deployment's pin lander's
-    # check; `pin` needs both, so a red run here still stops a pin.
+    # ~170 s, so the SQLite suite and the scaling tests run alongside it on a second
+    # docker-light slot instead of after it. Its Postgres service is for the scaling
+    # tests, which run on Postgres. The browser tests have their own job, `browser`.
+    # Only `test` is named in the deployment's pin lander's check; `pin` needs this
+    # job and `browser` too, so a red run in either still stops a pin.
     runs-on: docker-light
     # A hung job fails here instead of holding a builder for the runner's default of hours
     # (6 Oct 2026: a test job sat idle for 35 min on a CPU-starved builder03).
@@ -142,10 +143,73 @@ jobs:
     # 60, not 45: a passing run took 41 min on 19 Nov 2026.
     # 90, not 60: on 5 Dec 2026 (runs 121527 and 121891) every test passed but the job was cut off
     # at 60 min: the browser step took 38 min and the scaling step 15, before the SQLite suite.
-    # 120, not 90: healthy runs take 71-79 min, and on 8 Dec 2026 (main run #1591, branch run #1590)
-    # a slow runner stretched the browser step to 68 min, so the job would have needed ~95.
-    # Splitting the browser step into its own job is the lasting fix (runcove-5t3oj.206).
-    timeout-minutes: 120
+    # 60: with the browser step moved to its own job `browser` (runcove-5t3oj.206), this job
+    # runs only the scaling tests and the SQLite suite (about 30 min on a healthy run).
+    timeout-minutes: 60
+    # Public repo only, named (see `test`); skipped in the private copy.
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
+    services:
+      postgres:
+        image: postgres:18@sha256:e754b839f447639b7004895f4d8a4bfcb4e9dbe3a1bc035f27f646562a16fd61
+        env:
+          # No password literal anywhere: trust auth is fine for a service container
+          # that exists only for the length of this job, on a network nothing else
+          # can reach.
+          POSTGRES_HOST_AUTH_METHOD: trust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # The postgres service container has no declared HEALTHCHECK, so Actions
+      # starts it and moves straight on -- nothing here waits for it to accept
+      # connections. This loop is that wait: plain python3 (present on this
+      # runner image; see docs/services/forge/readme.md), no extra dependency.
+      - name: wait for postgres
+        run: |
+          for i in $(seq 1 30); do
+            python3 -c "import socket; socket.create_connection(('postgres', 5432), timeout=1).close()" \
+              && exit 0
+            sleep 1
+          done
+          echo "postgres never became reachable on port 5432" >&2
+          exit 1
+
+      # A pinned uv release, checked against a sha256 written in the guard script.
+      - name: install uv
+        run: |
+          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - run: uv sync --frozen --all-extras
+
+      # The timing comparisons (tests marked `scaling`), serially: they skip in the
+      # parallel runs, where other workers share the 2 CPUs and make the 8x page look
+      # slower than it is.
+      - name: scaling tests
+        env:
+          REAM_BROWSER: /nonexistent/browser
+          PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
+          REAM_TEST_PG_THROWAWAY: "1"
+        run: uv run pytest -q -n0 -m scaling -rs
+
+      # The same suite on SQLite (the SQLite switch, slice 5): one database file
+      # per worker, no server; tests marked postgres_only are skipped.
+      - name: tests on SQLite
+        env:
+          REAM_TEST_DB: sqlite
+          REAM_BROWSER: /nonexistent/browser
+        run: uv run pytest -q -n auto --maxprocesses 2
+
+  # The browser tests, in a job of their own (runcove-5t3oj.206): they run serially and took
+  # 42-68 min inside `test-sqlite`, which then ran the SQLite suite after them and was cut off
+  # by its limit on a slow runner. Same runner label, gate and Postgres service as `test-sqlite`;
+  # `pin` and `core-lock` need it too, so a red run here still stops a pin. sec.yml keeps its
+  # browser step inside its own `test-sqlite` job.
+  browser:
+    runs-on: docker-light
+    # A hung job fails here instead of holding a builder for the runner's default of hours.
+    # 90: the step alone took 38 min on 5 Dec 2026 and 68 min on a slow runner on 8 Dec 2026
+    # (main run #1591), plus ~5 min of set-up (uv sync, chromium).
+    timeout-minutes: 90
     # Public repo only, named (see `test`); skipped in the private copy.
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
     services:
@@ -217,30 +281,12 @@ jobs:
           tests/test_render_workers_held.py tests/test_canvas_html.py
           tests/test_browser_session_cookie.py tests/test_scan_chromium.py
 
-      # The timing comparisons (tests marked `scaling`), serially: they skip in the
-      # parallel runs, where other workers share the 2 CPUs and make the 8x page look
-      # slower than it is.
-      - name: scaling tests
-        env:
-          REAM_BROWSER: /nonexistent/browser
-          PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
-          REAM_TEST_PG_THROWAWAY: "1"
-        run: uv run pytest -q -n0 -m scaling -rs
-
-      # The same suite on SQLite (the SQLite switch, slice 5): one database file
-      # per worker, no server; tests marked postgres_only are skipped.
-      - name: tests on SQLite
-        env:
-          REAM_TEST_DB: sqlite
-          REAM_BROWSER: /nonexistent/browser
-        run: uv run pytest -q -n auto --maxprocesses 2
-
   # core-bare (core-and-plugins design 7.3, slice 7b part 5): the whole core suite with no
   # plug-in installed and none loaded (REAM_PLUGINS=none), on Postgres and on SQLite, so
   # core is proven to stand alone for anyone who runs it. A job of its own beside `test`
   # and `test-sqlite`, which are unchanged; `pin` does not wait for it yet (the deployment's pin
   # lander names the checks it needs, and promoting this one to required is its change).
-  # The browser tests stay in `test-sqlite`: they test the page, not plug-in loading.
+  # The browser tests stay in `browser`: they test the page, not plug-in loading.
   core-bare:
     runs-on: docker-light
     # 60, not 45: on 6 Dec 2026 the Postgres suite alone took 36 min on a slow docker-light
@@ -680,7 +726,7 @@ jobs:
   # and pushes to its own fork, so a branch workflow reading it can open a PR at worst.
   pin:
     # Both: a failed or skipped test blocks the pin even though image is green.
-    needs: [test, test-sqlite, image]
+    needs: [test, test-sqlite, browser, image]
     # The shared deploy builder: plain `deploy` is runcove/runcove's alone and never takes an
     # artifacts job (7 Nov 2026). Needs only git, curl and python3 against the forge.
     runs-on: deploy-docker
@@ -710,7 +756,7 @@ jobs:
   # (a REUSED core has no new ref). CORE_LOCK_TOKEN belongs to an account that can push to and merge on
   # ream-homelab only.
   core-lock:
-    needs: [test, test-sqlite, image]
+    needs: [test, test-sqlite, browser, image]
     runs-on: deploy-docker
     timeout-minutes: 10
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && needs.image.outputs.core_ref != ''"
