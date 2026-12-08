@@ -329,12 +329,49 @@ def test_a_bad_mark_is_refused_with_the_other_problems(tmp_path, mark, needle):
     assert raised.value.problems == problems
 
 
-def test_a_symbolic_link_is_not_followed(tmp_path):
+def test_a_symbolic_link_that_resolves_inside_the_directory_is_followed(tmp_path):
     path = _theme_dir(tmp_path, 'file = "link.svg"\n')
     (tmp_path / "link.svg").symlink_to(tmp_path / "mark.svg")
-    assert theme.check_file(str(path))[1] == [
-        "[mark] file: is a symbolic link, which is not followed"
+    assert theme.check_file(str(path))[1] == []
+    assert theme.load(str(path)).mark is not None
+
+
+def test_a_configmap_shaped_mount_is_accepted(tmp_path):
+    # ..2026_x/ holds the files, ..data -> ..2026_x, and each name -> ..data/<name>
+    (tmp_path / "..2026_12_08").mkdir()
+    (tmp_path / "..2026_12_08" / "mark.svg").write_bytes(GOOD.encode())
+    (tmp_path / "..2026_12_08" / "small.svg").write_bytes(SMALL.encode())
+    (tmp_path / "..data").symlink_to("..2026_12_08", target_is_directory=True)
+    (tmp_path / "mark.svg").symlink_to("..data/mark.svg")
+    (tmp_path / "small.svg").symlink_to("..data/small.svg")
+    path = tmp_path / "theme.toml"
+    path.write_text(
+        f'{OK}[mark]\nfile = "mark.svg"\nsmall = "small.svg"\n', encoding="utf-8"
+    )
+    found = theme.load(str(path))
+    assert found.mark is not None and found.mark.small is not None
+
+
+def test_a_symbolic_link_to_a_file_outside_the_directory_is_refused(tmp_path):
+    outside = tmp_path / "outside.svg"
+    outside.write_bytes(GOOD.encode())
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "link.svg").symlink_to(outside)
+    (home / "theme.toml").write_text(
+        f'{OK}[mark]\nfile = "link.svg"\n', encoding="utf-8"
+    )
+    assert theme.check_file(str(home / "theme.toml"))[1] == [
+        "[mark] file: resolves to a place outside the theme file's directory"
     ]
+
+
+def test_a_link_loop_is_refused(tmp_path):
+    path = _theme_dir(tmp_path, 'file = "a.svg"\n')
+    (tmp_path / "a.svg").symlink_to("b.svg")
+    (tmp_path / "b.svg").symlink_to("a.svg")
+    problems = theme.check_file(str(path))[1]
+    assert len(problems) == 1 and problems[0].startswith("[mark] file: ")
 
 
 def test_a_symbolic_link_to_a_directory_that_leaves_the_theme_directory_is_refused(

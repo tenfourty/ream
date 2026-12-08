@@ -167,11 +167,9 @@ small = "acme-mark-small.svg"   # optional: the drawing for sizes below 32 px
 ```
 
 - Both are paths relative to the theme file, inside its directory (no absolute path, no `..`).
-  A symbolic link is not followed, and a path that resolves outside the directory is refused:
-  copy the drawing in as a plain file.
-  With no `small`, `file` is used everywhere; with one, `small` is the way back in the bar and
-  the tab icon, and `file` is the wall's mark. The same rule as the standard mark: the large
-  drawing is for 32 px and up, so make `small` if yours does not read below that.
+  A symbolic link is followed only where it resolves inside that directory (a Kubernetes
+  ConfigMap mount, whose files link into `..data/`, works); one that resolves outside it is
+  refused.
 - Each file is checked at start-up and by `artifacts-admin theme-check FILE`, with every other
   problem of the theme listed together. A bad drawing stops start-up like any bad theme: there is
   no fallback to the Ream mark.
