@@ -43,7 +43,12 @@ collect() { uv run pytest --collect-only -q -p no:cacheprovider "$@" 2>&1 | grep
 
 case "${1:-}" in
   run)
-    mapfile -t args < <(shard_args "${2:?shard number}")
+    n="${2:?shard number}"
+    case "$n" in [1-9]*) [ "$n" -le "$SHARDS" ] 2>/dev/null || { echo "browser-shards: no shard '$n' (1..$SHARDS)" >&2; exit 2; } ;;
+      *) echo "browser-shards: no shard '$n' (1..$SHARDS)" >&2; exit 2 ;; esac
+    args=()
+    while IFS= read -r line; do args+=("$line"); done < <(shard_args "$n")
+    [ "${#args[@]}" -gt 0 ] || { echo "browser-shards: shard $n has no tests" >&2; exit 2; }
     exec uv run pytest -v -n0 -p no:cacheprovider --durations=30 --timeout=120 --timeout-method=thread "${args[@]}"
     ;;
   check)

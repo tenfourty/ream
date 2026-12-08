@@ -31,9 +31,10 @@ jobs:
   #   suite    x4 shards of everything that is not a browser test: the scaling tests, the suite on
   #            Postgres, on SQLite, and both again with REAM_PLUGINS=none (what `core-bare` was)
   #   browser  x3 shards of the browser tests (.forgejo/scripts/browser-shards.sh)
-  #   test     a gate: green only when all of the above are. The deployment's pin lander names the
-  #            check `test`, so it keeps that name and now means "every test job passed".
-  # Six slots plus the gate (which holds one for seconds) per run; the pool has 20 shared by the house.
+  #   test     a gate: green only when all of the above are. `core-lock` needs it, and
+  #            `core-lock` is the check homelab's CI watcher judges; it keeps the name `test` for
+  #            continuity and now means "every test job passed".
+  # Eight slots (lint 1, suite 4, browser 3) plus the gate (which holds one for seconds) per run; the pool has 20 shared by the house.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
   lint:
     # docker-light, not docker: no docker-in-docker needed, and docker-light has more slots, so
@@ -289,7 +290,7 @@ jobs:
           REAM_TEST_PG_THROWAWAY: "1"
         run: .forgejo/scripts/browser-shards.sh run ${{ matrix.shard }}
 
-  # The one check the deployment's pin lander names (`test`), and what `core-lock` waits for: green
+  # What `core-lock` waits for (the check homelab's CI watcher judges; the name `test` is kept for continuity): green
   # only when every test job is. `always()` so it reports red, not skipped, when one of them fails.
   test:
     needs: [lint, suite, browser]

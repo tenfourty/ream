@@ -516,7 +516,7 @@ succeed; ream-homelab builds the deployed image and opens the homelab pin PR. Co
 is off. Runbook: `docs/agent/runbooks/image-from-ream-homelab.md`. Core's `core-bare` job (7.3) is
 built and runs the whole suite on both databases with no plug-in; as of 7b part 5 it was not
 listed as a required check, because the lander names its required checks in the homelab repo (not
-re-checked in this pass). **`core-with-house` was not built:** ream-homelab's own `test` job installs the core named in `core.lock` and tests the
+re-checked in this pass). *(8 Dec 2026: `core-bare` is no longer a job; its steps run in ci.yml's `suite` shards and gate `core-lock` through the `test` job.)* **`core-with-house` was not built:** ream-homelab's own `test` job installs the core named in `core.lock` and tests the
 plug-ins against it, which is the drift check the job was for (step 8, part 1).
 
 ## 8. Slicing
@@ -772,7 +772,7 @@ drivers; CI only (not on the management machine).
    installed, sets `REAM_PLUGINS=none`, and runs the whole suite on Postgres and on SQLite
    (the browser tests stay in their own `browser` job; before 8 Dec 2026, in `test-sqlite`). `pin` does not list it in `needs` yet: the pin
    lander names its required checks in the homelab repo, so making it required (7.3) is that
-   change, not this one. `core-with-house` was left out in step 8 (below).
+   change, not this one. *(8 Dec 2026, runcove-5t3oj.208: the job is gone; its two suites run as steps of each `suite` shard, and `core-lock` needs the `test` gate over them, so core-bare now gates `core-lock`.)* `core-with-house` was left out in step 8 (below).
 8. **The plug-in repo and its pipeline** (homelab office creates the repo; lander change). It
    builds an image identical to today's from an empty plug-in set, opens a pin PR, and one real
    pin PR is merged as proof before anything moves. Core starts publishing the `-core` image and
