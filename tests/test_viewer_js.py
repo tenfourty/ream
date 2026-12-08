@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from ream.gallery import _GALLERY_JS
+from ream.gallery import _GALLERY_JS, _MENUS_JS
 
 _HARNESS = Path(__file__).parent / "js" / "viewer.test.mjs"
 
@@ -29,12 +29,14 @@ def test_the_gallery_script_behaves_when_actually_run(tmp_path):
     # copy is a second source of truth that silently stops matching.
     script = tmp_path / "gallery.js"
     script.write_text(_GALLERY_JS)
+    menus = tmp_path / "menus.js"
+    menus.write_text(_MENUS_JS)
     # Resolved absolute path, and both arguments are paths this test just built
     # itself. `check` is deliberately off: a non-zero exit is the harness
     # reporting a real failure, and its stdout names WHICH case, which a
     # CalledProcessError would throw away.
     result = subprocess.run(  # noqa: S603
-        [node, str(_HARNESS), str(script)],
+        [node, str(_HARNESS), str(script), str(menus)],
         capture_output=True,
         text=True,
         timeout=60,

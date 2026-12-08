@@ -92,7 +92,9 @@ def test_a_page_menu_shuts_on_a_click_away_on_escape_and_when_the_frame_takes_fo
         title = pg.locator('details.menu > summary[aria-label="Page actions"]')
         title.click()
         assert pg.locator(OPEN).count() == 1
-        pg.locator("header.bar").click(position={"x": 700, "y": 20})
+        # The title's own <details> stretches across the bar, so the bar's bare edge
+        # (past the share and fullscreen buttons) is what counts as "away".
+        pg.locator("header.bar").click(position={"x": 1195, "y": 20})
         assert pg.locator(OPEN).count() == 0
         title.click()
         pg.keyboard.press("Escape")

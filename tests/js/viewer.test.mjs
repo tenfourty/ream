@@ -12,6 +12,9 @@
 // the script from the running app rather than a copy -- a copy would drift.
 import fs from "node:fs";
 const src = fs.readFileSync(process.argv[2], "utf8");
+// The menus' script is its own file (/menus.js, runcove-5t3oj.204): run against the
+// same fake document, after the frame script.
+const menusSrc = fs.readFileSync(process.argv[3], "utf8");
 
 let fails = 0, passes = 0;
 // Swapped per-case by the clipboard tests below. node's own global `navigator`
@@ -119,6 +122,10 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   new Function(
     "document", "window", "URL", "Map", "Set", "isFinite", "navigator",
     "history", "location", src,
+  )(doc, win, URL, Map, Set, isFinite, navigatorStub, history, location);
+  new Function(
+    "document", "window", "URL", "Map", "Set", "isFinite", "navigator",
+    "history", "location", menusSrc,
   )(doc, win, URL, Map, Set, isFinite, navigatorStub, history, location);
   const send = (e) => listeners.forEach((fn) => fn(e));
   const fire = (t, e) => (docListeners[t] || []).forEach((fn) => fn(e));
