@@ -2068,3 +2068,26 @@ required, for 32 px and up, and an optional small one: question 5, decided by th
 stays `REAM_PRODUCT`'s and is not part of a theme.
 
 **Not chosen:** (b) a replaced mark keeps a small Ream credit beside it.
+
+## Production follows Ream's image automatically, with no pin PR (8 Dec 2026)
+
+The owner's goal (8 Dec 2026, runcove-5t3oj.208): a change merged to Ream's `main` is live on the
+homelab's Ream within 10 minutes, with no one stepping in. Work not ready to release may still land, switched
+off behind a feature flag.
+
+**Chosen (b):** the cluster's Flux follows Ream's deployed image on its own (Flux image automation on a tag):
+a new image is rolled out without a pin PR, a merge or a CI run on the pin. Rolling back is a pin by hand
+(pause the automation, set the old image). The homelab maintainer owns the cluster side (the automation, the
+tag it follows, the rollback steps); this office owns making `main` safe to follow, and ream-homelab's build of
+the deployed image has to fit the 10 minutes too.
+
+**Not chosen:** (a) the homelab pin PR merges itself once its checks pass (a reviewable record of each deploy,
+but one more PR and its checks in the path); (c) keep the hand-merged pin, with the 10 minutes covering only
+merge to image (today's hand merge waited hours).
+
+**Consequence:** with no review of a deploy, the guard is the checks before an image exists and reverting a
+red `main` at once. The runbook `docs/agent/runbooks/image-from-ream-homelab.md` describes today's pin flow and
+changes when the automation replaces it.
+
+**Evidence:** the owner's lettered answer (b), decision d_01M9B62G5MPS848X7XDEZZ30DE, #hq-artifacts thread
+p1796712841810559, 8 Dec 2026.
