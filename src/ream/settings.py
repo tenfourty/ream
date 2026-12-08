@@ -220,6 +220,9 @@ class Settings:
     plugins: str = ""
     # The generic signed webhook sinks: a TOML file of `[[sink]]` tables (webhook.py).
     sinks_file: str = ""
+    # An install's look: a TOML file of colour and font overrides (theme.py). Unset: the
+    # standard look. A file that is unreadable or invalid refuses to start.
+    theme_file: str = ""
     # How many page scans (the publish checks, the render findings, and the readers of a
     # large page's markup) one server process runs at once; the rest wait a few seconds,
     # then give up (scanslots.py). A positive whole number. Unset: 4.
@@ -523,6 +526,13 @@ class Settings:
                     f"{_ENV[field_name]} must be host names separated by commas,"
                     " or none"
                 )
+        if self.theme_file:
+            from ream import theme
+
+            found.extend(
+                f"REAM_THEME_FILE: {problem}"
+                for problem in theme.check_file(self.theme_file)[1]
+            )
         return found
 
     def _oidc_problems(self, needed_by: str = "REAM_MCP_SIGN_IN=on") -> list[str]:
@@ -701,6 +711,7 @@ _ENV = {
     "proxy_notes_file": "REAM_PROXY_NOTES_FILE",
     "plugins": "REAM_PLUGINS",
     "sinks_file": "REAM_SINKS_FILE",
+    "theme_file": "REAM_THEME_FILE",
     "scan_slots": "REAM_SCAN_SLOTS",
     "mcp_public_url": "REAM_MCP_PUBLIC_URL",
     "mcp_accept_keys": "REAM_MCP_ACCEPT_KEYS",

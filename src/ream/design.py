@@ -20,37 +20,58 @@ was built not to do.
 
 from typing import NamedTuple
 
+COLOUR = "colour"  # an install may set it, in each scheme (theme.py)
+FONT = "font"  # an install may set it, one font stack for both schemes
+LOCKED = "locked"  # not an install's to change: status colours, shadows, sizes, spacing
+
 
 class Value(NamedTuple):
     name: str  # the custom property, without its leading dashes
     light: str
     dark: str | None  # None: the same in both themes
     use: str
+    kind: str = LOCKED  # what a theme file may do with it (docs/agent/specs/2026-12-08-theming-design.md)
 
 
 VALUES: tuple[Value, ...] = (
     # Colours.
-    Value("paper", "#fcfcfb", "#141619", "the page behind everything"),
-    Value("ink", "#0b0b0b", "#e9eae4", "body text"),
-    Value("muted", "#898781", "#989a90", "secondary text"),
-    Value("card", "#fff", "#1c1f23", "a card, panel or dialog"),
+    Value("paper", "#fcfcfb", "#141619", "the page behind everything", kind=COLOUR),
+    Value("ink", "#0b0b0b", "#e9eae4", "body text", kind=COLOUR),
+    Value("muted", "#898781", "#989a90", "secondary text", kind=COLOUR),
+    Value("card", "#fff", "#1c1f23", "a card, panel or dialog", kind=COLOUR),
     # A box set INTO the page rather than lifted off it: the connect page's prompt to
     # copy. A step from --paper in each theme (darker in light, lighter in dark), so it
     # is never the light grey on a dark page it was while it named no value.
-    Value("well", "#f5f5f4", "#1c1f23", "a box set into the page"),
-    Value("line", "rgba(11,11,11,.1)", "#2b2e34", "hairlines and borders"),
-    Value("line-hover", "rgba(11,11,11,.28)", "#5a606a", "a border under the pointer"),
-    Value("accent", "#0f6f63", "#5ec9b8", "the homelab teal: links, focus, fills"),
+    Value("well", "#f5f5f4", "#1c1f23", "a box set into the page", kind=COLOUR),
+    Value("line", "rgba(11,11,11,.1)", "#2b2e34", "hairlines and borders", kind=COLOUR),
     Value(
-        "accent-soft", "rgba(15,111,99,.10)", "rgba(94,201,184,.12)", "an accent tint"
+        "line-hover",
+        "rgba(11,11,11,.28)",
+        "#5a606a",
+        "a border under the pointer",
+        kind=COLOUR,
     ),
-    Value("accent-ink", "#0b4f46", "#9fe3d7", "text in the accent colour"),
+    Value(
+        "accent",
+        "#0f6f63",
+        "#5ec9b8",
+        "the homelab teal: links, focus, fills",
+        kind=COLOUR,
+    ),
+    Value(
+        "accent-soft",
+        "rgba(15,111,99,.10)",
+        "rgba(94,201,184,.12)",
+        "an accent tint",
+        kind=COLOUR,
+    ),
+    Value("accent-ink", "#0b4f46", "#9fe3d7", "text in the accent colour", kind=COLOUR),
     # Text on a SOLID accent fill. Its own name for the same reason --on-now is:
     # --accent is a light teal in dark mode, where white on it measures 2.0:1. Any
     # value used as a FILL needs a paired ink that flips with the scheme.
-    Value("on-accent", "#fff", "#0b2723", "text on a solid accent fill"),
+    Value("on-accent", "#fff", "#0b2723", "text on a solid accent fill", kind=COLOUR),
     # A chosen answer is solid accent too, with its own dark ink (it predates on-accent).
-    Value("on-chosen", "#fff", "#10201d", "text on a chosen answer"),
+    Value("on-chosen", "#fff", "#10201d", "text on a chosen answer", kind=COLOUR),
     Value("ok", "#2f7a45", "#6cc48a", "success"),
     Value("now", "#b06a12", "#e0a458", "waiting on the owner"),
     # The waiting badge is SOLID, so its background and its text are their own names
@@ -71,15 +92,19 @@ VALUES: tuple[Value, ...] = (
     # A control sitting ON a card: the dots chip, the pin's hover. It must be a step
     # AWAY from the card in whichever direction reads as lifted: very slightly darker in
     # light mode, lifted in dark mode, where darker is a hole.
-    Value("chip", "#fcfcfb", "#2b3038", "a control on a card"),
-    Value("chip-hover", "#fff", "#343a44", "that control under the pointer"),
+    Value("chip", "#fcfcfb", "#2b3038", "a control on a card", kind=COLOUR),
+    Value(
+        "chip-hover", "#fff", "#343a44", "that control under the pointer", kind=COLOUR
+    ),
     Value("pin-fill", "rgba(217,164,0,.12)", None, "the outline of a pinned spot"),
     Value("backdrop", "rgba(11,11,11,.45)", None, "behind a dialog"),
     Value("connect-err", "#b42318", None, "an error on the connect pages"),
     Value("connect-ok", "#067647", None, "a success on the connect pages"),
     # The mark's own two colours, as drawn in brand/ (docs/brand.md).
-    Value("mark-ink", "#191a17", "#e9eae4", "the logo's letter and sheets"),
-    Value("mark-lift", "#0f6f63", "#5ec9b8", "the logo's lifting sheet"),
+    Value(
+        "mark-ink", "#191a17", "#e9eae4", "the logo's letter and sheets", kind=COLOUR
+    ),
+    Value("mark-lift", "#0f6f63", "#5ec9b8", "the logo's lifting sheet", kind=COLOUR),
     # Shadows.
     Value(
         "shadow",
@@ -121,12 +146,14 @@ VALUES: tuple[Value, ...] = (
         'ui-serif,"Iowan Old Style",Georgia,"Times New Roman",serif',
         None,
         "the wall's title",
+        kind=FONT,
     ),
     Value(
         "sans",
         'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',
         None,
         "body text, tile and page titles",
+        kind=FONT,
     ),
     Value(
         "sans-system",
@@ -142,6 +169,7 @@ VALUES: tuple[Value, ...] = (
         'ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace',
         None,
         "code, ids, labels",
+        kind=FONT,
     ),
     Value("mono-short", "ui-monospace,monospace", None, "the connect code"),
     # Type sizes: the reference's own pixel steps, 11 to 14 px.
@@ -189,8 +217,9 @@ ROOT_CSS = (
 
 def markdown_table() -> str:
     """The table of names in docs/brand.md, one row per value."""
-    rows = ["| Name | Light | Dark | Use |", "|---|---|---|---|"]
+    rows = ["| Name | Light | Dark | Use | Themable |", "|---|---|---|---|---|"]
     for v in VALUES:
         shade = "same" if v.dark is None else f"`{v.dark}`"
-        rows.append(f"| `--{v.name}` | `{v.light}` | {shade} | {v.use} |")
+        themable = "no" if v.kind == LOCKED else v.kind
+        rows.append(f"| `--{v.name}` | `{v.light}` | {shade} | {v.use} | {themable} |")
     return "\n".join(rows) + "\n"
