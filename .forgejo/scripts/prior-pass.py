@@ -19,8 +19,9 @@ A run counts only when ALL of these hold: workflow ci.yml, event push, branch `c
 so a skipped main run can never vouch for another), run status success, its commit's tree equal to
 ours, and its jobs (latest attempt of each name) hold a `test` job (the gate) with status success,
 at least one `lint (..)` (a leg of its matrix: `lint (ggshield)`, `lint (runner-guard)`, `lint (rest)`), one
-`suite (..)` and one `browser (..)` (`browser (1)` to `browser (7)`), every one of those success: one failed,
-skipped or cancelled leg anywhere and the answer is "run".
+`scaling (..)`, one `postgres (..)`, one `sqlite (..)` (the suite's three kinds, `scaling (1)` to `scaling (3)`, `postgres (1)` to
+`postgres (4)`, `sqlite (1)` and `sqlite (2)`) and one `browser (..)` (`browser (1)` to `browser (7)`), every one of those success:
+one failed, skipped or cancelled leg anywhere, or a whole group absent, and the answer is "run".
 
 Environment: GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME,
 GITHUB_TOKEN (the job's own token: NOT read only, Forgejo's actions token may write; this script only
@@ -71,6 +72,12 @@ def _jobs_list(doc):
     return jobs
 
 
+# The job groups a full pass needs, each a matrix of legs named `<group> (<leg>)` in ci.yml (the `suite` job
+# was cut into the three kinds, runcove-5t3oj.208). A group in ci.yml but not here would be skipped by a
+# ci/ run's vouching; `suite-shards.sh check-ci` ties the three kinds' legs to ci.yml, not this list.
+GROUPS = ("lint", "scaling", "postgres", "sqlite", "browser")
+
+
 def gate_passed(doc):
     """True when the jobs of one run show the whole gate green; Unsure when the shape is unexpected."""
     latest = {}
@@ -89,7 +96,7 @@ def gate_passed(doc):
     status = {n: s for n, (_, s) in latest.items()}
     if status.get("test") != "success":
         return False
-    groups = {"lint": [], "suite": [], "browser": []}
+    groups = {k: [] for k in GROUPS}
     for name, s in status.items():
         head = name.split(" ", 1)[0]
         if head in groups and (name == head or name.startswith(head + " (")):
@@ -235,8 +242,9 @@ def _jobs(**over):
         "lint (ggshield)": "success",
         "lint (runner-guard)": "success",
         "lint (rest)": "success",
-        "suite (1)": "success",
-        "suite (2)": "success",
+        **{f"scaling ({i})": "success" for i in range(1, 4)},
+        **{f"postgres ({i})": "success" for i in range(1, 5)},
+        **{f"sqlite ({i})": "success" for i in range(1, 3)},
         **{f"browser ({i})": "success" for i in range(1, 8)},
         "test": "success",
         "image": "skipped",
@@ -358,11 +366,38 @@ def selftest():
     case("gate job failed -> run", False, [_run(1, C_CI)], {1: _jobs(test="failure")})
     case("gate job skipped -> run", False, [_run(1, C_CI)], {1: _jobs(test="skipped")})
     case("gate job missing -> run", False, [_run(1, C_CI)], {1: _jobs(test=None)})
+    for leg in ("scaling (3)", "postgres (4)", "postgres (1)", "sqlite (2)"):
+        for bad in ("failure", "skipped", "cancelled"):
+            case(
+                f"{leg} {bad}, the rest green -> run",
+                False,
+                [_run(1, C_CI)],
+                {1: _jobs(**{leg: bad})},
+            )
+    for group, n in (("scaling", 3), ("postgres", 4), ("sqlite", 2)):
+        case(
+            f"no {group} job at all, the rest green -> run",
+            False,
+            [_run(1, C_CI)],
+            {1: _jobs(**{f"{group} ({i})": None for i in range(1, n + 1)})},
+        )
     case(
-        "run success but a suite shard failed -> run",
+        "the old `suite` job instead of the three kinds -> run",
         False,
         [_run(1, C_CI)],
-        {1: _jobs(**{"suite (2)": "failure"})},
+        {
+            1: _jobs(
+                **{
+                    f"{g} ({i})": None
+                    for g, n in (("scaling", 3), ("postgres", 4), ("sqlite", 2))
+                    for i in range(1, n + 1)
+                }
+            )
+            + [
+                {"name": f"suite ({i})", "status": "success", "attempt": 1}
+                for i in range(1, 5)
+            ]
+        },
     )
     case(
         "no browser job at all -> run",

@@ -37,14 +37,20 @@ jobs:
   #   lint     x3 in parallel (`part`): the ggshield-gate selftest (~5 min), the workflow-runner-guard
   #            selftest (~2.5 min), and everything else (ruff, the other guard selftests and scans, the
   #            script selftests, the shard checks; ~3 min). One serial job took 9m51 (run 1606)
-  #   suite    x4 shards of everything that is not a browser test: the scaling tests, the suite on
-  #            Postgres, on SQLite, and both again with REAM_PLUGINS=none (what `core-bare` was)
+  #   scaling  x3 shards of the timing tests (serial, dealt by seconds; ~400 s of test work each)
+  #   postgres x4 shards of the suite on Postgres, then with REAM_PLUGINS=none (~555 s each)
+  #   sqlite   x2 shards of the suite on SQLite, then with REAM_PLUGINS=none (~540 s each)
+  #            These three were one `suite` job of four shards, each running five steps in turn: 16-21 min on a
+  #            quiet runner, 20-32 busy (run 1606). `.forgejo/scripts/suite-shards.sh` holds their counts and
+  #            what each runs, and `check` proves every test is in one shard of each kind.
   #   browser  x7 shards of the browser tests, ~400 s of test work each (.forgejo/scripts/browser-shards.sh)
   #   test     a gate: green only when all of the above are. `core-lock` needs it, and
   #            `core-lock` is the check homelab's CI watcher judges; it keeps the name `test` for
   #            continuity and now means "every test job passed".
-  # Fourteen slots (lint 3, suite 4, browser 7) plus `prior-pass` and the gate (each holds one for seconds) per run; a push to main whose tree already passed on a ci/ branch
-  # runs none of the fourteen (`prior-pass`, below); the pool has 20 shared by the house.
+  # Nineteen slots (lint 3, scaling 3, postgres 4, sqlite 2, browser 7) plus `prior-pass` and the gate (each holds one for
+  # seconds) per run, at most twenty; a push to main whose tree already passed on a ci/ branch runs none of the
+  # nineteen (`prior-pass`, below); the pool has 20 shared by the house. The two lint legs that end first (the
+  # runner-guard one at ~2.5 min, `rest` at ~4) free their slots early.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
   # Asks whether a `ci/*` run already passed the whole gate for this exact git tree (runcove-5t3oj.208:
   # we land on main by fast-forward, so main's own re-run proves nothing new). Only on a push to main can
@@ -150,24 +156,34 @@ jobs:
           REAM_BROWSER: /nonexistent/browser
         run: .forgejo/scripts/browser-shards.sh check
 
-  suite:
+      # Likewise the suite's three kinds (scaling, postgres, sqlite): each test in exactly one shard of each, and
+      # the three jobs' matrices are the script's counts. Collects the suite twice, no browser needed.
+      - name: suite shards cover every test
+        if: matrix.part == 'rest'
+        env:
+          REAM_BROWSER: /nonexistent/browser
+        run: .forgejo/scripts/suite-shards.sh check
+
+  scaling:
+    # The timing comparisons (tests marked `scaling`, which catch ReDoS in the secret scan), serially, dealt out
+    # one by one by seconds (suite-shards.sh; REAM_TEST_SHARD_BY=time, `ITEM_SECONDS` and `FILE_SECONDS` in
+    # tests/conftest.py): ~400 s of tests a shard, 3 shards (run 1606: ~300 s of them a shard of four). They skip in
+    # parallel runs, where other workers share the 2 CPUs and make the 8x page look slower than it is. The
+    # Postgres service stays: a scaling test may open a database through conftest's fixtures, and starting one
+    # here by other means is not available on this runner. Workloads are unchanged.
     runs-on: docker-light
-    # Each shard is a quarter of: scaling tests (20 min in all, serial), the suite on Postgres
-    # (21 min), on SQLite (10 min), and both under REAM_PLUGINS=none (17 and 11 min), as measured on
-    # run 1596 with 2 workers: about 20 min a shard. 45 leaves room for a slow runner (a 36 min
-    # Postgres suite on 6 Dec 2026, and a runner at 1/10 of contested CPU on 25 Nov 2026 that cut
-    # a 40 min job off at 98%).
-    timeout-minutes: 45
+    timeout-minutes: 30
     needs: prior-pass
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     strategy:
       fail-fast: false
       matrix:
-        # To change the count, change this list and the `/4` of every REAM_TEST_SHARD below together.
-        shard: [1, 2, 3, 4]
+        # To change the count, change this list and COUNT_scaling in .forgejo/scripts/suite-shards.sh
+        # together (`suite-shards.sh check-ci`, in the `lint (rest)` job, fails if they differ).
+        shard: [1, 2, 3]
     env:
       # The browser tests run in the `browser` jobs. Name no browser here (an explicit path
-      # that is no file means "none"), so these parallel runs never find one.
+      # that is no file means "none"), so these runs never find one.
       REAM_BROWSER: /nonexistent/browser
     services:
       postgres:
@@ -202,7 +218,74 @@ jobs:
 
       - run: uv sync --frozen --all-extras
 
-      # Assert the premise of the core-bare steps, positively: no plug-in entry point in either
+      - name: scaling tests
+        env:
+          # connect_timeout=30: production keeps its 5 s bound (db.py), but this
+          # service shares the runner's CPUs with the workers, and on a loaded host a new backend took
+          # longer than 5 s to fork (29 Sep 2026, three ConnectionTimeouts in an otherwise green run).
+          PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
+          # This service container exists only for this job, so the tests may
+          # turn its commit flushes off (tests/conftest.py, _declared_throwaway).
+          REAM_TEST_PG_THROWAWAY: "1"
+        run: .forgejo/scripts/suite-shards.sh run scaling ${{ matrix.shard }}
+
+  postgres:
+    # The suite on Postgres, then again with REAM_PLUGINS=none (core-bare: core stands alone, no plug-in
+    # loaded), 4 shards of ~555 s of tests (run 1606: ~310 s and ~245 s a shard of four, two workers). Every n-th test of
+    # the sorted list (suite-shards.sh; REAM_TEST_SHARD_BY unset = item), so a slow family spreads. A step
+    # that fails does not hide the one after it (`success() || failure()`), so one run shows every red.
+    # -n auto, capped at 2: the slot gives each job 2 CPUs and ~1 GiB while xdist counts the whole machine's cores,
+    # and more workers only queue behind each other and the Postgres service, and past the memory cap get killed
+    # (19 Nov 2026: -9 kills at 5 workers). Each worker has its own database (artifacts_test_<worker>) on this
+    # job's one Postgres service. --durations=30 prints the slowest tests.
+    runs-on: docker-light
+    timeout-minutes: 45
+    needs: prior-pass
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    strategy:
+      fail-fast: false
+      matrix:
+        # To change the count, change this list and COUNT_postgres in .forgejo/scripts/suite-shards.sh
+        # together (`suite-shards.sh check-ci`, in the `lint (rest)` job, fails if they differ).
+        shard: [1, 2, 3, 4]
+    env:
+      # The browser tests run in the `browser` jobs. Name no browser here (an explicit path
+      # that is no file means "none"), so these runs never find one.
+      REAM_BROWSER: /nonexistent/browser
+    services:
+      postgres:
+        image: postgres:18@sha256:e754b839f447639b7004895f4d8a4bfcb4e9dbe3a1bc035f27f646562a16fd61
+        env:
+          # No password literal anywhere: trust auth is fine for a service container
+          # that exists only for the length of this job, on a network nothing else
+          # can reach.
+          POSTGRES_HOST_AUTH_METHOD: trust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # The postgres service container has no declared HEALTHCHECK, so Actions
+      # starts it and moves straight on -- nothing here waits for it to accept
+      # connections. This loop is that wait: plain python3 (present on this
+      # runner image; see docs/services/forge/readme.md), no extra dependency.
+      - name: wait for postgres
+        run: |
+          for i in $(seq 1 30); do
+            python3 -c "import socket; socket.create_connection(('postgres', 5432), timeout=1).close()" \
+              && exit 0
+            sleep 1
+          done
+          echo "postgres never became reachable on port 5432" >&2
+          exit 1
+
+      # A pinned uv release, checked against a sha256 written in the guard script.
+      - name: install uv
+        run: |
+          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - run: uv sync --frozen --all-extras
+
+      # Assert the premise of the core-bare step, positively: no plug-in entry point in either
       # group is installed. A run that "passed" with a plug-in present would prove nothing.
       - name: no plug-in installed
         run: |
@@ -217,76 +300,79 @@ jobs:
           print("core-bare: 0 plug-in entry points")
           PY
 
-      # How each step is cut (tests/conftest.py, _select_shard): REAM_TEST_SHARD=i/n keeps shard i of n.
-      # The parallel steps below keep every n-th test of the sorted list (REAM_TEST_SHARD_BY unset =
-      # item), so a slow family spreads over the shards; the scaling step is cut by seconds instead
-      # (REAM_TEST_SHARD_BY=time, described at that step). A step that fails
-      # does not hide the ones after it (`success() || failure()`), so one run shows every red.
-      # -n auto, capped at 2: the runner slot gives each job 2 CPUs and ~1 GiB while xdist counts the
-      # whole machine's cores, and more workers only queue behind each other and the Postgres service,
-      # and past the slot's memory cap get killed (19 Nov 2026: -9 kills at 5 workers). Each worker
-      # has its own database (artifacts_test_<worker>) on this job's one Postgres service.
-      # --durations=30 prints the slowest tests, so the next cut can be chosen from a log.
-
-      # The timing comparisons (tests marked `scaling`), serially: they skip in the parallel runs,
-      # where other workers share the 2 CPUs and make the 8x page look slower than it is. Each
-      # test times its own pages (scalecheck.py keeps no state between tests), so the tests are
-      # dealt out one by one, longest first to the shard with the least seconds so far
-      # (REAM_TEST_SHARD_BY=time; `ITEM_SECONDS` and `FILE_SECONDS` in tests/conftest.py, from run
-      # 1602's --durations=30). In run 1602, cut by file, the step took 3, 1, 16 and 2 min on
-      # the four shards (the third shard's job took 33.5 min in all: test_htmlbound.py alone is
-      # ~14 min); by those tables each shard gets about 300 s (5 min) of tests, estimated, not yet run.
-      - name: scaling tests
-        env:
-          REAM_TEST_SHARD: ${{ matrix.shard }}/4
-          REAM_TEST_SHARD_BY: time
-          REAM_TEST_SHARD_MARK: scaling
-          PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
-          REAM_TEST_PG_THROWAWAY: "1"
-        run: uv run pytest -q -n0 -m scaling -rs -p no:cacheprovider --durations=30
-
       - name: tests on Postgres
-        if: success() || failure()
         env:
-          REAM_TEST_SHARD: ${{ matrix.shard }}/4
           # connect_timeout=30: production keeps its 5 s bound (db.py), but this
-          # service shares the runner's CPUs with the workers, and on a
-          # loaded host a new backend took longer than 5 s to fork (29 Sep
-          # 2026, three ConnectionTimeouts in an otherwise green run).
+          # service shares the runner's CPUs with the workers, and on a loaded host a new backend took
+          # longer than 5 s to fork (29 Sep 2026, three ConnectionTimeouts in an otherwise green run).
           PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
           # This service container exists only for this job, so the tests may
           # turn its commit flushes off (tests/conftest.py, _declared_throwaway).
           REAM_TEST_PG_THROWAWAY: "1"
-        run: uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=30
+        run: .forgejo/scripts/suite-shards.sh run postgres ${{ matrix.shard }}
 
-      # The same suite on SQLite (the SQLite switch, slice 5): one database file
-      # per worker, no server; tests marked postgres_only are skipped.
-      - name: tests on SQLite
-        if: success() || failure()
-        env:
-          REAM_TEST_SHARD: ${{ matrix.shard }}/4
-          REAM_TEST_DB: sqlite
-        run: uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=30
-
-      # core-bare (core-and-plugins design 7.3, slice 7b part 5): the whole core suite with no
-      # plug-in loaded (REAM_PLUGINS=none), on Postgres and on SQLite, so core is proven to stand
-      # alone for anyone who runs it. Its own job until runcove-5t3oj.208.
       - name: core suite on Postgres
         if: success() || failure()
         env:
-          REAM_TEST_SHARD: ${{ matrix.shard }}/4
-          REAM_PLUGINS: none
+          # connect_timeout=30: production keeps its 5 s bound (db.py), but this
+          # service shares the runner's CPUs with the workers, and on a loaded host a new backend took
+          # longer than 5 s to fork (29 Sep 2026, three ConnectionTimeouts in an otherwise green run).
           PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
+          # This service container exists only for this job, so the tests may
+          # turn its commit flushes off (tests/conftest.py, _declared_throwaway).
           REAM_TEST_PG_THROWAWAY: "1"
-        run: uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=30
+        run: .forgejo/scripts/suite-shards.sh run postgres ${{ matrix.shard }} core
+
+  sqlite:
+    # The suite on SQLite (one database file per worker, no server; tests marked postgres_only are skipped),
+    # then again with REAM_PLUGINS=none, 2 shards of ~540 s of tests (run 1606: ~140 s and ~130 s a shard of four).
+    # No Postgres service: neither step sets PG_TEST_DSN, as before. See `postgres` for how the work is dealt.
+    runs-on: docker-light
+    timeout-minutes: 45
+    needs: prior-pass
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    strategy:
+      fail-fast: false
+      matrix:
+        # To change the count, change this list and COUNT_sqlite in .forgejo/scripts/suite-shards.sh
+        # together (`suite-shards.sh check-ci`, in the `lint (rest)` job, fails if they differ).
+        shard: [1, 2]
+    env:
+      # The browser tests run in the `browser` jobs. Name no browser here (an explicit path
+      # that is no file means "none"), so these runs never find one.
+      REAM_BROWSER: /nonexistent/browser
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # A pinned uv release, checked against a sha256 written in the guard script.
+      - name: install uv
+        run: |
+          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - run: uv sync --frozen --all-extras
+
+      # Assert the premise of the core-bare step, positively: no plug-in entry point in either
+      # group is installed. A run that "passed" with a plug-in present would prove nothing.
+      - name: no plug-in installed
+        run: |
+          uv run python - <<'PY'
+          from importlib import metadata
+          found = [
+              ep.name
+              for group in ("ream.plugins", "artifacts.plugins")
+              for ep in metadata.entry_points(group=group)
+          ]
+          assert found == [], f"plug-ins installed: {found}"
+          print("core-bare: 0 plug-in entry points")
+          PY
+
+      - name: tests on SQLite
+        run: .forgejo/scripts/suite-shards.sh run sqlite ${{ matrix.shard }}
 
       - name: core suite on SQLite
         if: success() || failure()
-        env:
-          REAM_TEST_SHARD: ${{ matrix.shard }}/4
-          REAM_PLUGINS: none
-          REAM_TEST_DB: sqlite
-        run: uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=30
+        run: .forgejo/scripts/suite-shards.sh run sqlite ${{ matrix.shard }} core
 
   # The browser tests, in jobs of their own (runcove-5t3oj.206), cut over seven slots by
   # .forgejo/scripts/browser-shards.sh (runcove-5t3oj.208). Run serially they took 42-68 min, 27 of
@@ -361,7 +447,7 @@ jobs:
   # What `core-lock` waits for (the check homelab's CI watcher judges; the name `test` is kept for continuity): green
   # only when every test job is. `always()` so it reports red, not skipped, when one of them fails.
   test:
-    needs: [prior-pass, lint, suite, browser]
+    needs: [prior-pass, lint, scaling, postgres, sqlite, browser]
     runs-on: docker-light
     timeout-minutes: 5
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && always()"
@@ -375,14 +461,18 @@ jobs:
           PRIOR: ${{ needs.prior-pass.result }}
           SKIP: ${{ needs.prior-pass.outputs.skip }}
           LINT: ${{ needs.lint.result }}
-          SUITE: ${{ needs.suite.result }}
+          SCALING: ${{ needs.scaling.result }}
+          POSTGRES: ${{ needs.postgres.result }}
+          SQLITE: ${{ needs.sqlite.result }}
           BROWSER: ${{ needs.browser.result }}
         run: |
-          echo "prior-pass=$PRIOR skip=$SKIP lint=$LINT suite=$SUITE browser=$BROWSER"
+          echo "prior-pass=$PRIOR skip=$SKIP lint=$LINT scaling=$SCALING postgres=$POSTGRES sqlite=$SQLITE browser=$BROWSER"
           if [ "$PRIOR" = success ] && [ "$SKIP" = true ]; then
-            [ "$LINT" = skipped ] && [ "$SUITE" = skipped ] && [ "$BROWSER" = skipped ]
+            [ "$LINT" = skipped ] && [ "$SCALING" = skipped ] && [ "$POSTGRES" = skipped ] \
+              && [ "$SQLITE" = skipped ] && [ "$BROWSER" = skipped ]
           else
-            [ "$LINT" = success ] && [ "$SUITE" = success ] && [ "$BROWSER" = success ]
+            [ "$LINT" = success ] && [ "$SCALING" = success ] && [ "$POSTGRES" = success ] \
+              && [ "$SQLITE" = success ] && [ "$BROWSER" = success ]
           fi
 
   # No `needs:` -- the image builds while the tests run. An image whose tests fail
