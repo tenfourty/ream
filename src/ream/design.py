@@ -11,13 +11,15 @@ than sampled from a screenshot: page rgb(252,252,251), ink rgb(11,11,11), muted
 rgb(137,135,129), hairline rgba(11,11,11,.1). The ACCENT stays the homelab teal: every
 template on this service shares it (`templates/_shared.css` uses the same names), and
 swapping it here would leave the gallery and the pages it frames looking like two
-different products.
+different products. The pages' own `:root` blocks (`templates/_shared.css`) take the names
+the two share from this table, written in by `sync_shared_css`, so the two cannot drift.
 
 Only values that recur exactly are named. A one-off spacing or an off-scale size stays a
 literal in its rule; folding those onto the scale would change the look, which this table
 was built not to do.
 """
 
+import re
 from typing import NamedTuple
 
 COLOUR = "colour"  # an install may set it, in each scheme (theme.py)
@@ -37,7 +39,10 @@ VALUES: tuple[Value, ...] = (
     # Colours.
     Value("paper", "#fcfcfb", "#141619", "the page behind everything", kind=COLOUR),
     Value("ink", "#0b0b0b", "#e9eae4", "body text", kind=COLOUR),
-    Value("muted", "#898781", "#989a90", "secondary text", kind=COLOUR),
+    # Darkened from claude.ai's own #898781 (3.5:1 on --paper, 3.6:1 on --card) to the
+    # least that is WCAG AA, 4.5:1 on both surfaces (docs/decisions.md, 8 Dec 2026); the
+    # dark value already clears it (6.4:1 on --paper, 5.8:1 on --card).
+    Value("muted", "#76756f", "#989a90", "secondary text", kind=COLOUR),
     Value("card", "#fff", "#1c1f23", "a card, panel or dialog", kind=COLOUR),
     # A box set INTO the page rather than lifted off it: the connect page's prompt to
     # copy. A step from --paper in each theme (darker in light, lighter in dark), so it
@@ -213,6 +218,68 @@ ROOT_CSS = (
     + _block([(v.name, v.dark) for v in VALUES if v.dark is not None])
     + "\n}}\n"
 )
+
+
+# The names `templates/_shared.css` shares with the gallery: its `:root` blocks carry these
+# values from this table (docs/decisions.md, "Theming: one standard colour set"). The rest
+# of a page's tokens (`--wait`, `--bar`, `--bar-soft`, `--rule`) are the page's own.
+PAGE_SHARED = (
+    "paper",
+    "ink",
+    "muted",
+    "card",
+    "line",
+    "accent",
+    "accent-soft",
+    "accent-ink",
+    "ok",
+    "now",
+    "shadow",
+    "display",
+    "sans",
+    "mono",
+)
+
+_TOKENS = (
+    (
+        "/* ==== design tokens ({scheme}): generated from design.py by"
+        " scripts/sync-templates.py, do not edit ==== */"
+    ),
+    "/* ==== design tokens end ==== */",
+)
+_TOKEN_SPAN = re.compile(
+    r"(?P<indent>[ \t]*)/\* ==== design tokens \((?P<scheme>light|dark)\):[^\n]*\n"
+    r".*?[ \t]*/\* ==== design tokens end ==== \*/",
+    re.DOTALL,
+)
+
+
+def page_tokens(scheme: str, indent: str = "    ") -> str:
+    """The shared token declarations of one scheme, between their two marker comments, as
+    they stand in `_shared.css`: every name of `PAGE_SHARED` in light, the ones with their
+    own dark value in dark."""
+    pairs = [
+        (n, getattr(BY_NAME[n], scheme))
+        for n in PAGE_SHARED
+        if scheme == "light" or BY_NAME[n].dark is not None
+    ]
+    lines = [_TOKENS[0].format(scheme=scheme)]
+    lines += [f"--{name}:{value};" for name, value in pairs]
+    lines.append(_TOKENS[1])
+    return "\n".join(indent + line for line in lines)
+
+
+def sync_shared_css(text: str) -> str:
+    """`_shared.css` with both generated token spans rewritten from this table. Both spans
+    must be there, once each: a file that lost one fails here rather than passing unsynced."""
+    spans = [m.group("scheme") for m in _TOKEN_SPAN.finditer(text)]
+    if sorted(spans) != ["dark", "light"]:
+        raise ValueError(
+            f"_shared.css needs one light and one dark token span, has {spans}"
+        )
+    return _TOKEN_SPAN.sub(
+        lambda m: page_tokens(m.group("scheme"), m.group("indent")), text
+    )
 
 
 def markdown_table() -> str:

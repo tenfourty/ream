@@ -1,6 +1,6 @@
 # Theming: an install gives Ream its own look (design, 8 Dec 2026)
 
-Tracker: runcove-5t3oj.89. Status: design; slices 1, 2 and 4 built; questions 1, 2 and 4 answered (a). Lines marked
+Tracker: runcove-5t3oj.89. Status: design; slices 1, 2, 3 and 4 built; questions 1, 2 and 4 answered (a). Lines marked
 *unverified* were not read when this was written.
 
 ## Decision
@@ -79,10 +79,10 @@ New `src/ream/theme.py`: parse, checks, `css()`; loaded once, held as module sta
   `import` or a newline is refused.
 - A file over 32 KiB.
 - Contrast (WCAG AA) on the effective values per scheme, alpha composited over the surface: 4.5:1
-  for `ink` on `paper`/`card`, `accent-ink` on `paper`/`card`, `on-accent` and `on-chosen` on
-  `accent`; 3:1 for `muted` on `paper`/`card`, `accent` on `paper`, `bar` on `paper`/`card`. A test
-  asserts the standard look passes its own floors (the standard `muted` on `paper` is about 3.5:1 by
-  hand: question 1).
+  for `ink` and `muted` on `paper`/`card`, `accent-ink` on `paper`/`card`, `on-accent` and
+  `on-chosen` on `accent`; 3:1 for `accent` on `paper` and `bar` on `paper`/`card`. A test asserts
+  the standard look passes its own floors (the standard `muted` was about 3.5:1 on `paper`, so
+  question 1 (a) raised it to 4.5:1, and the floor with it).
 
 **Failure rule:** a bad or unreadable theme stops start-up, naming keys and reasons. No fallback: a
 silent fallback leaves the operator believing the install is branded. `artifacts-admin theme-check
@@ -133,7 +133,9 @@ the theme is the operator's, as `agents.set_person` is; no agent sets it.
    contrast, unknown and locked keys, standard look passes).
 2. **Gallery:** `theme.css()` in `_CSS`, the start-up check (*unverified*: `serve.py`), tests that
    a theme appears and CSP is unchanged.
-3. **Pages:** `--sans` in `_shared.css`, the block in `shared_css()` and `body()`, templates
+3. **Pages (built, with question 1 (a): the shared names in `_shared.css` are generated from `design.py`
+   by `scripts/sync-templates.py`, `muted` raised to AA, the `muted` floor now 4.5:1; `--mono` also
+   replaces the hard-coded code stack, `--sans` the two sans ones):** `--sans` in `_shared.css`, the block in `shared_css()` and `body()`, templates
    re-synced; a golden that no-theme `/_shared.css` is byte-identical; themed ETag and 304. If
    question 1 is (a), the shared names in `_shared.css` are generated from `design.py` here.
 4. **Agent twin:** `GET /api/v1/theme`, `get_theme`, `ream theme`, the onboarding sentence.

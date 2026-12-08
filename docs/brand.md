@@ -77,8 +77,14 @@ another refuses a raw colour or font stack in the gallery's rules.
 - Spacing names count tenths of a rem (`--space-35` is `.35rem`, `--space-10` is `1rem`):
   the margin, padding and gap steps used ten times or more. Other spacings, positions,
   radii and line heights are left as literals.
+- Pages share the standard set. The pages' own token blocks (`src/ream/templates/_shared.css`,
+  inlined in every template and linked as `/_shared.css`) take `--paper --ink --muted --card
+  --line --accent --accent-soft --accent-ink --ok --now --shadow --display --sans --mono` from
+  this table: `scripts/sync-templates.py` writes them in, and `tests/test_theme_pages.py` fails
+  if the two disagree. `--wait`, `--bar`, `--bar-soft` and `--rule` are the pages' own. The
+  standard `--muted` meets WCAG AA (4.5:1) on `--paper` and `--card` in both schemes.
 - "Themable" says what an install's theme file may set (`REAM_THEME_FILE`, slice 1 of
-  `docs/agent/specs/2026-12-08-theming-design.md`: validated, not yet applied): a `colour`
+  `docs/agent/specs/2026-12-08-theming-design.md`: applied to the gallery and to pages): a `colour`
   in each scheme, a `font` stack, or `no`. `sans` also sets `--sans-system` and
   `--sans-short`, and `mono` also sets `--mono-short`.
 
@@ -86,7 +92,7 @@ another refuses a raw colour or font stack in the gallery's rules.
 |---|---|---|---|---|
 | `--paper` | `#fcfcfb` | `#141619` | the page behind everything | colour |
 | `--ink` | `#0b0b0b` | `#e9eae4` | body text | colour |
-| `--muted` | `#898781` | `#989a90` | secondary text | colour |
+| `--muted` | `#76756f` | `#989a90` | secondary text | colour |
 | `--card` | `#fff` | `#1c1f23` | a card, panel or dialog | colour |
 | `--well` | `#f5f5f4` | `#1c1f23` | a box set into the page | colour |
 | `--line` | `rgba(11,11,11,.1)` | `#2b2e34` | hairlines and borders | colour |

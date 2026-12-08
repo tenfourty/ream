@@ -29,7 +29,7 @@ import functools
 import hashlib
 from pathlib import Path
 
-from ream import textvars
+from ream import textvars, theme
 
 DIR = Path(__file__).resolve().parent / "templates"
 
@@ -83,11 +83,21 @@ def raw(name: str) -> str:
     return (DIR / f"{name}.html").read_text(encoding="utf-8")
 
 
+# The line that ends the shared block in every template (`scripts/sync-templates.py`).
+SHARED_END = "/* ==== shared: end ==== */"
+
+
 def body(name: str) -> str:
     """One template as it is served: the file with the deployment's words filled in (owner,
-    gallery link, footer; `textvars`). Rendered per call, because the settings are read at call
-    time; the cost is one regex pass over 20 KB."""
-    return textvars.render(raw(name))
+    gallery link, footer; `textvars`), and the install's theme block (`theme.css()`, empty
+    with no theme) right after the shared block, so it follows the standard tokens. The files
+    on disk carry no theme. Rendered per call, because the settings are read at call time;
+    the cost is one regex pass over 20 KB."""
+    text = textvars.render(raw(name))
+    block = theme.css()
+    if block:
+        text = text.replace(SHARED_END, SHARED_END + "\n" + block.rstrip("\n"), 1)
+    return text
 
 
 def shared_css() -> tuple[str, str]:
@@ -104,11 +114,17 @@ def shared_css() -> tuple[str, str]:
     the stylesheet and a page that inlines the block are looking at one source
     -- which is the only version of this worth having.
 
+    With a theme (`REAM_THEME_FILE`) the theme's token block follows the standard sheet, so a
+    page that links this stylesheet takes the install's look within the cache time; with none
+    the text is the file's, byte for byte, and the ETag is the same one.
+
     Rendered per call (the owner's name is in its comments); the file ships inside the image
     and cannot change under a running pod. The ETag is content-derived, so a pod serving new CSS
     answers a stale revalidation with 200 and the rest with 304.
     """
-    css = textvars.render((DIR / "_shared.css").read_text(encoding="utf-8"))
+    css = (
+        textvars.render((DIR / "_shared.css").read_text(encoding="utf-8")) + theme.css()
+    )
     digest = hashlib.sha256(css.encode("utf-8")).hexdigest()[:16]
     return css, f'"{digest}"'
 

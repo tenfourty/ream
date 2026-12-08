@@ -13,7 +13,10 @@ the region each template marks off:
     ...
     /* ==== shared: end ==== */
 
-Run it after editing `_shared.css`, or after adding a template. Then run
+`_shared.css` itself is half generated: the token values the gallery and the pages share are
+written into its two `design tokens` spans from `src/ream/design.py` (one set of standard
+values), so this script writes those first, then splices the result. Run it after editing
+`design.py` or `_shared.css`, or after adding a template. Then run
 `pytest tests/test_templates.py`, which fails if any checked-in file has drifted
 from what this script would write — so a template edited by hand and not synced
 is caught, not shipped.
@@ -36,6 +39,9 @@ END = "/* ==== shared: end ==== */"
 
 REPO = Path(__file__).resolve().parent.parent
 CANON = REPO / "src" / "ream" / "templates"
+sys.path.insert(0, str(REPO / "src"))
+
+from ream import design
 
 
 def templates() -> list[Path]:
@@ -73,9 +79,18 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    shared = (CANON / "_shared.css").read_text(encoding="utf-8")
+    current_shared = (CANON / "_shared.css").read_text(encoding="utf-8")
+    shared = design.sync_shared_css(current_shared)
     stale: list[str] = []
     written = 0
+    if shared != current_shared:
+        if args.check:
+            stale.append(
+                "src/ream/templates/_shared.css: design tokens differ from design.py"
+            )
+        else:
+            (CANON / "_shared.css").write_text(shared, encoding="utf-8")
+            written += 1
 
     for path in templates():
         current = path.read_text(encoding="utf-8")

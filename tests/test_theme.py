@@ -358,8 +358,12 @@ def test_the_standard_look_passes_its_own_floors():
     assert len(rows) == 2 * len(theme.CHECKS)
     assert [r for r in rows if not r.ok] == []
     by = {(r.scheme, r.fg, r.bg): r.ratio for r in rows}
-    # the one thin margin: the standard muted on paper is about 3.5:1 (spec, question 1)
-    assert 3.4 < by["light", "muted", "paper"] < 3.6
+    # the one thin margin: the standard muted was 3.5:1 on paper; question 1 (a) raised it
+    # to AA, so it is the least darkening that clears 4.5:1 on paper and card
+    for scheme in ("light", "dark"):
+        for surface in ("paper", "card"):
+            assert by[scheme, "muted", surface] >= 4.5
+    assert by["light", "muted", "paper"] < 4.6
     assert theme.check(OK.encode())[1] == []
 
 
@@ -377,7 +381,7 @@ def test_a_theme_of_low_contrast_is_refused_per_scheme_naming_the_pair():
         "contrast: dark muted on paper",
         "contrast: dark muted on card",
     ]
-    assert "below the 3:1 floor" in problems[0]
+    assert "below the 4.5:1 floor" in problems[0]
 
 
 def test_the_floors_hold_for_each_pair():
