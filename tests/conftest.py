@@ -515,6 +515,71 @@ def _skip_scaling_under_xdist(config, items) -> None:
             item.add_marker(skip)
 
 
+def shard_of(
+    nodeids: list[str], index: int, count: int, by: str = "item"
+) -> list[bool]:
+    """Which of `nodeids` shard `index` of `count` (1-based) runs; the shards partition them.
+
+    `by="item"`: ids sorted, every `count`-th one, so the members of one parametrized
+    family (and a file's slow tests) spread over the shards. `by="file"`: files sorted,
+    every `count`-th file, for tests whose items must run in one process together (the
+    `scaling` timing pairs). Deterministic, so every xdist worker keeps the same items."""
+    if count < 1 or not 1 <= index <= count:
+        raise ValueError(f"shard {index}/{count} is not a shard")
+    if by == "file":
+        files = sorted({n.split("::", 1)[0] for n in nodeids})
+        mine = {f for k, f in enumerate(files) if k % count == index - 1}
+        return [n.split("::", 1)[0] in mine for n in nodeids]
+    if by != "item":
+        raise ValueError(f"REAM_TEST_SHARD_BY is 'item' or 'file', not {by!r}")
+    rank = {n: k for k, n in enumerate(sorted(set(nodeids)))}
+    return [rank[n] % count == index - 1 for n in nodeids]
+
+
+def _select_shard(config, items) -> None:
+    """CI splits one suite over several jobs (runcove-5t3oj.208): `REAM_TEST_SHARD=i/n`
+    keeps shard i of n (env, not an option, so xdist workers and any rootdir read it the
+    same); `REAM_TEST_SHARD_BY=file` splits by file. Unset: nothing changes. The summary line
+    says which shard ran, so a log shows the split."""
+    spec = os.environ.get("REAM_TEST_SHARD", "")
+    if not spec:
+        return
+    index, _, count = spec.partition("/")
+    # REAM_TEST_SHARD_MARK=scaling: rank only the tests with that mark (the step that
+    # runs `-m scaling` keeps no others), so its few files spread over the shards.
+    mark = os.environ.get("REAM_TEST_SHARD_MARK", "")
+    pool = [i for i in items if not mark or mark in i.keywords]
+    kept = {
+        i.nodeid
+        for i, k in zip(
+            pool,
+            shard_of(
+                [i.nodeid for i in pool],
+                int(index),
+                int(count),
+                os.environ.get("REAM_TEST_SHARD_BY", "item"),
+            ),
+            strict=True,
+        )
+        if k
+    }
+    pooled = {i.nodeid for i in pool}
+    keep = [i.nodeid in kept or i.nodeid not in pooled for i in items]
+    gone = [i for i, k in zip(items, keep, strict=True) if not k]
+    if gone:
+        config.hook.pytest_deselected(items=gone)
+    items[:] = [i for i, k in zip(items, keep, strict=True) if k]
+
+
+def pytest_report_header(config) -> str | None:
+    spec = os.environ.get("REAM_TEST_SHARD", "")
+    return (
+        f"shard: {spec} by {os.environ.get('REAM_TEST_SHARD_BY', 'item')}"
+        if spec
+        else None
+    )
+
+
 def pytest_xdist_auto_num_workers(config) -> int | None:
     """`-n auto` means one worker per CPU the process may run on, not one per
     physical core (xdist's default, with psutil installed). Most of a test's
@@ -544,7 +609,8 @@ def pytest_collection_modifyitems(config, items) -> None:
     on its own. Serially, and in every test's own terms, nothing changes: the
     same tests, the same fixtures; only the order across files. Every worker
     computes the same order, as xdist requires. Tests marked `scaling` skip there
-    first (`_skip_scaling_under_xdist`)."""
+    first (`_skip_scaling_under_xdist`). A CI shard (`REAM_TEST_SHARD`) is cut first."""
+    _select_shard(config, items)
     _skip_scaling_under_xdist(config, items)
     workers = getattr(config, "workerinput", {}).get("workercount")
     if not workers or workers < 2:
