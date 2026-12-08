@@ -105,7 +105,7 @@ def test_the_connect_code_boxes_take_their_ground_and_text_from_values():
 
 
 def test_the_icon_carries_the_mark_colours_as_values():
-    light, dark = logo.CSS.split("@media (prefers-color-scheme:dark)", 1)
+    light, dark = logo.css().split("@media (prefers-color-scheme:dark)", 1)
     for name in ("mark-ink", "mark-lift"):
         assert design.light(name) in light and design.dark(name) in dark
 

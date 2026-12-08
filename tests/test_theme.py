@@ -295,11 +295,6 @@ def test_a_key_in_the_wrong_table_says_where_it_goes():
     ]
 
 
-def test_the_mark_is_refused_until_it_is_built():
-    problems = _problems(OK.encode() + b'[mark]\nfile = "acme-mark.svg"\n')
-    assert len(problems) == 1 and "'mark' is not supported yet" in problems[0]
-
-
 def test_unknown_top_level_schema_and_name_are_refused():
     assert any("'colours'" in p for p in _problems(OK.encode() + b"colours = 1\n"))
     for head in (b"", b"schema = 2\n", b'schema = "1"\n', b"schema = true\n"):

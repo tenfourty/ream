@@ -147,3 +147,48 @@ another refuses a raw colour or font stack in the gallery's rules.
 | `--space-7` | `.7rem` | same | spacing | no |
 | `--space-75` | `.75rem` | same | spacing | no |
 | `--space-10` | `1rem` | same | spacing | no |
+
+## Theming an install
+
+An install may give Ream its own look with a theme file (`REAM_THEME_FILE`; design
+`docs/agent/specs/2026-12-08-theming-design.md`). The colours and fonts are set in the tables
+above; this part says how it may replace the mark. The product name is not part of a theme: it
+stays `REAM_PRODUCT`'s.
+
+### The mark
+
+A theme may replace the Ream mark entirely (`docs/decisions.md`, 8 Dec 2026), in the gallery's
+bar and in the browser-tab icon. It is a `[mark]` table in the theme file:
+
+```toml
+[mark]
+file = "acme-mark.svg"          # required: the drawing for 32 px and up
+small = "acme-mark-small.svg"   # optional: the drawing for sizes below 32 px
+```
+
+- Both are paths relative to the theme file, inside its directory (no absolute path, no `..`).
+  With no `small`, `file` is used everywhere; with one, `small` is the way back in the bar and
+  the tab icon, and `file` is the wall's mark. The same rule as the standard mark: the large
+  drawing is for 32 px and up, so make `small` if yours does not read below that.
+- Each file is checked at start-up and by `artifacts-admin theme-check FILE`, with every other
+  problem of the theme listed together. A bad drawing stops start-up like any bad theme: there is
+  no fallback to the Ream mark.
+- **What an SVG may hold.** At most 16 KiB. Elements `svg g path rect circle ellipse line
+  polyline polygon`. Attributes `d points x y cx cy r rx ry width height viewBox fill stroke
+  stroke-width stroke-linecap stroke-linejoin transform class`, and the `xmlns` declaration on
+  the root, which must be `http://www.w3.org/2000/svg`. The root needs a `viewBox`; its `width`
+  and `height` are ignored (the gallery sizes the mark). `class` may be only `mark-i` or
+  `mark-l`: they take the theme's `mark-ink` fill and `mark-lift` stroke, in the reader's light
+  or dark setting, which is how a drawing follows the theme; a fixed `fill` or `stroke` colour
+  stays as written in both.
+- **What it may not.** Anything else is refused, and the problem names the element or attribute:
+  `style` (element or attribute), `script`, `foreignObject`, `use`, `image`, `on*` handlers, any
+  `href` (`xlink:href` too), `url(` or any function but a colour or a transform in a value, text,
+  a DOCTYPE or entity declaration, a processing instruction, an `id`. Comments are dropped.
+- What is served is never the file's bytes: the drawing is parsed and written out again from
+  what was read, then inlined in each gallery page and in `/favicon.svg`.
+- `/favicon.svg` carries a content-hash `ETag` and answers `304` to a matching
+  `If-None-Match`; a browser keeps the icon for a day. `GET /api/v1/theme` (and the MCP
+  `get_theme`, `ream theme`) say `mark: true` when an install has its own mark; the drawing is
+  not sent.
+- Pages on the content origin never carry the mark, themed or not.

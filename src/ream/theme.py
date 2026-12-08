@@ -22,13 +22,15 @@ import contextlib
 import difflib
 import hashlib
 import json
+import os
 import re
+import stat
 import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from ream import design
+from ream import design, marksvg
 
 SCHEMA = 1
 MAX_BYTES = 32 * 1024  # the file's size cap
@@ -55,7 +57,8 @@ FONT_VARS = {
     "display": ("display",),
     "mono": ("mono", "mono-short"),
 }
-_TOP_KEYS = ("schema", "name", "light", "dark", "fonts")
+_TOP_KEYS = ("schema", "name", "light", "dark", "fonts", "mark")
+_MARK_KEYS = ("file", "small")
 
 _GENERIC = frozenset(
     {
@@ -125,6 +128,21 @@ class Contrast(NamedTuple):
 
 
 @dataclass(frozen=True)
+class Mark:
+    """An install's own mark: `large` for 32 px and up, `small` (optional) for below it.
+    Drawings are validated and re-serialised (`marksvg`); `digest` says which pair this is."""
+
+    large: marksvg.Drawing
+    small: marksvg.Drawing | None = None
+
+    @property
+    def digest(self) -> str:
+        parts = [self.large, self.small or self.large]
+        text = "\0".join(f"{d.viewbox}\0{d.attrs}\0{d.body}" for d in parts)
+        return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+@dataclass(frozen=True)
 class Theme:
     """A validated theme. Values are canonical: rebuilt from what was parsed."""
 
@@ -132,6 +150,7 @@ class Theme:
     light: dict[str, str] = field(default_factory=dict)
     dark: dict[str, str] = field(default_factory=dict)
     fonts: dict[str, str] = field(default_factory=dict)
+    mark: Mark | None = None
 
     def css(self) -> str:
         """One `:root{}` block, then a dark-scheme block shaped like `design.ROOT_CSS`'s.
@@ -339,9 +358,69 @@ def _hints(*, colours: bool) -> dict[str, str]:
     return hints
 
 
-def check(data: bytes) -> tuple[Theme | None, list[str]]:
+def _drawing(
+    base: str | None, key: str, value: object, problems: list[str]
+) -> marksvg.Drawing | None:
+    """The drawing `[mark] <key>` names, a path relative to the theme file (`base` is its
+    directory), or None with what is wrong added to `problems`. Problems never quote the
+    path or the drawing's text."""
+    where = f"[mark] {key}"
+    parts = value.replace("\\", "/").split("/") if isinstance(value, str) else []
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 255
+        or "\0" in value
+        or os.path.isabs(value)
+        or value.startswith(("/", "\\"))
+        or ".." in parts
+        or "" in parts
+    ):
+        problems.append(
+            f"{where}: must be a file name relative to the theme file, inside its directory"
+        )
+        return None
+    if base is None:
+        problems.append(f"{where}: can only be read when the theme comes from a file")
+        return None
+    path = os.path.join(base, value)
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            problems.append(f"{where}: is not a file")
+            return None
+        with open(path, "rb") as handle:
+            data = handle.read(marksvg.MAX_BYTES + 1)
+    except OSError as exc:
+        problems.append(f"{where}: cannot be read ({type(exc).__name__})")
+        return None
+    found, issues = marksvg.check(data)
+    problems.extend(f"{where}: {issue}" for issue in issues)
+    return found
+
+
+def _mark(raw: object, base: str | None, problems: list[str]) -> Mark | None:
+    """The `[mark]` table: `file` (required) and `small` (optional)."""
+    if not isinstance(raw, dict):
+        problems.append("[mark] must be a table")
+        return None
+    start = len(problems)
+    for key in raw:
+        if key not in _MARK_KEYS:
+            problems.append(_unknown("[mark]", key, _MARK_KEYS, {}))
+    if "file" not in raw:
+        problems.append("[mark] file: is required (the drawing for 32 px and up)")
+    large = _drawing(base, "file", raw["file"], problems) if "file" in raw else None
+    small = _drawing(base, "small", raw["small"], problems) if "small" in raw else None
+    if len(problems) > start or large is None:
+        return None
+    return Mark(large, small)
+
+
+def check(data: bytes, base: str | None = None) -> tuple[Theme | None, list[str]]:
     """The theme in `data` and no problems, or None and every problem found. Problems name
-    keys and reasons, never the value that was refused."""
+    keys and reasons, never the value that was refused. `base` is the directory of the file
+    `data` came from: a `[mark]` drawing is a path relative to it, so with none (the bytes
+    alone) a `[mark]` is a problem."""
     if len(data) > MAX_BYTES:
         return None, [f"the file is larger than {MAX_BYTES // 1024} KiB"]
     try:
@@ -356,14 +435,7 @@ def check(data: bytes) -> tuple[Theme | None, list[str]]:
     problems: list[str] = []
     for key in raw:
         if key not in _TOP_KEYS:
-            hint = (
-                {
-                    "mark": "is not supported yet: the mark and favicon come in a later slice"
-                }
-                if key == "mark"
-                else {}
-            )
-            problems.append(_unknown("the file's key", key, _TOP_KEYS, hint))
+            problems.append(_unknown("the file's key", key, _TOP_KEYS, {}))
     version = raw.get("schema")
     if type(version) is not int or version != SCHEMA:  # not 1.0, not True
         problems.append(f"schema must be the whole number {SCHEMA}")
@@ -381,7 +453,8 @@ def check(data: bytes) -> tuple[Theme | None, list[str]]:
         else:
             problems.append(f"[{table}] must be a table")
             tables[table] = {}
-    out = Theme(name=name)
+    out_mark = _mark(raw["mark"], base, problems) if "mark" in raw else None
+    out = Theme(name=name, mark=out_mark)
     invalid: set[tuple[int, str]] = set()
     for scheme, table in enumerate(("light", "dark")):
         for key, value in tables[table].items():
@@ -421,18 +494,21 @@ def check(data: bytes) -> tuple[Theme | None, list[str]]:
 
 
 def check_file(path: str) -> tuple[Theme | None, list[str]]:
-    """`check` of a file, which must be readable and no larger than the cap."""
+    """`check` of a file, which must be readable and no larger than the cap; a `[mark]`
+    drawing is read from beside it."""
     try:
         with open(path, "rb") as handle:
             data = handle.read(MAX_BYTES + 1)
     except OSError as exc:
         return None, [f"cannot be read ({type(exc).__name__})"]
-    return check(data)
+    return check(data, os.path.dirname(os.path.abspath(path)))
 
 
-def parse(data: bytes | str) -> Theme:
-    """A validated theme, or `ThemeError` listing every problem."""
-    theme, problems = check(data.encode("utf-8") if isinstance(data, str) else data)
+def parse(data: bytes | str, base: str | None = None) -> Theme:
+    """A validated theme, or `ThemeError` listing every problem. `base`: see `check`."""
+    theme, problems = check(
+        data.encode("utf-8") if isinstance(data, str) else data, base
+    )
     if theme is None:
         raise ThemeError(problems)
     return theme
@@ -477,8 +553,9 @@ def css() -> str:
 def describe() -> dict:
     """What `GET /api/v1/theme` and the MCP `get_theme` answer: the effective value of every
     themable colour in each scheme and of each font stack (the theme's, else the standard
-    look's), the page stylesheet that carries it, and an `etag` of the whole. With no theme
-    it is the standard look and `name` is None. No file text, only validated values."""
+    look's), the page stylesheet that carries it, whether the install has its own `mark` (a
+    boolean: the drawing is not sent), and an `etag` of the whole. With no theme it is the
+    standard look and `name` is None. No file text, only validated values."""
     theme = active()
     own = theme or Theme()
     body: dict = {
@@ -488,10 +565,15 @@ def describe() -> dict:
         "dark": {k: own.dark.get(k) or standard(k, 1) for k in COLOUR_KEYS},
         "fonts": {k: own.fonts.get(k) or design.light(k) for k in FONT_VARS},
         "stylesheet": "/_shared.css",
+        "mark": own.mark is not None,
     }
     digest = hashlib.sha256(
         json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
     )
+    if (
+        own.mark is not None
+    ):  # the drawing is not in the answer, but a change to it is one
+        digest.update(own.mark.digest.encode())
     body["etag"] = digest.hexdigest()[:32]
     return body
 

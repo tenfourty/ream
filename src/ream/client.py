@@ -3308,7 +3308,8 @@ def build_theme_parser() -> argparse.ArgumentParser:
         prog=prog_name("ream theme"),
         description=(
             "This deployment's look (GET /api/v1/theme): the effective colours of the light "
-            "and dark schemes and the three font stacks, as JSON. With --css, the :root "
+            "and dark schemes, the three font stacks and whether the install has its own mark, as "
+            "JSON. With --css, the :root "
             "block of them an agent can paste into a page; the stylesheet to link instead "
             "is the one the answer names (/_shared.css)."
         ),

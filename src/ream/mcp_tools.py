@@ -748,8 +748,9 @@ def _watches(call: Call, arguments: dict[str, Any]) -> dict:
     description=(
         "The look this Ream install has: the effective colours of the light and dark "
         "schemes, the three font stacks, the page stylesheet that carries them "
-        "(`/_shared.css`: link it to take the look) and an `etag`. With no theme set it "
-        "is the standard look and `name` is null. Read-only: the theme is the operator's. "
+        "(`/_shared.css`: link it to take the look), `mark` (whether the install has its own "
+        "mark in place of Ream's; the drawing is not sent) and an `etag`. With no theme set "
+        "it is the standard look and `name` is null. Read-only: the theme is the operator's. "
         "Not for a page's own colours."
     ),
     read_only=True,

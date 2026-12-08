@@ -1,6 +1,6 @@
 # Theming: an install gives Ream its own look (design, 8 Dec 2026)
 
-Tracker: runcove-5t3oj.89. Status: design; slices 1, 2, 3 and 4 built; questions 1, 2 and 4 answered (a). Lines marked
+Tracker: runcove-5t3oj.89. Status: design; slices 1 to 5 built; questions 1, 2 and 4 answered (a). Lines marked
 *unverified* were not read when this was written.
 
 ## Decision
@@ -123,7 +123,7 @@ the theme is the operator's, as `agents.set_person` is; no agent sets it.
   height viewBox fill stroke stroke-width stroke-linecap stroke-linejoin transform class`; `class`
   only `mark-i`/`mark-l`; 16 KiB cap; no `style`, `script`, `foreignObject`, `use`, `image`, `on*`
   or external `href`. `logo.CSS/ICON/LARGE/SMALL` become functions of the active theme; the
-  favicon route (*unverified*) gets a content ETag.
+  favicon route (`gallery.favicon`) gets a content ETag.
 - Agent pages that hard-code colours do not follow a theme: accepted.
 
 ## Build order (each slice lands alone)
@@ -139,7 +139,7 @@ the theme is the operator's, as `agents.set_person` is; no agent sets it.
    re-synced; a golden that no-theme `/_shared.css` is byte-identical; themed ETag and 304. If
    question 1 is (a), the shared names in `_shared.css` are generated from `design.py` here.
 4. **Agent twin:** `GET /api/v1/theme`, `get_theme`, `ream theme`, the onboarding sentence.
-5. **Mark and favicon:** the SVG validator, `logo.py` as functions, favicon ETag.
+5. **Mark and favicon (built):** the SVG validator (`marksvg.py`), `[mark]` in `theme.py`, `logo.py` as functions of the theme (`css()`, `icon()`, `large()`, `small()`), the favicon's content ETag and 304, `mark` in `describe()`; `docs/brand.md`, "Theming an install".
 6. **Radius tokens**, only if question 3 says so.
 7. **Docs** in the same change as each slice: `brand.md` (Themable column, "Theming an install"),
    `docs/agent/runbooks/theming.md`, an `AGENTS.md` row, a `decisions.md` entry, one line in

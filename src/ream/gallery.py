@@ -17,6 +17,7 @@ a request reaches this app, so the one subject it ever admits is named outright 
 of read from something a request could forge.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -5071,11 +5072,11 @@ def _shell(
     # The way back is an ICON on a page, a labelled pill on the index. On a
     # page the title carries the actions and the bar has to stay narrow.
     back = (
-        f'<a class="home" href="/" aria-label="All pages">{logo.SMALL}</a>'
+        f'<a class="home" href="/" aria-label="All pages">{logo.small()}</a>'
         if home and title_html
-        else f'<a class="home" href="/">{logo.SMALL} Gallery</a>'
+        else f'<a class="home" href="/">{logo.small()} Gallery</a>'
         if home
-        else logo.LARGE
+        else logo.large()
     )
     # `meta` is TEXT and is escaped; `meta_html` is markup the caller built
     # itself and is not. Two parameters rather than one that sometimes escapes:
@@ -6165,15 +6166,25 @@ def gallery_router(db: Database) -> APIRouter:
     )
 
     @router.get("/favicon.svg")
-    def favicon() -> Response:
+    def favicon(request: Request) -> Response:
         # A day: it barely changes and a browser asks for it often. private, because
         # this origin sits behind his sign-in. Only the gallery app routes this, so the
         # former host forwards it, and the API host and page origins have no such path.
-        return Response(
-            logo.ICON,
-            media_type="image/svg+xml",
-            headers={**gallery_headers(), "cache-control": "private, max-age=86400"},
-        )
+        # It is the install's own icon when a theme replaces the mark, so it carries a
+        # content hash as its ETag: a changed icon is fetched when the day is up, and an
+        # unchanged one costs a 304.
+        body = logo.icon()
+        tag = f'"{hashlib.sha256(body.encode()).hexdigest()[:32]}"'
+        headers = {
+            **gallery_headers(),
+            "cache-control": "private, max-age=86400",
+            "etag": tag,
+        }
+        wanted = request.headers.get("if-none-match", "")
+        tags = {t.strip().removeprefix("W/") for t in wanted.split(",")}
+        if tag in tags or "*" in tags:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="image/svg+xml", headers=headers)
 
     @router.get("/gallery.js")
     def gallery_script() -> Response:
