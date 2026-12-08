@@ -24,6 +24,16 @@ geometry; the gallery's bar and its tab icon are cut from them (`src/ream/logo.p
 Each is a 512-unit square. The one-colour version may be filled with another single colour
 (white on a photo, for instance), as long as every part takes the same colour.
 
+### The trail in a page's bar
+
+A page that lives in a folder shows `Home > folder > page name` in the gallery's bar
+(`gallery._crumbs`, one implementation; `<nav aria-label="Breadcrumb">` with an `<ol>`, the page
+last with `aria-current="page"`). Home and each folder are links (`/` and `/f/<id>`); the page's own
+title menu is the last item, so rename and the other page actions stay. More than three folder levels
+fold the middle ones into a "…" menu. Colours are the named values (`--muted`, `--ink`,
+`--accent-soft`); it shrinks to ellipses on a narrow screen and drops the Home word below 34rem.
+An unfiled page has no trail. Folders are flat today, so the trail has one folder level.
+
 ### Sizes: which drawing, and how small
 
 - **Small drawing:** drawn on a 16-unit grid, for 16 to 31 px. It is the browser-tab icon

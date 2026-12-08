@@ -32,6 +32,7 @@ from markupsafe import escape
 from starlette.concurrency import run_in_threadpool
 
 from ream import (
+    access,
     agents,
     comments,
     connect,
@@ -821,6 +822,27 @@ body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
    (2 Nov 2026). Full screen is dropped there too: the phone is already all page. */
 .bar.bleed > .menu:not(.profile){flex:1 1 auto;min-width:0}
 .bar.bleed > .menu:not(.profile) > summary{max-width:100%}
+/* THE TRAIL (Home > folder > ... > page). One row that gives way from the right: each
+   folder shrinks to an ellipsis, the page's own menu takes what is left, and nothing
+   clips the "..." list, which is why the <ol> has no overflow rule of its own. */
+.bar.bleed > .crumbs{flex:1 1 auto;min-width:0}
+.crumbs ol{display:flex;align-items:center;flex-wrap:nowrap;list-style:none;margin:0;
+  padding:0;min-width:0;font:400 var(--text-md)/1.25rem var(--sans)}
+.crumbs li{display:flex;align-items:center;min-width:0;flex:0 1 auto}
+.crumbs li + li::before{content:"\\203A";color:var(--muted);padding:0 var(--space-3);
+  flex:none}
+.crumbs li.here{flex:1 1 auto}
+.crumbs li.here > .menu{min-width:0;max-width:100%}
+.crumbs li.here > .menu > summary{max-width:100%}
+.crumbs li > a{color:var(--muted);text-decoration:none;border-radius:6px;
+  padding:.22rem var(--space-5);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:12rem}
+.crumbs li > a:hover{background:var(--accent-soft);color:var(--ink)}
+.crumbs .fold > .menu > summary{color:var(--muted);padding:.22rem var(--space-5)}
+.crumbs .fold .mpanel{min-width:11rem;max-width:min(80vw,20rem)}
+.crumbs .fold .mrow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+@media (max-width:34rem){.crumbs li > a{max-width:5rem}.crumbs .home-li{display:none}
+  .crumbs .home-li + li::before{content:none}}
 @media (max-width:34rem){.bar.bleed{gap:var(--space-4)}.bar.bleed .fsbtn{display:none}}
 [data-unread] .t::before,[data-unread] .rt::before{content:"";display:inline-block;
   width:.55em;height:.55em;border-radius:50%;background:var(--accent);
@@ -3802,9 +3824,56 @@ def _page_menu(
         "Delete</button></form>"
     )
     return (
-        '<details class="menu" name="menu"><summary aria-label="Page actions">'
+        '<details class="menu" name="menu">'
+        f'<summary aria-label="Page actions" title="{escape(title)}">'
         f'{escape(title)}<span class="chev" aria-hidden="true"></span></summary>'
         f'<div class="mpanel">{"".join(rows)}</div></details>'
+    )
+
+
+# More folder levels than this fold their middle into one "..." control.
+CRUMB_MAX_FOLDERS = 3
+
+
+def _crumbs(levels: list[tuple[str, str]], last_html: str) -> str:
+    """The trail in a page's top bar: Home > folder > ... > the page (`last_html`, which is
+    the page's title menu, built by the caller with its own escaping).
+
+    `levels` is the folders from the outermost down, each `(id, title)`, already filtered to
+    what the request's person may see; an empty list means no trail and `last_html` is
+    returned as it was. Folders are flat today (one level), but this takes a list so a nested
+    tree needs no new component. Past `CRUMB_MAX_FOLDERS` levels the first and the last stay
+    and the middle ones go into a `<details class="menu">` listing them. A folder name is
+    user text and is escaped here, in the link text and the title attribute alike."""
+    if not levels:
+        return last_html
+
+    def href(fid: str) -> str:
+        return f"/f/{escape(quote(fid, safe=''))}"
+
+    def link(fid: str, name: str) -> str:
+        return f'<a href="{href(fid)}" title="{escape(name)}">{escape(name)}</a>'
+
+    items = ['<li class="home-li"><a href="/">Home</a></li>']
+    if len(levels) > CRUMB_MAX_FOLDERS:
+        hidden = levels[1:-1]
+        rows = "".join(
+            f'<a class="mrow" href="{href(fid)}">{escape(name)}</a>'
+            for fid, name in hidden
+        )
+        items.append(f"<li>{link(*levels[0])}</li>")
+        items.append(
+            '<li class="fold"><details class="menu" name="menu">'
+            f'<summary aria-label="Show {len(hidden)} more folders" '
+            'title="Show hidden folders">&hellip;</summary>'
+            f'<div class="mpanel">{rows}</div></details></li>'
+        )
+        items.append(f"<li>{link(*levels[-1])}</li>")
+    else:
+        items.extend(f"<li>{link(*f)}</li>" for f in levels)
+    items.append(f'<li class="here" aria-current="page">{last_html}</li>')
+    return (
+        f'<nav class="crumbs" aria-label="Breadcrumb"><ol>{"".join(items)}</ol></nav>'
     )
 
 
@@ -7880,12 +7949,24 @@ def gallery_router(db: Database) -> APIRouter:
         with db.connect() as conn:
             row = conn.execute(
                 "select title, read_token, agent, archived_at, updated_at,"
-                " current_version, agents_can_read, deleted_at, comments_default"
-                " from artifact where id = %s",
+                " current_version, agents_can_read, deleted_at, comments_default,"
+                " folder_id from artifact where id = %s",
                 (artifact_id,),
             ).fetchone()
+            # The trail names a folder only to a person who may read this page
+            # (`access.reads_sql`, the one read predicate): the folder is shown through
+            # its page, as on the wall. The owner reads all.
+            home = None
+            if row and row[9]:
+                ok, ok_params = access.reads_sql(person.id)
+                if conn.execute(
+                    f"select 1 from artifact where id = %s and {ok}",  # noqa: S608 -- `ok` is access.reads_sql's fixed clause
+                    (artifact_id, *ok_params),
+                ).fetchone():
+                    home = folders.get(conn, row[9])
         if row is None:
             raise HTTPException(404, "no such page")
+        trail = [(home[0], home[3])] if home else []
         # He has opened it: the wall stops calling it unread, and its agent can
         # see that he has (homelab-ij8.103).
         # What he had seen before this visit: a reply under his note is "new"
@@ -8108,7 +8189,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # is how the reference groups them: its page bar holds the title
                 # with its chevron on the left and a ButtonGroup labelled
                 # "Comments" among the controls on the right.
-                title_html=menu,
+                title_html=_crumbs(trail, menu),
                 # Right side, in the reference's order: comments, share, full
                 # screen (revealed by script), then the profile.
                 actions=(
