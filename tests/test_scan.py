@@ -2385,6 +2385,180 @@ def test_the_bare_colon_password_shape_stays_linear_on_hostile_bodies():
         assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
 
 
+# References after a bare colon (runcove-5t3oj.196): three narrow forms are not leaked values;
+# a scheme alone never is one (`scan._REFERENCE`).
+_REFERENCES = [
+    "op://Private/db-prod-2/password",
+    "op://Private/db-prod-2/section.1/password",
+    "op://vault1/item/field",
+    "process.env.DB_PW2",
+    "process.env._DB_PW2",
+    "vault://secret/data/db2#password",
+    "vault:secret/data/db2#password",
+    "vault:secret/data/db2#password#12",
+    "vault://secret2/db",
+]
+
+
+@pytest.mark.parametrize("ref", _REFERENCES)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "~P~: {r}",
+        "~U~: {r}",
+        "DB_~U~:   {r}",
+        '"~P~": "{r}"',
+        "~P~: '{r}'",
+        "~P~: {r}\n",
+        "~P~: {r}\nnext: line",
+        "~P~: {r}  # the vault entry",
+        "~P~: {r},",
+        '{{"~P~": "{r}", "user": "u"}}',
+        "{{~P~: {r}}}",
+        "<pre>~P~: {r}</pre>",
+        "<td>~P~:</td><td>{r}</td>",
+        "<td>~P~: {r}</td>",
+        "~P~:&nbsp;{r}",
+    ],
+)
+def test_a_reference_after_a_bare_colon_is_not_refused(form, ref):
+    body = _n(form.format(r=ref))
+    # the same line with a real value fires, so the form is one the shape reads
+    assert "password_colon_value" in [
+        f.shape for f in scan.scan(_n(form.format(r=_COLON_VALUE)))
+    ]
+    assert scan.scan(body) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # a scheme that carries a credential, or is not one of the three
+        "https://user:pass2026@host/x",
+        "postgres://u:p4ss2026@db/x",
+        "op://user:pw2@vault/item/field",
+        "op://vault/item/fi@eld2",
+        "vault://user:pw2026@host/secret/db",
+        "vault://host:8200/secret/db2",
+        "vault:v1:Xk9fakeNotReal1abc==",
+        "vault:secret2",
+        "vault://secret2/db#",
+        "vault://secret2/db#key#1234567",
+        "s3cr3t://vault/item/field",
+        "ssh://git@host2/repo",
+        # the wrong number of names, a name that is too long, an empty name
+        "op://vault1/item",
+        "op://vault1/a/b/c/d",
+        "op://vault1//field",
+        "op://" + "a" * 64 + "1/b/c",
+        "op://vault1/item/field/",
+        "process.env.-9",
+        "process.env.2DB",
+        "process.env." + "A" * 64 + "1",
+        "process.env.DB_PW2.length",
+        "process.env.DB_PW2[0]",
+        # a reference followed by more text, or a prefix glued to a real value
+        "op://vault1/item/field,hunter2isnotreal99",
+        "op://vault1/item/field;hunter2isnotreal99",
+        "op://vault1/item/fieldhunter2isnotreal99!",
+        "op://vault1/item/field?x=hunter2",
+        "op://vault1/item/field#hunter2isnotreal99",
+        "op://vault1/item/field%20hunter2isnotreal99",
+        "op://vault1/item/field|hunter2isnotreal99",
+        "op://vault1/item/field||hunter2isnotreal99",
+        "op://vault1/item/field@host2",
+        "process.env.DB_PW2||hunter2isnotreal99",
+        "process.env.DB_PW2+hunter2isnotreal99",
+        "process.env.DB_PW2\\hunter2isnotreal99",
+        "process.env.DB_PW2!hunter2isnotreal99",
+        "vault:secret/db2#password@host",
+        "vault:secret/db2hunter2isnotreal99!@",
+        "op://vault1/item/field" + "9" * 200,
+        # the scheme words are lowercase ASCII only
+        "OP://vault1/item/field",
+        "Op://vault1/item/field",
+        "oP://vault1/item/field",
+        "Process.env.DB_PW2",
+        "process.ENV.DB_PW2",
+        "PROCESS.ENV.DB_PW2",
+        "Vault://secret/data/db2",
+        "VAULT:secret/data/db2",
+        "\u043ep://vault1/item/field",  # Cyrillic o
+        "op\u2236//vault1/item/field",  # ratio sign for the colon
+        "op:\u2215/vault1/item/field",  # division slash
+        "vault1:secret/data/db2",
+        "pr\u043ecess.env.DB_PW2",
+        "process\u2024env.DB_PW2",  # one dot leader
+        "\u212aault:secret/data/db2",  # Kelvin sign
+        "op://vault1/it\u0435m/field",  # a non-ASCII name
+        "op://vault1/item/field\u200b",
+        "op://vault1/item/field\u00a0x9",
+    ],
+)
+def test_a_value_that_is_not_a_whole_reference_after_a_bare_colon_is_still_refused(
+    value,
+):
+    for form in ("~P~: {v}", '"~P~": "{v}"', "~P~: '{v}'", "DB_~U~: {v}"):
+        found = [f.shape for f in scan.scan(_n(form.format(v=value)))]
+        # the value holds a digit or a symbol and is 8 characters or more, so the shape reads it;
+        # only the three whole references above are excused
+        assert "password_colon_value" in found, (form, value)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        ' || "hunter2isnotreal99"',
+        " || 'hunter2isnotreal99'",
+        ' ?? "hunter2isnotreal99"',
+        ",hunter2isnotreal99",
+        '" + "hunter2isnotreal99',
+        " hunter2isnotreal99",
+        "&hunter2isnotreal99",
+        '"hunter2isnotreal99',
+    ],
+)
+@pytest.mark.parametrize("ref", ["op://vault1/item/field", "process.env.DB_PW2"])
+def test_a_reference_with_a_hard_coded_fallback_after_it_is_refused(tail, ref):
+    body = _n("~P~: " + ref + tail)
+    assert "password_colon_value" in [f.shape for f in scan.scan(body)]
+
+
+def test_a_reference_does_not_excuse_the_next_password_on_the_line():
+    body = _n("~P~: op://vault1/item/field ~P~: " + _COLON_VALUE)
+    assert "password_colon_value" in [f.shape for f in scan.scan(body)]
+
+
+def test_the_reference_check_reads_the_original_case_not_the_lowered_copy():
+    # the shape is searched in a lowered copy of the page; the reference is read in the original
+    assert scan.scan(_n("~P~: op://vault1/item/field")) == []
+    assert scan.scan(_n("~P~: OP://VAULT1/ITEM/FIELD")) != []
+
+
+def test_the_reference_shape_stays_linear_on_hostile_bodies():
+    mib = 1024 * 1024
+    for body in (
+        "~P~: op://" * (mib // 10),
+        "~P~: op://a/b/c " * (mib // 16),
+        "~P~: op://" + "a/" * (mib // 2),
+        "~P~: op://" + "a" * mib,
+        "~P~: op://" + "a-" * 32 + "/" + "b" * mib,
+        "~P~: process.env." + "A" * mib,
+        "~P~: process.env.A" * (mib // 17),
+        "~P~: vault://" + "a/" * (mib // 2),
+        "~P~: vault:a/b#" * (mib // 15),
+        "~P~: vault:a/b" + "#1" * (mib // 2),
+        ("~P~: op://" + "a" * 63 + "/") * (mib // 74),
+        "~P~: op://a/b/c" + " " * mib + "x",
+        "~P~: op://a/b/c" + ',"' * (mib // 2),
+        '~P~: "op://a/b/c' + '"' * mib,
+    ):
+        start = time.perf_counter()
+        scan.scan(_n(body))
+        elapsed = time.perf_counter() - start
+        assert elapsed < 10.0, f"took {elapsed:.2f}s on {len(body)} characters"
+
+
 _CRED = "Xk9fakeNotReal1"
 
 

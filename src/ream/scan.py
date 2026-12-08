@@ -434,6 +434,56 @@ def refusal_hint(shapes) -> str:
     return " ".join(parts)
 
 
+# A value that names WHERE a password is kept is not the password (runcove-5t3oj.196): after a
+# bare colon, `password: op://Private/db-2/password` and `password: process.env.DB_PW2` are
+# references, not leaked values. A URL scheme can ALSO carry a real credential
+# (`https://user:pass@host`, `postgres://u:p@h`), so there is no exemption for "has a scheme":
+# the only values excused are the three forms below, each of a grammar that cannot hold userinfo
+# or any text but names, and each ANCHORED TO THE WHOLE VALUE. `_is_reference` runs on the
+# ORIGINAL text (so the scheme words are lowercase only: `OP://`, `Process.Env.` and a
+# look-alike letter are not references) from the first character of the value, and the value
+# must END where the run ends (`_REFERENCE_END`), so a reference followed by more text, or a
+# reference-shaped prefix glued to a real value, is not one and stays refused.
+#   op://  VAULT/ITEM[/SECTION]/FIELD   1Password: 3 or 4 names; a name is 1 to 64 of
+#                                       A-Z a-z 0-9 _ . -  (no @ : % ? # and no space)
+#   process.env.NAME                    one identifier of 1 to 64 of A-Z a-z 0-9 _, not
+#                                       starting with a digit
+#   vault: or vault://  PATH[#KEY[#N]]  PATH is 2 to 8 names joined by `/`, KEY a name, N a
+#                                       version of 1 to 6 digits; no @ and no second colon, so
+#                                       `vault://user:pw@host` and `vault:v1:<ciphertext>` fail
+# What may follow the reference: its closing quote, then one `,` or `;`, then spaces and the end
+# of the line, a `<`, a `}`, a `]` or a `)`, or at least one space and a `#` comment; or a comma and
+# the NAME of the next field of the same line (`"user":`). Not `|| "x"` or `, "x"` (a hard-coded
+# fallback is a password): that is refused, the reference included.
+# Every repeat is bounded and possessive, the names cannot run into the `/` or `#` that joins
+# them, and the check is one anchored `match` of at most about 600 characters, so it is linear;
+# a name cannot be longer than 64 so a long run is never a reference (it stays refused).
+# The names are not checked: `op://Xk9fakeNotReal1/a/b` is excused, the one doubt left
+# (a secret dressed as a reference; the grammar cannot carry userinfo or a second field).
+_REF_NAME = r"[A-Za-z0-9_.-]{1,64}+"
+_REFERENCE_END = (
+    r"""["']?+(?:[,;]?+(?:[ \t]*+(?:$|[\r<}\])])|[ \t]++\#)"""
+    r"""|,[ \t]*+["']?+[A-Za-z_][A-Za-z0-9_.-]{0,63}+["']?+[ \t]*+:)"""
+)
+_REFERENCE = re.compile(
+    rf"""(?:
+        op://{_REF_NAME}(?:/{_REF_NAME}){{2,3}}+
+        |process\.env\.[A-Za-z_][A-Za-z0-9_]{{0,63}}+
+        |vault:(?://)?{_REF_NAME}(?:/{_REF_NAME}){{1,7}}+(?:\#{_REF_NAME}(?:\#[0-9]{{1,6}}+)?+)?+
+    )(?={_REFERENCE_END})""",
+    re.MULTILINE | re.VERBOSE | re.ASCII,
+)
+
+
+def _is_reference(match: re.Match, text: str) -> bool:
+    """Whether the value of a `password_colon_value` match is one of the references above, whole.
+    `text` is the original view (the match may have been found in the lowered copy)."""
+    start = match.start("value")
+    if text[start : start + 1] in ("'", '"'):
+        start += 1
+    return _REFERENCE.match(text, start) is not None
+
+
 # Where a tag, a comment or a CDATA section ends is read the way the HTML tokenizer reads it, so
 # what the text view deletes is what a browser does not show. This is the one place that decides
 # it, and it is ONE LINEAR PASS: a regex whose every repeat is possessive (`*+`, `++`: no
@@ -2958,6 +3008,8 @@ def _is_placeholder(
         return _PUBLIC_OR_PEER.search(match.group("gap")) is not None
     named = match.groupdict().get("value")
     if named is not None:
+        if shape == "password_colon_value" and _is_reference(match, text):
+            return True
         # the invisible characters the text view strips are not part of the value either
         # (`password=<U+200F>${VAR}` is the placeholder `${VAR}`, as the unspaced shapes read it)
         # and neither are the quotes and backslashes around it (`token = \\"<your-token>\\"` is the
