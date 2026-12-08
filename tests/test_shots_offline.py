@@ -209,13 +209,27 @@ SPIN_WEBRTC = (
 CONTROL_TRIES = 8
 
 
-def _try_spin(path: str, tries: int) -> list[str]:
+IN_FLIGHT_SECONDS = 0.5  # a connection still in flight as the browser exits
+
+
+def _wait_for(done, seconds: float = IN_FLIGHT_SECONDS) -> None:
+    """Return when `done()` is true, or after `seconds`: the same wait as a fixed
+    sleep for a probe that never arrives, no longer than it takes when it does."""
+    end = time.monotonic() + seconds
+    while not done() and time.monotonic() < end:
+        time.sleep(0.02)
+
+
+def _try_spin(path: str, tries: int, expect_reach: bool = True) -> list[str]:
+    # `expect_reach` False (an as-shipped run, nothing may arrive): the listener
+    # outlives every try, so only the last try needs the in-flight wait.
     listener = _Listener()
     try:
         page = SPIN_WEBRTC.format(p=listener.port)
-        for _ in range(tries):
+        for i in range(tries):
             assert _picture(path, page) is not None, f"{path}: no picture"
-            time.sleep(0.5)
+            if expect_reach or i == tries - 1:
+                _wait_for(lambda: bool(listener.seen))
             if listener.seen:
                 break
     finally:
@@ -223,7 +237,9 @@ def _try_spin(path: str, tries: int) -> list[str]:
     return listener.seen
 
 
-def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
+def _try(
+    path: str, way: str, tries: int, hold: bool = False, expect_reach: bool = True
+) -> list[str]:
     # Held ways (the control only): the connection leaves after the load, so a picture
     # taken at load can end the browser first (runs 127783 and 127786, a slow runner).
     # Their page holds the load open until the listener has heard the way itself.
@@ -237,17 +253,22 @@ def _try(path: str, way: str, tries: int, hold: bool = False) -> list[str]:
         )
         if hold:
             page += HOLD.format(b=f"http://127.0.0.1:{listener.port}")
-        for _ in range(tries):
+
+        def done() -> bool:
+            if held:
+                return any(x != "GET /hold" for x in listener.seen)
+            return ("<udp>" in listener.seen) if hold else bool(listener.seen)
+
+        for i in range(tries):
             png = _picture(path, page)
             # A page that navigates itself away may leave nothing to shoot.
             if way != "meta_refresh":
                 assert png is not None, f"{path}: no picture"
-            time.sleep(0.5)  # a connection still in flight as the browser exits
-            if held:
-                done = any(x != "GET /hold" for x in listener.seen)
-            else:
-                done = ("<udp>" in listener.seen) if hold else listener.seen
-            if done:
+            # The listener outlives every try, so an as-shipped run (nothing may
+            # arrive) waits for a connection in flight after its last try only.
+            if expect_reach or i == tries - 1:
+                _wait_for(done)
+            if done():
                 break
     finally:
         listener.close()
@@ -279,9 +300,9 @@ def test_a_page_reaches_nothing(path, way, monkeypatch):
         monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", shipped)
     if way == "webrtc":
         # The spin page, not HOLD (see SPIN_WEBRTC); once is enough, it is not luck.
-        seen = _try_spin(path, 1)
+        seen = _try_spin(path, 1, expect_reach=False)
     else:
-        seen = _try(path, way, 3)
+        seen = _try(path, way, 3, expect_reach=False)
     assert seen == [], f"{path} {way} reached the listener"
 
 
@@ -315,7 +336,9 @@ def test_the_webrtc_flags_alone_stop_stun(path, monkeypatch):
     monkeypatch.setattr(
         rendercore, "_NO_REACH_FLAGS", [*rendercore._NO_REACH_FLAGS, NO_POPUP_BLOCKER]
     )
-    assert _try_spin(path, 3) == [], f"{path}: STUN left with the WebRTC flags on"
+    assert _try_spin(path, 3, expect_reach=False) == [], (
+        f"{path}: STUN left with the WebRTC flags on"
+    )
 
 
 @needs_browser
@@ -337,7 +360,9 @@ def test_the_offline_emulation_alone_stops_stun(path, monkeypatch):
     # same with `_Offline` swapped for `_Open`, which sends STUN. CI proof runs put
     # the stop on the emulation command: with only `offline` set False, this fails.
     monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
-    assert _try_spin(path, 3) == [], f"{path}: STUN left with the emulation on"
+    assert _try_spin(path, 3, expect_reach=False) == [], (
+        f"{path}: STUN left with the emulation on"
+    )
 
 
 def _local_file_page(tmp_path) -> str:

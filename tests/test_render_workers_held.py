@@ -285,15 +285,20 @@ def no_network_block(monkeypatch):
     RELEASED.clear()
 
 
-def _try(path, kind, monkeypatch, tries):
+def _try(path, kind, monkeypatch, tries, expect_reach=True):
     """The listener's requests over up to `tries` runs (stopping at the first that
-    reaches the worker's request), each run's picture asserted made."""
+    reaches the worker's request), each run's picture asserted made. With
+    `expect_reach` False (nothing may arrive) the listener outlives every run, so
+    only the last waits for a request still in flight as the browser exits."""
     spec = KINDS[kind]
     listener = _Listener(kind)
     try:
-        for _ in range(tries):
+        for i in range(tries):
             assert _run(path, listener, monkeypatch), f"{path} {kind}: no picture"
-            time.sleep(0.5)  # a request still in flight as the browser exits
+            if expect_reach or i == tries - 1:
+                end = time.monotonic() + 0.5  # a request in flight as the browser exits
+                while spec["ping"] not in listener.seen and time.monotonic() < end:
+                    time.sleep(0.02)
             if spec["ping"] in listener.seen:
                 break
     finally:
@@ -329,7 +334,7 @@ def test_the_worker_is_held_and_reaches_nothing(
     monkeypatch.setattr(rendercore, "_Offline", _Held)
     if settle == "real_time":
         monkeypatch.setattr(rendercore, "_load", _settle)
-    seen = _try(path, kind, monkeypatch, tries=3)
+    seen = _try(path, kind, monkeypatch, tries=3, expect_reach=False)
     spec = KINDS[kind]
     reached = [p for p in seen if p.startswith("/ping/")]
     assert reached == [], f"{path} {kind} ({settle}): the held worker reached {reached}"
