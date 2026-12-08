@@ -13,10 +13,15 @@ name: ci
   workflow_dispatch:
 
 # One queue per branch: main's runs stay in order (each one pins an image), and a
-# ci/ branch no longer waits behind main's image and pin (runcove-5t3oj.41).
+# ci/ branch no longer waits behind main's image and pin (runcove-5t3oj.41). A newer push to a
+# branch other than main cancels that branch's older run (a stale ci/ run once held a newer one
+# queued for over an hour); main never cancels, as its runs build images and open core-lock PRs.
+# The expression form is the one Forgejo's reference documents for this key
+# (`cancel-in-progress: ${{ forgejo.ref_name != 'main' }}`); it is written as `!= 'main'`, not
+# `startsWith(... 'ci/')`, because a function is not shown there.
 concurrency:
   group: artifacts-${{ github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
 
 defaults:
   run:
