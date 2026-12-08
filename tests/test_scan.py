@@ -2569,6 +2569,14 @@ def test_a_reference_joined_in_the_text_view_is_not_excused_by_another_one_elsew
     assert "password_colon_value" in [f.shape for f in scan.scan(body)]
 
 
+def test_collecting_the_references_of_the_raw_view_obeys_the_deadline():
+    view = "op://a/b/c " * 5000
+    expired = scan._Deadline(-1.0, 30.0)
+    with pytest.raises(scan.ScanTimeout):
+        scan._raw_references(view, expired)
+    assert scan._raw_references(view, scan._Deadline(10.0, 30.0)) == {"op://a/b/c"}
+
+
 def test_a_reference_does_not_excuse_the_next_password_on_the_line():
     body = _n("~P~: op://vault1/item/field ~P~: " + _COLON_VALUE)
     assert "password_colon_value" in [f.shape for f in scan.scan(body)]

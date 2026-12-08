@@ -521,13 +521,15 @@ def _reference_of(match: re.Match, text: str) -> str | None:
     return _whole_reference(text, start + quoted, quoted)
 
 
-def _raw_references(view: str) -> set[str] | None:
+def _raw_references(view: str, deadline: "_Deadline | None" = None) -> set[str] | None:
     """Every reference with a valid close in the raw view, wherever it stands (None: more than
     `_MAX_RAW_REFERENCES` of them, so none is trusted in a later view)."""
     found: set[str] = set()
     if not any(first in view for first in _REFERENCE_FIRST):
         return found
-    for each in _REFERENCE.finditer(view):
+    for count, each in enumerate(_REFERENCE.finditer(view)):
+        if not count & 0xFF:
+            _check_deadline(deadline)
         quoted = each.start() > 0 and view[each.start() - 1] in "'\""
         whole = _whole_reference(view, each.start(), quoted)
         if whole is not None:
@@ -3263,7 +3265,7 @@ def _search_view(
     ahead = _Ahead(deadline, raw, attributes)
     colon = name == "password_colon_value"
     if colon and raw:
-        result.raw_references = _raw_references(view)
+        result.raw_references = _raw_references(view, deadline)
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
         if colon:
