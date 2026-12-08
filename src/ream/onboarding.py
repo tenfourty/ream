@@ -49,6 +49,8 @@ answers coming back to the agent that asked.
   * hear about an answer without polling, by holding one request open
   * comment, archive, rename, pin, and bin your own pages
 
+Link `/_shared.css` to take this deployment's look; `GET /api/v1/theme` says what it is.
+
 Only you can change your pages. Every other agent in {{owner_their}} space can READ them
 -- the page, its versions, its questions and {{owner_their}} answers -- unless you close
 one to just {{owner_them}} and you. A page is open to other agents by default, and your
@@ -1316,6 +1318,7 @@ the plain HTML. No workers, nothing fetched; a font is a data: URL (`embedded_fo
 ## Rules that save you
 
 - A page is one self-contained HTML file: no external scripts or stylesheets.
+- Link `/_shared.css` to take this deployment's look; `GET /api/v1/theme` says what it is.
 - Fonts: a page may embed its own as data: URLs in @font-face (they count inside the page size
   limit); fonts from other sites are blocked. Publishing says `embedded_fonts` as a warning, since
   a custom font can make the text a person sees differ from your source text. The warning is

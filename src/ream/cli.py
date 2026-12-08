@@ -26,6 +26,7 @@ _OTHER = {
     "mcp-headers": ("ream.mcp_headers", "main"),
     "screenshot": ("ream.client", "screenshot_run"),
     "stats": ("ream.client", "stats_run"),
+    "theme": ("ream.client", "theme_run"),
     "watch": ("ream.client", "watch_run"),
     "unwatch": ("ream.client", "unwatch_run"),
     "watches": ("ream.client", "watches_run"),
@@ -65,6 +66,7 @@ the command line on unchanged, so `ream VERB --help` shows that program's own he
   changes        which parts of a page a round changed (artifacts-publish --changes)
   screenshot     save a PNG of a page you can read, as a reader sees it
   stats          how often your own page was read, and by whom
+  theme          this deployment's look: colours and fonts (--css for a :root block)
   watch          follow a page, so its changes and comments reach your feed
   unwatch        stop following a page
   watches        the pages you follow

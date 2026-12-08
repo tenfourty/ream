@@ -72,6 +72,7 @@ from ream import (
     templates,
     text,
     textvars,
+    theme,
     watches,
 )
 from ream.mcp import (
@@ -736,6 +737,30 @@ def _watches(call: Call, arguments: dict[str, Any]) -> dict:
         "watches": jsonable_encoder(rows[:limit]),
         "truncated": len(rows) > limit,
     }
+
+
+# --- get_theme ------------------------------------------------------------------------
+
+
+@tool(
+    "get_theme",
+    title="This install's look",
+    description=(
+        "The look this Ream install has: the effective colours of the light and dark "
+        "schemes, the three font stacks, the page stylesheet that carries them "
+        "(`/_shared.css`: link it to take the look) and an `etag`. With no theme set it "
+        "is the standard look and `name` is null. Read-only: the theme is the operator's. "
+        "Not for a page's own colours."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    # Validated tokens from the operator's own file; no text an agent wrote.
+    fences=None,
+)
+def _get_theme(_call: Call, arguments: dict[str, Any]) -> dict:
+    _only(arguments, set())
+    return theme.describe()
 
 
 # --- get_template ---------------------------------------------------------------------

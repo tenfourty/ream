@@ -87,6 +87,7 @@ from ream import (
     traps,
     watches,
 )
+from ream import theme as install_theme
 from ream.db import Database
 
 # Failed and refused authentications, one line each: the address and the count,
@@ -2513,6 +2514,24 @@ def agent_router(
         the public handle `artifacts-admin list-keys` already prints.
         """
         return me_view(db, request, agent, seat_session)
+
+    @router.get("/theme")
+    def theme_view(request: Request, agent: str = Depends(caller)):
+        """This install's look: the effective colours of each scheme and the font stacks
+        (the operator's theme over the standard look; no theme, the standard look and a
+        null name), the stylesheet that carries them, and an `etag`. Read-only: the theme
+        is the operator's, set in a file at start-up, and no agent changes it. Values
+        are validated tokens, never a file's own text."""
+        body = install_theme.describe()
+        headers = {
+            "etag": f'"{body["etag"]}"',
+            "cache-control": "private, max-age=300",
+        }
+        wanted = request.headers.get("if-none-match", "")
+        tags = {t.strip().removeprefix("W/") for t in wanted.split(",")}
+        if headers["etag"] in tags or "*" in tags:
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(body, headers=headers)
 
     @router.get("/templates")
     def template_index(agent: str = Depends(caller)):

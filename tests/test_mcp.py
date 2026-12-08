@@ -1011,7 +1011,7 @@ def test_an_old_mark_note_that_still_holds_the_quote_is_fenced_on_read(
 
 def test_every_tool_says_how_its_result_is_fenced():
     for name, registered in mcp.TOOLS.items():
-        if name not in ("whoami", "get_template"):
+        if name not in ("whoami", "get_template", "get_theme"):
             assert registered.fences is not None, name
 
 
@@ -1182,6 +1182,7 @@ SPEC_TOOLS = {
     "screenshot_page": mcp.READ,
     "page_stats": mcp.READ,
     "get_template": mcp.READ,
+    "get_theme": mcp.READ,
     "comments": mcp.READ,
     "comment_image": mcp.READ,
     "questions": mcp.READ,
@@ -1209,6 +1210,28 @@ TWIN = PAGE.format('<section id="s1">one</section><p id="p2">two</p>')
 NOT_AN_ID = "a" * 26
 OPTIONS = [{"letter": "a", "label": "yes"}, {"letter": "b", "label": "no"}]
 SECRET = "AKIA" + "IOSFODNN7EXAMPLE"
+
+
+def test_get_theme_is_read_only_and_answers_what_the_api_answers(client, on, token):
+    from ream import theme
+
+    listed = {
+        t["name"]: t for t in legacy(client, token, "tools/list", {})["result"]["tools"]
+    }
+    hints = listed["get_theme"]["annotations"]
+    assert hints["readOnlyHint"] is True and hints["destructiveHint"] is False
+    assert hints["openWorldHint"] is False and hints["idempotentHint"] is True
+    with theme.override(
+        theme.parse(b'schema = 1\nname = "acme"\n[light]\naccent = "#0a5cc2"\n')
+    ):
+        error, out = call_tool(client, token, "get_theme")
+        assert not error and out == theme.describe()
+        assert out["name"] == "acme" and out["light"]["accent"] == "#0a5cc2"
+        error, text = call_tool(client, token, "get_theme", colour="red")
+        assert error and "unknown argument: colour" in text
+    with theme.override(None):
+        error, out = call_tool(client, token, "get_theme")
+    assert not error and out["name"] is None and out["stylesheet"] == "/_shared.css"
 
 
 def test_the_tools_are_spec_11_3s_table_and_no_more(client, on, token):

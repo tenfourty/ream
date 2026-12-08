@@ -3300,6 +3300,98 @@ def stats_run() -> None:
     sys.exit(stats_main())
 
 
+# --- ream theme (the agents' twin of the gallery's look) ------------------------------
+
+
+def build_theme_parser() -> argparse.ArgumentParser:
+    parser = _Parser(
+        prog=prog_name("ream theme"),
+        description=(
+            "This deployment's look (GET /api/v1/theme): the effective colours of the light "
+            "and dark schemes and the three font stacks, as JSON. With --css, the :root "
+            "block of them an agent can paste into a page; the stylesheet to link instead "
+            "is the one the answer names (/_shared.css)."
+        ),
+    )
+    parser.add_argument(
+        "--css", action="store_true", help="print a :root block instead of the JSON"
+    )
+    parser.add_argument(
+        "--key-file",
+        help=f"the file holding the agent key (default {_DEFAULT_KEY_FILE}, "
+        "or $REAM_KEY_FILE)",
+    )
+    parser.add_argument(
+        "--key-fd",
+        type=int,
+        metavar="N",
+        help="read the key from an already-open descriptor (or set $REAM_KEY_FD)",
+    )
+    parser.add_argument("--session", help="the session label (default $REAM_SESSION)")
+    return parser
+
+
+def _theme_css(found: dict) -> str:
+    """A `:root` block (and the dark scheme's) from the service's answer. What it pastes
+    into a page is checked here too, against the grammar a theme file is held to: a value
+    that is not a colour or a font stack is a refusal, never printed."""
+    from ream import theme
+
+    def block(pairs: list[tuple[str, str]]) -> str:
+        return "".join(f"\n  --{name}:{value};" for name, value in pairs)
+
+    def table(name: str, check) -> list[tuple[str, str]]:
+        rows = found.get(name)
+        if not isinstance(rows, dict) or not rows:
+            raise UsageError(f"the server's answer has no {name}")
+        out = []
+        for key, value in rows.items():
+            clean = check(value)
+            if clean is None or not re.fullmatch(r"[a-z-]{1,24}", str(key)):
+                raise UsageError(f"the server sent a {name} value that is not valid")
+            out.append((key, clean))
+        return out
+
+    light = table("light", theme.colour) + table("fonts", theme.font_stack)
+    dark = table("dark", theme.colour)
+    return (
+        ":root{"
+        + block(light)
+        + "\n}\n@media (prefers-color-scheme:dark){\n:root{"
+        + block(dark)
+        + "\n}}"
+    )
+
+
+def theme_main(argv: list[str] | None = None) -> int:
+    args = build_theme_parser().parse_args(argv if argv is not None else sys.argv[1:])
+    use_session(session_label(args.session))
+    try:
+        key = _resolve_key(args)
+        key = maybe_rotate(args, key)
+        found = _request("GET", f"{_api_base()}/theme", key, None)
+        print(_theme_css(found) if args.css else json.dumps(found, ensure_ascii=False))
+        return 0
+    except HTTPFailure as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
+        print(f"{exc.status} {detail}", file=sys.stderr)
+        return 1
+    except UsageError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 -- last resort: `str(exc)` can carry
+        # the key. Only the exception's class name is ever safe to print.
+        print(f"error: {type(exc).__name__}", file=sys.stderr)
+        return 1
+
+
+def theme_run() -> None:
+    """`ream theme [--css]`."""
+    plugin_cli.load_or_exit()
+    news.announce()
+    sys.exit(theme_main())
+
+
 # --- ream watch, unwatch, watches (agents design, slice 3) ------------------------------
 
 

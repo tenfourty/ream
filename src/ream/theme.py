@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import hashlib
+import json
 import re
 import tomllib
 from collections.abc import Iterator
@@ -469,6 +471,28 @@ def css() -> str:
     """The theme's CSS, empty with no theme (the standard look, byte for byte)."""
     theme = active()
     return "" if theme is None else theme.css()
+
+
+def describe() -> dict:
+    """What `GET /api/v1/theme` and the MCP `get_theme` answer: the effective value of every
+    themable colour in each scheme and of each font stack (the theme's, else the standard
+    look's), the page stylesheet that carries it, and an `etag` of the whole. With no theme
+    it is the standard look and `name` is None. No file text, only validated values."""
+    theme = active()
+    own = theme or Theme()
+    body: dict = {
+        "schema": SCHEMA,
+        "name": (theme.name or None) if theme else None,
+        "light": {k: own.light.get(k) or standard(k, 0) for k in COLOUR_KEYS},
+        "dark": {k: own.dark.get(k) or standard(k, 1) for k in COLOUR_KEYS},
+        "fonts": {k: own.fonts.get(k) or design.light(k) for k in FONT_VARS},
+        "stylesheet": "/_shared.css",
+    }
+    digest = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    )
+    body["etag"] = digest.hexdigest()[:32]
+    return body
 
 
 def reset() -> None:
