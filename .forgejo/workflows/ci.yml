@@ -41,7 +41,8 @@ jobs:
   #   test     a gate: green only when all of the above are. `core-lock` needs it, and
   #            `core-lock` is the check homelab's CI watcher judges; it keeps the name `test` for
   #            continuity and now means "every test job passed".
-  # Eight slots (lint 1, suite 4, browser 3) plus the gate (which holds one for seconds) per run; the pool has 20 shared by the house.
+  # Eight slots (lint 1, suite 4, browser 3) plus `prior-pass` and the gate (each holds one for seconds) per run; a push to main whose tree already passed on a ci/ branch
+  # runs none of the eight (`prior-pass`, below); the pool has 20 shared by the house.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
   # Asks whether a `ci/*` run already passed the whole gate for this exact git tree (runcove-5t3oj.208:
   # we land on main by fast-forward, so main's own re-run proves nothing new). Only on a push to main can
@@ -61,7 +62,8 @@ jobs:
       - name: has this tree passed on a ci/ branch
         id: ask
         env:
-          # The job's own token, read only; the script sends it only to GITHUB_SERVER_URL.
+          # The job's own token. It is not read only (Forgejo's actions token may write); the script only
+          # sends GETs, only to GITHUB_SERVER_URL, and refuses redirects.
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I .forgejo/scripts/prior-pass.py
 

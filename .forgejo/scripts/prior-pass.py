@@ -21,8 +21,13 @@ ours, and its jobs (latest attempt of each name) hold a `test` job (the gate) wi
 `lint` success and at least one `suite (..)` and one `browser (..)`, every one of those success.
 
 Environment: GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME,
-GITHUB_TOKEN (the job's own token, read only), GITHUB_OUTPUT. The token goes in a header of
-a request to GITHUB_SERVER_URL only, never on a command line.
+GITHUB_TOKEN (the job's own token: NOT read only, Forgejo's actions token may write; this script only
+sends GETs), GITHUB_OUTPUT. The token goes in a header of a request to GITHUB_SERVER_URL only, never on
+a command line, and a redirect is never followed (urllib would copy the header to the new address).
+
+A run older than 7 days (its `created` date; missing or unparseable: too old) does not count. A failed
+lookup of one candidate's commit skips that candidate; a failed lookup of the pushed commit, the runs
+list or a matching run's jobs ends the search with `skip=false`.
 """
 
 import json
@@ -30,12 +35,15 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 WORKFLOW = "ci.yml"
 PAGE = 50  # runs per page
 MAX_PAGES = 4  # 200 runs back is far beyond a ci/ run that is still the one that vouches
 MAX_CANDIDATES = 40  # commits whose tree is fetched
+MAX_AGE = timedelta(days=7)  # a vouching run older than this does not count
 REQUEST_SECONDS = 20
 TOTAL_SECONDS = 150
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -74,7 +82,17 @@ def gate_passed(doc):
     return all(v and all(s == "success" for s in v) for v in groups.values())
 
 
-def decide(get, env):
+def _fresh(r, now):
+    try:
+        t = datetime.fromisoformat(str(r.get("created")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if t.tzinfo is None:
+        return False
+    return timedelta(0) <= now - t <= MAX_AGE
+
+
+def decide(get, env, now=None):
     """(skip, reason). `get(path)` returns parsed JSON of an API path or raises."""
     if env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_REF") != "refs/heads/main":
         return False, "not a push to main"
@@ -93,11 +111,12 @@ def decide(get, env):
             raise Unsure("a commit with no tree sha")
         return tree
 
+    now = now or datetime.now(timezone.utc)
     ours = tree_of(sha)
     seen = {}
     checked = 0
     for page in range(1, MAX_PAGES + 1):
-        doc = get(f"{base}/actions/runs?limit={PAGE}&page={page}")
+        doc = get(f"{base}/actions/runs?limit={PAGE}&page={page}&status=success&event=push&workflow_id={WORKFLOW}")
         runs = doc["workflow_runs"]
         if not isinstance(runs, list):
             raise Unsure("runs answer is not a list")
@@ -113,13 +132,17 @@ def decide(get, env):
                 or r.get("status") != "success"
                 or not isinstance(rsha, str)
                 or not SHA.fullmatch(rsha)
+                or not _fresh(r, now)
             ):
                 continue
             if rsha not in seen:
                 if checked >= MAX_CANDIDATES:
                     continue
                 checked += 1
-                seen[rsha] = tree_of(rsha)
+                try:
+                    seen[rsha] = tree_of(rsha)
+                except Exception:  # this candidate is unknown, not a reason to stop looking at the others
+                    seen[rsha] = None
             if seen[rsha] != ours:
                 continue
             if gate_passed(get(f"{base}/actions/runs/{r['id']}/jobs")):
@@ -127,11 +150,19 @@ def decide(get, env):
     return False, f"no passing ci/ run for tree {ours} ({checked} commits looked at)"
 
 
-def make_get(env):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib copies the Authorization header to a redirect's address, whatever host or scheme: refuse."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def make_get(env, _allow_http=False):
     server, token = env.get("GITHUB_SERVER_URL", ""), env.get("GITHUB_TOKEN", "")
-    if not server.startswith("https://") or not token:
+    if not (server.startswith("https://") or (_allow_http and server.startswith("http://127.0.0.1"))) or not token:
         raise Unsure("no https server url or no token")
     deadline = time.monotonic() + TOTAL_SECONDS
+    opener = urllib.request.build_opener(_NoRedirect)
 
     def get(path):
         left = deadline - time.monotonic()
@@ -141,7 +172,7 @@ def make_get(env):
             server.rstrip("/") + "/api/v1" + path,
             headers={"Authorization": "token " + token, "Accept": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=min(REQUEST_SECONDS, left)) as resp:  # noqa: S310
+        with opener.open(req, timeout=min(REQUEST_SECONDS, left)) as resp:
             if resp.status != 200:
                 raise Unsure(f"HTTP {resp.status}")
             return json.loads(resp.read(8_000_000))
@@ -174,8 +205,11 @@ def _jobs(**over):
     return [{"name": n, "status": s, "attempt": 1} for n, s in base.items() if s is not None]
 
 
-def _run(rid, sha, ref="ci/x", status="success", event="push", wf="ci.yml"):
-    return {"id": rid, "commit_sha": sha, "prettyref": ref, "status": status, "event": event, "workflow_id": wf}
+NOW = datetime(2026, 12, 8, 20, 0, tzinfo=timezone.utc)
+
+
+def _run(rid, sha, ref="ci/x", status="success", event="push", wf="ci.yml", created="2026-12-08T18:48:31Z"):
+    return {"id": rid, "commit_sha": sha, "prettyref": ref, "status": status, "event": event, "workflow_id": wf, "created": created}
 
 
 def _env(**over):
@@ -189,7 +223,7 @@ def _env(**over):
     return e
 
 
-def _fake(runs, jobs, trees, boom=None):
+def _fake(runs, jobs, trees, boom=None, pages=None):
     def get(path):
         if boom and boom in path:
             raise OSError("boom")
@@ -197,7 +231,9 @@ def _fake(runs, jobs, trees, boom=None):
         if m:
             return {"commit": {"tree": {"sha": trees[m.group(1)]}}}
         if "/actions/runs?" in path:
-            return {"workflow_runs": runs if path.endswith("page=1") else []}
+            assert "status=success" in path and "event=push" in path and "workflow_id=ci.yml" in path, path
+            n = int(re.search(r"page=(\d+)", path).group(1))
+            return {"workflow_runs": (pages or {1: runs}).get(n, [])}
         m = re.fullmatch(r"/repos/runcove/ream/actions/runs/(\d+)/jobs", path)
         if m:
             return jobs[int(m.group(1))]
@@ -211,10 +247,10 @@ def selftest():
     ok_jobs = {1: _jobs(), 2: _jobs(), 3: _jobs()}
     fails = []
 
-    def case(name, want, runs, jobs=None, env=None, trees_=None, boom=None, getter=None):
-        get = getter or _fake(runs, jobs or ok_jobs, trees_ or trees, boom)
+    def case(name, want, runs, jobs=None, env=None, trees_=None, boom=None, getter=None, pages=None):
+        get = getter or _fake(runs, jobs or ok_jobs, trees_ or trees, boom, pages)
         try:
-            got, why = decide(get, env or _env())
+            got, why = decide(get, env or _env(), NOW)
         except BaseException as e:  # as main() does
             got, why = False, "raised " + type(e).__name__
         mark = "ok  " if got == want else "FAIL"
@@ -250,7 +286,15 @@ def selftest():
     case("API error on the runs list -> run", False, [_run(1, C_CI)], boom="/actions/runs?")
     case("API error on a jobs list -> run", False, [_run(1, C_CI)], boom="/jobs")
     case("API error on our own commit -> run", False, [_run(1, C_CI)], boom=f"/git/commits/{C_MAIN}")
-    case("API error on a candidate commit -> run", False, [_run(1, C_CI)], boom=f"/git/commits/{C_CI}")
+    case("API error on the only candidate commit -> run", False, [_run(1, C_CI)], boom=f"/git/commits/{C_CI}")
+    case("API error on one candidate, a later one matches -> skip", True, [_run(1, C_OTHER), _run(2, C_CI)], boom=f"/git/commits/{C_OTHER}")
+    case("match on page 2 -> skip", True, [], pages={1: [_run(1, C_OTHER)], 2: [_run(2, C_CI)]})
+    case("run 8 days old -> run", False, [_run(1, C_CI, created="2026-11-30T19:00:00Z")])
+    case("run just under 7 days old -> skip", True, [_run(1, C_CI, created="2026-12-01T20:30:00Z")])
+    case("run with no date -> run", False, [{k: v for k, v in _run(1, C_CI).items() if k != "created"}])
+    case("run with an unparseable date -> run", False, [_run(1, C_CI, created="yesterday")])
+    case("run with a date and no zone -> run", False, [_run(1, C_CI, created="2026-12-08T18:00:00")])
+    case("run dated in the future -> run", False, [_run(1, C_CI, created="2027-01-01T00:00:00Z")])
     case("unparseable runs answer -> run", False, [], getter=lambda p: "garbage" if "actions/runs?" in p else {"commit": {"tree": {"sha": T1}}})
     case("commit answer with no tree -> run", False, [], getter=lambda p: {"commit": {}})
     case("tree that is not a sha -> run", False, [_run(1, C_CI)], trees_={C_MAIN: "nope", C_CI: "nope"})
@@ -260,6 +304,62 @@ def selftest():
     case("a bad repository name -> run", False, [_run(1, C_CI)], env=_env(GITHUB_REPOSITORY="a/b/../c"))
     case("a non-dict run -> run", False, ["x"])
 
+    # The candidate cap: the matching run is the third commit looked at, the cap is two.
+    global MAX_CANDIDATES
+    saved, MAX_CANDIDATES = MAX_CANDIDATES, 2
+    try:
+        extra = "d" * 40
+        t3 = {**trees, extra: T2, "e" * 40: T2}
+        case("cap of candidates reached before the match -> run", False, [_run(1, extra), _run(2, "e" * 40), _run(3, C_CI)], trees_=t3)
+        case("a match within the cap -> skip", True, [_run(1, extra), _run(2, C_CI)], trees_=t3)
+    finally:
+        MAX_CANDIDATES = saved
+
+    # A redirect is refused, so the token is never sent anywhere else (a real local server).
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    hits = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append((self.path, self.headers.get("Authorization")))
+            if self.path.startswith("/api/v1/"):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/elsewhere")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        g = make_get({"GITHUB_SERVER_URL": f"http://127.0.0.1:{srv.server_port}", "GITHUB_TOKEN": "tok"}, _allow_http=True)
+        try:
+            g("/x")
+            refused = False
+        except urllib.error.HTTPError as e:
+            refused = e.code == 302
+    finally:
+        srv.shutdown()
+    ok = refused and [h[0] for h in hits] == ["/api/v1/x"] and hits[0][1] == "token tok"
+    print(f"  {'ok  ' if ok else 'FAIL'} a redirect is refused, the target never asked: {hits}")
+    if not ok:
+        fails.append("redirect")
+    try:
+        make_get({"GITHUB_SERVER_URL": "http://127.0.0.1:1", "GITHUB_TOKEN": "t"})
+        ok = False
+    except Unsure:
+        ok = True
+    print(f"  {'ok  ' if ok else 'FAIL'} plain http is refused outside the selftest")
+    if not ok:
+        fails.append("http")
+
     # main(): fail closed at the edges, and what it writes.
     import tempfile
 
@@ -268,7 +368,7 @@ def selftest():
         for name, env, want in (
             ("main(): no token -> skip=false", _env(GITHUB_SERVER_URL="https://example.invalid", GITHUB_TOKEN="", GITHUB_OUTPUT=out), "skip=false"),
             ("main(): http server -> skip=false", _env(GITHUB_SERVER_URL="http://example.invalid", GITHUB_TOKEN="t", GITHUB_OUTPUT=out), "skip=false"),
-            ("main(): ci branch -> skip=false", _env(GITHUB_REF="refs/heads/ci/x", GITHUB_OUTPUT=out), "skip=false"),
+            ("main(): ci branch (with a server and token, the ref decides) -> skip=false", _env(GITHUB_REF="refs/heads/ci/x", GITHUB_SERVER_URL="https://example.invalid", GITHUB_TOKEN="t", GITHUB_OUTPUT=out), "skip=false"),
         ):
             open(out, "w").close()
             rc = main(env)

@@ -195,7 +195,7 @@ chromium: `REAM_BROWSER=<path>`, or `chromium`/`chrome-headless-shell` on PATH; 
 skip (`-rs` names them). CI installs Debian's chromium and runs the browser test files (those listed in `.forgejo/scripts/browser-shards.sh`
 for ci.yml, and in the `browser tests` step of `sec.yml`) serially within a job: in ci.yml in three `browser` jobs (shards
 of that list; the `lint` job's `browser-shards.sh check` fails if a browser test is in no shard or two), in sec.yml in a step of its `test-sqlite` job, with `REAM_REQUIRE_BROWSER=1` (the parallel runs hide the browser: `REAM_BROWSER=/nonexistent/browser`), which
-makes a missing browser fail the run at start instead of skipping -- so a green CI run means they ran.
+makes a missing browser fail the run at start instead of skipping -- so a green run of the full suite means they ran (a main run that skipped the tests, below, vouches only through the `ci/` run it matched, which ran them).
 
 **ci.yml's layout** (runcove-5t3oj.208; one serial pass took 78 min): `lint` (ruff, the guard selftests, the shard check), `suite` x4
 (a quarter each, `REAM_TEST_SHARD=i/4`, of the scaling tests, the suite on Postgres and on SQLite, and both again with
@@ -207,14 +207,14 @@ through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 
 **A push to `main` skips the tests when a `ci/*` run already passed its exact tree** (runcove-5t3oj.208; docs/decisions.md,
 8 Dec 2026): we land by fast-forward, so main's re-run proves nothing new. The `prior-pass` job
-(`.forgejo/scripts/prior-pass.py`, selftest `--selftest`, also run in that job) asks the forge's API, with the job's own read token,
+(`.forgejo/scripts/prior-pass.py`, selftest `--selftest`, also run in that job) asks the forge's API, with the job's own token (not read only: Forgejo's actions token may write; the script sends only GETs and refuses redirects),
 for a successful `ci.yml` push run on a branch under `ci/` whose commit has the same git TREE as the pushed commit (a rebase
-changes the sha, not the tree) and whose jobs show `test` (the gate), `lint`, and every `suite` and `browser` shard `success`. A run on
+changes the sha, not the tree) created within 7 days (a missing or unparseable date does not count) and whose jobs show `test` (the gate), `lint`, and every `suite` and `browser` shard `success`. A run on
 `main` never counts. Only on a positive match is `skip=true`: `lint`, `suite` and `browser` then skip, `test` accepts exactly that
 (all three skipped, `prior-pass` succeeded, `skip` true), and `image` and `core-lock` run as before. **Fail closed:** no token, a
 network error, a timeout, an HTTP error, an answer of an unexpected shape, a run still going, anything else but a match gives
-`skip=false` and the whole suite runs; a ci/ branch, a manual dispatch and a [skip ci] commit never skip. Because the tree matches, that
-run used this very workflow file and these very tests. A rebase or an edit to any file, a doc included, is a new tree and runs the suite.
+`skip=false` and the whole suite runs (a failed lookup of one candidate commit skips that candidate only); a ci/ branch, a manual dispatch and a [skip ci] commit never skip. Because the tree matches, that
+run used this very workflow file and these very tests. If the `prior-pass` JOB itself fails (checkout, its timeout, its selftest), the test jobs are skipped and `test` goes red, on any ref, `ci/` branches included. A rebase or an edit to any file, a doc included, is a new tree and runs the suite.
 
 **On the management machine, never run the test suite** (Jeremy, 13 Oct 2026: no test-suite runs there). Push the
 change to a `ci/<name>` branch instead: CI runs the full suite on it and never builds an image or
