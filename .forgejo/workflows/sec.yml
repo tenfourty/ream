@@ -177,7 +177,9 @@ jobs:
     runs-on: runcove-sec-unpriv
     # A hung job fails here instead of holding a builder for the runner's default of hours
     # (6 Oct 2026: a test job sat idle for 35 min on a CPU-starved builder03).
-    # 120, more than ci.yml's test-sqlite (90): the browser step runs the offline probes, and on
+    # 120, more than any job of ci.yml (30 for `lint`, 45 for each of its four `suite` and three
+    # `browser` jobs; its gate `test` waits on them all): this one job runs the SQLite suite, the
+    # browser tests and the offline probes in turn, where ci.yml splits them over eight. On
     # 16 Nov 2026 (private run 61736) every test passed but the job was cut off at 20;
     # a passing run took 41 min on 19 Nov 2026, so 45 left too little room; the limit was
     # raised to 60 and then, for a loaded host (4 Dec 2026), to 120.
