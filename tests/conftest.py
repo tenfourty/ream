@@ -515,20 +515,54 @@ def _skip_scaling_under_xdist(config, items) -> None:
             item.add_marker(skip)
 
 
+# Seconds each file takes in the serial `scaling` step (`REAM_TEST_SHARD_BY=file`), for the
+# balanced split below. From run 1602's `--durations=30` of that step (8 Dec 2026): a file's
+# listed tests added up, plus the rest of its shard's wall time (minus ~34 s of collection) shared
+# in proportion to them. Rough on purpose: only the order and the rough ratios matter, and a file
+# missing here takes DEFAULT_FILE_SECONDS. Refresh it from a newer log when the split drifts.
+FILE_SECONDS = {
+    "tests/test_htmlbound.py": 853,
+    "tests/test_csp_scan.py": 150,
+    "tests/test_sections.py": 84,
+    "tests/test_traps.py": 77,
+    "tests/test_render_findings.py": 21,
+    "tests/test_embedded_fonts.py": 12,
+    "tests/test_parse_budget.py": 4,
+    "tests/test_scan.py": 1,
+}
+DEFAULT_FILE_SECONDS = 60
+
+
 def shard_of(
-    nodeids: list[str], index: int, count: int, by: str = "item"
+    nodeids: list[str],
+    index: int,
+    count: int,
+    by: str = "item",
+    seconds: dict[str, float] | None = None,
 ) -> list[bool]:
     """Which of `nodeids` shard `index` of `count` (1-based) runs; the shards partition them.
 
     `by="item"`: ids sorted, every `count`-th one, so the members of one parametrized
-    family (and a file's slow tests) spread over the shards. `by="file"`: files sorted,
-    every `count`-th file, for tests whose items must run in one process together (the
-    `scaling` timing pairs). Deterministic, so every xdist worker keeps the same items."""
+    family (and a file's slow tests) spread over the shards. `by="file"`: whole files, for
+    tests whose items must run in one process together (the `scaling` timing pairs), dealt
+    out longest first to the shard with the least time so far, by `seconds` (default
+    `FILE_SECONDS`; a file it lacks counts `DEFAULT_FILE_SECONDS`), ties by file name.
+    Deterministic, so every xdist worker keeps the same items."""
     if count < 1 or not 1 <= index <= count:
         raise ValueError(f"shard {index}/{count} is not a shard")
     if by == "file":
-        files = sorted({n.split("::", 1)[0] for n in nodeids})
-        mine = {f for k, f in enumerate(files) if k % count == index - 1}
+        table = FILE_SECONDS if seconds is None else seconds
+        files = sorted(
+            {n.split("::", 1)[0] for n in nodeids},
+            key=lambda f: (-table.get(f, DEFAULT_FILE_SECONDS), f),
+        )
+        load = [0.0] * count
+        mine = set()
+        for f in files:
+            k = load.index(min(load))
+            load[k] += table.get(f, DEFAULT_FILE_SECONDS)
+            if k == index - 1:
+                mine.add(f)
         return [n.split("::", 1)[0] in mine for n in nodeids]
     if by != "item":
         raise ValueError(f"REAM_TEST_SHARD_BY is 'item' or 'file', not {by!r}")
