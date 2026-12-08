@@ -1302,6 +1302,10 @@ body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
 """
 _CSS = design.ROOT_CSS + _RULES
 
+# On every page `_shell` makes, whatever else it loads: the menus close on a click away
+# (`_MENUS_JS`), so a page cannot have a menu that does not.
+_MENUS_TAG = '<script src="/menus.js" defer></script>'
+
 # Served from 'self' at /gallery.js (script-src 'self' above; no inline script, no
 # CDN, no framework, no dependency). One file, single-digit KB, so the CSP change
 # stays a one-liner and there is nothing to bundle.
@@ -1550,24 +1554,50 @@ function hello(){
 hello();
 try{iframe.addEventListener("load",hello)}catch(e){}
 })();
+"""
 
-// The menus, upgraded. All of it works with scripts off already -- they are
-// <details>, the forms submit, and the link sits in a selectable input -- so
-// nothing here is load-bearing. Separate from the frame code above, which
-// returns immediately on any page with no iframe, i.e. every gallery index.
-(function(){
+# The menus' script, served from 'self' at /menus.js and loaded by EVERY gallery page
+# (`_shell` adds it, so a new page gets it without anyone remembering to). It used to
+# live in gallery.js, which only a page's detail view loads: on the wall, a folder and
+# the other lists a menu opened by its button and shut only by that same button
+# (runcove-5t3oj.204). All of it works with scripts off already -- the menus are
+# <details name="menu">, the forms submit, the link sits in a selectable input.
+#
+# ONE document-level mechanism for every `details.menu` (page, card, folder, agent
+# filter, profile, destroy): a click or press anywhere outside the open menu shuts it
+# (a press inside the panel, on a non-action area, does not); Escape shuts it and puts
+# focus back on its button; opening one shuts any other; and focus moving into an
+# iframe (a click in the framed page never reaches this document) shuts it too.
+_MENUS_JS = """(function(){
 "use strict";
-function shut(e){document.querySelectorAll("details.menu[open]").forEach(function(d){
+function shut(e,focus){document.querySelectorAll("details.menu[open]").forEach(function(d){
   if(e&&d.contains(e.target))return;
   d.open=false;
   var b=d.querySelector(".mcopy");if(b)b.textContent="Copy";
+  var s=d.querySelector("summary");
+  if(focus&&s&&s.focus)s.focus();
 })}
-// Click away or Escape closes. Clicking another tile's dots is a click away
-// from this one, so "only one open at a time" comes free with it.
+// Click away shuts. A press is used too, as well as the click: a tap on a bare area
+// of a touch screen does not always make a click. Pressing another menu's button is
+// a press outside this one, so "only one open at a time" comes free with it.
+document.addEventListener("pointerdown",shut,true);
 document.addEventListener("click",shut);
+// A framed page takes focus without any event reaching this document but the
+// window's blur, and by then the iframe is the active element.
+window.addEventListener("blur",function(){
+  var a=document.activeElement;
+  if(a&&a.tagName==="IFRAME")shut(null,false);
+});
+// Opening one by keyboard or by the name="menu" group's own rule: any menu that
+// opens shuts the others, in browsers that do not do the group themselves.
+document.addEventListener("toggle",function(e){
+  var d=e.target;
+  if(d&&d.matches&&d.matches("details.menu[open]"))
+    document.querySelectorAll("details.menu[open]").forEach(function(o){if(o!==d)o.open=false});
+},true);
 document.addEventListener("keydown",function(e){
   if(e.key!=="Escape")return;
-  shut(null);
+  shut(null,true);
   // The rename dialog is a :target, so closing it is a navigation. Replace
   // rather than push, or Escape leaves a history entry that Back reopens.
   var d=document.querySelector(".dlg:target");
@@ -1586,8 +1616,6 @@ document.querySelectorAll(".mlink input").forEach(function(i){
     function(){b.textContent="Copied"},function(){i.focus();i.select()})});
   i.parentNode.appendChild(b);
 });
-// The "newer version" offer lives in /live.js now (it needs the timer and backoff
-// this file may not hold: see the version watch there).
 })();
 """
 
@@ -5069,7 +5097,7 @@ def _shell(
         # user arrives at the top of the chrome every time and walks the header
         # again on every page. The controls row stays OUTSIDE it -- tabs and
         # search are navigation, not the content they filter.
-        f"<main>{body}</main>{foot}</div>{scripts}</body></html>"
+        f"<main>{body}</main>{foot}</div>{_MENUS_TAG}{scripts}</body></html>"
     )
 
 
@@ -6129,6 +6157,14 @@ def gallery_router(db: Database) -> APIRouter:
         # decision control is never stuck behind a heuristically cached copy.
         return Response(
             _GALLERY_JS,
+            media_type="text/javascript; charset=utf-8",
+            headers={**gallery_headers(), "cache-control": "no-cache"},
+        )
+
+    @router.get("/menus.js")
+    def menus_script() -> Response:
+        return Response(
+            _MENUS_JS,
             media_type="text/javascript; charset=utf-8",
             headers={**gallery_headers(), "cache-control": "no-cache"},
         )

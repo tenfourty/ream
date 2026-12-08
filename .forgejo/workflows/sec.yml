@@ -248,7 +248,7 @@ jobs:
           REAM_TEST_PG_THROWAWAY: "1"
         run: >-
           uv run pytest -v -n0 --timeout=120 --timeout-method=thread
-          tests/test_panel_browser.py tests/test_shim_marks.py
+          tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_marks.py
           tests/test_thumbs.py tests/test_thumbnail_wall.py
           tests/test_render_findings_browser.py tests/test_renderd.py
           tests/test_shots.py tests/test_shots_offline.py

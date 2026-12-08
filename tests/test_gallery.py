@@ -757,7 +757,25 @@ def test_the_list_page_never_loads_gallery_js(db):
     bare substring.)"""
     store.publish(db, "ops-seat", "Board", _PAGE)
     page = TestClient(create_gallery_app(db)).get("/").text
-    assert "<script" not in page
+    # Only the menus' script, which every gallery page carries (runcove-5t3oj.204).
+    assert page.count("<script") == 1
+    assert '<script src="/menus.js" defer></script>' in page
+
+
+def test_every_gallery_page_closes_its_menus_on_a_click_away(db):
+    """One script for every page `_shell` makes: the wall, a page, a folder."""
+    page_id = store.publish(db, "ops-seat", "Board", _PAGE).id
+    client = TestClient(create_gallery_app(db))
+    for path in ("/", f"/a/{page_id}"):
+        page = client.get(path).text
+        assert '<script src="/menus.js" defer></script>' in page, path
+    js = client.get("/menus.js")
+    assert js.status_code == 200
+    assert "javascript" in js.headers["content-type"]
+    assert "details.menu[open]" in js.text
+    assert "Escape" in js.text
+    # And the detail script no longer carries a second copy.
+    assert "details.menu[open]" not in client.get("/gallery.js").text
 
 
 def test_each_decision_carries_the_id_gallery_js_matches_slots_against(db):
