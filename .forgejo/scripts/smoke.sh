@@ -60,7 +60,7 @@ assert {"lint", "smoke"} <= need("fast-gate"), "fast-gate must need lint and smo
 import re
 
 cond = str(jobs["core-lock"].get("if", ""))
-bad = re.findall(r"\b(always|cancelled|failure|success)\s*\(", cond)
+bad = re.findall(r"\b(always|cancelled|failure|success)\s*\(", cond, re.I)
 assert not bad, f"core-lock's if: holds a status function {bad}: it would run past a red fast-gate"
 assert {"lint", "smoke"} & need("test") == {"lint"}, "test (the full gate) must not wait for smoke"
 print("smoke: core-lock needs fast-gate and image; fast-gate needs lint and smoke")
