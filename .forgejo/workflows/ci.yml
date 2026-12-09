@@ -492,6 +492,8 @@ jobs:
       # succeeded counts), or every test job succeeded. A skipped job with `skip` not `true`, a failed
       # `prior-pass` and any other mix are red.
       - name: every test job passed, or a ci/ run already passed this tree
+        # The rollup lane's alpine image has no bash (run 142563): this step is plain POSIX sh.
+        shell: sh
         env:
           PRIOR: ${{ needs.prior-pass.result }}
           SKIP: ${{ needs.prior-pass.outputs.skip }}
