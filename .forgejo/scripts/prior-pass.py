@@ -26,7 +26,7 @@ so a skipped main run can never vouch for another), run status success, its comm
 ours, and its jobs (latest attempt of each name) hold a `test` job (the gate) with status success,
 at least one `lint (..)` (a leg of its matrix: `lint (ggshield)`, `lint (runner-guard)`, `lint (rest)`), one
 `scaling (..)`, one `postgres (..)`, one `sqlite (..)` (the suite's three kinds, `scaling (1)` to `scaling (3)`, `postgres (1)` to
-`postgres (4)`, `sqlite (1)` and `sqlite (2)`) and one `browser (..)` (`browser (1)` to `browser (7)`), every one of those success:
+`postgres (4)`, `sqlite (1)` and `sqlite (2)`), one `browser (..)` (`browser (1)` to `browser (7)`), and the `smoke` and `fast-gate` jobs, every one of those success:
 one failed, skipped or cancelled leg anywhere, or a whole group absent, and the answer is "run".
 
 Environment: GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME, PRIOR_LOCAL_TREE,
@@ -91,7 +91,7 @@ def _jobs_list(doc):
 # The job groups a full pass needs, each a matrix of legs named `<group> (<leg>)` in ci.yml (the `suite` job
 # was cut into the three kinds, runcove-5t3oj.208). A group in ci.yml but not here would be skipped by a
 # ci/ run's vouching; `suite-shards.sh check-ci` ties the three kinds' legs to ci.yml, not this list.
-GROUPS = ("lint", "scaling", "postgres", "sqlite", "browser")
+GROUPS = ("lint", "smoke", "fast-gate", "scaling", "postgres", "sqlite", "browser")
 
 
 def gate_passed(doc):
@@ -337,6 +337,8 @@ def _jobs(**over):
         "lint (ggshield)": "success",
         "lint (runner-guard)": "success",
         "lint (rest)": "success",
+        "smoke": "success",
+        "fast-gate": "success",
         **{f"scaling ({i})": "success" for i in range(1, 4)},
         **{f"postgres ({i})": "success" for i in range(1, 5)},
         **{f"sqlite ({i})": "success" for i in range(1, 3)},
@@ -465,6 +467,9 @@ def selftest():
     case("gate job failed -> run", False, [_run(1, C_CI)], {1: _jobs(test="failure")})
     case("gate job skipped -> run", False, [_run(1, C_CI)], {1: _jobs(test="skipped")})
     case("gate job missing -> run", False, [_run(1, C_CI)], {1: _jobs(test=None)})
+    for job in ("smoke", "fast-gate"):
+        case(f"{job} job missing (a run from before the fast gate) -> run", False, [_run(1, C_CI)], {1: _jobs(**{job: None})})
+        case(f"{job} job failed -> run", False, [_run(1, C_CI)], {1: _jobs(**{job: "failure"})})
     for leg in ("scaling (3)", "postgres (4)", "postgres (1)", "sqlite (2)"):
         for bad in ("failure", "skipped", "cancelled"):
             case(

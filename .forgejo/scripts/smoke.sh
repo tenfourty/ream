@@ -5,7 +5,8 @@
 #
 #   smoke.sh run      run the set on SQLite (no Postgres service), one slot, REAM_BROWSER none
 #   smoke.sh check    every file named below exists, once, and ci.yml's deploy job (`core-lock`) needs
-#                     `fast-gate` and `image` and not `test` (needs PyYAML, or uv)
+#                     `fast-gate` and `image` and not `test`, and its `if:` holds no status function (always(),
+#                     !cancelled(), failure(), success(), cancelled()) (needs PyYAML, or uv)
 #   smoke.sh list     print the files, one a line
 #
 # The one list. Publish, the secret scan's reading and its call sites, API keys and `/me`, the gallery and its
@@ -56,6 +57,11 @@ need = lambda j: set([jobs[j]["needs"]] if isinstance(jobs[j]["needs"], str) els
 got = need("core-lock")
 assert got == {"fast-gate", "image"}, f"core-lock needs {sorted(got)}, expected fast-gate and image"
 assert {"lint", "smoke"} <= need("fast-gate"), "fast-gate must need lint and smoke"
+import re
+
+cond = str(jobs["core-lock"].get("if", ""))
+bad = re.findall(r"\b(always|cancelled|failure|success)\s*\(", cond)
+assert not bad, f"core-lock's if: holds a status function {bad}: it would run past a red fast-gate"
 assert {"lint", "smoke"} & need("test") == {"lint"}, "test (the full gate) must not wait for smoke"
 print("smoke: core-lock needs fast-gate and image; fast-gate needs lint and smoke")
 PY
@@ -65,7 +71,7 @@ PY
 case "${1:-}" in
   run)
     export REAM_TEST_DB=sqlite REAM_BROWSER=/nonexistent/browser
-    exec uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=15 "${FILES[@]}" ;;
+    exec uv run pytest -q -n auto --maxprocesses 2 -p no:cacheprovider --durations=30 "${FILES[@]}" ;;
   check) check "${2:-}" ;;
   list) printf '%s\n' "${FILES[@]}" ;;
   *) echo "usage: smoke.sh run | check [<ci.yml>] | list" >&2; exit 2 ;;

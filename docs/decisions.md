@@ -2149,7 +2149,7 @@ scan's checks and a smoke set of a few minutes. The deploy goes ahead at once; t
 alongside, and a red `main` stays a failing check on that commit until the fix lands (the `test` gate stays red; nothing
 reverts it automatically). In `ci.yml`: `smoke` (the files named in `.forgejo/scripts/smoke.sh`) and `lint` feed a `fast-gate`
 job, and `core-lock` needs `fast-gate` and `image`, no longer `test`. A `main` whose exact tree
-already passed a `ci/` run still skips the suite and the smoke set (`prior-pass`, above); `fast-gate` then accepts the skip.
+already passed a `ci/` run still skips the suite and the smoke set (`prior-pass`, above); `fast-gate` then accepts the skip. `smoke` and `fast-gate` also run on `ci/` branches, and `prior-pass` requires both green in a `ci/` run before it vouches.
 
 **Not chosen:** keeping the `ci/` run for every change (about 20 more minutes per fix, proving what `main` proves
 anyway); cutting the whole suite to 3-4 minutes so it can gate the deploy (heavy sharding, likely a dedicated
