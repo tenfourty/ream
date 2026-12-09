@@ -1575,3 +1575,23 @@ create table if not exists page_reader (
     primary key (artifact_id, agent)
 );
 create index if not exists page_reader_agent on page_reader (agent);
+
+-- The wall's narrow copy of a page's live version (9 Dec 2026; `walltile`): `head` is the first 40000
+-- characters of its body (`text.SEARCH_LIMIT`), what the tile text and the search read, `session` the
+-- session that wrote it, `has_thumb` whether it has a thumbnail. `version` rows are wide (body, thumbnail
+-- and session in one row), and reading `session` for 800 pages walked 100 MB of overflow pages over the
+-- network volume. Written in the transaction that stores a version or sets a thumbnail. The insert
+-- backfills pages with no tile, and finds none on every later start. Deleting the page cascades the row
+-- away. An older image ignores the table; the next image rebuilds what it missed. SQLite: step 45.
+create table if not exists wall_tile (
+    artifact_id text    primary key references artifact(id) on delete cascade,
+    version_n   integer not null,
+    head        text    not null,
+    session     text,
+    has_thumb   boolean not null default false
+);
+insert into wall_tile (artifact_id, version_n, head, session, has_thumb)
+    select a.id, a.current_version, substr(v.body, 1, 40000), v.session, v.thumbnail is not null
+      from artifact a join version v on v.artifact_id = a.id and v.n = a.current_version
+     where not exists (select 1 from wall_tile t where t.artifact_id = a.id)
+    on conflict do nothing;

@@ -64,6 +64,7 @@ from ream import (
     scanners,
     scanslots,
     settings,
+    walltile,
 )
 from ream import reach as caller_reach
 from ream import rename as agent_rename
@@ -741,6 +742,7 @@ def publish(
             "update artifact set current_version = 1, updated_at = %s where id = %s",
             (now, artifact_id),
         )
+        walltile.upsert(conn, artifact_id, 1, body, session)
         forms.sync(conn, artifact_id, 1, parsed_forms, session)
         filed = (
             folders.file_page(conn, artifact_id, agent, folder, folder_title)
@@ -1125,6 +1127,7 @@ def patch(
                 # the top) because decisions imports this module.
                 from ream import decisions
 
+                walltile.upsert(conn, artifact_id, n, body, session)
                 decisions._advance_rounds(conn, artifact_id, n)
                 forms.sync(conn, artifact_id, n, parsed_forms, session)
                 filed = (
@@ -2185,11 +2188,13 @@ def save_thumbnail(db: Database, artifact_id: str, version_n: int, png: bytes) -
     have moved on or been deleted in between. That is an ordinary race with an
     obvious answer: the picture is of a version nobody will serve, so drop it.
     """
-    with db.connect() as conn:
+    with db.connect() as conn, conn.transaction():
         done = conn.execute(
             "update version set thumbnail = %s where artifact_id = %s and n = %s",
             (png, artifact_id, version_n),
         )
+        if done.rowcount > 0:
+            walltile.mark_thumbnail(conn, artifact_id, version_n)
         return done.rowcount > 0
 
 

@@ -1289,6 +1289,26 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
         ),
         "create index if not exists page_reader_agent on page_reader (agent)",
     ),
+    # 9 Dec 2026: the wall's narrow copy of the live version's head, session and thumbnail flag
+    # (see schema.sql and `walltile`), backfilled once here. An older image ignores the table, but
+    # then writes versions without a tile: the next image's `walltile.ensure` rebuilds those.
+    45: (
+        (
+            "create table if not exists wall_tile ("
+            " artifact_id text primary key references artifact(id) on delete cascade,"
+            " version_n integer not null,"
+            " head text not null,"
+            " session text,"
+            " has_thumb boolean not null default 0)"
+        ),
+        (
+            "insert or ignore into wall_tile (artifact_id, version_n, head, session, has_thumb)"
+            " select a.id, a.current_version, substr(v.body, 1, 40000), v.session,"
+            "        v.thumbnail is not null"
+            "   from artifact a join version v"
+            "     on v.artifact_id = a.id and v.n = a.current_version"
+        ),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

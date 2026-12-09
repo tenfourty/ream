@@ -67,6 +67,7 @@ from ream import (
     textvars,
     theme,
     thumbs,
+    walltile,
 )
 from ream import text as text_module
 from ream.content import _script_json
@@ -6335,11 +6336,10 @@ def gallery_router(db: Database) -> APIRouter:
         else:
             scope, extra = "", ()
         found, found_params = "", ()
-        body_sql = (
-            "lower(substr(coalesce((select v.body from version v"  # noqa: S608
-            "   where v.artifact_id = a.id and v.n = a.current_version), ''),"
-            f"   1, {text_module.SEARCH_LIMIT}))"
-        )
+        # The live version's head and session come from `wall_tile`, never from `version`:
+        # a wide row whose body and thumbnail sit before `session`. See `walltile`.
+        walltile.ensure(conn)
+        body_sql = "lower(coalesce(wt.head, ''))"
         for plain, spellings in _prefilter_words(needle):
             likes = [
                 f"lower(a.{col}) like %s escape '!'" for col in ("title", "agent", "id")
@@ -6386,19 +6386,11 @@ def gallery_router(db: Database) -> APIRouter:
             # The CURRENT version's text: the only one whose `body` is always plain.
             # Only the head: a page can be megabytes, and the tile and the search read
             # no further than `SEARCH_LIMIT` (the wall pulled up to 200 whole bodies).
-            + (
-                f"       (select substr(v.body, 1, {text_module.SEARCH_LIMIT}) from version v"  # noqa: S608
-                "          where v.artifact_id = a.id and v.n = a.current_version"
-                "       ) as body,"
-                if bodies
-                else "       null as body,"
-            )
+            + ("       wt.head as body," if bodies else "       null as body,")
             # The boolean only. Selecting the bytes here would pull every
             # thumbnail on the wall into memory to render a list of links.
             + (
-                "       exists (select 1 from version v"
-                "          where v.artifact_id = a.id and v.n = a.current_version"
-                "            and v.thumbnail is not null) as has_thumb,"
+                "       coalesce(wt.has_thumb, false) as has_thumb,"
                 if bodies
                 else "       false as has_thumb,"
             )
@@ -6408,13 +6400,7 @@ def gallery_router(db: Database) -> APIRouter:
             # reader is asking at that moment is who did THAT. Jeremy, 21 Sep,
             # choosing (b) over my recommendation: on every tile, "so you can
             # see it without opening anything".
-            + (
-                "       (select v.session from version v"
-                "          where v.artifact_id = a.id"
-                "            and v.n = a.current_version) as session,"
-                if bodies
-                else "       null as session,"
-            )
+            + ("       wt.session as session," if bodies else "       null as session,")
             +
             # UNREAD: new, or changed since he last opened it (homelab-ij8.103).
             f"       {_WALL_UNREAD} as unread,"
@@ -6434,6 +6420,8 @@ def gallery_router(db: Database) -> APIRouter:
                 else "       null as part, false as flagged, null as replied_by"
             )
             + "  from artifact a"
+            + " left join wall_tile wt on wt.artifact_id = a.id"
+            "  and wt.version_n = a.current_version"
             + _PERSON_JOINS
             + " where (a.archived_at is null) = %s and a.deleted_at is null"
             + scope
