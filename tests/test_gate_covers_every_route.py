@@ -80,6 +80,7 @@ GATED = {
     "/gallery.js",
     "/inbox",
     "/live.js",
+    "/menus.js",
     "/machines",
     "/machines/apps/{app_id}/revoke",
     "/machines/{key_id}/rename",

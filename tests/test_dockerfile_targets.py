@@ -242,3 +242,11 @@ def test_the_base_layer_is_refreshed_weekly_without_naming_a_browser():
     assert any(k == "ARG" and r.startswith("IMAGE_REFRESH") for k, r in body)
     run = next(r for k, r in body if k == "RUN" and "tini" in r)
     assert "${IMAGE_REFRESH}" in run
+
+
+def test_the_base_stage_caps_malloc_arenas_so_both_images_do():
+    _, stages = _parse(_read())
+    envs = [r for k, r in stages["base"]["body"] if k == "ENV"]
+    assert any(re.search(r"\bMALLOC_ARENA_MAX=2\b", r) for r in envs)
+    for name in ("app", "full"):
+        assert "base" in _chain(stages, name, copies=False), name

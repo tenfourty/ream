@@ -29,7 +29,10 @@ def test_a_page_nobody_read_says_so_and_has_no_since(gallery, page):
     assert got.status_code == 200
     assert "Nobody has read this page yet" in got.text
     assert "First view counted on" not in got.text
-    assert "<script" not in got.text
+    # No script of its own: only the menus' file every gallery page carries.
+    assert "<script" not in got.text.replace(
+        '<script src="/menus.js" defer></script>', ""
+    )
 
 
 def test_counting_since_is_worded_as_the_first_view_counted(db, gallery, page):

@@ -19,6 +19,7 @@ from ream.scanslots import ScanBusy
 
 AWS = "AKIA" + "IOSFODNN7EXAMPLE"
 H1, H2 = "-----BEGIN RSA ", "PRIVATE KEY-----"
+_K = "AKIA<!-- c -->" + "IOSFODNN7EXAMPLE"
 # something after the page's first part that only a real parse could place: a style whose content
 # holds a `<` that is not its end tag. Read as HTML it is a raw-text element holding `<b x="`;
 # if the page is in foreign content or a select, it is a tag.
@@ -46,7 +47,7 @@ _TOKENS = [
     "<template>", "</template>", "<div>", "</div>", "<span a='x'>", "<b ", "<", "</",
     ">", "abc", "KEY", "\n", " ", '"', "'", "<!-->", "<?x>", "<table>", "<tr>",
     "<td>", "<a/>", "<svg/>", "<style/>", "<mi>", "<annotation-xml>", "<a b=", "<!x>",
-    "<script ", "--", "-", "</ ", "=", "/",
+    "<script ", "--", "-", "</ ", "=", "/", "<option>", "</option>", "<optgroup>", "<input>",
 ]  # fmt: skip
 
 
@@ -221,12 +222,86 @@ def test_noscript_is_a_decision_only_when_scripts_run():
 
 def test_a_select_is_dependent_to_the_end_of_the_page():
     assert _needs_exact("<select>" + HAZARD)
-    assert _needs_exact(
-        "<select></select>" + HAZARD
-    )  # to the page's end, not `</select>`
-    assert _needs_exact("<p><select><option>a</option></select><i>" + HAZARD)
-    assert not _needs_exact("<select><option>a</option></select><style>ab</style>")
     assert _needs_exact("<SELECT>" + HAZARD)
+    assert _needs_exact("<select><option>a</option>" + HAZARD)
+    assert not _needs_exact("<select><option>a</option></select><style>ab</style>")
+
+
+# ---- the select reading: HTML state again at a provable `</select>` ---------------------------
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<select></select>" + HAZARD,
+        "<p><select><option>a</option></select><i>" + HAZARD,
+        "<SELECT A='1'><OPTGROUP label=x><Option value=1>a</option></optgroup></SELECT >"
+        + HAZARD,
+        "<select><!-- c --><option>a</select>" + HAZARD,
+        "<select></select><x><select><option></select>" + HAZARD,
+        "<table><tr><td><select><option>a</select></td></tr></table>" + HAZARD,
+    ],
+)
+def test_a_provably_closed_select_leaves_html_state(page):
+    assert not _needs_exact(page)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<select><option>a</option>" + HAZARD,  # never closed
+        "<select><!--</select>-->" + HAZARD,  # the close is in a comment
+        '<select><option title="</select>">' + HAZARD,  # in an attribute
+        "<select><script></select></script>" + HAZARD,  # in a script
+        "<select><textarea></select></textarea>" + HAZARD,  # a textarea: not a child
+        "<select><select></select>" + HAZARD,  # nested
+        "<select><input></select>" + HAZARD,  # closes the select in a legacy parse
+        "<select><keygen></select>" + HAZARD,
+        "<select><div></div></select>" + HAZARD,  # customizable content
+        "<select><option><b>a</b></option></select>" + HAZARD,
+        "<select><button></button></select>" + HAZARD,
+        "<select><hr></select>" + HAZARD,
+        "<select><template></template></select>" + HAZARD,
+        "<select><svg></svg></select>" + HAZARD,
+        "<select><frameset></select>" + HAZARD,
+        "<select></div></select>" + HAZARD,  # a stray end tag of another name
+        "<select><![CDATA[x]]></select>" + HAZARD,
+        "<template><select></select></template>" + HAZARD,  # a template before it
+        "<template></template><p><select></select>" + HAZARD,
+        "<svg><select></select></svg>" + HAZARD,  # in foreign content
+        "<math><select></select></math>" + HAZARD,
+        "<frameset><select></select>" + HAZARD,
+        "<select></select><frameset>" + HAZARD,
+        "<select><option>a</optionx></select>" + HAZARD,
+    ],
+)
+def test_a_select_whose_close_is_not_provable_stays_dependent(page):
+    assert _needs_exact(page)
+
+
+def test_a_template_after_the_closed_select_changes_nothing():
+    assert not _needs_exact("<select></select><template></template>" + HAZARD)
+
+
+def test_a_key_after_a_closed_select_is_in_every_view_the_text_has():
+    page = "<select><option>a</option></select>" + HAZARD + AWS
+    views, needs_exact = scan._detag_html(page, page, None, None, scripting=True)
+    assert not needs_exact
+    assert all(AWS in v for v in views)
+
+
+def test_a_dashboard_of_selects_and_a_big_inline_script_is_read_not_refused():
+    """The shape of the pages that were refused: dropdowns, then one large script with `<`."""
+    script = "<script>" + "for(var i=0;i<n;i++){a[i]=i<2?1:0}\n" * 40_000 + "</script>"
+    page = (
+        "<select><option>a</option></select><p>x</p>"
+        "<select><optgroup><option>b</option></optgroup></select>" + script
+    )
+    assert len(page) > scan.EXACT_INPUT_MAX // 2
+    assert not _needs_exact(page)
+    assert scan._scan(page, None) == []
+    keyed = page + "<p>" + AWS + "</p>"
+    assert "aws_access_key_id" in {f.shape for f in scan._scan(keyed, None)}
 
 
 def test_a_frameset_is_dependent_to_the_end_of_the_page():
@@ -388,6 +463,23 @@ _SPLIT = {
     "adversarial stray end tag": '-----BEGIN </a b=">">RSA PRIVATE KEY-----',
     "adversarial comment closed between": "-----BEGIN <!-- a>b -->RSA PRIVATE KEY-----",
     "select then style": "<select>AKIA<style>IOS</style>FODNN7EXAMPLE",
+    # the select reading (mode 3): a key placed after a provable `</select>`, and the closes that
+    # are not one (in a comment, an attribute, a textarea; a nested, second or customizable
+    # select), each followed by a style holding a `<` and a key split by a comment
+    "closed select, then a key": f"<select><option>a</option></select>{_K}",
+    "closed select, style, key": f'<select><option>a</option></select><style>a<b x="</style>{_K}',
+    "closed select, textarea, key": f"<select><option>a</option></select><textarea><!--</textarea>{_K}",
+    "closed select twice, key": f'<select></select><p><select><optgroup><option>a</select><style>a<b x="</style>{_K}',
+    "select close in a comment": f'<select><!--</select>--><style>a<b x="</style>{_K}',
+    "select close in an attribute": f'<select><option title="</select>"><style>a<b x="</style>{_K}',
+    "select close after a textarea": f'<select><textarea></select></textarea><style>a<b x="</style>{_K}',
+    "select close in a script": f'<select><script>"</select>"</script><style>a<b x="</style>{_K}',
+    "select, nested select": f'<select><select></select><style>a<b x="</style>{_K}',
+    "select, input closes it": f'<select><input></select><style>a<b x="</style>{_K}',
+    "select, customizable content": f'<select><div><style>a<b x="</style></div></select>{_K}',
+    "select in a template": f'<template><select></select></template><style>a<b x="</style>{_K}',
+    "select in svg": f'<svg><select></select></svg><style>a<b x="</style>{_K}',
+    "unclosed select, style, key": f'<select><option>a</option><style>a<b x="</style>{_K}',
 }
 
 

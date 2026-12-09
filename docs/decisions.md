@@ -1963,3 +1963,217 @@ ream-homelab pin, merged by hand (runbook `docs/agent/runbooks/embargoed-fix.md`
 have kept production on a hand-pinned private image for longer.
 
 **Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 5 Dec 2026.
+
+## Seven secret-scan fixes are released together (6 Dec 2026)
+
+**Chosen:** seven scan fixes are published in one release, once the last two of them had passed security's
+live retest on the hand-pinned private image (6 Dec 2026). Before that, each had run in production on that
+image and security had retested it there. The seven:
+- a placeholder can no longer hide a key that follows it on the same line, and JSON, YAML and colon key fields are read;
+- an age identity is refused;
+- text that a browser joins across a table's foster parenting is read;
+- a password assignment with spaces around `=` is refused;
+- a password set with a bare colon (YAML, JSON, compose) is refused;
+- a key split by a line feed that a browser drops after `pre`, `listing` or `textarea`, or by CDATA in MathML
+  text inside a table, is read;
+- spaced, typed, quoted, prefixed and indexed token, secret and password assignments are refused.
+
+Public `main` moved by a fast-forward from `d434101` to the private copy's `main` (`07bd171`), the commit
+production already runs. The working clone's local `sec/*` refs were deleted first, as the runbook requires.
+The private branches of fixes still under embargo stay on the private copy and are not in this release.
+Production returns to public images through the usual ream-homelab pin, merged by hand (runbook
+`docs/agent/runbooks/embargoed-fix.md`, step 6). With this release the tools' own `--check` reads the
+same shapes as the service again, once they update themselves.
+
+**Not chosen:** releasing the fixes one at a time, or keeping them private for longer.
+
+**Evidence:** Jeremy's lettered answer (a) in #hq-artifacts on 5 Dec 2026; security's live retest of the last
+two, #bot-security, 6 Dec 2026.
+
+## A setting word is no token value, and a markdown refusal says its lines are the rendered page (6 Dec 2026)
+
+**Chosen:** (1) `token_assignment` excuses a value that is exactly `allowed`, `true`, `false`, `none`, `null`,
+`nil` or `placeholder` (any case; `scan._TOKEN_SETTING_WORDS`), so a table cell `flux_token=allowed` publishes.
+It is a whole-value match of fixed words on that one shape (`password=`, `secret=` and the key fields keep
+the shorter `_PLACEHOLDER` list), with the same rule as every placeholder: a key-shaped run after it on its line (20 or more base64
+characters with padding, or 32 or more without) still refuses it, a shorter value after it does not; `allowed2026` or any value with a digit or more characters is still found. No entropy scoring.
+(2) A 422 from a scan carries `near` for an assignment shape (only the key as written and its operator, such as
+`Token=`: the text the shape matched, no prefix and nothing around it, never a value), and for a markdown publish, update or preview each entry has
+`line_of: "rendered_html"` and the detail a `note` saying the line counts the rendered page, not the
+markdown source. (7 Dec 2026, runcove-5t3oj.199: a section or edits update's 422 says the same with its own note, that
+the lines count the whole page's HTML after the update, and `update_page`'s MCP description says so in one sentence.)
+
+**Not chosen:** mapping a rendered line back to a source line (the renderer rewrites tables, wraps the page
+and adds a head, so a mapping is not sound); a broader word list or a length/entropy rule (it would excuse
+more real values for little gain).
+
+**Evidence:** homelab's report, #bot-artifacts, 3 Dec 2026 (runcove-5t3oj.161.14).
+
+## Placeholders in documentation pages publish; a real secret still refuses (7 Dec 2026)
+
+**Chosen:** an honest page that documents secret shapes with obvious placeholders publishes, in three
+narrow ways (runcove-5t3oj.139, slices 2-4), each a whole-value or whole-block match with no entropy scoring:
+(2) the value of an assignment is excused when it is exactly one word of a closed list (value, string,
+removed, hidden, masked, omitted, `...`, `…`; any ASCII case, or between backticks), compiled
+`re.ASCII | re.IGNORECASE` so `maſked`, `hıdden`, a Cyrillic `а` or fullwidth letters are not the word; never a
+prefix, suffix or inner run (`value2`, `my-value`, `sk-live-...`, `ghp_abc…`), and a key-shaped run after it on its
+line still refuses it. (3) `url_query_secret` joins the assignment shapes, so the same excuse and the same
+look-ahead apply to `?token=VALUE`; `?token=VALUE&key=<real>` still refuses for its second match. (4) A PEM-style
+private-key block (the five `BEGIN ... PRIVATE` header shapes, the PGP one included) is excused only as a whole
+block: ASCII hyphens only, the footer label byte-identical to the header's, the footer within the header plus at
+most three lines, and between them exactly one listed word after spaces and line ends are cut off (base64,
+Proc-Type, DEK-Info, a second word, a second BEGIN, or a tag the text view deletes, leaving an empty body, all
+refuse). The excuse covers only that block: a real block elsewhere is its own match and refuses. Each view is
+judged alone and any refusing view refuses the page. A look-alike dash or a character reference near a
+`BEGIN` or `END` on its own line (the views rewrite dashes and decode references, so they cannot see them)
+turns every block excuse off for the scan, as does a page with more than 2000 of those words. The refusal's `hint`
+says what is excused.
+
+**Not chosen:** a per-publish acknowledgement flag (an agent adds it on its first 422, and a real key then
+passes); an unscanned form for documentation (it breaks the guarantee that text in the DOM is scanned); the
+earlier design's per-call `accept_shapes` (superseded by the above, which needs no flag).
+
+**Security's conditions (met as written, `tests/test_scan_placeholder_words.py`):** the whole value span exactly
+one listed word; ASCII-only case folding; the near-miss and key-after rows; a block body that is exactly one word,
+a footer with the same label, ASCII hyphens, a three-line window, a nested BEGIN refused, the excuse limited to its
+block, a real block after a placeholder one refused.
+
+**Evidence:** security's design read, #bot-security, 7 Dec 2026 (items 1-3 yes, 4 yes with these conditions);
+the GitGuardian second opinion (`ggshield secret scan path`) reported no incident on the placeholder forms and one on an
+openssl-generated throwaway RSA key, noted on runcove-5t3oj.139 the same day, so the second scanner does not
+refuse these pages.
+
+## Theming: one standard colour set, published pages keep their look, the mark may be replaced (8 Dec 2026)
+
+The owner's answers to three theming questions (runcove-5t3oj.89; design
+`docs/agent/specs/2026-12-08-theming-design.md`, questions 1, 2 and 4).
+
+**Chosen (question 1, a):** the gallery and pages share one set of standard colour values, taken from
+`design.py`. The standard `muted` (grey secondary text) is darkened to meet WCAG AA 4.5:1 on `paper` and
+`card`, in both schemes. Pages that link `/_shared.css` shift slightly, once, when this lands; that is
+accepted.
+
+**Not chosen:** (b) keep two standard sets, one for the gallery and one for pages (a theme would then have
+two bases to override, and the two drift); (c) one set with `muted` left at about 3.5:1.
+
+**Chosen (question 2, a):** a theme change leaves pages already published as they were made. Only pages that
+link `/_shared.css` follow a theme change, within its cache time; templates and markdown pages take the theme
+in force when they are made and then keep it.
+
+**Not chosen:** (b) inject the active theme into every stored page at serve time (it rewrites what an agent
+published, and an agent page that hard-codes colours would come out mixed).
+
+**Chosen (question 4, a):** a themed install may replace the Ream mark entirely, with its own drawing (one
+required, for 32 px and up, and an optional small one: question 5, decided by this office). The product name
+stays `REAM_PRODUCT`'s and is not part of a theme.
+
+**Not chosen:** (b) a replaced mark keeps a small Ream credit beside it.
+
+## Production follows Ream's image automatically, with no pin PR (8 Dec 2026)
+
+The owner's goal (8 Dec 2026, runcove-5t3oj.208): a change merged to Ream's `main` is live on the
+homelab's Ream within 10 minutes, with no one stepping in. Work not ready to release may still land, switched
+off behind a feature flag.
+
+**Chosen (b):** the cluster's Flux follows Ream's deployed image on its own (Flux image automation on a tag):
+a new image is rolled out without a pin PR, a merge or a CI run on the pin. Rolling back is a pin by hand
+(pause the automation, set the old image). The homelab maintainer owns the cluster side (the automation, the
+tag it follows, the rollback steps); this office owns making `main` safe to follow, and ream-homelab's build of
+the deployed image has to fit the 10 minutes too.
+
+**Not chosen:** (a) the homelab pin PR merges itself once its checks pass (a reviewable record of each deploy,
+but one more PR and its checks in the path); (c) keep the hand-merged pin, with the 10 minutes covering only
+merge to image (today's hand merge waited hours).
+
+**Consequence:** with no review of a deploy, the guard is the checks before an image exists and reverting a
+red `main` at once. The runbook `docs/agent/runbooks/image-from-ream-homelab.md` describes today's pin flow and
+changes when the automation replaces it.
+
+**Evidence:** the owner's lettered answer (b), decision d_01M9B62G5MPS848X7XDEZZ30DE, #hq-artifacts thread
+p1796712841810559, 8 Dec 2026.
+
+**Follow-up (8 Dec 2026): how it is done.** The goal and the choice above stand; the means changed. The
+homelab decided, with the owner's confirmation, that the cluster runs no Flux image automation and holds no
+key that can push to the homelab repo: ream-homelab's `main` build publishes each deployed image under an
+immutable tag, and the homelab's own lander on its management node checks that Ream's own build published it,
+commits only the image lines, and Flux deploys that commit. Merge to live is still under 10 minutes with no
+pin PR. Rolling back is pausing that lander and pinning the old image by hand, not pausing an automation. The
+homelab's reasons and what it did not choose are in its `docs/decisions.md`, "Ream deploys itself from its own
+build, through a baba job, with no deploy PR and no write key in the cluster" (8 Dec 2026, commit 121e5b63c).
+What this office owns is unchanged: a `main` that is safe to follow.
+
+## A push to main skips the tests when a ci/ run already passed its exact tree (8 Dec 2026)
+
+Agreed with the owner (runcove-5t3oj.208). Changes reach `main` by fast-forward from a `ci/*` branch whose run
+already ran the whole gate, so `main`'s own 30-minute re-run tests the same files again. Now a `prior-pass` job on
+a push to `main` asks the forge whether a successful `ci.yml` run on a `ci/*` branch passed the gate (`test`, `lint`,
+every `suite` and `browser` shard) for a commit with the same git tree, and if so the test jobs skip and the image
+build and `core-lock` go straight ahead. Otherwise `main` runs everything as before.
+
+**Why the tree, not the sha:** a rebase changes the sha and not the content; the tree is the content, so a match
+means the same workflow file and the same tests ran. **Why it fails closed:** a wrong skip ships untested code,
+a wrong run costs only time, so every error or doubt runs the suite. The script is
+`.forgejo/scripts/prior-pass.py`; details in `AGENTS.md`, "A push to `main` skips the tests...".
+
+**Not chosen:** trusting the branch's head sha alone (misses every rebase, so the saving would rarely happen);
+skipping on any green run of any ref (a skipped `main` run would then vouch for the next).
+
+## The tree match computes git's own tree id; branch-built images wait (9 Dec 2026)
+
+runcove-5t3oj.208. The forge's commit and tree answers give the commit sha as `tree.sha`, so the match above was in
+fact a sha match and the rebase saving it promised never happened. `prior-pass` now computes git's tree id from the
+root entries of `/git/trees` (paged by `total_count`, as the forge marks every page truncated) and requires the
+pushed commit's id to equal `git rev-parse <sha>^{tree}` from the job's checkout; any error, short listing, odd
+entry or a name the forge could not encode (U+FFFD) runs the tests. Deep review and security: ship.
+**Who can vouch:** a green `ci.yml` push run on a `ci/*` branch of this repo, which is anyone with write on it. This
+office cannot read the repo's branch protection (it needs admin), so whether `main` is narrower is not checked here.
+
+**Not chosen, for now:** building the images on the `ci/` run and having `main` only re-tag them. Homelab and
+security refused it (9 Dec): a `ci/` run executes the branch's own workflow, so it must not run on the
+credential builder, and the same tree is not the same bytes unless the build is hermetic, so the pin lander keeps
+"built by main". Re-propose once homelab's throwaway-VM builder is live, with the build's own attestation (builder
+and input digests) checked by `main`. The design is kept on the branch `ci/image-on-branch`.
+
+## Small fixes land on main directly; main deploys after a fast gate (9 Dec 2026)
+
+runcove-5t3oj.208, .209. Jeremy answered both questions in #hq-artifacts on 9 Dec (option (a) each), toward his
+goal of 10 minutes from a merge on main to live.
+
+**Small gallery and UI fixes land on `main` without a `ci/` run first.** Before the push: lint and the named
+test file of the change (both fine on the management machine). `main`'s CI runs the full suite, and a red `main`
+is fixed forward by whoever landed it, however long the fix takes (nothing is reverted). Security, secret-scan, CI-gate and release
+code keep the `ci/` branch run first, as before.
+
+**What must pass on `main` before a change deploys is a fast gate plus the image build:** lint, the secret
+scan's checks and a smoke set of a few minutes. The deploy goes ahead at once; the full suite runs on `main`
+alongside, and a red `main` stays a failing check on that commit until the fix lands (the `test` gate stays red; nothing
+reverts it automatically). In `ci.yml`: `smoke` (the files named in `.forgejo/scripts/smoke.sh`) and `lint` feed a `fast-gate`
+job, and `core-lock` needs `fast-gate` and `image`, no longer `test`. A `main` whose exact tree
+already passed a `ci/` run still skips the suite and the smoke set (`prior-pass`, above); `fast-gate` then accepts the skip. `smoke` and `fast-gate` also run on `ci/` branches, and `prior-pass` requires both green in a `ci/` run before it vouches.
+
+**Not chosen:** keeping the `ci/` run for every change (about 20 more minutes per fix, proving what `main` proves
+anyway); cutting the whole suite to 3-4 minutes so it can gate the deploy (heavy sharding, likely a dedicated
+runner, and still over budget once the image build and rollout are added); deploying on the image build alone,
+with tests only before merge (a broken `main` would then go live with nothing to flag it).
+
+**Revert not chosen (Jeremy, 9 Dec):** for the homelab deployment and testing, fix forward; reverting belongs with the
+release process for external users, later.
+
+## Core stands alone is proven on SQLite; Postgres runs the suite once (9 Dec 2026)
+
+**Chosen:** the core-bare run (`REAM_PLUGINS=none`, no plug-in installed: the whole suite, proving core stands
+alone) runs on SQLite only. Postgres runs the suite once, with every plug-in as installed. In `ci.yml` the
+`sqlite` job keeps both runs and the `postgres` job loses its second; `.forgejo/scripts/suite-shards.sh` holds
+the new counts (`postgres` 3 shards, `sqlite` 3). Why: whether core runs without a plug-in does not depend on
+the database, the plug-in-free run on Postgres was 23.5 of the 199 slot-minutes one CI run used (run 141459),
+and the slots it held are the scarce thing on a shared pool of twenty. The `sec.yml` private workflow keeps
+its own `core-bare` job on both databases (it is not built from these scripts).
+
+**Not chosen:**
+- Drop core-bare altogether: saves another 10.5 slot-minutes a run, but then nothing would prove core
+  stands alone, which is what the run is for.
+- Keep it on both databases: costs the 23.5 slot-minutes for a difference only a database-specific
+  plug-in interaction would show, and the plain Postgres pass still runs every test against Postgres.
+
+**Evidence:** run 141459 timings (second pass per Postgres shard: 313, 300, 360 and 438 s; SQLite's: 320 and
+309 s); chosen by the artifacts maintainer for the coordinator (9 Dec 2026), not yet confirmed by Jeremy.

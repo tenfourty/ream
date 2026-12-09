@@ -9,7 +9,13 @@ page; one that grows with its square takes about 64 times as long. `assert_linea
 holds the ratio under 20. The ratio is only worth anything when the small run is long
 enough to measure, so a small page that takes under MIN_SMALL seconds (best of three
 runs) is doubled, up to MOST: the ratio is always taken from what was measured, with
-no floor under it to hide a read that is a little worse than linear. The one exception
+no floor under it to hide a read that is a little worse than linear. A read quicker
+than MIN_SMALL is timed as repeats that add up to at least MIN_SMALL of CPU time, and
+the time is their mean. (8 Dec 2026, runcove-5t3oj.203: 1 MiB took 15 ms and 8 MiB
+301 ms on a CI runner, a ratio of 20, with MIN_SMALL at 0.05: a batch of 3 or 4 reads
+of 15 ms is a short sample for a time that a ratio of 8 turns into 120 ms and a limit
+of 20 into 300 ms. At 0.1 the same read is a batch of 7, and the quadratic read, which
+takes about 64 times as long, is as far over the limit as before.) The one exception
 is a read that does the 8 MiB page in under QUICK (0.25) seconds: it cannot tie up the server,
 and its ratio is of two times too short to compare.
 
@@ -49,7 +55,7 @@ from contextlib import contextmanager
 RATIO = 20  # linear is about 8, squared about 64
 STEEPEST = math.log(RATIO, 8)  # the growth with size that RATIO allows: size ** 1.44
 MIN_SMALL = (
-    0.05  # seconds: the shortest timing the ratio is taken from (repeats make it up)
+    0.1  # seconds: the shortest timing the ratio is taken from (repeats make it up)
 )
 RUNS = 3
 # Seconds: a batch of repeats ends here, however many the first run asked for. The

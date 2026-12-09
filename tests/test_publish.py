@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ream import db as dbmod
-from ream import keys, store
+from ream import keys, scan, store
 from ream.app import create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>Board</title></head><body>hi</body></html>"
@@ -129,7 +129,8 @@ def test_a_body_with_a_secret_is_refused_and_says_where_not_what(client, db):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail == {
-        "refused": [{"field": "body", "shape": "aws_access_key_id", "line": 1}]
+        "refused": [{"field": "body", "shape": "aws_access_key_id", "line": 1}],
+        "hint": scan.refusal_hint(["aws_access_key_id"]),
     }
     assert secret not in response.text
 
@@ -261,7 +262,8 @@ def test_a_secret_in_the_title_is_refused_even_with_a_clean_body(client, db):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail == {
-        "refused": [{"field": "title", "shape": "aws_access_key_id", "line": 1}]
+        "refused": [{"field": "title", "shape": "aws_access_key_id", "line": 1}],
+        "hint": scan.refusal_hint(["aws_access_key_id"]),
     }
     assert secret not in response.text
 
@@ -1028,7 +1030,7 @@ def _too_complex_page() -> str:
     """A select, then 1.1 MiB, then an inline script with a `<`: the page the exact reading
     must take and its 1 MiB cap refuses (synthetic)."""
     return (
-        "<!doctype html><html><body><select><option>a</select>"
+        "<!doctype html><html><body><select><input></select>"
         + "<p>x</p>" * 140000
         + "<script>if(a<b){c()}</script></body></html>"
     )
@@ -1059,7 +1061,7 @@ def test_a_page_past_the_tree_caps_is_refused_as_too_complex_not_retried(
     monkeypatch.setattr(htmltree, "MAX_TREE_NODES", 50)
     token, _ = keys.mint(db, agent="seat")
     page = (
-        "<!doctype html><html><body><select></select><script>a<b</script>"
+        "<!doctype html><html><body><select><input></select><script>a<b</script>"
         + "<i>" * 100
         + "</body></html>"
     )
@@ -1111,7 +1113,7 @@ def _forms_too_complex_page() -> str:
     """A select, then a tag of 5000 attributes with a `>` in a quote before them: a page the
     forms reader gives up on (synthetic; the secret scan reads it fine)."""
     return (
-        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        '<!doctype html><html><body><select><input></select><img a=">" '
         + " ".join(f"b{i}" for i in range(5000))
         + "></body></html>"
     )
@@ -1143,3 +1145,37 @@ def test_a_page_whose_forms_cannot_be_read_is_refused_with_what_to_do(client, db
         assert "split the page" in detail["detail"]
     listed = client.get("/api/v1/pages", headers=auth(token)).json()
     assert len(listed if isinstance(listed, list) else listed["pages"]) == 1
+
+
+def test_a_markdown_refusal_says_its_lines_are_the_rendered_html_and_names_the_key(
+    client, db
+):
+    token, _ = keys.mint(db, agent="ops-seat")
+    value = "Zq8Xv2" + "LmP9Rt"
+    source = (
+        "# Notes\n\n"
+        + "text\n\n" * 20
+        + f"| a | b |\n|---|---|\n| `flux_token={value}` | x |\n"
+    )
+    response = client.post(
+        "/api/v1/pages",
+        json={"body": source, "format": "markdown"},
+        headers=auth(token),
+    )
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    entry = next(r for r in detail["refused"] if r["shape"] == "token_assignment")
+    assert entry["near"] == "token=" and entry["line_of"] == "rendered_html"
+    assert "rendered" in detail["note"] and "markdown source" in detail["note"]
+    assert value not in response.text
+
+
+def test_a_markdown_cell_with_a_setting_word_is_published(client, db):
+    token, _ = keys.mint(db, agent="ops-seat")
+    source = "# Notes\n\n| a | b |\n|---|---|\n| `flux_token=allowed` | x |\n"
+    response = client.post(
+        "/api/v1/pages",
+        json={"body": source, "format": "markdown"},
+        headers=auth(token),
+    )
+    assert response.status_code in (200, 201), response.text

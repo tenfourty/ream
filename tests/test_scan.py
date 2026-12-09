@@ -1830,7 +1830,18 @@ def test_a_past_deadline_stops_the_text_view_of_an_entity_heavy_page(monkeypatch
     assert scan._scan(page) == []  # the same page, with no deadline, is scanned
 
 
-def test_a_past_deadline_stops_the_numeric_reference_rewrite():
+def test_a_past_deadline_stops_the_numeric_reference_rewrite(monkeypatch):
+    # the rewrite itself, not only the reading that calls it: it asks the clock before each of
+    # its two substitutions, and the second ask is what stops the second one
+    with pytest.raises(scan.ScanTimeout):
+        scan._defang_huge_decimal_charrefs("&#65;" * 1000, _past_deadline())
+    asked = []
+    real = scan._check_deadline
+    monkeypatch.setattr(
+        scan, "_check_deadline", lambda d: (asked.append(d), real(d))[1]
+    )
+    scan._defang_huge_decimal_charrefs("&#65;" * 3, scan._Deadline(1e9, 1e9))
+    assert len(asked) == 2
     with pytest.raises(scan.ScanTimeout):
         scan._text_view("&#65;" * 1000, _past_deadline())
     assert scan._text_view("&#65;" * 3) == "AAA"
@@ -4358,3 +4369,77 @@ def test_many_tags_sharing_one_end_read_a_long_run_of_zeros_once(opening):
     ended = page[:-1] + "a" if opening == "&#x" else page[:-2] + "10"
     marked = scan._marked_newlines(ended, None)
     assert marked is not None and marked.count(scan._DROPPED_LF) == 1
+
+
+# runcove-5t3oj.161.14: a table cell `flux_token=allowed` was refused.
+@pytest.mark.parametrize(
+    "word", ["allowed", "true", "False", "none", "null", "placeholder"]
+)
+def test_a_token_setting_word_is_no_token_value(word):
+    assert scan.scan(f"<td><code>flux_token={word}</code></td>") == []
+    assert scan.scan(f"flux_token={word}\n") == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["allowed2026", "allowedXq9Lm", "Zq8Xv2LmP9", "allowed-by-ops", "nonexistent"],
+)
+def test_a_value_that_only_starts_like_a_setting_word_is_still_found(value):
+    assert "token_assignment" in [f.shape for f in scan.scan(f"flux_token={value}\n")]
+
+
+def test_the_setting_words_excuse_only_the_token_shape():
+    assert scan.scan("password=allowed\n") != []
+    assert scan.scan("secret=true\n") != []
+
+
+def test_a_setting_word_with_a_key_after_it_on_its_line_is_still_found():
+    assert scan.scan("token=none," + FAKE_AWS + "\n") != []
+
+
+def test_a_finding_for_an_assignment_names_the_key_as_written_never_the_value():
+    value = "Zq8Xv2" + "LmP9Rt"
+    (finding,) = [
+        f
+        for f in scan.scan(f"one\nflux_token={value}\n")
+        if f.shape == "token_assignment"
+    ]
+    assert finding.line == 2 and finding.near == "token="
+    assert value not in finding.near
+
+
+def test_near_keeps_the_case_the_key_was_written_in():
+    (finding,) = scan.scan("FLUX_TOKEN=Zq8Xv2" + "LmP9Rt\n")[-1:]
+    assert finding.shape == "token_assignment" and finding.near == "TOKEN="
+
+
+def _near_of(text):
+    return [f.near for f in scan.scan(text) if f.shape == "token_assignment"]
+
+
+def test_near_never_carries_a_neighbouring_value():
+    # the four probes: a letters-only value right before the key, the letter tail of a glued
+    # token-like string, a password value right before a token key, the previous table cell
+    letters = "qwfpgjluyarstdhn"
+    glued = "ghp_" + "Ab9Zq" + "xkwjhgfdsa"
+    pw = "hunter" + "sevenwords"
+    cell = "prevcellsecretwords"
+    bodies = [
+        f"{letters}token=Zq8Xv2LmP9Rt\n",
+        f"{glued}token=Zq8Xv2LmP9Rt\n",
+        f"password={pw}token=Zq8Xv2LmP9Rt\n",
+        f"<td>{cell}</td><td>token=Zq8Xv2LmP9Rt</td>\n",
+        f"<td>{cell}</td><td>flux_token=Zq8Xv2LmP9Rt</td>\n",
+    ]
+    for body in bodies:
+        got = _near_of(body)
+        assert got, body
+        for near in got:
+            assert near == "token=", (body, near)
+            for leaked in (letters, glued, pw, cell, "Zq8Xv2", "LmP9Rt"):
+                assert leaked not in near
+
+
+def test_a_finding_for_a_value_shape_carries_no_near():
+    assert [f.near for f in scan.scan(f"k = '{FAKE_AWS}'")] == [""]
+    assert set(scan.Finding.__dataclass_fields__) == {"shape", "line"}

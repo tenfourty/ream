@@ -513,7 +513,8 @@ def check_balanced(fragment: str, *, foreign: bool = False) -> None:
 _PLACEHOLDER = "artifacts-section-placeholder"
 
 # html5lib (pure Python) reads a page at about 4.6 s and 94 MiB per MiB of
-# attribute-heavy markup, with no bound of its own, and an update parses twice. So
+# attribute-heavy markup (the figure this cap was set from, 11 Nov 2026; the run is not
+# kept), with no bound of its own, and an update parses twice. So
 # every parse of a page goes through `_parse`, which refuses one over this size
 # (in bytes, as the publish limit is), and `apply` caps what it would produce too.
 # About 2 s for a 100 KB page; the pages agents keep updating run 40-140 KB
