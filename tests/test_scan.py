@@ -2832,9 +2832,11 @@ def test_an_unterminated_comment_or_quote_does_not_hide_a_later_header():
     ids=["comments", "double quotes", "mixed quotes", "values", "equals", "mixed"],
 )
 def test_unterminated_markup_is_scanned_in_linear_time(body):
-    start = time.perf_counter()
+    # The thread's own CPU time, as the other time bounds here: wall time on a busy runner
+    # measured 5.7 s for "mixed" (main run 142610), while a quadratic scan takes minutes.
+    start = time.thread_time()
     scan.scan(body)
-    assert time.perf_counter() - start < 5
+    assert time.thread_time() - start < 5
 
 
 def test_a_header_found_through_a_comment_is_on_the_line_it_starts_on():
