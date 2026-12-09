@@ -48,8 +48,8 @@ jobs:
   #            means "every test job passed"; on main it no longer holds the deploy (it stays a failing check).
   #   smoke    a few core test files on one slot, and `fast-gate`, green when `lint` and `smoke` are:
   #            `core-lock` needs `fast-gate` and `image`, and is the check homelab's CI watcher judges.
-  # Twenty slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7) plus `prior-pass`, `test` and `fast-gate` (each holds one for
-  # seconds) per run, at most twenty-three; a push to main whose tree already passed on a ci/ branch runs none of the
+  # Twenty slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7) plus `prior-pass` and `fast-gate` (each holds one for
+  # seconds) per run, at most twenty-two (`test` runs on the separate `rollup` lane); a push to main whose tree already passed on a ci/ branch runs none of the
   # twenty (`prior-pass`, below); the pool has 20 shared by the house. The two lint legs that end first (the
   # runner-guard one at ~2.5 min, `rest` at ~4) free their slots early.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
@@ -482,7 +482,8 @@ jobs:
   # only when every test job is. On main it does not hold the deploy (`core-lock` waits for `fast-gate`) but stays a failing check. `always()` so it reports red, not skipped, when one of them fails.
   test:
     needs: [prior-pass, lint, scaling, postgres, sqlite, browser]
-    runs-on: docker-light
+    # The `rollup` lane (homelab, 9 Dec): a small alpine shell, no checkout, no secrets; this job only reads `needs`.
+    runs-on: rollup
     timeout-minutes: 5
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && always()"
     steps:
@@ -491,6 +492,8 @@ jobs:
       # succeeded counts), or every test job succeeded. A skipped job with `skip` not `true`, a failed
       # `prior-pass` and any other mix are red.
       - name: every test job passed, or a ci/ run already passed this tree
+        # The rollup lane's alpine image has no bash (run 142563): this step is plain POSIX sh.
+        shell: sh
         env:
           PRIOR: ${{ needs.prior-pass.result }}
           SKIP: ${{ needs.prior-pass.outputs.skip }}
