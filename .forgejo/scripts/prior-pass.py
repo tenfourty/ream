@@ -166,6 +166,8 @@ def tree_id(get, base, commit):
             or not path
             or "/" in path
             or "\0" in path
+            or "\ufffd"
+            in path  # Go's JSON turns an invalid UTF-8 byte of a name into this: the name is unknown
             or not isinstance(mode, str)
             or not re.fullmatch(r"[0-7]{5,6}", mode)
             or not isinstance(kind, str)
@@ -734,6 +736,10 @@ def selftest():
         (
             "a name with a slash",
             {"truncated": False, "total_count": 1, "tree": [{**e1, "path": "a/b"}]},
+        ),
+        (
+            "a name holding U+FFFD (an invalid byte the forge could not show)",
+            {"truncated": False, "total_count": 1, "tree": [{**e1, "path": "a\ufffd"}]},
         ),
     ):
         try:
