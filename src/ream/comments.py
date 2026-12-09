@@ -40,6 +40,7 @@ from ream import (
     ids,
     image_store,
     images,
+    memtrim,
     scanners,
     scanslots,
     settings,
@@ -2211,6 +2212,7 @@ def start_sweeper(db: Database) -> threading.Thread:
                     sweep_unscanned(db)
                 except Exception:  # noqa: BLE001 -- the loop must outlive one bad pass
                     _log.error("comment sweep failed", exc_info=True)
+                memtrim.trim()  # idle: hand freed heap back
                 stop_flag.wait(SWEEP_EVERY_SECONDS)
 
         thread = threading.Thread(target=loop, name="comment-sweep", daemon=True)

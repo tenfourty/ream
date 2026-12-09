@@ -11,6 +11,7 @@ from ream import (
     decisions,
     forms,
     hosts,
+    memtrim,
     onboarding,
     partner,
     partner_in,
@@ -137,6 +138,7 @@ def create_gallery_app(
     _refuse_failed_answer_hooks(app)
     _refuse_held_inbound(app)
     _refuse_busy_scans(app)
+    _trim_after_large_reads(app)
     _say_what_tools_need(app)
 
     # The gate goes in BEFORE the access log below, so the log wraps it and sees its refusals.
@@ -233,6 +235,7 @@ def create_api_app(
     _refuse_failed_answer_hooks(app)
     _refuse_held_inbound(app)
     _refuse_busy_scans(app)
+    _trim_after_large_reads(app)
     _say_what_tools_need(app)
 
     @app.get("/healthz")
@@ -266,6 +269,19 @@ def create_api_app(
         app.include_router(oauth_router(db, limiter))
         _well_known(app)
     return app
+
+
+def _trim_after_large_reads(app: FastAPI) -> None:
+    """Shortly after a request that read a large page (`scanslots`) has its response,
+    hand the allocator's freed heap back (`memtrim`), on a timer thread so no reply waits
+    for it. Most requests find no mark and do nothing."""
+
+    @app.middleware("http")
+    async def _trim(request: Request, call_next):
+        response = await call_next(request)
+        if memtrim.marked():
+            memtrim.schedule()
+        return response
 
 
 def _say_what_tools_need(app: FastAPI) -> None:

@@ -49,7 +49,8 @@ A thread that already holds a slot takes no second one, so a scan made of smalle
 (the publish checks read forms inside theirs) never waits on itself. A slot is held only
 across work that waits on nothing else, never across a database or network call. Where the
 work runs under a budget, the slot is given back within that budget's bound: its limit in CPU
-time, and at the latest the wall-time backstop. Standard library and `settings` only: the
+time, and at the latest the wall-time backstop. A slot given back marks the process for a
+`memtrim` at the end of the request (a flag only: nothing runs here). Standard library and `settings` only: the
 command-line tools import the readers that call it.
 """
 
@@ -60,7 +61,7 @@ import threading
 import time
 from collections.abc import Iterator
 
-from ream import settings
+from ream import memtrim, settings
 
 # A page this small is read without a slot: its scan takes milliseconds and a few
 # megabytes however many run at once. Counted in characters, as `len(body)` gives them.
@@ -125,3 +126,4 @@ def slot(size: int | None = None, wait: float | None = None) -> Iterator[None]:
         with _changed:
             _taken -= 1
             _changed.notify()
+        memtrim.mark()  # the request's copies of the page are freed soon: `memtrim`
