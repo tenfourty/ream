@@ -213,9 +213,11 @@ network error, a timeout, an HTTP error, an answer of an unexpected shape, a run
 `skip=false` and the whole suite runs (a failed lookup of one candidate commit skips that candidate only); a ci/ branch, a manual dispatch and a [skip ci] commit never skip. Because the tree matches, that
 run used this very workflow file and these very tests. If the `prior-pass` JOB itself fails (checkout, its timeout, its selftest), the test jobs are skipped and `test` goes red, on any ref, `ci/` branches included. A rebase or an edit to any file, a doc included, is a new tree and runs the suite.
 
-**On the management machine, never run the test suite** (Jeremy, 13 Oct 2026: no test-suite runs there). Push the
-change to a `ci/<name>` branch instead: CI runs the full suite on it and never builds an image or
-deploys from it. Land on `main` once that run is green, then delete the branch.
+**On the management machine, never run the test suite** (Jeremy, 13 Oct 2026: no test-suite runs there). A small
+gallery or UI fix lands on `main` after lint and its named test file; `main`'s CI runs the full suite and a red
+`main` is reverted at once by whoever landed it (docs/decisions.md, 9 Dec 2026). Any other change, and always
+security, secret-scan, CI-gate and release code, is pushed first to a `ci/<name>` branch: CI runs the full suite
+on it and never builds an image or deploys from it. Land on `main` once that run is green, then delete the branch.
 Reading a run's log without a browser, safely: `docs/agent/runbooks/ci-logs.md`.
 
 **Old names work for good** (docs/decisions.md, "Ream inside the code too"). The package is `ream`;

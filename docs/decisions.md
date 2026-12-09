@@ -2133,3 +2133,23 @@ security refused it (9 Dec): a `ci/` run executes the branch's own workflow, so 
 credential builder, and the same tree is not the same bytes unless the build is hermetic, so the pin lander keeps
 "built by main". Re-propose once homelab's throwaway-VM builder is live, with the build's own attestation (builder
 and input digests) checked by `main`. The design is kept on the branch `ci/image-on-branch`.
+
+## Small fixes land on main directly; main deploys after a fast gate (9 Dec 2026)
+
+runcove-5t3oj.208, .209. Jeremy answered both questions in #hq-artifacts on 9 Dec (option (a) each), toward his
+goal of 10 minutes from a merge on main to live.
+
+**Small gallery and UI fixes land on `main` without a `ci/` run first.** Before the push: lint and the named
+test file of the change (both fine on the management machine). `main`'s CI runs the full suite, and a red `main`
+is reverted at once by whoever landed it, who re-lands with the fix. Security, secret-scan, CI-gate and release
+code keep the `ci/` branch run first, as before.
+
+**What must pass on `main` before a change deploys is a fast gate plus the image build:** lint, the secret
+scan's checks and a smoke set of a few minutes. The deploy goes ahead at once; the full suite runs on `main`
+alongside, and a red `main` is reverted and the revert deploys, as in the trunk repos. A `main` whose exact tree
+already passed a `ci/` run still skips the suite (`prior-pass`, above).
+
+**Not chosen:** keeping the `ci/` run for every change (about 20 more minutes per fix, proving what `main` proves
+anyway); cutting the whole suite to 3-4 minutes so it can gate the deploy (heavy sharding, likely a dedicated
+runner, and still over budget once the image build and rollout are added); deploying on the image build alone,
+with tests only before merge (a broken `main` would then go live with nothing to flag it).
