@@ -48,8 +48,8 @@ jobs:
   #            means "every test job passed"; on main it no longer holds the deploy (it stays a failing check).
   #   smoke    a few core test files on one slot, and `fast-gate`, green when `lint` and `smoke` are:
   #            `core-lock` needs `fast-gate` and `image`, and is the check homelab's CI watcher judges.
-  # Twenty slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7) plus `prior-pass`, `test` and `fast-gate` (each holds one for
-  # seconds) per run, at most twenty-three; a push to main whose tree already passed on a ci/ branch runs none of the
+  # Twenty slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7) plus `prior-pass` and `fast-gate` (each holds one for
+  # seconds) per run, at most twenty-two (`test` runs on the separate `rollup` lane); a push to main whose tree already passed on a ci/ branch runs none of the
   # twenty (`prior-pass`, below); the pool has 20 shared by the house. The two lint legs that end first (the
   # runner-guard one at ~2.5 min, `rest` at ~4) free their slots early.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
