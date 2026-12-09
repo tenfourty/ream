@@ -482,7 +482,8 @@ jobs:
   # only when every test job is. On main it does not hold the deploy (`core-lock` waits for `fast-gate`) but stays a failing check. `always()` so it reports red, not skipped, when one of them fails.
   test:
     needs: [prior-pass, lint, scaling, postgres, sqlite, browser]
-    runs-on: docker-light
+    # The `rollup` lane (homelab, 9 Dec): a small alpine shell, no checkout, no secrets; this job only reads `needs`.
+    runs-on: rollup
     timeout-minutes: 5
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && always()"
     steps:
