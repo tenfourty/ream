@@ -7,6 +7,12 @@ to `malloc_trim(0)` returns those blocks (tens of megabytes each time, on a heap
 hundred). It is the one thing here that is not portable: musl and macOS have no such
 call, and there `trim` does nothing.
 
+The trim comes after a full `gc.collect()`, never alone. A request's leftovers (frames, cells,
+events and the large copies they refer to) can sit in reference cycles, which reference
+counting never frees: until a full collection runs they stay in use, and `malloc_trim` has
+nothing to hand back, so the trim alone returns next to nothing. Collecting first frees them,
+and the trim then returns their blocks.
+
 When it runs:
 
 * `scanslots.slot` calls `mark` as any slot it handed out is given back (a page over
@@ -20,13 +26,15 @@ When it runs:
 * the comment sweeper calls `trim` once a pass, as an idle catch-all.
 
 Never raises, never blocks a caller on another trim (one runs at a time), and costs a few
-milliseconds to a few tens on a heap of a few hundred megabytes (measured in the change that
-added it). Standard library only: the command-line tools import `scanslots`.
+milliseconds to a few tens for the `malloc_trim` on a heap of a few hundred megabytes (measured
+in the change that added it), plus the full collection, about 65 ms on a heap of 100,000 live
+objects after several 7 MB page updates (measured when it was added; it grows with the object count). Standard library only: the command-line tools import `scanslots`.
 """
 
 from __future__ import annotations
 
 import ctypes
+import gc
 import sys
 import threading
 import time
@@ -70,6 +78,9 @@ def trim() -> bool:
     if _malloc_trim is None or not _running.acquire(blocking=False):
         return False
     try:
+        # Request leftovers (frames, cells, events caught in a reference cycle) hold the
+        # large copies until a full collection; free them first or the trim has nothing to give.
+        gc.collect()
         _malloc_trim(0)
         return True
     except Exception:  # noqa: BLE001 -- a memory courtesy must never fail a caller
