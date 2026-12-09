@@ -9,8 +9,8 @@ call, and there `trim` does nothing.
 
 When it runs:
 
-* `scanslots.slot` calls `mark` as a slot for a page over `scanslots.SMALL_PAGE` is given
-  back, outside the scan's clock and its hold. That only sets a flag. The work after the
+* `scanslots.slot` calls `mark` as any slot it handed out is given back (a page over
+  `scanslots.SMALL_PAGE`, or the scan's exact reading, which takes one whatever the size), outside the scan's clock and its hold. That only sets a flag. The work after the
   scan (storing, packing, the reply) still holds copies, so the trim waits for the end of
   the request:
 * the two apps (`app._trim_after_large_reads`) schedule (`schedule`) `trim_if_marked` `SETTLE_SECONDS`
