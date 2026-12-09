@@ -44,10 +44,11 @@ jobs:
   #            quiet runner, 20-32 busy (run 1606). `.forgejo/scripts/suite-shards.sh` holds their counts and
   #            what each runs, and `check` proves every test is in one shard of each kind.
   #   browser  x7 shards of the browser tests, ~400 s of test work each (.forgejo/scripts/browser-shards.sh)
-  #   test     a gate: green only when all of the above are. `core-lock` needs it, and
-  #            `core-lock` is the check homelab's CI watcher judges; it keeps the name `test` for
-  #            continuity and now means "every test job passed".
-  # Nineteen slots (lint 3, scaling 3, postgres 4, sqlite 2, browser 7) plus `prior-pass` and the gate (each holds one for
+  #   test     a gate: green only when all of the above are. It keeps the name `test` for continuity and
+  #            means "every test job passed"; on main it no longer holds the deploy (it stays a failing check).
+  #   smoke    (main only) a few core test files on one slot, and `fast-gate`, green when `lint` and `smoke` are:
+  #            `core-lock` needs `fast-gate` and `image`, and is the check homelab's CI watcher judges.
+  # Nineteen slots (plus `smoke`, one more, on main: twenty; lint 3, scaling 3, postgres 4, sqlite 2, browser 7) plus `prior-pass` and the gate (each holds one for
   # seconds) per run, at most twenty; a push to main whose tree already passed on a ci/ branch runs none of the
   # nineteen (`prior-pass`, below); the pool has 20 shared by the house. The two lint legs that end first (the
   # runner-guard one at ~2.5 min, `rest` at ~4) free their slots early.
@@ -160,6 +161,11 @@ jobs:
         env:
           REAM_BROWSER: /nonexistent/browser
         run: .forgejo/scripts/browser-shards.sh check
+
+      # The smoke set (the fast gate's tests): its files exist, and the deploy job waits for the fast gate.
+      - name: smoke set is well formed
+        if: matrix.part == 'rest'
+        run: .forgejo/scripts/smoke.sh check
 
       # Likewise the suite's three kinds (scaling, postgres, sqlite): each test in exactly one shard of each, and
       # the three jobs' matrices are the script's counts. Collects the suite twice, no browser needed.
@@ -448,6 +454,54 @@ jobs:
           PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
           REAM_TEST_PG_THROWAWAY: "1"
         run: .forgejo/scripts/browser-shards.sh run ${{ matrix.shard }}
+
+  # The fast gate (docs/decisions.md, "Small fixes land on main directly; main deploys after a fast gate"): on a
+  # push to main the deploy (`core-lock`) waits for `fast-gate` and `image`, not for `test`. `smoke` is a few
+  # core test files (.forgejo/scripts/smoke.sh) on one slot; `fast-gate` is green when it and `lint` are. Main
+  # only: a ci/ branch runs the full suite, which contains the smoke set. Like the suite jobs, `smoke` is
+  # skipped when `prior-pass` says a ci/ run already passed this tree.
+  smoke:
+    runs-on: docker-light
+    timeout-minutes: 20
+    needs: prior-pass
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    env:
+      REAM_BROWSER: /nonexistent/browser
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # A pinned uv release, checked against a sha256 written in the guard script.
+      - name: install uv
+        run: |
+          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - run: uv sync --frozen --all-extras
+
+      - name: smoke tests
+        run: .forgejo/scripts/smoke.sh run
+
+  # Green only when `lint` (all three parts) and `smoke` are, or `prior-pass` said `true` and both were skipped.
+  # `always()` so a failure reports red, not skipped. Skipped on a ci/ branch (`core-lock` does not run there).
+  fast-gate:
+    needs: [prior-pass, lint, smoke]
+    runs-on: docker-light
+    timeout-minutes: 5
+    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && always()"
+    steps:
+      - name: lint and smoke passed, or a ci/ run already passed this tree
+        env:
+          PRIOR: ${{ needs.prior-pass.result }}
+          SKIP: ${{ needs.prior-pass.outputs.skip }}
+          LINT: ${{ needs.lint.result }}
+          SMOKE: ${{ needs.smoke.result }}
+        run: |
+          echo "prior-pass=$PRIOR skip=$SKIP lint=$LINT smoke=$SMOKE"
+          if [ "$PRIOR" = success ] && [ "$SKIP" = true ]; then
+            [ "$LINT" = skipped ] && [ "$SMOKE" = skipped ]
+          else
+            [ "$LINT" = success ] && [ "$SMOKE" = success ]
+          fi
 
   # What `core-lock` waits for (the check homelab's CI watcher judges; the name `test` is kept for continuity): green
   # only when every test job is. `always()` so it reports red, not skipped, when one of them fails.
@@ -877,6 +931,8 @@ jobs:
           IMAGE_REF: ${{ needs.image.outputs.ref }}
         run: .forgejo/scripts/pin-pr.sh "$GITHUB_SHA" "$IMAGE_REF"
 
+  # Waits for the fast gate and the image, not the full suite: `test` runs alongside and stays a red check on a
+  # failing main (nothing reverts it).
   # The path to production (docs/decisions.md, 9 Nov 2026; `pin` above is off): opens the one pull request on
   # runcove/ream-homelab that moves its `core.lock` to this core image and asks the forge to merge
   # it when that repo's checks succeed; ream-homelab then builds the deployed image and opens the
@@ -884,7 +940,7 @@ jobs:
   # (a REUSED core has no new ref). CORE_LOCK_TOKEN belongs to an account that can push to and merge on
   # ream-homelab only.
   core-lock:
-    needs: [test, image]
+    needs: [fast-gate, image]
     runs-on: deploy-docker
     timeout-minutes: 10
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && needs.image.outputs.core_ref != ''"

@@ -198,8 +198,8 @@ of that list, some files dealt out by test item; the `lint (rest)` job's `browse
 makes a missing browser fail the run at start instead of skipping -- so a green run of the full suite means they ran (a main run that skipped the tests, below, vouches only through the `ci/` run it matched, which ran them).
 
 **ci.yml's layout** (runcove-5t3oj.208; one serial pass took 78 min): `lint` x3, in parallel (`scripts/guards/run-selftests.sh --part`: `ggshield` is the ggshield-gate selftest, `runner-guard` the workflow-runner-guard selftest, `rest` is ruff, every other guard selftest and scan, the script selftests, the shard check and `run-selftests.sh --check-parts`, which fails if a guard check is in no part or two; sec.yml runs them all in one step), the suite in three kinds of job, each cut by `.forgejo/scripts/suite-shards.sh` (which holds the counts and what a shard runs; the one `suite` job of four shards ran five steps in turn and took 16-21 min): `scaling` x3 (the timing tests, serial, dealt out by their seconds, longest first, `REAM_TEST_SHARD_BY=time`; about 400 s of test work each), `postgres` x4 (the suite on Postgres, then again with `REAM_PLUGINS=none` and no plug-in installed, which proves core stands alone and was the `core-bare` job; about 555 s each) and `sqlite` x2 (the same two on SQLite, no Postgres service; about 540 s each); a `postgres` or `sqlite` shard keeps every n-th test of the sorted list (`REAM_TEST_SHARD=i/n`); `tests/conftest.py` `_select_shard`, proven a partition by `tests/test_shard.py`, and `suite-shards.sh check` (in `lint (rest)`) fails if collecting the suite errors, if a job's matrix is not the script's count, or if `shard_of` places a collected id in no shard or two of any kind; that the dealing is a partition of any list is `tests/test_shard.py`'s to prove, not the check's), `browser` x7 (about 400 s of test work each; the dealing and its estimated seconds are in `.forgejo/scripts/browser-shards.sh`), and `test`, a
-gate that is green only when those are: `core-lock` needs `test` and `image`, and `core-lock` is the check homelab's CI watcher
-(`scripts/forge-ci-check.sh`) judges for this repo; the gate keeps the name `test` for continuity. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists and the script's count together (`COUNT_<kind>` in `suite-shards.sh`, the browser `SHARDS`; the checks fail if they differ). A run holds 19 slots (lint 3, scaling 3, postgres 4, sqlite 2, browser 7), plus two for seconds, of the house's 20. A plug-in's breaker state and failure counts are shared
+gate that is green only when those are: `core-lock` needs `fast-gate` and `image`, not `test`, and `core-lock` is the check homelab's CI watcher
+(`scripts/forge-ci-check.sh`) judges for this repo; the gate keeps the name `test` for continuity, and it stays a failing check on a main commit whose full suite is red. The fast gate (`fast-gate`, main only, skipped with the suite when `prior-pass` says `true`) is green when `lint` and `smoke` are; `smoke` runs the few core files named in `.forgejo/scripts/smoke.sh` (publish, the secret scan, API keys, the gallery and its start-up) on SQLite on one slot, and `smoke.sh check`, in `lint (rest)`, fails if a named file is gone or `core-lock`'s `needs` drift. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists and the script's count together (`COUNT_<kind>` in `suite-shards.sh`, the browser `SHARDS`; the checks fail if they differ). A run holds 19 slots (lint 3, scaling 3, postgres 4, sqlite 2, browser 7), plus two for seconds, of the house's 20. A plug-in's breaker state and failure counts are shared
 through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 
 **A push to `main` skips the tests when a `ci/*` run already passed its exact tree** (runcove-5t3oj.208; docs/decisions.md,
@@ -215,7 +215,7 @@ run used this very workflow file and these very tests. If the `prior-pass` JOB i
 
 **On the management machine, never run the test suite** (Jeremy, 13 Oct 2026: no test-suite runs there). A small
 gallery or UI fix lands on `main` after lint and its named test file; `main`'s CI runs the full suite and a red
-`main` is reverted at once by whoever landed it (docs/decisions.md, 9 Dec 2026). Any other change, and always
+`main` is fixed forward by whoever landed it, however long that takes, never reverted (docs/decisions.md, 9 Dec 2026). Any other change, and always
 security, secret-scan, CI-gate and release code, is pushed first to a `ci/<name>` branch: CI runs the full suite
 on it and never builds an image or deploys from it. Land on `main` once that run is green, then delete the branch.
 Reading a run's log without a browser, safely: `docs/agent/runbooks/ci-logs.md`.
@@ -235,7 +235,7 @@ without a label a page says only which KEY published it. `REAM_SESSION="<agent>/
 ref>"` rides on the page, version, decision and events. A page published without it stays
 unattributed until its next real change -- an identical republish mints no version.
 
-**A push to `main` asks to deploy.** CI tests, builds the `app` image (no browser) and pushes it as
+**A push to `main` asks to deploy.** CI runs the fast gate (`lint` and the smoke set; the full suite runs alongside and does not hold the deploy), builds the `app` image (no browser) and pushes it as
 `runcove/artifacts-core:<sha12>`, and the `full` image (the browser) as `runcove/artifacts:<sha12>` and
 `runcove/artifacts-renderer:<sha12>`, and each of the three is also pushed as `runcove/ream:<sha12>`, `runcove/ream-core:<sha12>`
 and `runcove/ream-renderer:<sha12>` with the same digest (the job fails if a Ream name's digest differs; the old names stay what the job outputs

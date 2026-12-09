@@ -2141,15 +2141,20 @@ goal of 10 minutes from a merge on main to live.
 
 **Small gallery and UI fixes land on `main` without a `ci/` run first.** Before the push: lint and the named
 test file of the change (both fine on the management machine). `main`'s CI runs the full suite, and a red `main`
-is reverted at once by whoever landed it, who re-lands with the fix. Security, secret-scan, CI-gate and release
+is fixed forward by whoever landed it, however long the fix takes (nothing is reverted). Security, secret-scan, CI-gate and release
 code keep the `ci/` branch run first, as before.
 
 **What must pass on `main` before a change deploys is a fast gate plus the image build:** lint, the secret
 scan's checks and a smoke set of a few minutes. The deploy goes ahead at once; the full suite runs on `main`
-alongside, and a red `main` is reverted and the revert deploys, as in the trunk repos. A `main` whose exact tree
-already passed a `ci/` run still skips the suite (`prior-pass`, above).
+alongside, and a red `main` stays a failing check on that commit until the fix lands (the `test` gate stays red; nothing
+reverts it automatically). In `ci.yml`: `smoke` (the files named in `.forgejo/scripts/smoke.sh`) and `lint` feed a `fast-gate`
+job, and `core-lock` needs `fast-gate` and `image`, no longer `test`. A `main` whose exact tree
+already passed a `ci/` run still skips the suite and the smoke set (`prior-pass`, above); `fast-gate` then accepts the skip.
 
 **Not chosen:** keeping the `ci/` run for every change (about 20 more minutes per fix, proving what `main` proves
 anyway); cutting the whole suite to 3-4 minutes so it can gate the deploy (heavy sharding, likely a dedicated
 runner, and still over budget once the image build and rollout are added); deploying on the image build alone,
 with tests only before merge (a broken `main` would then go live with nothing to flag it).
+
+**Revert not chosen (Jeremy, 9 Dec):** for the homelab deployment and testing, fix forward; reverting belongs with the
+release process for external users, later.
