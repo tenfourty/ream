@@ -3,15 +3,16 @@
 # (runcove-5t3oj.208). One `suite` job ran five steps of all of them in turn (16-21 min on a quiet runner);
 # now each KIND is a job of its own, with as many shards as its seconds need (run 1606, seconds of test work
 # in all, setup and pytest start-up excluded): ~4 x 300 s of timing tests, ~4 x 310 + 4 x 245 s on Postgres,
-# ~4 x 140 + 4 x 130 s on SQLite.
+# ~4 x 140 + 4 x 130 s on SQLite. Since 9 Dec 2026 (run 141459: 23.5 of 199 slot-minutes) the REAM_PLUGINS=none
+# run is on SQLite only; Postgres runs the suite once.
 #
 #   kind      job        shards  work of a shard (est.)   what a shard runs
 #   scaling   scaling    3       ~400 s                    the `scaling` tests, serial, dealt by seconds
-#   postgres  postgres   4       ~555 s                    the suite, then the suite with REAM_PLUGINS=none
-#   sqlite    sqlite     2       ~540 s                    the same two on SQLite (no Postgres service)
+#   postgres  postgres   3       ~450-600 s                the suite once
+#   sqlite    sqlite     3       ~450 s                    the suite, then the suite with REAM_PLUGINS=none (no Postgres service)
 #
 #   suite-shards.sh run <kind> <i> [plain|core]   run shard i of that kind (`plain` is the default; `core` is
-#                                  the core-bare run: REAM_PLUGINS=none, kinds postgres and sqlite only)
+#                                  the core-bare run: REAM_PLUGINS=none, kind sqlite only)
 #   suite-shards.sh check          every test is in exactly one shard of each kind (collects the suite twice, no
 #                                  browser needed), and the three jobs' `matrix.shard` in ci.yml are 1..count
 #   suite-shards.sh check-ci [<ci.yml>]   only the ci.yml half (no uv project, no pytest)
@@ -21,8 +22,8 @@
 set -euo pipefail
 
 COUNT_scaling=3
-COUNT_postgres=4
-COUNT_sqlite=2
+COUNT_postgres=3
+COUNT_sqlite=3
 KINDS="scaling postgres sqlite"
 
 count_of() { local v="COUNT_$1"; [ "$1" = scaling ] || [ "$1" = postgres ] || [ "$1" = sqlite ] || return 1; echo "${!v}"; }
@@ -96,7 +97,6 @@ run_shard() {
       export REAM_TEST_SHARD_BY=time REAM_TEST_SHARD_MARK=scaling
       exec uv run pytest -q -n0 -m scaling -rs -p no:cacheprovider --durations=30 ;;
     postgres:plain) ;;
-    postgres:core) export REAM_PLUGINS=none ;;
     sqlite:plain) export REAM_TEST_DB=sqlite ;;
     sqlite:core) export REAM_TEST_DB=sqlite REAM_PLUGINS=none ;;
     *) echo "suite-shards: '$variant' is not a run of kind '$kind'" >&2; return 2 ;;

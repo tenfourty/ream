@@ -38,8 +38,8 @@ jobs:
   #            selftest (~2.5 min), and everything else (ruff, the other guard selftests and scans, the
   #            script selftests, the shard checks; ~3 min). One serial job took 9m51 (run 1606)
   #   scaling  x3 shards of the timing tests (serial, dealt by seconds; ~400 s of test work each)
-  #   postgres x4 shards of the suite on Postgres, then with REAM_PLUGINS=none (~555 s each)
-  #   sqlite   x2 shards of the suite on SQLite, then with REAM_PLUGINS=none (~540 s each)
+  #   postgres x3 shards of the suite on Postgres, once (~450 s each; ~600 s loaded)
+  #   sqlite   x3 shards of the suite on SQLite, then with REAM_PLUGINS=none (core-bare, here only; ~450 s each)
   #            These three were one `suite` job of four shards, each running five steps in turn: 16-21 min on a
   #            quiet runner, 20-32 busy (run 1606). `.forgejo/scripts/suite-shards.sh` holds their counts and
   #            what each runs, and `check` proves every test is in one shard of each kind.
@@ -48,7 +48,7 @@ jobs:
   #            means "every test job passed"; on main it no longer holds the deploy (it stays a failing check).
   #   smoke    a few core test files on one slot, and `fast-gate`, green when `lint` and `smoke` are:
   #            `core-lock` needs `fast-gate` and `image`, and is the check homelab's CI watcher judges.
-  # Twenty slots (lint 3, smoke 1, scaling 3, postgres 4, sqlite 2, browser 7) plus `prior-pass`, `test` and `fast-gate` (each holds one for
+  # Twenty slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7) plus `prior-pass`, `test` and `fast-gate` (each holds one for
   # seconds) per run, at most twenty-three; a push to main whose tree already passed on a ci/ branch runs none of the
   # twenty (`prior-pass`, below); the pool has 20 shared by the house. The two lint legs that end first (the
   # runner-guard one at ~2.5 min, `rest` at ~4) free their slots early.
@@ -268,10 +268,10 @@ jobs:
         run: .forgejo/scripts/suite-shards.sh run scaling ${{ matrix.shard }}
 
   postgres:
-    # The suite on Postgres, then again with REAM_PLUGINS=none (core-bare: core stands alone, no plug-in
-    # loaded), 4 shards of ~555 s of tests (run 1606: ~310 s and ~245 s a shard of four, two workers). Every n-th test of
-    # the sorted list (suite-shards.sh; REAM_TEST_SHARD_BY unset = item), so a slow family spreads. A step
-    # that fails does not hide the one after it (`success() || failure()`), so one run shows every red.
+    # The suite on Postgres, once, 3 shards of ~450 s of tests quiet, ~600 s loaded (run 141459: ~310-430 s a
+    # shard of four, two workers). The core-bare run (REAM_PLUGINS=none, no plug-in installed: core stands alone)
+    # is on SQLite only since 9 Dec 2026 (docs/decisions.md): it was 23.5 of a run's 199 slot-minutes here. Every
+    # n-th test of the sorted list (suite-shards.sh; REAM_TEST_SHARD_BY unset = item), so a slow family spreads.
     # -n auto, capped at 2: the slot gives each job 2 CPUs and ~1 GiB while xdist counts the whole machine's cores,
     # and more workers only queue behind each other and the Postgres service, and past the memory cap get killed
     # (19 Nov 2026: -9 kills at 5 workers). Each worker has its own database (artifacts_test_<worker>) on this
@@ -285,7 +285,7 @@ jobs:
       matrix:
         # To change the count, change this list and COUNT_postgres in .forgejo/scripts/suite-shards.sh
         # together (`suite-shards.sh check-ci`, in the `lint (rest)` job, fails if they differ).
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     env:
       # The browser tests run in the `browser` jobs. Name no browser here (an explicit path
       # that is no file means "none"), so these runs never find one.
@@ -323,21 +323,6 @@ jobs:
 
       - run: uv sync --frozen --all-extras
 
-      # Assert the premise of the core-bare step, positively: no plug-in entry point in either
-      # group is installed. A run that "passed" with a plug-in present would prove nothing.
-      - name: no plug-in installed
-        run: |
-          uv run python - <<'PY'
-          from importlib import metadata
-          found = [
-              ep.name
-              for group in ("ream.plugins", "artifacts.plugins")
-              for ep in metadata.entry_points(group=group)
-          ]
-          assert found == [], f"plug-ins installed: {found}"
-          print("core-bare: 0 plug-in entry points")
-          PY
-
       - name: tests on Postgres
         env:
           # connect_timeout=30: production keeps its 5 s bound (db.py), but this
@@ -349,21 +334,10 @@ jobs:
           REAM_TEST_PG_THROWAWAY: "1"
         run: .forgejo/scripts/suite-shards.sh run postgres ${{ matrix.shard }}
 
-      - name: core suite on Postgres
-        if: success() || failure()
-        env:
-          # connect_timeout=30: production keeps its 5 s bound (db.py), but this
-          # service shares the runner's CPUs with the workers, and on a loaded host a new backend took
-          # longer than 5 s to fork (29 Sep 2026, three ConnectionTimeouts in an otherwise green run).
-          PG_TEST_DSN: postgresql://postgres@postgres:5432/postgres?connect_timeout=30
-          # This service container exists only for this job, so the tests may
-          # turn its commit flushes off (tests/conftest.py, _declared_throwaway).
-          REAM_TEST_PG_THROWAWAY: "1"
-        run: .forgejo/scripts/suite-shards.sh run postgres ${{ matrix.shard }} core
-
   sqlite:
     # The suite on SQLite (one database file per worker, no server; tests marked postgres_only are skipped),
-    # then again with REAM_PLUGINS=none, 2 shards of ~540 s of tests (run 1606: ~140 s and ~130 s a shard of four).
+    # then again with REAM_PLUGINS=none (core-bare, the only place it runs), 3 shards of ~450 s of tests (run
+    # 141459: ~355 s then ~315 s a shard of two).
     # No Postgres service: neither step sets PG_TEST_DSN, as before. See `postgres` for how the work is dealt.
     runs-on: docker-light
     timeout-minutes: 45
@@ -374,7 +348,7 @@ jobs:
       matrix:
         # To change the count, change this list and COUNT_sqlite in .forgejo/scripts/suite-shards.sh
         # together (`suite-shards.sh check-ci`, in the `lint (rest)` job, fails if they differ).
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
       # The browser tests run in the `browser` jobs. Name no browser here (an explicit path
       # that is no file means "none"), so these runs never find one.

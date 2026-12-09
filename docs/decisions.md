@@ -2158,3 +2158,22 @@ with tests only before merge (a broken `main` would then go live with nothing to
 
 **Revert not chosen (Jeremy, 9 Dec):** for the homelab deployment and testing, fix forward; reverting belongs with the
 release process for external users, later.
+
+## Core stands alone is proven on SQLite; Postgres runs the suite once (9 Dec 2026)
+
+**Chosen:** the core-bare run (`REAM_PLUGINS=none`, no plug-in installed: the whole suite, proving core stands
+alone) runs on SQLite only. Postgres runs the suite once, with every plug-in as installed. In `ci.yml` the
+`sqlite` job keeps both runs and the `postgres` job loses its second; `.forgejo/scripts/suite-shards.sh` holds
+the new counts (`postgres` 3 shards, `sqlite` 3). Why: whether core runs without a plug-in does not depend on
+the database, the plug-in-free run on Postgres was 23.5 of the 199 slot-minutes one CI run used (run 141459),
+and the slots it held are the scarce thing on a shared pool of twenty. The `sec.yml` private workflow keeps
+its own `core-bare` job on both databases (it is not built from these scripts).
+
+**Not chosen:**
+- Drop core-bare altogether: saves another 10.5 slot-minutes a run, but then nothing would prove core
+  stands alone, which is what the run is for.
+- Keep it on both databases: costs the 23.5 slot-minutes for a difference only a database-specific
+  plug-in interaction would show, and the plain Postgres pass still runs every test against Postgres.
+
+**Evidence:** run 141459 timings (second pass per Postgres shard: 313, 300, 360 and 438 s; SQLite's: 320 and
+309 s); chosen by the artifacts maintainer for the coordinator (9 Dec 2026), not yet confirmed by Jeremy.

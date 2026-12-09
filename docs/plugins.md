@@ -59,7 +59,7 @@ environment variables, at the moment it is used, never at import.
 | Value | Meaning |
 |---|---|
 | unset (or empty) | every installed plug-in |
-| `none` | no plug-in at all (the core suite and the `core-bare` steps of ci.yml's `postgres` and `sqlite` jobs run this way) |
+| `none` | no plug-in at all (the core suite and the `core-bare` steps of ci.yml's `sqlite` job run this way: SQLite only since 9 Dec 2026) |
 | `a,b` | only those, in name order. A name that is not installed stops the process |
 
 `ARTIFACTS_PLUGINS` is read as well; set to a different value it refuses to start, as every

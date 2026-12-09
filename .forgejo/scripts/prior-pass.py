@@ -26,7 +26,7 @@ so a skipped main run can never vouch for another), run status success, its comm
 ours, and its jobs (latest attempt of each name) hold a `test` job (the gate) with status success,
 at least one `lint (..)` (a leg of its matrix: `lint (ggshield)`, `lint (runner-guard)`, `lint (rest)`), one
 `scaling (..)`, one `postgres (..)`, one `sqlite (..)` (the suite's three kinds, `scaling (1)` to `scaling (3)`, `postgres (1)` to
-`postgres (4)`, `sqlite (1)` and `sqlite (2)`), one `browser (..)` (`browser (1)` to `browser (7)`), and the `smoke` and `fast-gate` jobs, every one of those success:
+`postgres (3)`, `sqlite (1)` to `sqlite (3)`), one `browser (..)` (`browser (1)` to `browser (7)`), and the `smoke` and `fast-gate` jobs, every one of those success:
 one failed, skipped or cancelled leg anywhere, or a whole group absent, and the answer is "run".
 
 Environment: GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME, PRIOR_LOCAL_TREE,
@@ -340,8 +340,8 @@ def _jobs(**over):
         "smoke": "success",
         "fast-gate": "success",
         **{f"scaling ({i})": "success" for i in range(1, 4)},
-        **{f"postgres ({i})": "success" for i in range(1, 5)},
-        **{f"sqlite ({i})": "success" for i in range(1, 3)},
+        **{f"postgres ({i})": "success" for i in range(1, 4)},
+        **{f"sqlite ({i})": "success" for i in range(1, 4)},
         **{f"browser ({i})": "success" for i in range(1, 8)},
         "test": "success",
         "image": "skipped",
@@ -470,7 +470,7 @@ def selftest():
     for job in ("smoke", "fast-gate"):
         case(f"{job} job missing (a run from before the fast gate) -> run", False, [_run(1, C_CI)], {1: _jobs(**{job: None})})
         case(f"{job} job failed -> run", False, [_run(1, C_CI)], {1: _jobs(**{job: "failure"})})
-    for leg in ("scaling (3)", "postgres (4)", "postgres (1)", "sqlite (2)"):
+    for leg in ("scaling (3)", "postgres (3)", "postgres (1)", "sqlite (3)"):
         for bad in ("failure", "skipped", "cancelled"):
             case(
                 f"{leg} {bad}, the rest green -> run",
@@ -478,7 +478,7 @@ def selftest():
                 [_run(1, C_CI)],
                 {1: _jobs(**{leg: bad})},
             )
-    for group, n in (("scaling", 3), ("postgres", 4), ("sqlite", 2)):
+    for group, n in (("scaling", 3), ("postgres", 3), ("sqlite", 3)):
         case(
             f"no {group} job at all, the rest green -> run",
             False,
@@ -493,7 +493,7 @@ def selftest():
             1: _jobs(
                 **{
                     f"{g} ({i})": None
-                    for g, n in (("scaling", 3), ("postgres", 4), ("sqlite", 2))
+                    for g, n in (("scaling", 3), ("postgres", 3), ("sqlite", 3))
                     for i in range(1, n + 1)
                 }
             )
