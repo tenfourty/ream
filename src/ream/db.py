@@ -1299,12 +1299,15 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " version_n integer not null,"
             " head text not null,"
             " session text,"
+            " section text,"
+            " notify boolean not null default 0,"
             " has_thumb boolean not null default 0)"
         ),
         (
-            "insert or ignore into wall_tile (artifact_id, version_n, head, session, has_thumb)"
+            "insert or ignore into wall_tile (artifact_id, version_n, head, session, section,"
+            "  notify, has_thumb)"
             " select a.id, a.current_version, substr(v.body, 1, 40000), v.session,"
-            "        v.thumbnail is not null"
+            "        v.section, v.notify, v.thumbnail is not null"
             "   from artifact a join version v"
             "     on v.artifact_id = a.id and v.n = a.current_version"
         ),

@@ -444,8 +444,8 @@ def _seed(database: Database) -> None:
         ),
         (
             "wall_tile",
-            "artifact_id, version_n, head, session, has_thumb",
-            ["a1", 1, "head é", "beta/ü", True],
+            "artifact_id, version_n, head, session, section, notify, has_thumb",
+            ["a1", 1, "head é", "beta/ü", "part é", True, True],
         ),
         (
             "page_reader",

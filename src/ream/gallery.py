@@ -6338,7 +6338,6 @@ def gallery_router(db: Database) -> APIRouter:
         found, found_params = "", ()
         # The live version's head and session come from `wall_tile`, never from `version`:
         # a wide row whose body and thumbnail sit before `session`. See `walltile`.
-        walltile.ensure(conn)
         body_sql = "lower(coalesce(wt.head, ''))"
         for plain, spellings in _prefilter_words(needle):
             likes = [
@@ -6409,12 +6408,8 @@ def gallery_router(db: Database) -> APIRouter:
             # its publisher asked for his eye. NULL/false for a whole-page
             # version, which says nothing about a part.
             + (
-                "       (select v.section from version v"  # noqa: S608
-                "          where v.artifact_id = a.id"
-                "            and v.n = a.current_version) as part,"
-                "       coalesce((select v.notify from version v"
-                "          where v.artifact_id = a.id"
-                "            and v.n = a.current_version), false) as flagged,"
+                "       wt.section as part,"
+                "       coalesce(wt.notify, false) as flagged,"
                 f"       {_WALL_REPLIED_BY} as replied_by"
                 if bodies
                 else "       null as part, false as flagged, null as replied_by"
@@ -6681,6 +6676,8 @@ def gallery_router(db: Database) -> APIRouter:
         # screen; the other tab keeps its first page.
         older = (request.query_params.get("older") or "").strip()
         with db.connect() as conn:
+            # Once per wall request (every `_wall_fetch` below reads `wall_tile`).
+            walltile.ensure(conn)
             if folder_id is not None:
                 in_folder = conn.execute(
                     "select id, title, archived_at from folder where id = %s",

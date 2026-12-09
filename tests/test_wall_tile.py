@@ -43,6 +43,24 @@ def test_publish_and_patch_write_the_tile_with_the_version(db):
     assert tile(db, art.id) == (2, page("two"), "seat/s2", False)
 
 
+def test_a_section_update_writes_its_part_and_flag_to_the_tile(db):
+    art = store.publish(db, "seat", "T", page("one"))
+    second = store.patch(
+        db, "seat", art.id, page("two"), art.revision, section="Status", notify=True
+    )
+    with db.connect() as conn:
+        row = conn.execute(
+            "select section, notify from wall_tile where artifact_id = %s", (art.id,)
+        ).fetchone()
+    assert (row[0], bool(row[1])) == ("Status", True)
+    store.patch(db, "seat", art.id, page("three"), second.revision)
+    with db.connect() as conn:
+        row = conn.execute(
+            "select section, notify from wall_tile where artifact_id = %s", (art.id,)
+        ).fetchone()
+    assert (row[0], bool(row[1])) == (None, False)
+
+
 def test_the_head_is_cut_where_the_old_query_cut_it(db):
     art = store.publish(db, "seat", "T", page("big", "x" * (text.SEARCH_LIMIT + 500)))
     assert len(tile(db, art.id)[1]) == text.SEARCH_LIMIT
@@ -95,7 +113,7 @@ def test_the_wall_never_reads_version_body_or_session(db, client, monkeypatch):
     wall = [q for q in seen if "from artifact a" in q and "wall_tile" in q]
     assert wall, "the wall query was not seen"
     for q in wall:
-        for column in ("v.body", "v.session", "v.thumbnail"):
+        for column in ("v.body", "v.session", "v.thumbnail", "v.section", "v.notify"):
             assert column not in q, (column, q)
     # and a search narrows on the stored head
     seen.clear()

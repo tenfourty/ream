@@ -742,7 +742,7 @@ def publish(
             "update artifact set current_version = 1, updated_at = %s where id = %s",
             (now, artifact_id),
         )
-        walltile.upsert(conn, artifact_id, 1, body, session)
+        walltile.upsert(conn, artifact_id, 1, body, session, None, False)
         forms.sync(conn, artifact_id, 1, parsed_forms, session)
         filed = (
             folders.file_page(conn, artifact_id, agent, folder, folder_title)
@@ -1127,7 +1127,7 @@ def patch(
                 # the top) because decisions imports this module.
                 from ream import decisions
 
-                walltile.upsert(conn, artifact_id, n, body, session)
+                walltile.upsert(conn, artifact_id, n, body, session, section, notify)
                 decisions._advance_rounds(conn, artifact_id, n)
                 forms.sync(conn, artifact_id, n, parsed_forms, session)
                 filed = (
