@@ -10,6 +10,12 @@ full gate for a commit with the SAME GIT TREE as the one pushed (a rebase change
 the tree). Only then it writes `skip=true` to $GITHUB_OUTPUT; ci.yml's test jobs skip on it and the
 image and core-lock jobs run as before.
 
+THE TREE. Forgejo answers `/git/commits/<sha>` with the COMMIT sha as `tree.sha` (and `/git/trees/<commit>` with
+the commit sha as `sha`), so those fields are no tree digest. The tree id is computed here from the root tree's
+entries (`/git/trees/<commit>`: path, mode, type and sha of each, which are real content hashes) the way git
+hashes a tree, and for the pushed commit it must equal `git rev-parse <sha>^{tree}` from the job's checkout
+(env PRIOR_LOCAL_TREE), else the answer is "run": that proves the reconstruction on every real call.
+
 FAIL CLOSED: `skip=true` is written only on a positive, fully asserted match. Any error (no token,
 network, timeout, HTTP status, unparseable or unexpected JSON, a missing field), anything that is
 not a push to refs/heads/main, and any doubt writes `skip=false` (the full suite runs, as before).
@@ -23,7 +29,7 @@ at least one `lint (..)` (a leg of its matrix: `lint (ggshield)`, `lint (runner-
 `postgres (4)`, `sqlite (1)` and `sqlite (2)`) and one `browser (..)` (`browser (1)` to `browser (7)`), every one of those success:
 one failed, skipped or cancelled leg anywhere, or a whole group absent, and the answer is "run".
 
-Environment: GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME,
+Environment: GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME, PRIOR_LOCAL_TREE,
 GITHUB_TOKEN (the job's own token: NOT read only, Forgejo's actions token may write; this script only
 sends GETs), GITHUB_OUTPUT. The token goes in a header of a request to GITHUB_SERVER_URL only, never on
 a command line, and a redirect is never followed (urllib would copy the header to the new address).
@@ -33,6 +39,7 @@ lookup of one candidate's commit skips that candidate; a failed lookup of the pu
 list or a matching run's jobs ends the search with `skip=false`.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -53,6 +60,15 @@ MAX_AGE = timedelta(days=7)  # a vouching run older than this does not count
 REQUEST_SECONDS = 20
 TOTAL_SECONDS = 150
 SHA = re.compile(r"[0-9a-f]{40}")
+TREE_PAGE = 1000  # entries per page of a tree listing
+TREE_PAGES = 5
+MODES = {
+    "40000",
+    "100644",
+    "100755",
+    "120000",
+    "160000",
+}  # git's, written as git stores them
 
 
 class Unsure(Exception):
@@ -116,6 +132,62 @@ def _fresh(r, now):
     return timedelta(0) <= now - t <= MAX_AGE
 
 
+def tree_id(get, base, commit):
+    """The git tree id of a commit, computed from its root tree's entries as git hashes a tree.
+
+    The forge's own `tree.sha` of a commit is the commit's sha (see the module docstring), so it is not read."""
+    entries = []
+    total = None
+    for page in range(1, TREE_PAGES + 1):
+        d = get(f"{base}/git/trees/{commit}?page={page}&per_page={TREE_PAGE}")
+        tree = d.get("tree") if isinstance(d, dict) else None
+        if not isinstance(tree, list) or d.get("truncated") not in (False, True):
+            raise Unsure("a tree listing of an unexpected shape")
+        if not isinstance(d.get("total_count"), int) or (
+            total is not None and d["total_count"] != total
+        ):
+            raise Unsure("a tree listing with no consistent total")
+        total = d["total_count"]
+        entries += tree
+        if len(entries) >= total:
+            break
+        if not tree:
+            raise Unsure("a tree listing that ends short")
+    if total is None or len(entries) != total or total < 1:
+        raise Unsure("a tree listing cut or empty")
+    rows = []
+    for e in entries:
+        path, mode, kind, sha = (
+            (e.get(k) if isinstance(e, dict) else None)
+            for k in ("path", "mode", "type", "sha")
+        )
+        if (
+            not isinstance(path, str)
+            or not path
+            or "/" in path
+            or "\0" in path
+            or not isinstance(mode, str)
+            or not re.fullmatch(r"[0-7]{5,6}", mode)
+            or not isinstance(kind, str)
+            or not isinstance(sha, str)
+            or not SHA.fullmatch(sha)
+        ):
+            raise Unsure("a tree entry of an unexpected shape")
+        m = format(int(mode, 8), "o")
+        if m not in MODES or (m == "40000") != (kind == "tree"):
+            raise Unsure("a tree entry with an unknown mode")
+        name = path.encode()
+        # git sorts a directory as if its name ended in "/"
+        rows.append((name + (b"/" if kind == "tree" else b""), name, m, sha))
+    rows.sort()
+    if len({r[1] for r in rows}) != len(rows):
+        raise Unsure("a tree with a repeated name")
+    body = b"".join(
+        m.encode() + b" " + n + b"\0" + bytes.fromhex(h) for _, n, m, h in rows
+    )
+    return hashlib.sha1(b"tree %d\0" % len(body) + body).hexdigest()  # noqa: S324 -- git's own object id, not a security hash
+
+
 def decide(get, env, now=None):
     """(skip, reason). `get(path)` returns parsed JSON of an API path or raises."""
     if (
@@ -131,15 +203,11 @@ def decide(get, env, now=None):
         return False, "GITHUB_REPOSITORY is not owner/name"
     base = f"/repos/{repo}"
 
-    def tree_of(commit):
-        c = get(f"{base}/git/commits/{commit}")
-        tree = c["commit"]["tree"]["sha"]
-        if not isinstance(tree, str) or not SHA.fullmatch(tree):
-            raise Unsure("a commit with no tree sha")
-        return tree
-
     now = now or datetime.now(UTC)
-    ours = tree_of(sha)
+    ours = tree_id(get, base, sha)
+    if ours != env.get("PRIOR_LOCAL_TREE", ""):
+        # also when the job's checkout could not say: the reconstruction is unproven, so is the match
+        raise Unsure("the forge's tree for this commit is not the checkout's")
     seen = {}
     checked = 0
     for page in range(1, MAX_PAGES + 1):
@@ -169,7 +237,7 @@ def decide(get, env, now=None):
                     continue
                 checked += 1
                 try:
-                    seen[rsha] = tree_of(rsha)
+                    seen[rsha] = tree_id(get, base, rsha)
                 except Exception:  # noqa: BLE001 -- this candidate is unknown, not a reason to stop looking at the others
                     seen[rsha] = None
             if seen[rsha] != ours:
@@ -233,8 +301,33 @@ def main(env):
 
 # ---------------------------------------------------------------------------------------------- selftest
 
-T1, T2 = "1" * 40, "2" * 40  # trees
+T1, T2 = (
+    "1" * 40,
+    "2" * 40,
+)  # seeds of two root trees (the one entry of each: a file with this blob id)
 C_MAIN, C_CI, C_OTHER = "a" * 40, "b" * 40, "c" * 40  # commits
+
+
+def _listing(seed, page=1):
+    return {
+        "sha": "9"
+        * 40,  # the forge answers with the commit's sha here, never the tree's
+        "page": page,
+        "total_count": 1,
+        "truncated": False,
+        "tree": [
+            {"path": "f", "mode": "100644", "type": "blob", "size": 1, "sha": seed}
+        ]
+        if page == 1
+        else [],
+    }
+
+
+def _id_of(seed):
+    return tree_id(lambda path: _listing(seed), "/r", "0" * 40)
+
+
+ID1, ID2 = _id_of(T1), _id_of(T2)
 
 
 def _jobs(**over):
@@ -284,6 +377,7 @@ def _env(**over):
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_SHA": C_MAIN,
         "GITHUB_REPOSITORY": "runcove/ream",
+        "PRIOR_LOCAL_TREE": ID1,
     }
     e.update(over)
     return e
@@ -293,9 +387,12 @@ def _fake(runs, jobs, trees, boom=None, pages=None):
     def get(path):
         if boom and boom in path:
             raise OSError("boom")
-        m = re.fullmatch(r"/repos/runcove/ream/git/commits/([0-9a-f]{40})", path)
+        m = re.fullmatch(
+            r"/repos/runcove/ream/git/trees/([0-9a-f]{40})\?page=(\d+)&per_page=1000",
+            path,
+        )
         if m:
-            return {"commit": {"tree": {"sha": trees[m.group(1)]}}}
+            return _listing(trees[m.group(1)], int(m.group(2)))
         if "/actions/runs?" in path:
             assert (  # noqa: S101 -- selftest fake, not a runtime check
                 "status=success" in path
@@ -476,19 +573,19 @@ def selftest():
         "API error on our own commit -> run",
         False,
         [_run(1, C_CI)],
-        boom=f"/git/commits/{C_MAIN}",
+        boom=f"/git/trees/{C_MAIN}",
     )
     case(
         "API error on the only candidate commit -> run",
         False,
         [_run(1, C_CI)],
-        boom=f"/git/commits/{C_CI}",
+        boom=f"/git/trees/{C_CI}",
     )
     case(
         "API error on one candidate, a later one matches -> skip",
         True,
         [_run(1, C_OTHER), _run(2, C_CI)],
-        boom=f"/git/commits/{C_OTHER}",
+        boom=f"/git/trees/{C_OTHER}",
     )
     case(
         "match on page 2 -> skip",
@@ -528,12 +625,10 @@ def selftest():
         "unparseable runs answer -> run",
         False,
         [],
-        getter=lambda p: (
-            "garbage" if "actions/runs?" in p else {"commit": {"tree": {"sha": T1}}}
-        ),
+        getter=lambda p: "garbage" if "actions/runs?" in p else _listing(T1),
     )
     case(
-        "commit answer with no tree -> run", False, [], getter=lambda p: {"commit": {}}
+        "tree answer with no entries -> run", False, [], getter=lambda p: {"commit": {}}
     )
     case(
         "tree that is not a sha -> run",
@@ -561,6 +656,94 @@ def selftest():
         env=_env(GITHUB_REPOSITORY="a/b/../c"),
     )
     case("a non-dict run -> run", False, ["x"])
+
+    # The tree is the real one, computed from the entries, and the checkout's must agree.
+    case(
+        "the checkout's tree is another -> run",
+        False,
+        [_run(1, C_CI)],
+        env=_env(PRIOR_LOCAL_TREE=ID2),
+    )
+    case(
+        "no checkout tree given -> run",
+        False,
+        [_run(1, C_CI)],
+        env=_env(PRIOR_LOCAL_TREE=""),
+    )
+    case(
+        "commits of different content do not match, though the forge's `sha` field is the same for all",
+        False,
+        [_run(1, C_OTHER)],
+    )
+    e1 = {
+        "path": "a.b",
+        "mode": "100644",
+        "type": "blob",
+        "sha": "587be6b4c3f93f93c489c0111bba5596147a26cb",
+    }
+    e2 = {
+        "path": "a",
+        "mode": "040000",
+        "type": "tree",
+        "sha": "c28890d4c14d201d6f9021ee2951bdb4954826d4",
+    }
+    e3 = {**e1, "path": "a0", "mode": "100755"}
+    e4 = {**e1, "path": "lnk", "mode": "120000"}
+    want_tree = "33fd1efa1e607dce6887084651c71ef1eb5ae934"  # git mktree of these four, `a.b` before the dir `a`
+    for name, order, listing_pages in (
+        (
+            "git's own id for four entries incl. a dir sorting after a.b (as listed)",
+            [e1, e2, e3, e4],
+            1,
+        ),
+        ("the same id from another listing order", [e4, e3, e2, e1], 1),
+        ("the same id from a listing in two pages", [e2, e1, e4, e3], 2),
+    ):
+
+        def pages_get(path, raw=False, order=order, listing_pages=listing_pages):
+            page = int(re.search(r"page=(\d+)", path).group(1))
+            size = -(-len(order) // listing_pages)
+            return {
+                "sha": "9" * 40,
+                "truncated": False,
+                "total_count": len(order),
+                "tree": order[(page - 1) * size : page * size],
+            }
+
+        got = tree_id(pages_get, "/r", "0" * 40)
+        print(f"  {'ok  ' if got == want_tree else 'FAIL'} {name}: {got}")
+        if got != want_tree:
+            fails.append(name)
+    for name, doc in (
+        ("a listing cut short", {"truncated": True, "total_count": 5, "tree": [e1]}),
+        ("a listing with no total", {"truncated": False, "tree": [e1]}),
+        (
+            "an entry with no sha",
+            {"truncated": False, "total_count": 1, "tree": [{**e1, "sha": None}]},
+        ),
+        (
+            "a tree entry in a blob's mode",
+            {"truncated": False, "total_count": 1, "tree": [{**e2, "mode": "100644"}]},
+        ),
+        (
+            "an unknown mode",
+            {"truncated": False, "total_count": 1, "tree": [{**e1, "mode": "100666"}]},
+        ),
+        ("a repeated name", {"truncated": False, "total_count": 2, "tree": [e1, e1]}),
+        ("an empty tree", {"truncated": False, "total_count": 0, "tree": []}),
+        (
+            "a name with a slash",
+            {"truncated": False, "total_count": 1, "tree": [{**e1, "path": "a/b"}]},
+        ),
+    ):
+        try:
+            tree_id(lambda path, raw=False, doc=doc: doc, "/r", "0" * 40)
+            ok = False
+        except Unsure:
+            ok = True
+        print(f"  {'ok  ' if ok else 'FAIL'} tree_id refuses {name}")
+        if not ok:
+            fails.append("tree_id " + name)
 
     # The candidate cap: the matching run is the third commit looked at, the cap is two.
     global MAX_CANDIDATES

@@ -73,7 +73,12 @@ jobs:
           # The job's own token. It is not read only (Forgejo's actions token may write); the script only
           # sends GETs, only to GITHUB_SERVER_URL, and refuses redirects.
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -I .forgejo/scripts/prior-pass.py
+        run: |
+          # The checkout's own tree id: the script proves its reading of the forge's trees against it.
+          # Empty on a failure: the script then answers "run", it never fails the job on this.
+          PRIOR_LOCAL_TREE="$(git rev-parse "${GITHUB_SHA}^{tree}" 2>/dev/null || true)"
+          export PRIOR_LOCAL_TREE
+          python3 -I .forgejo/scripts/prior-pass.py
 
       - name: prior-pass selftest
         run: python3 -I .forgejo/scripts/prior-pass.py --selftest

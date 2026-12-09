@@ -206,7 +206,7 @@ through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 8 Dec 2026): we land by fast-forward, so main's re-run proves nothing new. The `prior-pass` job
 (`.forgejo/scripts/prior-pass.py`, selftest `--selftest`, also run in that job) asks the forge's API, with the job's own token (not read only: Forgejo's actions token may write; the script sends only GETs and refuses redirects),
 for a successful `ci.yml` push run on a branch under `ci/` whose commit has the same git TREE as the pushed commit (a rebase
-changes the sha, not the tree) created within 7 days (a missing or unparseable date does not count) and whose jobs show `test` (the gate), every `lint` part, and every `scaling`, `postgres`, `sqlite` and `browser` shard `success`. A run on
+changes the sha, not the tree; the forge's `tree.sha` of a commit is the commit's own sha, so the tree id is computed from the root tree's entries and must equal `git rev-parse <sha>^{tree}` of the job's checkout, else the answer is "run") created within 7 days (a missing or unparseable date does not count) and whose jobs show `test` (the gate), every `lint` part, and every `scaling`, `postgres`, `sqlite` and `browser` shard `success`. A run on
 `main` never counts. Only on a positive match is `skip=true`: every `lint` part, `scaling`, `postgres`, `sqlite` and `browser` then skip, `test` accepts exactly that
 (all of them skipped, `prior-pass` succeeded, `skip` true), and `image` and `core-lock` run as before. **Fail closed:** no token, a
 network error, a timeout, an HTTP error, an answer of an unexpected shape, a run still going, anything else but a match gives
