@@ -2125,8 +2125,8 @@ fact a sha match and the rebase saving it promised never happened. `prior-pass` 
 root entries of `/git/trees` (paged by `total_count`, as the forge marks every page truncated) and requires the
 pushed commit's id to equal `git rev-parse <sha>^{tree}` from the job's checkout; any error, short listing, odd
 entry or a name the forge could not encode (U+FFFD) runs the tests. Deep review and security: ship.
-**Who can vouch:** a green `ci.yml` push run on a `ci/*` branch of this repo, which is anyone with write on it; no
-branch protection narrows that, so the gate trusts exactly the people who can already push to `main`.
+**Who can vouch:** a green `ci.yml` push run on a `ci/*` branch of this repo, which is anyone with write on it. This
+office cannot read the repo's branch protection (it needs admin), so whether `main` is narrower is not checked here.
 
 **Not chosen, for now:** building the images on the `ci/` run and having `main` only re-tag them. Homelab and
 security refused it (9 Dec): a `ci/` run executes the branch's own workflow, so it must not run on the
