@@ -2,6 +2,7 @@
 handed back to the system after the request (`memtrim`). The measuring is done in a child
 process, because the test process's own heap is not the thing under test."""
 
+import gc
 import json
 import os
 import subprocess
@@ -137,6 +138,15 @@ def test_a_trim_never_raises_and_one_runs_at_a_time(monkeypatch):
     assert memtrim.trim() is False
     monkeypatch.setattr(memtrim, "_malloc_trim", None)  # musl, macOS
     assert memtrim.trim() is False
+
+
+def test_a_trim_collects_reference_cycles_before_it_hands_heap_back(monkeypatch):
+    order = []
+    monkeypatch.setattr(gc, "collect", lambda *a: order.append("collect") or 0)
+    monkeypatch.setattr(memtrim, "_malloc_trim", lambda n: order.append("trim") or 1)
+    assert memtrim.trim() is True
+    # a full collection, then the trim, never the reverse
+    assert order == ["collect", "trim"]
 
 
 def test_requests_trim_at_most_once_in_the_interval(monkeypatch):
