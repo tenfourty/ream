@@ -2117,3 +2117,19 @@ a wrong run costs only time, so every error or doubt runs the suite. The script 
 
 **Not chosen:** trusting the branch's head sha alone (misses every rebase, so the saving would rarely happen);
 skipping on any green run of any ref (a skipped `main` run would then vouch for the next).
+
+## The tree match computes git's own tree id; branch-built images wait (9 Dec 2026)
+
+runcove-5t3oj.208. The forge's commit and tree answers give the commit sha as `tree.sha`, so the match above was in
+fact a sha match and the rebase saving it promised never happened. `prior-pass` now computes git's tree id from the
+root entries of `/git/trees` (paged by `total_count`, as the forge marks every page truncated) and requires the
+pushed commit's id to equal `git rev-parse <sha>^{tree}` from the job's checkout; any error, short listing, odd
+entry or a name the forge could not encode (U+FFFD) runs the tests. Deep review and security: ship.
+**Who can vouch:** a green `ci.yml` push run on a `ci/*` branch of this repo, which is anyone with write on it; no
+branch protection narrows that, so the gate trusts exactly the people who can already push to `main`.
+
+**Not chosen, for now:** building the images on the `ci/` run and having `main` only re-tag them. Homelab and
+security refused it (9 Dec): a `ci/` run executes the branch's own workflow, so it must not run on the
+credential builder, and the same tree is not the same bytes unless the build is hermetic, so the pin lander keeps
+"built by main". Re-propose once homelab's throwaway-VM builder is live, with the build's own attestation (builder
+and input digests) checked by `main`. The design is kept on the branch `ci/image-on-branch`.
