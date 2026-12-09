@@ -2,7 +2,9 @@
 
 A plug-in adds what is particular to one deployment (a chat bridge, a mail sender, an extra secret
 scanner, a house command) without touching the core. The core runs with none installed; a plug-in
-is installed beside it and found at start-up.
+is installed beside it and found at start-up. A theme (`REAM_THEME_FILE`, a data file of colours, fonts
+and a mark) is not a plug-in: it has no code, and a bad one stops start-up instead of being isolated
+(`docs/agent/runbooks/theming.md`).
 
 Status, 20 Nov 2026: the loader and the whole interface are built and on `main` (steps 1 to 7 of
 `docs/agent/specs/2026-11-04-core-and-plugins-design.md`; the API is at 1.5), and the house's
@@ -57,7 +59,7 @@ environment variables, at the moment it is used, never at import.
 | Value | Meaning |
 |---|---|
 | unset (or empty) | every installed plug-in |
-| `none` | no plug-in at all (the core suite and the `core-bare` CI job run this way) |
+| `none` | no plug-in at all (the core suite and the `core-bare` steps of ci.yml's `sqlite` job run this way: SQLite only since 9 Dec 2026) |
 | `a,b` | only those, in name order. A name that is not installed stops the process |
 
 `ARTIFACTS_PLUGINS` is read as well; set to a different value it refuses to start, as every

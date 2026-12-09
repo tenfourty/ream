@@ -24,6 +24,7 @@ function build(opts = {}) {
   const slot = el({ "data-artifact-decision": "dec1" });
   const listeners = {};
   const posted = [];
+  const parent = { postMessage: (m, o) => posted.push([m, o]) };
   // documentElement.scrollHeight is deliberately LARGER than the body here:
   // that is the real situation this measures. The iframe has been sized to 1234
   // by a previous report, so the viewport is 1234, so documentElement's
@@ -43,7 +44,7 @@ function build(opts = {}) {
   };
   const scope = {
     document: doc,
-    parent: { postMessage: (m, o) => posted.push([m, o]) },
+    parent,
     scrollX: 0, scrollY: 0,
     addEventListener: (t, fn) => (listeners[t] ||= []).push(fn),
     getComputedStyle: () => ({ marginBottom: "0px" }),
@@ -54,7 +55,7 @@ function build(opts = {}) {
   const names = Object.keys(scope);
   new Function(...names, src)(...names.map((n) => scope[n]));
   return {
-    slot, posted,
+    slot, posted, parent,
     fire: (t, e) => (listeners[t] || []).forEach((fn) => fn(e)),
     has: (t) => (listeners[t] || []).length > 0,
   };
@@ -180,6 +181,37 @@ const sized = (over = {}) => ({
   const g = build();
   g.fire("message", sized());
   ok(Object.keys(g.slot.style).join() === "minHeight", "sets min-height and no other style");
+}
+
+// 7. the hello: the gallery's script may have started listening after this page
+// reported, so it asks for one more report. Answered for the gallery, from the
+// window that embeds the page, and from nobody else.
+{
+  const hello = (over = {}) => ({ origin: GALLERY, data: { type: "artifact-hello" }, ...over });
+  const g = build();
+  g.fire("message", hello({ source: g.parent }));
+  ok(g.posted.length === 1 && g.posted[0][0].type === "artifact-state",
+     "answers the gallery's hello from the parent with a state report");
+  ok(g.posted[0][1] === GALLERY, "and posts it to the gallery's origin, never '*'");
+  ok(g.posted[0][0].height === 800, "the report is the usual one");
+  const wrongOrigin = build();
+  wrongOrigin.fire("message", hello({ source: wrongOrigin.parent, origin: "https://evil.example" }));
+  ok(wrongOrigin.posted.length === 0, "ignores a hello from another origin");
+  const wrongSource = build();
+  wrongSource.fire("message", hello({ source: { postMessage() {} } }));
+  ok(wrongSource.posted.length === 0, "ignores a hello from the gallery's origin that is not the parent window");
+  const noSource = build();
+  noSource.fire("message", hello({}));
+  ok(noSource.posted.length === 0, "ignores a hello with no source");
+  const other = build();
+  other.fire("message", { origin: GALLERY, source: other.parent, data: { type: "artifact-helloo" } });
+  other.fire("message", { origin: GALLERY, source: other.parent, data: null });
+  other.fire("message", { origin: GALLERY, source: other.parent, data: "artifact-hello" });
+  ok(other.posted.length === 0, "a near miss, null or a bare string is not a hello");
+  const sizing = build();
+  sizing.fire("message", sized({ source: sizing.parent }));
+  ok(sizing.slot.style.minHeight === "96px" && sizing.posted.length === 0,
+     "the size leg is unchanged and sends nothing");
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);

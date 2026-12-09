@@ -515,6 +515,254 @@ def _skip_scaling_under_xdist(config, items) -> None:
             item.add_marker(skip)
 
 
+# Seconds in the serial `scaling` step (`REAM_TEST_SHARD_BY=time`), for the balanced split below.
+# From runs 141459 (a loaded runner) and 140754 (a quiet one), 9 Dec 2026, which each listed their 30 slowest
+# tests per shard: ITEM_SECONDS is every test either run listed, at the smaller of its two timings (the
+# difference is mostly the runner's load: the loaded run's first shard took 851 s against 430 s quiet, with
+# the same tests). FILE_SECONDS is what each file takes in all: its listed tests plus the unlisted ones at
+# what the quiet run's remainder gave them (about 1-2 s each). A test not listed takes an even share of what
+# its file has left (its FILE_SECONDS minus its listed tests, at least MIN_ITEM_SECONDS each); a file missing
+# from FILE_SECONDS shares DEFAULT_FILE_SECONDS the same way. A key of `None` is a test with no parameter.
+# Rough on purpose: only the order and the rough ratios matter.
+# Refresh both from a newer log when the split drifts.
+FILE_SECONDS = {
+    "tests/test_htmlbound.py": 835,
+    "tests/test_csp_scan.py": 119,
+    "tests/test_sections.py": 57,
+    "tests/test_traps.py": 56,
+    "tests/test_render_findings.py": 41,
+    "tests/test_parse_budget.py": 18,
+    "tests/test_embedded_fonts.py": 10,
+    "tests/test_scan.py": 2,
+}
+DEFAULT_FILE_SECONDS = 60
+MIN_ITEM_SECONDS = 0.5
+
+# Each test function's listed parameters: {nodeid without its [param]: {param: seconds}}.
+_ITEM_TABLE = {
+    "tests/test_htmlbound.py::test_the_time_of_every_other_long_match_grows_with_the_page": {
+        "BoundedParser-<<< flood": 29.91,
+        "BoundedParser-& before each tag": 24.83,
+        "scan.scan-textarea, &a flood": 23.33,
+        "scan.scan-title, </titl flood": 19.01,
+        "scan.scan-&a flood": 15.23,
+        "scan.scan-unclosed <?": 13.0,
+        "scan.scan-& before each tag": 12.64,
+        "scan.scan-&#x and hex digits": 10.86,
+        "text._Visible-& before each tag": 10.83,
+        "scan.scan-& flood": 9.64,
+        "scan.scan-<! flood": 9.48,
+        "scan.scan-textarea, &amp; flood": 9.22,
+        "scan.scan-<!- flood": 9.01,
+        "scan.scan-comments opened over and over": 8.72,
+        "scan.scan-<? flood": 8.56,
+        "scan.scan--- > flood in a comment": 8.53,
+        'scan.scan-<a x=" flood': 8.4,
+        "scan.scan-<![ flood": 8.34,
+        "scan.scan-CDATA of ] only": 8.34,
+        "text._Visible-textarea, &a flood": 7.94,
+        "scan.scan-CDATA closed over and over": 7.85,
+        "scan.scan-textarea, & and a long name": 7.76,
+        "scan.scan-plaintext, then x": 7.68,
+        "scan.scan-<!x flood": 7.66,
+        "scan.scan-unclosed CDATA": 7.66,
+        "BoundedParser-&a flood": 7.41,
+        "scan.scan-& with spaces": 7.19,
+        "scan.scan-textarea, &# flood": 7.17,
+        "scan.scan---!- flood in a comment": 7.13,
+        "scan.scan-long end tag name, no >": 7.0,
+        "scan.scan---! flood in a comment": 6.97,
+        "scan.scan-script, <!-- flood": 6.94,
+        "scan.scan-</ x flood": 6.89,
+        "scan.scan-textarea, &#x flood": 6.88,
+        "BoundedParser-textarea, &a flood": 6.87,
+        "scan.scan-unclosed comment": 6.82,
+        "BoundedParser-&amp; flood": 6.79,
+        "scan.scan-comment of dashes": 6.75,
+        "BoundedParser-textarea, &amp; flood": 6.63,
+        "scan.scan-long tag name, no >": 6.55,
+        "scan.scan-&amp; flood": 6.49,
+        "scan.scan-plaintext, then &": 6.49,
+        "scan.scan-textarea, & flood": 6.49,
+        "text._Visible-&a flood": 6.47,
+        "scan.scan-unclosed <!x": 6.42,
+        "text._Visible-textarea, &amp; flood": 6.38,
+        "BoundedParser-<![endif]> flood": 6.35,
+        "text._Visible-many tags with long names": 6.17,
+        "scan.scan-<!--> flood": 6.12,
+        "BoundedParser-<!--> flood": 5.95,
+        "scan.scan-<<< flood": 5.86,
+        "scan.scan-textarea, </textare flood": 5.82,
+        "scan.scan-one & and a long name": 5.78,
+        "text._Visible-&amp; flood": 5.77,
+        "scan.scan-<?x ? flood": 5.76,
+        "scan.scan-doctypes opened over and over": 5.72,
+        "BoundedParser-many tags with long names": 5.43,
+        'scan.scan-<a x=" unclosed': 5.41,
+        "scan.scan-plaintext, then its end tag": 5.37,
+        'scan.scan-<a x=" long value, then >': 5.32,
+        "scan.scan-script, </script x flood": 5.26,
+        "text._Visible-<![endif]> flood": 5.21,
+        "scan.scan-<a x=' unclosed": 5.18,
+        "scan.scan-many tags with long names": 5.15,
+        "scan.scan-long tag name": 5.04,
+        "text._Visible-<<< flood": 5.04,
+        "text._Visible-<!--> flood": 5.0,
+        "scan.scan-long end tag name": 4.92,
+        "scan.scan-<![if unclosed": 4.76,
+        "BoundedParser-CDATA closed over and over": 4.75,
+        "scan.scan-<a< flood": 4.74,
+        "scan.scan-unclosed doctype": 4.74,
+        "scan.scan-&#x flood": 4.61,
+        "scan.scan-plaintext, then <a": 4.59,
+        "scan.scan-script, </scrip flood": 4.59,
+        "scan.scan-long tag name with a quote": 4.55,
+        "text._Visible-CDATA closed over and over": 4.52,
+        "scan.scan-style, </styl flood": 4.5,
+        "scan.scan-unclosed </ x": 4.5,
+        "scan.scan-style, </style x flood": 4.46,
+        "scan.scan-textarea, &#x and hex digits": 4.45,
+    },
+    "tests/test_csp_scan.py::test_the_scaling_check_fails_the_old_patterns_on_the_pages_they_were_slow_on": {
+        "unclosed links (was slow)": 15.14,
+        "an import of one long word (was slow)": 13.2,
+        "unclosed scripts (was slow)": 12.22,
+        "imports (was slow)": 10.57,
+    },
+    "tests/test_sections.py::test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit": {
+        "check_target": 12.02,
+        "slots": 10.72,
+        "verify": 10.47,
+    },
+    "tests/test_traps.py::test_eight_times_the_page_costs_about_eight_times_the_time": {
+        "a link to the gallery, then other links": 10.44,
+        "links to the gallery with a target": 7.69,
+        "comments": 7.39,
+        "links to the gallery with no target": 5.14,
+    },
+    "tests/test_csp_scan.py::test_eight_times_the_page_costs_about_eight_times_the_time": {
+        "abrupt comments": 8.82,
+        "comments": 8.19,
+        "forms with data-artifact-form": 4.92,
+    },
+    "tests/test_sections.py::test_the_errors_one_step_queues_are_drained_under_the_clock": {
+        None: 5.81,
+    },
+    "tests/test_render_findings.py::test_eight_times_the_page_costs_about_eight_times_the_time": {
+        "loads_live_data-unclosed script tags": 4.9,
+    },
+}
+ITEM_SECONDS = {
+    (fn if param is None else f"{fn}[{param}]"): seconds
+    for fn, params in _ITEM_TABLE.items()
+    for param, seconds in params.items()
+}
+
+
+def _weights(
+    nodeids: list[str], files: dict[str, float], known: dict[str, float]
+) -> dict[str, float]:
+    """Each distinct id's seconds: its `known` entry, else an even share of what its file has
+    left (the file's `files` seconds, `DEFAULT_FILE_SECONDS` when missing, minus its known
+    ones; at least `MIN_ITEM_SECONDS`). Depends on the set of ids, never their order."""
+    by_file: dict[str, list[str]] = {}
+    for n in set(nodeids):
+        by_file.setdefault(n.split("::", 1)[0], []).append(n)
+    weight = {}
+    for f, ids in by_file.items():
+        rest = [n for n in ids if n not in known]
+        weight.update({n: known[n] for n in ids if n in known})
+        if rest:
+            left = files.get(f, DEFAULT_FILE_SECONDS) - sum(
+                known[n] for n in ids if n in known
+            )
+            weight.update(dict.fromkeys(rest, max(left / len(rest), MIN_ITEM_SECONDS)))
+    return weight
+
+
+def shard_of(
+    nodeids: list[str],
+    index: int,
+    count: int,
+    by: str = "item",
+    seconds: dict[str, float] | None = None,
+    known: dict[str, float] | None = None,
+) -> list[bool]:
+    """Which of `nodeids` shard `index` of `count` (1-based) runs; the shards partition them.
+
+    `by="item"`: ids sorted, every `count`-th one, so the members of one parametrized
+    family spread over the shards. `by="time"`: for tests that cost very different seconds
+    (the `scaling` step, run serially), each test dealt out longest first to the shard with
+    the least seconds so far, ties by id (`_weights`; `seconds` is the file table, default
+    `FILE_SECONDS`, `known` the test table, default `ITEM_SECONDS`).
+    Deterministic and independent of collection order, so every xdist worker keeps the same
+    items."""
+    if count < 1 or not 1 <= index <= count:
+        raise ValueError(f"shard {index}/{count} is not a shard")
+    if by == "time":
+        weight = _weights(
+            nodeids,
+            FILE_SECONDS if seconds is None else seconds,
+            ITEM_SECONDS if known is None else known,
+        )
+        load = [0.0] * count
+        mine = set()
+        for n in sorted(weight, key=lambda n: (-weight[n], n)):
+            k = load.index(min(load))
+            load[k] += weight[n]
+            if k == index - 1:
+                mine.add(n)
+        return [n in mine for n in nodeids]
+    if by != "item":
+        raise ValueError(f"REAM_TEST_SHARD_BY is 'item' or 'time', not {by!r}")
+    rank = {n: k for k, n in enumerate(sorted(set(nodeids)))}
+    return [rank[n] % count == index - 1 for n in nodeids]
+
+
+def _select_shard(config, items) -> None:
+    """CI splits one suite over several jobs (runcove-5t3oj.208): `REAM_TEST_SHARD=i/n`
+    keeps shard i of n (env, not an option, so xdist workers and any rootdir read it the
+    same); `REAM_TEST_SHARD_BY=time` balances the seconds. Unset: nothing changes. The summary line
+    says which shard ran, so a log shows the split."""
+    spec = os.environ.get("REAM_TEST_SHARD", "")
+    if not spec:
+        return
+    index, _, count = spec.partition("/")
+    # REAM_TEST_SHARD_MARK=scaling: rank only the tests with that mark (the step that
+    # runs `-m scaling` keeps no others), so its few files spread over the shards.
+    mark = os.environ.get("REAM_TEST_SHARD_MARK", "")
+    pool = [i for i in items if not mark or mark in i.keywords]
+    kept = {
+        i.nodeid
+        for i, k in zip(
+            pool,
+            shard_of(
+                [i.nodeid for i in pool],
+                int(index),
+                int(count),
+                os.environ.get("REAM_TEST_SHARD_BY", "item"),
+            ),
+            strict=True,
+        )
+        if k
+    }
+    pooled = {i.nodeid for i in pool}
+    keep = [i.nodeid in kept or i.nodeid not in pooled for i in items]
+    gone = [i for i, k in zip(items, keep, strict=True) if not k]
+    if gone:
+        config.hook.pytest_deselected(items=gone)
+    items[:] = [i for i, k in zip(items, keep, strict=True) if k]
+
+
+def pytest_report_header(config) -> str | None:
+    spec = os.environ.get("REAM_TEST_SHARD", "")
+    return (
+        f"shard: {spec} by {os.environ.get('REAM_TEST_SHARD_BY', 'item')}"
+        if spec
+        else None
+    )
+
+
 def pytest_xdist_auto_num_workers(config) -> int | None:
     """`-n auto` means one worker per CPU the process may run on, not one per
     physical core (xdist's default, with psutil installed). Most of a test's
@@ -544,7 +792,8 @@ def pytest_collection_modifyitems(config, items) -> None:
     on its own. Serially, and in every test's own terms, nothing changes: the
     same tests, the same fixtures; only the order across files. Every worker
     computes the same order, as xdist requires. Tests marked `scaling` skip there
-    first (`_skip_scaling_under_xdist`)."""
+    first (`_skip_scaling_under_xdist`). A CI shard (`REAM_TEST_SHARD`) is cut first."""
+    _select_shard(config, items)
     _skip_scaling_under_xdist(config, items)
     workers = getattr(config, "workerinput", {}).get("workercount")
     if not workers or workers < 2:

@@ -17,6 +17,7 @@ a request reaches this app, so the one subject it ever admits is named outright 
 of read from something a request could forge.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -32,6 +33,7 @@ from markupsafe import escape
 from starlette.concurrency import run_in_threadpool
 
 from ream import (
+    access,
     agents,
     comments,
     connect,
@@ -63,6 +65,7 @@ from ream import (
     stamp,
     store,
     textvars,
+    theme,
     thumbs,
 )
 from ream import text as text_module
@@ -821,6 +824,27 @@ body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
    (2 Nov 2026). Full screen is dropped there too: the phone is already all page. */
 .bar.bleed > .menu:not(.profile){flex:1 1 auto;min-width:0}
 .bar.bleed > .menu:not(.profile) > summary{max-width:100%}
+/* THE TRAIL (Home > folder > ... > page). One row that gives way from the right: each
+   folder shrinks to an ellipsis, the page's own menu takes what is left, and nothing
+   clips the "..." list, which is why the <ol> has no overflow rule of its own. */
+.bar.bleed > .crumbs{flex:1 1 auto;min-width:0}
+.crumbs ol{display:flex;align-items:center;flex-wrap:nowrap;list-style:none;margin:0;
+  padding:0;min-width:0;font:400 var(--text-md)/1.25rem var(--sans)}
+.crumbs li{display:flex;align-items:center;min-width:0;flex:0 1 auto}
+.crumbs li + li::before{content:"\\203A";color:var(--muted);padding:0 var(--space-3);
+  flex:none}
+.crumbs li.here{flex:1 1 auto}
+.crumbs li.here > .menu{min-width:0;max-width:100%}
+.crumbs li.here > .menu > summary{max-width:100%}
+.crumbs li > a{color:var(--muted);text-decoration:none;border-radius:6px;
+  padding:.22rem var(--space-5);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:12rem}
+.crumbs li > a:hover{background:var(--accent-soft);color:var(--ink)}
+.crumbs .fold > .menu > summary{color:var(--muted);padding:.22rem var(--space-5)}
+.crumbs .fold .mpanel{min-width:11rem;max-width:min(80vw,20rem)}
+.crumbs .fold .mrow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+@media (max-width:34rem){.crumbs li > a{max-width:5rem}.crumbs .home-li{display:none}
+  .crumbs .home-li + li::before{content:none}}
 @media (max-width:34rem){.bar.bleed{gap:var(--space-4)}.bar.bleed .fsbtn{display:none}}
 [data-unread] .t::before,[data-unread] .rt::before{content:"";display:inline-block;
   width:.55em;height:.55em;border-radius:50%;background:var(--accent);
@@ -1278,7 +1302,30 @@ body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
   background:transparent;color:var(--danger);padding:var(--space-3) var(--space-5)}
 .destroyform .danger:hover{background:var(--danger);color:var(--on-danger)}
 """
+# The standard look's stylesheet. What a page carries is `_css()`: this, with the install's
+# theme block between the standard `:root` and the rules (so a themed value wins, and the
+# rules still read `var(--name)`).
 _CSS = design.ROOT_CSS + _RULES
+_themed: tuple[object, str] | None = None
+
+
+def _css() -> str:
+    """The gallery's stylesheet for the theme in force: `design.ROOT_CSS + theme.css() +
+    _RULES`. With no theme it is `_CSS`, byte for byte. Rebuilt only when the theme object
+    in force changes (compared by identity: a Theme holds dicts and has no hash)."""
+    global _themed
+    active = theme.active()
+    if active is None:
+        return _CSS
+    held = _themed
+    if held is None or held[0] is not active:
+        held = _themed = (active, design.ROOT_CSS + active.css() + _RULES)
+    return held[1]
+
+
+# On every page `_shell` makes, whatever else it loads: the menus close on a click away
+# (`_MENUS_JS`), so a page cannot have a menu that does not.
+_MENUS_TAG = '<script src="/menus.js" defer></script>'
 
 # Served from 'self' at /gallery.js (script-src 'self' above; no inline script, no
 # CDN, no framework, no dependency). One file, single-digit KB, so the CSP change
@@ -1515,25 +1562,70 @@ window.addEventListener("message",function(event){
     }
   }catch(e){}
 });
+// The hello (the other half of the shim's reports). This file is `defer`red and
+// served `no-cache`, so on a slow fetch every size report the shim sends on the
+// page's load can arrive before the listener above exists, and
+// the shim never sends again unless the page's size changes: the frame then
+// stays at its 78vh default. So say hello now that someone is listening, and
+// again when the frame loads (a renewed or reloaded frame is a fresh shim); the
+// shim answers with one report. To the content origin only, never "*".
+function hello(){
+  try{if(iframe.contentWindow)iframe.contentWindow.postMessage({type:"artifact-hello"},contentOrigin)}catch(e){}
+}
+hello();
+try{iframe.addEventListener("load",hello)}catch(e){}
 })();
+"""
 
-// The menus, upgraded. All of it works with scripts off already -- they are
-// <details>, the forms submit, and the link sits in a selectable input -- so
-// nothing here is load-bearing. Separate from the frame code above, which
-// returns immediately on any page with no iframe, i.e. every gallery index.
-(function(){
+# The menus' script, served from 'self' at /menus.js and loaded by EVERY gallery page
+# (`_shell` adds it, so a new page gets it without anyone remembering to). It used to
+# live in gallery.js, which only a page's detail view loads: on the wall, a folder and
+# the other lists a menu opened by its button and shut only by that same button
+# (runcove-5t3oj.204). All of it works with scripts off already -- the menus are
+# <details name="menu">, the forms submit, the link sits in a selectable input.
+#
+# ONE document-level mechanism for every `details.menu` (page, card, folder, agent
+# filter, profile, destroy): a click or press anywhere outside the open menu shuts it
+# (a press inside the panel, on a non-action area, does not); Escape shuts it and puts
+# focus back on its button; opening one shuts any other; and focus moving into an
+# iframe (a click in the framed page never reaches this document) shuts it too.
+_MENUS_JS = """(function(){
 "use strict";
-function shut(e){document.querySelectorAll("details.menu[open]").forEach(function(d){
-  if(e&&d.contains(e.target))return;
+// Inside a menu is its button or its open panel, not the rest of the <details> box:
+// the page's title menu stretches across the bar, and blank bar beside the title is
+// "elsewhere on the page" to the reader.
+function inside(d,t){
+  var s=d.querySelector("summary"),p=d.querySelector(".mpanel");
+  return !!((s&&s.contains(t))||(p&&p.contains(t)));
+}
+function shut(e,focus){document.querySelectorAll("details.menu[open]").forEach(function(d){
+  if(e&&inside(d,e.target))return;
   d.open=false;
   var b=d.querySelector(".mcopy");if(b)b.textContent="Copy";
+  var s=d.querySelector("summary");
+  if(focus&&s&&s.focus)s.focus();
 })}
-// Click away or Escape closes. Clicking another tile's dots is a click away
-// from this one, so "only one open at a time" comes free with it.
+// Click away shuts. A press is used too, as well as the click: a tap on a bare area
+// of a touch screen does not always make a click. Pressing another menu's button is
+// a press outside this one, so "only one open at a time" comes free with it.
+document.addEventListener("pointerdown",shut,true);
 document.addEventListener("click",shut);
+// A framed page takes focus without any event reaching this document but the
+// window's blur, and by then the iframe is the active element.
+window.addEventListener("blur",function(){
+  var a=document.activeElement;
+  if(a&&a.tagName==="IFRAME")shut(null,false);
+});
+// Opening one by keyboard or by the name="menu" group's own rule: any menu that
+// opens shuts the others, in browsers that do not do the group themselves.
+document.addEventListener("toggle",function(e){
+  var d=e.target;
+  if(d&&d.matches&&d.matches("details.menu[open]"))
+    document.querySelectorAll("details.menu[open]").forEach(function(o){if(o!==d)o.open=false});
+},true);
 document.addEventListener("keydown",function(e){
   if(e.key!=="Escape")return;
-  shut(null);
+  shut(null,true);
   // The rename dialog is a :target, so closing it is a navigation. Replace
   // rather than push, or Escape leaves a history entry that Back reopens.
   var d=document.querySelector(".dlg:target");
@@ -1552,8 +1644,6 @@ document.querySelectorAll(".mlink input").forEach(function(i){
     function(){b.textContent="Copied"},function(){i.focus();i.select()})});
   i.parentNode.appendChild(b);
 });
-// The "newer version" offer lives in /live.js now (it needs the timer and backoff
-// this file may not hold: see the version watch there).
 })();
 """
 
@@ -2814,13 +2904,18 @@ if(P&&B&&B.classList){
 // returns it. In full screen it lives inside the full-screen element, the one part of
 // the page that is drawn.
 var hc=null,hid=null,hr=null,want=null,ht=0,hg=0,pend=null;
+// A PRESS ON THE CARD IS NEVER REDRAWN FROM UNDER THE FINGER (runcove-5t3oj.178): a click is a
+// press and a release on the same element, so a live swap of the panel (`resync`) that rebuilt
+// the card between the two lost the click. `pr` is true from a pointer press inside the card to
+// its release; a resync then waits (`rs`) and runs once the click has been delivered.
+var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
 function busy(){var i=hc&&hc.querySelector?hc.querySelector("input[name=body]"):null;
   return !!(i&&(document.activeElement===i||i.value))}
 function thread(id){if(!P||!P.querySelectorAll)return null;var ls=P.querySelectorAll("li.thread");
   for(var i=0;i<ls.length;i++)if(ls[i].getAttribute("data-mark-id")===id)return ls[i];return null}
 function fin(v){return typeof v==="number"&&isFinite(v)}
-function hide(){clearTimeout(hg);hg=0;if(hc){drop(hc);hc=null;hid=null}}
+function hide(){clearTimeout(hg);hg=0;if(hc){drop(hc);hc=null;hid=null}pr=false;rs=false}
 function grace(){clearTimeout(hg);hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
 // BACK AND FORWARD. The frame lists the placed marks top to bottom (`order` on
 // `artifact-marks-placed`); the sequence is those still open in the panel. Going
@@ -2913,7 +3008,7 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
 // The panel was swapped (an action here, a reply by the agent): redraw the open card from
 // it, keeping a reply being written. A card with a draft is left alone unless it asked
 // for the refresh itself.
-function resync(){try{if(!hc||!hid||!hr)return;var id=hid,i=hc.querySelector("input[name=body]"),
+function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,i=hc.querySelector("input[name=body]"),
     dv=i?i.value:"",fo=!!i&&document.activeElement===i;
   if(want!==id&&(dv||fo))return;want=null;
   if(!thread(id)){hide();return}
@@ -2934,7 +3029,11 @@ window.addEventListener("message",function(e){try{
 }catch(x){}});
 window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy())return;clearTimeout(ht);ht=0;pend=null;hide()});
 if(document.addEventListener){
-  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide()});
+  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide();
+    else if(hc&&e.button===0)pr=true});
+  var unpress=function(){if(!pr)return;pr=false;
+    if(rs){rs=false;setTimeout(function(){if(!pr&&want===null)resync()},0)}};
+  document.addEventListener("pointerup",unpress,true);document.addEventListener("pointercancel",unpress,true);
   // The card and the selection bar move with full screen: outside the
   // full-screen element nothing is drawn. The bar's old place is wrong now.
   document.addEventListener("fullscreenchange",function(){
@@ -3781,9 +3880,56 @@ def _page_menu(
         "Delete</button></form>"
     )
     return (
-        '<details class="menu" name="menu"><summary aria-label="Page actions">'
+        '<details class="menu" name="menu">'
+        f'<summary aria-label="Page actions" title="{escape(title)}">'
         f'{escape(title)}<span class="chev" aria-hidden="true"></span></summary>'
         f'<div class="mpanel">{"".join(rows)}</div></details>'
+    )
+
+
+# More folder levels than this fold their middle into one "..." control.
+CRUMB_MAX_FOLDERS = 3
+
+
+def _crumbs(levels: list[tuple[str, str]], last_html: str) -> str:
+    """The trail in a page's top bar: Home > folder > ... > the page (`last_html`, which is
+    the page's title menu, built by the caller with its own escaping).
+
+    `levels` is the folders from the outermost down, each `(id, title)`, already filtered to
+    what the request's person may see; an empty list means no trail and `last_html` is
+    returned as it was. Folders are flat today (one level), but this takes a list so a nested
+    tree needs no new component. Past `CRUMB_MAX_FOLDERS` levels the first and the last stay
+    and the middle ones go into a `<details class="menu">` listing them. A folder name is
+    user text and is escaped here, in the link text and the title attribute alike."""
+    if not levels:
+        return last_html
+
+    def href(fid: str) -> str:
+        return f"/f/{escape(quote(fid, safe=''))}"
+
+    def link(fid: str, name: str) -> str:
+        return f'<a href="{href(fid)}" title="{escape(name)}">{escape(name)}</a>'
+
+    items = ['<li class="home-li"><a href="/">Home</a></li>']
+    if len(levels) > CRUMB_MAX_FOLDERS:
+        hidden = levels[1:-1]
+        rows = "".join(
+            f'<a class="mrow" href="{href(fid)}">{escape(name)}</a>'
+            for fid, name in hidden
+        )
+        items.append(f"<li>{link(*levels[0])}</li>")
+        items.append(
+            '<li class="fold"><details class="menu" name="menu">'
+            f'<summary aria-label="Show {len(hidden)} more folders" '
+            'title="Show hidden folders">&hellip;</summary>'
+            f'<div class="mpanel">{rows}</div></details></li>'
+        )
+        items.append(f"<li>{link(*levels[-1])}</li>")
+    else:
+        items.extend(f"<li>{link(*f)}</li>" for f in levels)
+    items.append(f'<li class="here" aria-current="page">{last_html}</li>')
+    return (
+        f'<nav class="crumbs" aria-label="Breadcrumb"><ol>{"".join(items)}</ol></nav>'
     )
 
 
@@ -4926,11 +5072,11 @@ def _shell(
     # The way back is an ICON on a page, a labelled pill on the index. On a
     # page the title carries the actions and the bar has to stay narrow.
     back = (
-        f'<a class="home" href="/" aria-label="All pages">{logo.SMALL}</a>'
+        f'<a class="home" href="/" aria-label="All pages">{logo.small()}</a>'
         if home and title_html
-        else f'<a class="home" href="/">{logo.SMALL} Gallery</a>'
+        else f'<a class="home" href="/">{logo.small()} Gallery</a>'
         if home
-        else logo.LARGE
+        else logo.large()
     )
     # `meta` is TEXT and is escaped; `meta_html` is markup the caller built
     # itself and is not. Two parameters rather than one that sometimes escapes:
@@ -4966,7 +5112,7 @@ def _shell(
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(tab)}</title>"
         '<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">'
-        f"<style>{_CSS}{logo.PAGE_CSS}</style></head><body>"
+        f"<style>{_css()}{logo.PAGE_CSS}</style></head><body>"
         f"{top}"
         # The controls are their OWN row beneath the title, as the reference
         # has it: a 48px title row, 16px, then a 32px row of controls. They
@@ -4979,7 +5125,7 @@ def _shell(
         # user arrives at the top of the chrome every time and walks the header
         # again on every page. The controls row stays OUTSIDE it -- tabs and
         # search are navigation, not the content they filter.
-        f"<main>{body}</main>{foot}</div>{scripts}</body></html>"
+        f"<main>{body}</main>{foot}</div>{_MENUS_TAG}{scripts}</body></html>"
     )
 
 
@@ -6020,15 +6166,25 @@ def gallery_router(db: Database) -> APIRouter:
     )
 
     @router.get("/favicon.svg")
-    def favicon() -> Response:
+    def favicon(request: Request) -> Response:
         # A day: it barely changes and a browser asks for it often. private, because
         # this origin sits behind his sign-in. Only the gallery app routes this, so the
         # former host forwards it, and the API host and page origins have no such path.
-        return Response(
-            logo.ICON,
-            media_type="image/svg+xml",
-            headers={**gallery_headers(), "cache-control": "private, max-age=86400"},
-        )
+        # It is the install's own icon when a theme replaces the mark, so it carries a
+        # content hash as its ETag: a changed icon is fetched when the day is up, and an
+        # unchanged one costs a 304.
+        body = logo.icon()
+        tag = f'"{hashlib.sha256(body.encode()).hexdigest()[:32]}"'
+        headers = {
+            **gallery_headers(),
+            "cache-control": "private, max-age=86400",
+            "etag": tag,
+        }
+        wanted = request.headers.get("if-none-match", "")
+        tags = {t.strip().removeprefix("W/") for t in wanted.split(",")}
+        if tag in tags or "*" in tags:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="image/svg+xml", headers=headers)
 
     @router.get("/gallery.js")
     def gallery_script() -> Response:
@@ -6039,6 +6195,14 @@ def gallery_router(db: Database) -> APIRouter:
         # decision control is never stuck behind a heuristically cached copy.
         return Response(
             _GALLERY_JS,
+            media_type="text/javascript; charset=utf-8",
+            headers={**gallery_headers(), "cache-control": "no-cache"},
+        )
+
+    @router.get("/menus.js")
+    def menus_script() -> Response:
+        return Response(
+            _MENUS_JS,
             media_type="text/javascript; charset=utf-8",
             headers={**gallery_headers(), "cache-control": "no-cache"},
         )
@@ -7859,12 +8023,19 @@ def gallery_router(db: Database) -> APIRouter:
         with db.connect() as conn:
             row = conn.execute(
                 "select title, read_token, agent, archived_at, updated_at,"
-                " current_version, agents_can_read, deleted_at, comments_default"
-                " from artifact where id = %s",
+                " current_version, agents_can_read, deleted_at, comments_default,"
+                " folder_id from artifact where id = %s",
                 (artifact_id,),
             ).fetchone()
+            # The trail names a folder only to a person who may read this page
+            # (`access.person_may_read`, over the one read predicate): the folder is shown through
+            # its page, as on the wall. The owner reads all.
+            home = None
+            if row and row[9] and access.person_may_read(conn, person.id, artifact_id):
+                home = folders.get(conn, row[9])
         if row is None:
             raise HTTPException(404, "no such page")
+        trail = [(home[0], home[3])] if home else []
         # He has opened it: the wall stops calling it unread, and its agent can
         # see that he has (homelab-ij8.103).
         # What he had seen before this visit: a reply under his note is "new"
@@ -8087,7 +8258,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # is how the reference groups them: its page bar holds the title
                 # with its chevron on the left and a ButtonGroup labelled
                 # "Comments" among the controls on the right.
-                title_html=menu,
+                title_html=_crumbs(trail, menu),
                 # Right side, in the reference's order: comments, share, full
                 # screen (revealed by script), then the profile.
                 actions=(

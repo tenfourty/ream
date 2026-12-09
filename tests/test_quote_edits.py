@@ -454,3 +454,17 @@ def test_a_count_stops_at_the_second_match(client, db):
     r = edit(client, aid, token, [pair("<p>x</p>", "y")])
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["matches"] == 2
+
+
+def test_an_edits_refusal_says_its_lines_are_the_whole_pages_html(client, db, page):
+    """The scan reads the whole page after the edits (runcove-5t3oj.199)."""
+    aid, token = page
+    value = "Zq8Xv2" + "LmP9Rt"
+    r = edit(client, aid, token, [pair("done done", f"flux_token={value}")])
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    entry = next(e for e in detail["refused"] if e["shape"] == "token_assignment")
+    assert entry["line_of"] == "rendered_html" and entry["near"] == "token="
+    assert "whole page" in detail["note"] and "edits" in detail["note"]
+    assert value not in r.text
+    assert live(db, aid).body == PAGE

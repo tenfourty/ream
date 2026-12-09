@@ -177,9 +177,13 @@ jobs:
     runs-on: runcove-sec-unpriv
     # A hung job fails here instead of holding a builder for the runner's default of hours
     # (6 Oct 2026: a test job sat idle for 35 min on a CPU-starved builder03).
-    # 60, as ci.yml's test-sqlite: the browser step runs the offline probes, and on
+    # 120, more than any job of ci.yml (30 for each `lint` part, 45 for each of its `scaling`, `postgres`,
+    # `sqlite` and `browser` jobs; its gate `test` waits on them all): this one job runs the SQLite suite, the
+    # browser tests and the offline probes in turn, where ci.yml splits them over 19 parallel jobs (lint 3,
+    # scaling 3, postgres 4, sqlite 2, browser 7). On
     # 16 Nov 2026 (private run 61736) every test passed but the job was cut off at 20;
-    # a passing run took 41 min on 19 Nov 2026, so 45 left too little room.
+    # a passing run took 41 min on 19 Nov 2026, so 45 left too little room; the limit was
+    # raised to 60 and then, for a loaded host (4 Dec 2026), to 120.
     timeout-minutes: 120
     needs: [privacy]
     if: "github.repository == 'runcove-sec/artifacts-sec'"
@@ -247,7 +251,7 @@ jobs:
           REAM_TEST_PG_THROWAWAY: "1"
         run: >-
           uv run pytest -v -n0 --timeout=120 --timeout-method=thread
-          tests/test_panel_browser.py tests/test_shim_marks.py
+          tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_marks.py
           tests/test_thumbs.py tests/test_thumbnail_wall.py
           tests/test_render_findings_browser.py tests/test_renderd.py
           tests/test_shots.py tests/test_shots_offline.py

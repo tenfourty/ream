@@ -161,6 +161,7 @@ _READ_JS = """(() => {
 
 _BROWSER_SECONDS = 600
 _PAGE_SECONDS = 30
+_CLOSE_SECONDS = 15
 
 
 class _Chromium:
@@ -260,11 +261,18 @@ class _Chromium:
             value = got["result"]["value"]
             return [*value["pieces"], *value["values"]]
         finally:
-            pipe.deadline = time.monotonic() + _BROWSER_SECONDS
+            # Closing the tab is a command like any other: a browser that has stopped
+            # answering must fail here within seconds (the pipe's own Timeout, "the browser
+            # did not answer in time"), not hold the job until pytest's timeout, as it did
+            # with the whole-browser deadline (runcove-5t3oj.191).
+            pipe.deadline = time.monotonic() + _CLOSE_SECONDS
             try:
                 pipe.call("Target.closeTarget", {"targetId": target})
+            except devtools.Timeout:
+                raise
             except devtools.DevToolsError:
                 pass
+            pipe.deadline = time.monotonic() + _BROWSER_SECONDS
 
 
 @pytest.fixture(
@@ -297,6 +305,14 @@ def _reporter(request, scripting: bool):
     return report
 
 
+# The shards run with `--timeout=120`, and a test's limit covers the browser it launches and the
+# module fixture's close when it is the last user of one, not only its own rows. The line-feed
+# test took 73 s on a quiet runner and hit 120 s on two loaded ones, in `shown` and in `close`
+# (runs 141199 and 141351, shard 5; the batches beside it ran 2.2x slower). Every test that uses
+# the browser keeps this wider bound of its own (runcove-5t3oj.208).
+_BROWSER_TIMEOUT = pytest.mark.timeout(600)
+
+
 def _batches(count: int, size: int):
     pages = list(_pages(2762, count))
     return [pages[i : i + size] for i in range(0, count, size)]
@@ -306,7 +322,7 @@ def _batches(count: int, size: int):
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
 # 300 pages in one browser: 80-115 s a batch on a loaded runner (sec run 118275), past
 # the job's 120 s per-test limit; the batch keeps its own, wider bound.
-@pytest.mark.timeout(600)
+@_BROWSER_TIMEOUT
 @pytest.mark.parametrize("batch", range(5))
 def test_what_chromium_shows_is_found_or_the_page_refused(chromium, batch, request):
     pages = _batches(1500, 300)[batch]
@@ -324,6 +340,7 @@ def test_what_chromium_shows_is_found_or_the_page_refused(chromium, batch, reque
 
 @_NEEDS_BROWSER
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
+@_BROWSER_TIMEOUT
 def test_a_key_split_across_each_tokenizing_context_chromium_shows_is_found_or_refused(
     chromium, request
 ):
@@ -342,6 +359,7 @@ def test_a_key_split_across_each_tokenizing_context_chromium_shows_is_found_or_r
 
 @_NEEDS_BROWSER
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
+@_BROWSER_TIMEOUT
 def test_a_key_a_table_foster_parents_together_chromium_shows_is_found(
     chromium, request
 ):
@@ -359,6 +377,7 @@ def test_a_key_a_table_foster_parents_together_chromium_shows_is_found(
 
 @_NEEDS_BROWSER
 @pytest.mark.slow(reason="a real browser: seconds, not milliseconds")
+@_BROWSER_TIMEOUT
 def test_a_key_a_dropped_or_a_tag_s_line_feed_joins_chromium_shows_is_found(
     chromium, request
 ):
@@ -373,9 +392,10 @@ def test_a_key_a_dropped_or_a_tag_s_line_feed_joins_chromium_shows_is_found(
     )
     # nearly every row shows the key whole in Chromium's DOM: a row where it does not is not
     # checked (a row the scan refuses is not a miss, but these are small and not refused). The
-    # CDATA rows show it whole only where the browser reads a bogus comment (Chromium 1217 does;
-    # Chrome 157 reads a section, `AKIAxIOS...`): the scan reads both ways and finds the key under
-    # either (`test_scan_exact.py`), so whether they are checked is the browser's, not the scan's
+    # CDATA rows show it whole only where the browser reads a bogus comment (older builds do,
+    # such as 1217; a build that reads a section shows `AKIAxIOS...`): the scan reads both ways
+    # and finds the key under either (`test_scan_exact.py`), so whether they are checked is the
+    # browser's, not the scan's, and this holds whichever way the CI browser reads them
     # so only the rows that are not CDATA ones are held to the old bound (four may be unchecked)
     cdata_checked, _ = _compare(list(CDATA_PAGES.values()), chromium.shown)
     assert checked - cdata_checked >= len(pages) - len(CDATA_PAGES) - 4, checked

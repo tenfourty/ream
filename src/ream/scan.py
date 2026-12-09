@@ -10,6 +10,17 @@ scanner that leaks the credential it caught is worse than no scanner. Do not
 add a field, a log line, or an exception message anywhere in this module that
 carries scanned text.
 
+A placeholder excuses what it stands in for only as a whole (runcove-5t3oj.139): an assignment's value that is
+`_PLACEHOLDER`'s form or exactly one word of the closed list `_PLACEHOLDER_WORD` (ASCII case folding only; the
+`url_query_secret` shape is an assignment shape too), or a whole private-key block `_placeholder_block` reads
+(`_BLOCK_SHAPES`: header, at most three lines holding one listed word, a footer with the same label, ASCII
+hyphens only, with `_BlockContext` refusing every block excuse near a look-alike dash or a character
+reference). The excuse is per match and per view; any refusing view refuses.
+
+A refusal's 422 body also carries a `hint` (`refusal_hint`, from `EXCUSE_HINTS` and `NO_EXCUSE_HINT`): constant
+text naming the placeholder forms this scanner accepts for the shapes found, or saying no placeholder excuses
+them; it is built from the shape names alone and changes no verdict.
+
 `scan()` checks two VIEWS of the body against every shape, once each (not
 line by line): the raw body, and a tag-stripped, entity-unescaped, zero-
 width-stripped TEXT view. In both views each other space character (a non-breaking
@@ -98,6 +109,18 @@ NAMED LIMITS, what the guarantee does not reach:
     that holds the control character `\x02` itself (`_DROPPED_LF`) beside a line feed a browser
     drops is read as if its own `\x02` stood for one too: a line may be reported that holds no
     key (a false positive, never a miss);
+  - the line counter of the dropped-line-feed reading counts a line feed written as a reference
+    (`<pre>&#10;`) as one that stood in the page, though the page's own text holds none there, so a
+    key found after it can be reported one line late (the key is found and the page refused);
+  - a table page is parsed twice on the exact path (the tree as html5lib builds it and in DOM
+    order) under the one CPU deadline, so an honest page of tables is refused `ScanTooComplex`
+    about twice as soon as before (200 KB took 5.15 s; about
+    450 KB and more are refused): it fails closed;
+  - a NUL before the line feed after `<pre>` is not read as the line feed a browser drops: this
+    cannot be reached while `db.refuse_unstorable` refuses a NUL (inferred from the call sites);
+  - the dropped-line-feed reading costs CPU: 8 MiB of repeated `<pre>\n` took 7.2 to 9.5 s against
+    3.6 s before it, and the longest gap between two clock checks was 0.58 s, in the decodes of
+    `_two_readings` (it fails closed);
   - a CDATA section where the current node is an integration point (`<math><mtext>`, an SVG
     `desc`, `title` or `foreignObject`) is a section to the specification and to Chrome 157, and a
     bogus comment to older builds (Chromium 1217): a page on the exact path whose first parse met one is parsed both ways
@@ -167,6 +190,11 @@ from ream import csp, scanslots, settings
 class Finding:
     shape: str
     line: int
+    # NOT a field (the dataclass stays exactly `(shape, line)`, see
+    # `test_a_finding_never_carries_the_matched_text`): for an assignment shape only, set by
+    # `_collect` with `object.__setattr__`, the key AS WRITTEN with its operator (`Token=`), the
+    # text the shape's own pattern matched, never anything around it and never the value
+    near = ""  # unannotated on purpose: an annotation (a ClassVar too) would list it as a field
 
 
 class ShapesError(Exception):
@@ -206,6 +234,23 @@ _ASSIGNMENT_SHAPES = frozenset(
         "private_key_field",
         "preshared_key_field",
         "key_field_fullwidth_equals",
+        # a URL query's `?token=VALUE`: the match ends at the `=`, so it has a value like the rest
+        # (runcove-5t3oj.139, slice 3); `?token=VALUE&key=<real>` is two matches, the second refused
+        "url_query_secret",
+    }
+)
+
+# The shapes of a private-key block's header (`-----BEGIN <label>-----`): they have no value, but
+# the block they open is excused when it is the whole block and its only content is one placeholder
+# word (`_placeholder_block`, runcove-5t3oj.139 slice 4). Every other header shape (`age_encrypted_
+# header`) is never excused.
+_BLOCK_SHAPES = frozenset(
+    {
+        "pgp_private_key_header",
+        "openssh_private_key_header",
+        "rsa_private_key_header",
+        "ec_private_key_header",
+        "private_key_header",
     }
 )
 
@@ -243,6 +288,151 @@ _PLACEHOLDER = re.compile(
     )""",
     re.IGNORECASE | re.VERBOSE,
 )
+
+# The closed list of words a documentation page writes in place of a value (runcove-5t3oj.139,
+# slice 2): the whole value is exactly one of these (or the word between backticks), never a prefix,
+# suffix or inner run of a longer one (`value2`, `my-value`, `sk-live-...` and `ghp_abc…` are
+# values). ASCII case folding ONLY (`re.ASCII`): under Unicode folding `maſked` and `hıdden` would
+# read as the words, as would any look-alike letter; here they do not (Cyrillic and fullwidth
+# letters never did). Angle brackets, escaped or not, are `_PLACEHOLDER`'s `<...>` form already.
+_WORD_LIST = r"(?:value|string|removed|hidden|masked|omitted|\.\.\.|…)"
+_PLACEHOLDER_WORD = re.compile(
+    rf"{_WORD_LIST}|`{_WORD_LIST}`", re.ASCII | re.IGNORECASE
+)
+# The body of a placeholder block may carry the wrappers a reader sees as shown text.
+_BLOCK_BODY_WORD = re.compile(
+    rf"{_WORD_LIST}|<{_WORD_LIST}>|&lt;{_WORD_LIST}&gt;|\"{_WORD_LIST}\"|'{_WORD_LIST}'|`{_WORD_LIST}`",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _placeholder_value(value: str) -> bool:
+    """Whether a whole value is a placeholder: one of `_PLACEHOLDER`'s forms or one listed word."""
+    return (
+        _PLACEHOLDER.fullmatch(value) is not None
+        or _PLACEHOLDER_WORD.fullmatch(value) is not None
+    )
+
+
+# Words that say a setting is on, off or empty, not what a credential is (runcove-5t3oj.161.14:
+# a table cell `flux_token=allowed` was refused). They excuse ONE shape, `token_assignment`, whose
+# key `token=` also names settings (`flux_token=allowed`, `skip_token=false`); the other
+# assignment shapes (`password=`, `secret=`, the key fields) keep the shorter list above. A
+# whole-value `fullmatch` of a few fixed words, no entropy scoring: a real token (any digit, any
+# length past these words, mixed case) is not one of them, and `allowed2026` or `allowedXq9`
+# stay found. The same nothing-key-like-follows rule applies as for `_PLACEHOLDER`.
+_TOKEN_SETTING_WORDS = re.compile(
+    r"allowed|true|false|none|null|nil|placeholder", re.IGNORECASE
+)
+
+# What a refused agent is told about the honest way out (the 422's `hint`, `api._refused_detail`):
+# constant text only, never page content, and it changes no verdict. It states only what
+# `_PLACEHOLDER` and `_is_placeholder` accept today, so a change to either changes the words here
+# (`tests/test_refusal_hint.py` pins the forms).
+_EXCUSE_FORMS = (
+    "If this is an example and not a real value, write a placeholder as the whole value: "
+    "&lt;your-token&gt; (HTML-escaped; letters, digits, spaces and _ . - between the brackets), "
+    "${VAR}, {{VAR}}, three or more x or * (xxxx, ****), or one of the words changeme, "
+    "example or redacted, or one of the words value, string, removed, hidden, masked, omitted, "
+    "... or \u2026 (the whole value, any case, or between backticks). An unescaped <redacted> is "
+    "read as an HTML tag and hidden, so escape the angle brackets."
+)
+_EXCUSE_SAME_LINE = (
+    "A key-shaped run after the placeholder on the same line is still refused."
+)
+_EXCUSE_SETTING_WORDS = (
+    "For token= the words allowed, true, false, none, null, nil and placeholder also count as "
+    "the value (a setting, not a credential)."
+)
+_EXCUSE_QUERY = (
+    "In a URL query the placeholder is the whole value after the = (?token=VALUE); a second "
+    "parameter after it is read on its own."
+)
+_EXCUSE_BLOCK = (
+    "A private-key block is excused only when it is the whole block and holds one placeholder "
+    "word: the header line -----BEGIN LABEL----- and, within at most three lines, the footer "
+    "-----END LABEL----- with the same label (five plain ASCII hyphens each, capital letters and "
+    "single spaces in the label), and between them only one of the words value, string, removed, "
+    "hidden, masked, omitted, ... or \u2026 (any case; or in escaped angle brackets, quotes or "
+    "backticks). Any other text there, an unescaped <tag> (it is hidden, leaving the block empty), "
+    "a second BEGIN, a different footer label or a Unicode dash is refused, and so is a real block "
+    "elsewhere on the page."
+)
+_EXCUSE_URL = (
+    "In a URL the placeholder goes in the password part, between the colon and the @."
+)
+# One constant for every shape no placeholder excuses: a header, a key format, a bare key name.
+NO_EXCUSE_HINT = (
+    "No placeholder excuses this shape: describe the thing in words instead "
+    "(say that a private key or an access key goes here) and leave out any real or sample "
+    "key, header or credential-shaped text."
+)
+
+# shape name -> the named pieces of its hint, for the shapes a placeholder value can excuse: the
+# forms first, then what is particular to the shape. `refusal_hint` says each piece once.
+_EXCUSE_PIECES = {
+    **{
+        name: (_EXCUSE_FORMS, _EXCUSE_SAME_LINE)
+        for name in sorted(
+            _ASSIGNMENT_SHAPES - {"token_assignment", "url_query_secret"}
+        )
+    },
+    "token_assignment": (_EXCUSE_FORMS, _EXCUSE_SAME_LINE, _EXCUSE_SETTING_WORDS),
+    "url_query_secret": (_EXCUSE_FORMS, _EXCUSE_SAME_LINE, _EXCUSE_QUERY),
+    **{name: (_EXCUSE_BLOCK,) for name in sorted(_BLOCK_SHAPES)},
+    "password_colon_value": (_EXCUSE_FORMS,),
+    "credential_field_value": (_EXCUSE_FORMS,),
+    "credential_fullwidth_equals": (_EXCUSE_FORMS,),
+    "url_inline_credentials": (_EXCUSE_FORMS, _EXCUSE_URL),
+}
+
+# shape name -> its one hint, for the shapes a placeholder value can excuse.
+EXCUSE_HINTS = {name: " ".join(pieces) for name, pieces in _EXCUSE_PIECES.items()}
+
+# The shapes no placeholder excuses (`key_field_secret` has only the public/peer exception; the five
+# private-key headers are excused only as a whole placeholder block, `_BLOCK_SHAPES`).
+# Every shape in `SHAPES` is in this set or in `EXCUSE_HINTS`; a new shape fails
+# `tests/test_refusal_hint.py` until it is put in one.
+NO_EXCUSE_SHAPES = frozenset(
+    {
+        "authorization_header",
+        "bearer_token",
+        "api_key_literal",
+        "apikey_literal",
+        "x_auth_token_header",
+        "age_encrypted_header",
+        "key_field_secret",
+        "credential_set_literal",
+        "aws_access_key_id",
+        "mailgun_sending_key",
+        "mailgun_private_key",
+        "slack_token",
+        "mcp_access_token",
+        "mcp_refresh_token",
+        "age_secret_key",
+    }
+)
+
+
+def refusal_hint(shapes) -> str:
+    """The hints for the shapes a refusal names, each distinct piece once, in the order of the
+    shape list (not of the findings), joined by a space: the placeholder forms (`_EXCUSE_FORMS`)
+    are said once however many excusable shapes fired, then each shape's own addition. A shape in
+    neither table (a plug-in's) adds nothing. Constant text; nothing of the page."""
+    found = set(shapes)
+    parts: list[str] = []
+    for name, _compiled in SHAPES:
+        if name not in found:
+            continue
+        if name in _EXCUSE_PIECES:
+            pieces = _EXCUSE_PIECES[name]
+        elif name in NO_EXCUSE_SHAPES:
+            pieces = (NO_EXCUSE_HINT,)
+        else:
+            pieces = ()
+        parts.extend(piece for piece in pieces if piece not in parts)
+    return " ".join(parts)
+
 
 # Where a tag, a comment or a CDATA section ends is read the way the HTML tokenizer reads it, so
 # what the text view deletes is what a browser does not show. This is the one place that decides
@@ -298,8 +488,11 @@ _PLACEHOLDER = re.compile(
 #     the spec's), in three modes: HTML (exact); an island, `<svg>` or `<math>` to the end tag that
 #     closes it, which provably leaves HTML state untouched if it holds no CDATA, no raw-text name,
 #     no integration point, no breakout or `<font>`, no `</br>`/`</p>` and no end tag that matches
-#     no open island element; and dependent, from the first island that breaks those rules, or the
-#     first `<select>`, to the end of the page, where every decision must be benign (a raw-text
+#     no open island element; a `<select>` up to its first `</select>`, when every tag between is
+#     an `option` or `optgroup` one and no `<template` is earlier (`_SELECT_CHILDREN`, with the
+#     proof: HTML state again after it); and dependent, from the first island that breaks those
+#     rules, or the first `<select>` that does not read that way, to the end of the page, where
+#     every decision must be benign (a raw-text
 #     element whose content has no `<` up to its end tag tokenizes the same either way). Anything
 #     else is `needs_exact`;
 #   - the exact views (`_exact_views`), for what the pass cannot decide: the character tokens and
@@ -1350,8 +1543,11 @@ def _self_closing(tag: str) -> bool:
 #     (`_BREAKOUT`, WHATWG 13.2.6.5) or any `font`, `select` or `frameset`, `</br>` or `</p>`, an
 #     end tag that matches no open island element, or `<![CDATA[`. The names are lower-cased as
 #     the tokenizer does (ASCII only);
-#   - DEPENDENT (2): from there, or from the first `<select>` or `<frameset>` (where a raw-text
-#     start tag is ignored), to the end of the page. The page is read as HTML still, and every
+#   - SELECT (3): from a `<select>` met in HTML state to its first `</select>`, while every tag
+#     is an `option` or `optgroup` one (`_SELECT_CHILDREN`, proof there); `</select>` gives HTML
+#     state back, any other tag or a `<template` earlier makes it DEPENDENT;
+#   - DEPENDENT (2): from there, or from a `<select>` that is not provable or a `<frameset>` (where
+#     a raw-text start tag is ignored), to the end of the page. The page is read as HTML still, and every
 #     raw-text start tag there must be benign, and no `<![CDATA[` may occur, or the page needs the
 #     exact path (`needs_exact`: a real parse; until it is built, `_views` refuses the page).
 _BREAKOUT = frozenset(
@@ -1422,6 +1618,30 @@ _ISLAND_BREAKS = (
     | {"font", "select", "frameset"}
 )
 _FOREIGN_ROOTS = frozenset(("svg", "math"))
+# The select reading of `_detag_html` (mode 3). From a `<select` start tag met in HTML state to
+# the first `</select>` end tag, every tag must be an `option` or `optgroup` tag (start or end);
+# any other tag (a nested or second `select`, `input`, `keygen`, `textarea`, a `div`, a raw-text
+# name, `template`, `svg`, `math`, a `frameset`, anything) ends the reading at once and the page
+# is in the state that never ends (mode 2), as it was for every select before. Comments, bogus
+# comments and `<![CDATA[` (which asks for the exact path, as in every non-HTML mode) are read by
+# the same tag reader whatever the tree, so a `</select>` in a comment, an attribute, a script or
+# a textarea is never seen as a close (a script or textarea is a tag that leaves the reading).
+# Why `</select>` provably restores the state the other readings assume, under the legacy
+# "in select" insertion mode and under the customizable-select parsing alike: (1) no tag in
+# the reading is one a tokenizer reacts to (no raw-text start tag, no `svg`/`math`, and the
+# tokenizer reads `<![CDATA[` as a bogus comment because the select, an HTML element, is the
+# adjusted current node), so every parser tokenizes the whole run the same way, and the tag reader
+# reads it as the HTML-state reader does; (2) both parsers treat `option`/`optgroup` start and
+# end tags there as tree edits only, and both close the select at `</select>` (pop to the select,
+# reset the insertion mode from the stack of open elements), leaving the stack as it was before
+# the `<select>` (the select and the options it held are gone; formatting elements it
+# reconstructed stay, and they are HTML elements that no tokenizer decision reads), so the
+# insertion mode is the one before it; (3) the select start tag always opens a select where the
+# state is HTML (not in a foreign island, which is mode 1 and breaks to mode 2 at a `select`;
+# not in a frameset, which is mode 2 for good), so the `</select>` has one to close. A template
+# before the select is the one tree state that reset reads other than by the open elements'
+# names, so a page with one leaves the select to mode 2.
+_SELECT_CHILDREN = frozenset(("option", "optgroup"))
 _DEPENDENT_ROOTS = frozenset(("select", "frameset"))
 _ISLAND_OPENER = re.compile(r"<(?:svg|math|select|frameset)", re.IGNORECASE | re.ASCII)
 _NOSCRIPT_START = re.compile(r"<noscript", re.IGNORECASE | re.ASCII)
@@ -1482,6 +1702,7 @@ def _detag_html(
     copied = at = ticks = 0
     mode = 0
     stack: list[str] = []
+    template_at = -1  # where the first `<template` is (read at the first select)
     restart = True
     pattern = _BROWSER_TAG_NO_CDATA
     runs = False  # read with the patterns that take a run of plain tags as one match
@@ -1496,7 +1717,7 @@ def _detag_html(
                 runs = True
             wanted = (
                 _BROWSER_TAG_NO_CDATA
-                if mode == 1 or not runs
+                if mode & 1 or not runs  # 1 an island, 3 a select
                 else _BROWSER_RUN0_TAG_NO_CDATA
                 if mode == 0
                 else _BROWSER_RUN2_TAG_NO_CDATA
@@ -1542,7 +1763,7 @@ def _detag_html(
                 continue
             tag = found.group()
             name = found.group(found.lastindex)  # the `name` group closes last
-            if "=" in tag or "\n" in tag or mode == 1:
+            if "=" in tag or "\n" in tag or mode & 1:
                 streak = 0
             else:
                 streak += 1
@@ -1572,6 +1793,15 @@ def _detag_html(
                             break
                     else:
                         mode = 2
+                elif mode == 3:
+                    # a select's close: the only end tag that ends the select reading; the
+                    # end tags of its two kinds of children change nothing; any other
+                    # end tag is where the reading stops being provable
+                    name = name[1:].translate(lower)
+                    if name == "select":
+                        mode = 0
+                    elif name not in _SELECT_CHILDREN:
+                        mode = 2
                 continue
             name = name.lower() if name.isascii() else name.translate(lower)
             if mode == 1 and name in _ISLAND_BREAKS:
@@ -1580,6 +1810,10 @@ def _detag_html(
                 if not _self_closing(tag):
                     stack.append(name)
                 continue
+            if mode == 3:
+                if name in _SELECT_CHILDREN:
+                    continue  # no raw-text switch, no tree change a tokenizer reads
+                mode = 2  # anything else: the parsers differ, so every decision must be benign
             raw = name in _RAW_TEXT and (scripting or name != "noscript")
             if mode == 0:
                 if raw:
@@ -1601,6 +1835,17 @@ def _detag_html(
                     if not _self_closing(tag):
                         mode = 1
                         stack = [name]
+                elif name == "select":
+                    # Select reading (mode 3): holds only `option`/`optgroup` tags up to the
+                    # first `</select>`, then HTML state again (see the comment at
+                    # `_SELECT_CHILDREN`). A page with a `<template` before the select is
+                    # not read that way.
+                    if template_at < 0:
+                        found_template = _TEMPLATE_START.search(markup)
+                        template_at = (
+                            found_template.start() if found_template else len(markup)
+                        )
+                    mode = 2 if template_at < start else 3
                 elif name in _DEPENDENT_ROOTS:
                     mode = 2
             elif raw:
@@ -1657,8 +1902,9 @@ def _raw_text_readings(out: list, raws: list) -> "tuple[str, str, str]":
 # leading zeros (`&#00000065;` is `A`, and real content is encoded that
 # way) -- 24 lost detections across 8 secret families, all through the one
 # form a length-preserving substitution cannot touch. Leading zeros carry
-# no information: stripping them is a pure string operation (`str.lstrip`),
-# never an `int()` conversion, so it is exactly as cheap on a 4301-zero run
+# no information: stripping them is a pure string operation (the regexes
+# `_HUGE_DECIMAL_CHARREF` and `_LEADING_ZEROS_CHARREF`, below), never an `int()`
+# conversion, so it is exactly as cheap on a 4301-zero run
 # as on none -- CPython's limit is on the conversion, not on counting
 # characters, which is the trap in doing this any other way (`int(digits)`
 # to normalise it would hit the very crash this function exists to avoid).
@@ -1996,9 +2242,8 @@ def _marked_newlines(text: str, deadline: "_Deadline | None") -> "str | None":
     size = len(text)
     spent, allowed = 0, 8 * size + 65536
     cuts: dict[int, int] = {}  # where a cut starts -> where it ends
-    seen: set[int] = (
-        set()
-    )  # tag ends whose line feed is read: the runs after distinct ends do not overlap
+    # tag ends whose line feed is read: the runs after distinct ends do not overlap
+    seen: set[int] = set()
     # no tag that begins after the page's last `>` has an end, and none has a line feed after it:
     # they are not looked for, nor counted (honest prose that names `<pre ` or `<textarea ` and
     # has no `>` after it is not refused for it), and no tag reads past that `>` for an end
@@ -2072,7 +2317,8 @@ def _unmarked(
 _SELECT_START = re.compile(r"<select", re.IGNORECASE | re.ASCII)
 _FOREIGN_START = re.compile(r"<(?:svg|math)", re.IGNORECASE | re.ASCII)
 # The exact path's input cap: the sum, over its parses, of the characters it hands html5lib. A
-# parse reads about 4.6 s and 94 MiB per MiB (`sections.SECTION_PAGE_MAX`), and a page may need up
+# parse reads about 4.6 s and 94 MiB per MiB (`sections.SECTION_PAGE_MAX`'s figure, for attribute-heavy
+# markup, not yet re-measured for this path), and a page may need up
 # to eight (scripts on and off, the legacy select and the current spec's, and each of those again
 # with a CDATA opener read as Chromium does where the first parse met one in an integration point:
 # `_exact_views` adds each parse's length as it is made and refuses past the cap, so that one is
@@ -2598,8 +2844,101 @@ class _Ahead:
         return self.key or (self.last_word >= 0 and self.last_word < start)
 
 
+# A placeholder BLOCK (runcove-5t3oj.139, slice 4): `-----BEGIN <label>-----`, one placeholder word,
+# `-----END <label>-----`. Everything is exact and bounded: the label is capital letters with single
+# spaces and at most `_BLOCK_LABEL_MAX` long, the five hyphens on each side are ASCII and no sixth
+# one touches them, the footer's label is the header's byte for byte, the footer starts within
+# `_BLOCK_WINDOW` characters of the header's end and at most `_BLOCK_NEWLINES` line ends after it
+# (the header, at most three lines, the footer), and what lies between them, with spaces and line
+# ends cut off both sides, is exactly one word of the closed list (`_BLOCK_BODY_WORD`). So a body
+# with base64, `Proc-Type`, `DEK-Info`, a second word, a second BEGIN or any tag left in the view
+# is not excused, and an unescaped `<value>` that the text view deleted leaves an empty body, which
+# is not a word either. Each view is judged on its own and any refusing view refuses the page.
+# The excuse is for the block it was read from: a real block elsewhere is its own match.
+_BLOCK_LABEL_MAX = 60
+_BLOCK_WINDOW = 160
+_BLOCK_NEWLINES = 4
+_BLOCK_HEADER = re.compile(r"-----BEGIN ([A-Z]+(?: [A-Z]+)*)-----")
+
+
+class _BlockContext:
+    """What a scan knows of the ORIGINAL page for the block excuse: whether any look-alike dash or
+    character reference sits where a block's hyphens are. Every view rewrites a Unicode dash to a
+    hyphen (`_DASHES`) and decodes references, so a view cannot tell `-----` from `\u2014-----`;
+    this reads the page itself, once, and only when a block match asks. Fails closed: past
+    `_MARKS_MAX` markers, or with a `&` or a dash character from 12 characters before a literal
+    `BEGIN` or `END` (not before the start of its line) to the end of its line (`_BLOCK_LABEL_MAX` + 12 characters at most, so a longest label's trailing
+    hyphens are read too), no block is excused. One
+    forward pass, the clocks read at each marker."""
+
+    __slots__ = ("_clean", "deadline", "text")
+
+    _MARKS_MAX = 2000
+    _MARK = re.compile(r"BEGIN|END")
+    _SUSPECT = re.compile("[&" + "".join(re.escape(char) for char in _DASHES) + "]")
+
+    def __init__(self, text: str, deadline: "_Deadline | None" = None) -> None:
+        self.text = text
+        self.deadline = deadline
+        self._clean: bool | None = None
+
+    def ascii_hyphens(self) -> bool:
+        if self._clean is None:
+            self._clean = self._read()
+        return self._clean
+
+    def _read(self) -> bool:
+        text = self.text
+        for count, mark in enumerate(self._MARK.finditer(text), 1):
+            _check_deadline(self.deadline)
+            if count > self._MARKS_MAX:
+                return False
+            low = max(text.rfind("\n", 0, mark.start()) + 1, mark.start() - 12)
+            high = min(len(text), mark.end() + _BLOCK_LABEL_MAX + 12)
+            stop = text.find("\n", mark.end(), high)
+            if stop != -1:
+                high = stop
+            if self._SUSPECT.search(text, low, high):
+                return False
+        return True
+
+
+def _placeholder_block(
+    text: str, match: re.Match, context: "_BlockContext | None"
+) -> bool:
+    """Whether the header `match` opens a whole placeholder block (see above). Never reads past
+    `_BLOCK_WINDOW` characters of `text` beyond the header."""
+    if context is None or not context.ascii_hyphens():
+        return False
+    begin = text.find("BEGIN", match.start(), match.end())
+    start = begin - 5
+    if begin == -1 or start < 0 or (start > 0 and text[start - 1] == "-"):
+        return False
+    header = _BLOCK_HEADER.match(text, start, start + _BLOCK_LABEL_MAX + 20)
+    if header is None or len(header.group(1)) > _BLOCK_LABEL_MAX:
+        return False
+    after = header.end()
+    if after < len(text) and text[after] == "-":
+        return False
+    footer = f"-----END {header.group(1)}-----"
+    at = text.find(footer, after, after + _BLOCK_WINDOW + len(footer))
+    if at == -1:
+        return False
+    stop = at + len(footer)
+    if stop < len(text) and text[stop] == "-":
+        return False
+    body = text[after:at]
+    if body.count("\n") > _BLOCK_NEWLINES:
+        return False
+    return _BLOCK_BODY_WORD.fullmatch(body.strip(" \n")) is not None
+
+
 def _is_placeholder(
-    shape: str, match: re.Match, text: str, ahead: "_Ahead | None" = None
+    shape: str,
+    match: re.Match,
+    text: str,
+    ahead: "_Ahead | None" = None,
+    block: "_BlockContext | None" = None,
 ) -> bool:
     """Whether `match`'s value is plainly a placeholder. Scoped deliberately
     to shapes that actually have a value to classify (see
@@ -2612,6 +2951,8 @@ def _is_placeholder(
     VALUE read back for classification must keep its original case and
     content, not the lowered stand-in used only to locate it.
     """
+    if shape in _BLOCK_SHAPES:
+        return _placeholder_block(text, match, block)
     if shape == "key_field_secret":
         # the key after a gap that says `public` or `peer` is the other side's public key
         return _PUBLIC_OR_PEER.search(match.group("gap")) is not None
@@ -2630,13 +2971,19 @@ def _is_placeholder(
         # `PrivateKey = xxxxxxxx <key>` and `password=REDACTED,<key>` are not placeholders.
         if (
             value
-            and _PLACEHOLDER.fullmatch(value) is not None
+            and _placeholder_value(value)
             and (ahead if ahead is not None else _Ahead()).key_after(text, end)
         ):
             return False
     else:
         return False
-    return not value or _PLACEHOLDER.fullmatch(value) is not None
+    if (
+        shape == "token_assignment"
+        and _TOKEN_SETTING_WORDS.fullmatch(value) is not None
+    ):
+        # a bare word, not a credential, unless a key follows it on its line (`token=none,<key>`)
+        return not (ahead if ahead is not None else _Ahead()).key_after(text, end)
+    return not value or _placeholder_value(value)
 
 
 # What `str.splitlines` ends a line at, other than "\n" and "\r\n" (which `replace`
@@ -2761,12 +3108,25 @@ class _ShapeResult:
     real secret cannot let the real one through unexamined). `done` once either bound is
     reached, after which no further view is searched for this shape."""
 
-    __slots__ = ("done", "lines", "real_examined")
+    __slots__ = ("done", "lines", "near", "real_examined")
 
     def __init__(self) -> None:
         self.lines: dict[int, None] = {}
+        self.near: dict[int, str] = {}
         self.real_examined = 0
         self.done = False
+
+
+_NEAR_MAX = 48
+
+
+def _near(view: str, match: re.Match) -> str:
+    """The key of an assignment match as written (the RAW view's text at the match, not the
+    lower-cased copy the pattern searched), with its operator: what the shape's own pattern
+    matched, which ends where the value begins. Nothing around it is read: no prefix, so no
+    neighbouring value, cell or glued letters can come back. Printable characters only."""
+    key = view[match.start() : match.end()][:_NEAR_MAX]
+    return "".join(c if c.isprintable() else " " for c in key).strip()
 
 
 def _search_view(
@@ -2780,6 +3140,7 @@ def _search_view(
     deadline: "_Deadline | None" = None,
     raw: bool = False,
     attributes: bool = False,
+    block: "_BlockContext | None" = None,
 ) -> None:
     """Search one view for one shape, adding to `result`.
 
@@ -2797,10 +3158,13 @@ def _search_view(
     ahead = _Ahead(deadline, raw, attributes)
     for match in pattern.finditer(search_text):
         _check_deadline(deadline)
-        if _is_placeholder(name, match, view, ahead):
+        if _is_placeholder(name, match, view, ahead, block):
             continue
         result.real_examined += 1
-        result.lines.setdefault(counter.of(match.start()), None)
+        line = counter.of(match.start())
+        result.lines.setdefault(line, None)
+        if name in _ASSIGNMENT_SHAPES and line not in result.near:
+            result.near[line] = _near(view, match)
         if (
             len(result.lines) >= _MAX_LINES_PER_SHAPE
             or result.real_examined >= _MAX_RAW_MATCHES_PER_SHAPE
@@ -2865,11 +3229,13 @@ TOO_COMPLEX = (
     "Some markup can only be checked by reading the whole page as a browser would, and that "
     "reading is limited to about 1 MiB (half that if the page has a <select> or a <noscript>, "
     "a quarter if it has both), and a page that takes too long to check is refused too. The commonest cause: an inline <script> that contains a "
-    "'<' (a comparison, an HTML string) placed after a <select> or <frameset> anywhere earlier "
-    "on the page; a <style>, <title>, <textarea> or <iframe> with a '<' in it does the same. "
+    "'<' (a comparison, an HTML string) placed after a <frameset>, after a <select> that holds "
+    "anything but <option> and <optgroup> or is never closed, or after a <select> that comes "
+    "after a <template>; a <style>, <title>, <textarea> or <iframe> with a '<' in it does the same. "
     "Others: an <svg> or <math> that contains a <title>, <desc>, <foreignObject>, <style>, "
-    "<script>, <textarea> or <iframe>, a MathML <mi>, <mo>, <mn>, <ms>, <mtext> or "
-    "<annotation-xml>, an HTML element such as <div>, <p>, <span>, <b>, <i> or <br>, or an "
+    "<script>, <textarea>, <iframe>, <xmp>, <noembed>, <noframes>, <noscript> or <plaintext>, "
+    "a MathML <mi>, <mo>, <mn>, <ms>, <mtext> or <annotation-xml>, a <font>, <select> or "
+    "<frameset>, an HTML element such as <div>, <p>, <span>, <b>, <i> or <br>, or an "
     "end tag of an element not open inside it, anywhere before such a script or style; "
     "a CDATA section inside an <svg>, "
     "<math>, <select> or <frameset>; a <template> with a <col> anywhere after it; a <table> with "
@@ -2877,7 +3243,7 @@ TOO_COMPLEX = (
     "<td>: put it inside a cell, or split the page), or a table tag with no '>' (a quote left "
     "open); more than "
     "128 iframe srcdocs, or srcdocs nested more than three deep. To fix it: move inline "
-    "scripts above the first <select> (or load them as a separate file), or split the page "
+    "scripts above the first <select>, <frameset> or <template> (or load them as a separate file), or split the page "
     "into several smaller pages, or move large SVGs out of it, or drop the inline srcdoc and "
     "link the page instead."
 )
@@ -3313,6 +3679,7 @@ _NEEDS_TEXT = {"credential_fullwidth_equals": "\uff1d"}
 
 
 def _read_views(text, deadline, shapes, results, scanned) -> None:
+    block = _BlockContext(text, deadline)
     for index, (view, lines_of, dedupe) in enumerate(_views(text, deadline)):
         if dedupe:
             # a view equal to one scanned is dropped at once: one scan less
@@ -3341,6 +3708,7 @@ def _read_views(text, deadline, shapes, results, scanned) -> None:
                     deadline,
                     raw=index == 0,
                     attributes=not dedupe,
+                    block=block,
                 )
         del view, lowered  # not held while the next view is made
         if results and all(result.done for result in results):
@@ -3351,7 +3719,10 @@ def _collect(shapes, results) -> list[Finding]:
     findings: list[Finding] = []
     for (name, _fast, _lowered), result in zip(shapes, results, strict=True):
         for line in result.lines:
-            findings.append(Finding(shape=name, line=line))
+            found = Finding(shape=name, line=line)
+            if line in result.near:
+                object.__setattr__(found, "near", result.near[line])
+            findings.append(found)
         if len(findings) >= _MAX_FINDINGS_TOTAL:
             break
     findings.sort(key=lambda f: (f.line, f.shape))

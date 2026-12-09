@@ -1994,7 +1994,7 @@ def test_a_page_too_complex_to_check_prints_what_to_do_and_is_not_retried(
     path, _token = key_file
     page = tmp_path / "page.html"
     page.write_text(
-        "<!doctype html><html><body><select><option>a</select>"
+        "<!doctype html><html><body><select><input></select>"
         + "<p>x</p>" * 140000
         + "<script>if(a<b){c()}</script></body></html>"
     )
@@ -2022,7 +2022,7 @@ def test_a_page_whose_forms_cannot_be_read_prints_what_to_do_and_is_not_retried(
     assert rc == 0
     published = json.loads(capsys.readouterr().out.strip())
     page.write_text(
-        '<!doctype html><html><body><select><option>a</select><img a=">" '
+        '<!doctype html><html><body><select><input></select><img a=">" '
         + " ".join(f"b{i}" for i in range(5000))
         + "></body></html>"
     )
@@ -2036,3 +2036,42 @@ def test_a_page_whose_forms_cannot_be_read_prints_what_to_do_and_is_not_retried(
         assert "422" in err and "NOT saved" in err and "too complex" in err
         assert "split the page" in err
     assert slept == []
+
+
+def test_ream_theme_prints_the_json_and_with_css_a_root_block(live, key_file, capsys):
+    from ream import theme
+
+    path, _token = key_file
+    base = ["--key-file", str(path)]
+    with theme.override(
+        theme.parse(
+            b'schema = 1\nname = "acme"\n[light]\naccent = "#0a5cc2"\n'
+            b'[fonts]\nsans = "Inter, sans-serif"\n'
+        )
+    ):
+        assert client.theme_main(base) == 0
+        body = json.loads(capsys.readouterr().out)
+        assert body["name"] == "acme" and body["light"]["accent"] == "#0a5cc2"
+
+        assert client.theme_main([*base, "--css"]) == 0
+        css = capsys.readouterr().out
+    assert css.startswith(":root{\n  --paper:")
+    assert "--accent:#0a5cc2;" in css and '--sans:"Inter",sans-serif;' in css
+    assert "@media (prefers-color-scheme:dark){\n:root{" in css
+    assert css.count("{") == css.count("}") == 3
+    assert "url(" not in css and "<" not in css
+
+
+def test_ream_theme_refuses_a_value_that_is_not_a_colour_or_a_font(
+    live, key_file, capsys, monkeypatch
+):
+    path, _token = key_file
+    from ream import theme
+
+    real = theme.describe()
+    bad = {**real, "light": {**real["light"], "accent": "red;}</style>"}}
+    monkeypatch.setattr(theme, "describe", lambda: bad)
+    assert client.theme_main(["--key-file", str(path), "--css"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "not valid" in captured.err
+    assert "</style>" not in captured.err

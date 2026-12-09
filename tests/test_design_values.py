@@ -34,6 +34,7 @@ def test_each_value_is_named_once_and_the_stylesheet_starts_from_them():
     names = [value.name for value in design.VALUES]
     assert len(names) == len(set(names))
     assert gallery._CSS == design.ROOT_CSS + gallery._RULES
+    assert gallery._css() == gallery._CSS  # no theme in force: the standard look
     for name in names:
         assert design.ROOT_CSS.count(f"--{name}:") == (
             1 if design.BY_NAME[name].dark is None else 2
@@ -104,7 +105,7 @@ def test_the_connect_code_boxes_take_their_ground_and_text_from_values():
 
 
 def test_the_icon_carries_the_mark_colours_as_values():
-    light, dark = logo.CSS.split("@media (prefers-color-scheme:dark)", 1)
+    light, dark = logo.css().split("@media (prefers-color-scheme:dark)", 1)
     for name in ("mark-ink", "mark-lift"):
         assert design.light(name) in light and design.dark(name) in dark
 

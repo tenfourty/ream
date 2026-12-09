@@ -418,6 +418,22 @@ def cmd_change_owner(args: argparse.Namespace) -> None:
         )
 
 
+def cmd_theme_check(args: argparse.Namespace) -> None:
+    """Check a theme file as the service would at start-up: every problem on stderr and exit
+    1, else the contrast of each floor in each scheme. Needs no database."""
+    from ream import theme
+
+    found, problems = theme.check_file(args.file)
+    if found is None:
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        raise SystemExit(1)
+    print(f"theme {found.name or '(unnamed)'}: ok")
+    print("scheme\ttext\tsurface\tratio\tfloor")
+    for row in theme.contrasts(found):
+        print(f"{row.scheme}\t{row.fg}\t{row.bg}\t{row.ratio:.2f}\t{row.floor:g}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog_name("artifacts-admin"),
@@ -649,6 +665,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--snapshot", required=True, help="an artifacts-sqlite-*.db file"
     )
     drill.set_defaults(func=cmd_restore_drill)
+
+    theme_check = sub.add_parser(
+        "theme-check",
+        help="check a REAM_THEME_FILE: print its problems (exit 1) or its contrast table",
+    )
+    theme_check.add_argument("file", help="the theme TOML file")
+    theme_check.set_defaults(func=cmd_theme_check)
 
     return parser
 

@@ -75,6 +75,7 @@ from ream import (
     renderfind,
     renderwire,
     review,
+    scan,
     scanslots,
     sections,
     shots,
@@ -86,6 +87,7 @@ from ream import (
     traps,
     watches,
 )
+from ream import theme as install_theme
 from ream.db import Database
 
 # Failed and refused authentications, one line each: the address and the count,
@@ -510,16 +512,52 @@ _SCAN_FAILED_DETAIL = (
 )
 
 
-def _refused_detail(field: str, findings) -> dict:
+_LINES_OF_RENDERED = (
+    "the line numbers count the HTML this service rendered from your markdown "
+    "(with its page head), not your markdown source, and a line of the source "
+    "cannot be named soundly; where a finding has `near`, search your source "
+    "for that text (the key as written, never its value)."
+)
+
+
+_LINES_OF_UPDATED_PAGE = (
+    "the line numbers count the HTML of the whole page as it would stand after this "
+    "update (what read_page shows), not your fragment, markdown or edits; where a "
+    "finding has `near`, search for that text (the key as written, never its value)."
+)
+
+
+def _refused_detail(
+    field: str, findings, *, converted: bool = False, whole_page: bool = False
+) -> dict:
     """The scanner's findings, already de-duplicated and capped, as the
     structured 422 body: where a shape fired, and in which field, never what
-    it matched."""
-    return {
-        "refused": [
-            {"field": field, "shape": finding.shape, "line": finding.line}
-            for finding in findings
-        ]
-    }
+    it matched. `near` (an assignment shape only) is the key as written with
+    its operator, never the value. `converted`: the text scanned is what the
+    service rendered from another format, so its lines are not the source's
+    (runcove-5t3oj.161.14). `whole_page`: a section or edits update, whose scan reads
+    the whole page after the change, so its lines are that page's HTML, not the
+    fragment's or the edits' (runcove-5t3oj.199)."""
+    whole_page = whole_page and field == "body"
+    converted = converted and field == "body" and not whole_page
+    refused = []
+    for finding in findings:
+        entry = {"field": field, "shape": finding.shape, "line": finding.line}
+        if finding.near:
+            entry["near"] = finding.near
+        if converted or whole_page:
+            entry["line_of"] = "rendered_html"
+        refused.append(entry)
+    detail: dict = {"refused": refused}
+    # the honest way out, constant text per shape found (`scan.refusal_hint`): no verdict changes
+    hint = scan.refusal_hint(finding.shape for finding in findings)
+    if hint:
+        detail["hint"] = hint
+    if converted:
+        detail["note"] = _LINES_OF_RENDERED
+    elif whole_page:
+        detail["note"] = _LINES_OF_UPDATED_PAGE
+    return detail
 
 
 # Source reads for GET /questions are not cut at the page size: the ranking is
@@ -1074,7 +1112,10 @@ def publish_page(
         ) from exc
     except store.SecretFound as found:
         raise HTTPException(
-            422, _refused_detail(found.field, found.findings)
+            422,
+            _refused_detail(
+                found.field, found.findings, converted=payload.format == "markdown"
+            ),
         ) from found
     except store.ScanFailed as exc:
         raise HTTPException(
@@ -1169,7 +1210,10 @@ def update_page(
         ) from exc
     except store.SecretFound as found:
         raise HTTPException(
-            422, _refused_detail(found.field, found.findings)
+            422,
+            _refused_detail(
+                found.field, found.findings, converted=payload.format == "markdown"
+            ),
         ) from found
     except store.ScanFailed as exc:
         raise HTTPException(
@@ -1906,7 +1950,9 @@ def section_refusal(exc: Exception) -> HTTPException:
             422, {"field": exc.field, "detail": f"{exc.field} is not valid UTF-8"}
         )
     if isinstance(exc, store.SecretFound):
-        return HTTPException(422, _refused_detail(exc.field, exc.findings))
+        return HTTPException(
+            422, _refused_detail(exc.field, exc.findings, whole_page=True)
+        )
     if isinstance(exc, store.ScanFailed):
         return HTTPException(503, {"field": exc.field, "detail": _SCAN_FAILED_DETAIL})
     if isinstance(exc, store.NotFound):
@@ -2469,6 +2515,24 @@ def agent_router(
         """
         return me_view(db, request, agent, seat_session)
 
+    @router.get("/theme")
+    def theme_view(request: Request, agent: str = Depends(caller)):
+        """This install's look: the effective colours of each scheme and the font stacks
+        (the operator's theme over the standard look; no theme, the standard look and a
+        null name), the stylesheet that carries them, and an `etag`. Read-only: the theme
+        is the operator's, set in a file at start-up, and no agent changes it. Values
+        are validated tokens, never a file's own text."""
+        body = install_theme.describe()
+        headers = {
+            "etag": f'"{body["etag"]}"',
+            "cache-control": "private, max-age=300",
+        }
+        wanted = request.headers.get("if-none-match", "")
+        tags = {t.strip().removeprefix("W/") for t in wanted.split(",")}
+        if headers["etag"] in tags or "*" in tags:
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(body, headers=headers)
+
     @router.get("/templates")
     def template_index(agent: str = Depends(caller)):
         """The templates an agent can start a page from, with what each is for.
@@ -2652,7 +2716,12 @@ def agent_router(
             ) from exc
         except store.SecretFound as found:
             raise HTTPException(
-                422, _refused_detail(found.field, found.findings)
+                422,
+                _refused_detail(
+                    found.field,
+                    found.findings,
+                    converted=payload.format == "markdown",
+                ),
             ) from found
         except store.ScanFailed as exc:
             raise HTTPException(

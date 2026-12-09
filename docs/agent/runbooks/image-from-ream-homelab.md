@@ -3,7 +3,7 @@
 Since 9 Nov 2026 (`docs/decisions.md`) production's image is built by `runcove/ream-homelab`, not
 here:
 
-1. A push to `main` here passes `test` and `test-sqlite`; `image` builds two images from the
+1. A push to `main` here passes `test` (the gate over `lint`, the `scaling`, `postgres` and `sqlite` shards and the `browser` shards); `image` builds two images from the
    Dockerfile. `--target full` (its last stage, the image with the browser) is pushed as
    `runcove/artifacts:<sha12>` and, under the same digest, as `runcove/artifacts-renderer:<sha12>`
    (printing `PUBLISHED renderer image=... digest=...`; job output `renderer_ref`). `--target app` (no
@@ -17,7 +17,10 @@ here:
    full image finds none. That check runs after the tags are pushed: if it fails, the images stay
    published but `core-lock` is skipped for that commit, and a re-run does not recover it (the re-run
    finds the pushed tag and reuses it, so `core_ref` is empty). Only a new commit on main unblocks the
-   deploy.
+   deploy. The same holds when `lint` or `smoke` (the fast gate) fails after `image` has pushed:
+   `core-lock` needs `fast-gate`, so it is skipped, and the re-run that turns them green reuses the tag (run
+   126026, 6 Dec 2026, when it still waited for the whole suite). A failure in the rest of the suite on main
+   no longer skips `core-lock`: the deploy goes ahead and `test` stays a red check on the commit, to be fixed forward.
    **Under the Ream names too (step 3 of the rename).** The step `push Ream-named images` also pushes each
    image under its new name, with the same digest: `runcove/ream:<sha12>`, `runcove/ream-core:<sha12>` and
    `runcove/ream-renderer:<sha12>`. It tags each from the digest the old step read back, pushes, reads the
@@ -43,19 +46,16 @@ here:
    overwritten.
 3. ream-homelab's CI runs the combined suite; green, the PR merges by itself. Red, it stays open
    for this office.
-4. ream-homelab's pin job builds the deployed image and opens the homelab pin PR; the homelab
-   maintainer merges it, and that deploys. When ream-homelab has a `renderer.lock`, the same pin PR
-   also moves the renderer pod's image (`renderer.yaml`, both containers) to it, and the pin job
-   prints a second line, `PUBLISHED renderer image=... digest=...`. The app's `PUBLISHED image=...`
-   line is unchanged. With no `renderer.lock`, or while `renderer.yaml` still holds the placeholder
-   image, the pin PR changes the app's line only. The renderer moves only when `renderer.lock`'s tag
-   equals `core.lock`'s (else it is left alone and the PR says so). The two repos can land in either
-   order only while `renderer.yaml` has the placeholder: in the same change that replaces it, the
-   homelab repo must remove the kustomize `replacements` that copy the app image onto the renderer
-   pod and teach its pin lander that the artifacts target may change `renderer.yaml`
-   (homelab bead homelab-q9dof). That has landed. **The two digests are
+4. ream-homelab's `image` job builds the deployed image, and its last step, `flux tags`, pushes it as a
+   `main-<stamp>-<sha12>` pair (the app image and, when `renderer.lock`'s tag equals `core.lock`'s, the renderer image)
+   to the private `ream-deploy` org, printing a `flux-tags: TAGGED image=... digest=...` line per tag. Production follows
+   those pairs: homelab's lander on baba deploys only a complete pair and commits its image lines to homelab main, and
+   Flux deploys them. There is no pin PR any more (ream-homelab's `pin` job is removed, runcove-5t3oj.209), so no merge by the
+   homelab maintainer is needed. The renderer moves only when `renderer.lock`'s tag equals `core.lock`'s; when it lags,
+   only an app tag is pushed, the lander skips a lone tag, and nothing deploys until the two locks match again.
+   **The two digests are
    now checked in two places.** Here, the core step of the `image` job refuses a core digest equal to the
-   full image's, which is the renderer's. In ream-homelab, the pin (`pin-pr.sh --check-renderer-lock`) is to
+   full image's, which is the renderer's. In ream-homelab, `pin-pr.sh --check-renderer-lock` is to
    refuse a `renderer.lock` whose digest equals `core.lock`'s (that check is added in ream-homelab,
    separately from this repo's change, and agreed with homelab). Homelab's `ream-renderer-pod-guard.sh`
    checks only the renderer image's repository name (`artifacts-renderer:<12 hex>@sha256:`); it does not
@@ -69,6 +69,9 @@ not set". Core's own `pin` job and `pin-pr.sh` are off; `pin-pr.sh` stays only f
 the `test` job and for a rollback.
 
 ## Roll back
+
+Production's rollback is homelab's hand pin of an earlier image (homelab's rollback notes), not a change here. The rest of
+this section is about core's own, switched-off `pin` job.
 
 Core's `pin` job, if switched back on, pins `runcove/artifacts:<sha12>`, a plain `full` image with the
 browser and without ream-homelab's plug-ins layer, so it is not a rollback for the deployed service

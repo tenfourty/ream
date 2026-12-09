@@ -12,6 +12,9 @@
 // the script from the running app rather than a copy -- a copy would drift.
 import fs from "node:fs";
 const src = fs.readFileSync(process.argv[2], "utf8");
+// The menus' script is its own file (/menus.js, runcove-5t3oj.204): run against the
+// same fake document, after the frame script.
+const menusSrc = fs.readFileSync(process.argv[3], "utf8");
 
 let fails = 0, passes = 0;
 // Swapped per-case by the clipboard tests below. node's own global `navigator`
@@ -35,7 +38,7 @@ function el(attrs = {}, offsetHeight = 88) {
 // can only show that by letting the media query and the pixel width disagree.
 // `position` is what `getComputedStyle` reports for a block once it is on the
 // sheet, which is how the script notices a rule un-lifted it anyway.
-function build(innerWidth = 1280, { media = null, position = "absolute", innerHeight = 800, barHeight = null } = {}) {
+function build(innerWidth = 1280, { media = null, position = "absolute", innerHeight = 800, barHeight = null, noWindow = false } = {}) {
   const iframe = el(); iframe.src = "https://abc.tenfourty.com/";
   iframe.setAttribute = (k, v) => { iframe._attrs[k] = String(v); };
   iframe.removeAttribute = (k) => { delete iframe._attrs[k]; };
@@ -43,7 +46,15 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   const bar = barHeight === null ? null : { getBoundingClientRect: () => ({ height: barHeight }) };
   const resizers = [];
   const posted = [];
-  iframe.contentWindow = { NAME: "frame", postMessage: (m, o) => posted.push([m, o]) };
+  // The hello the script sends when it starts listening and again on the frame's
+  // `load` is counted apart, so the size-message cases below keep counting only
+  // what they always counted.
+  const hellos = [];
+  const frameLoads = [];
+  iframe.addEventListener = (t, fn) => { if (t === "load") frameLoads.push(fn); };
+  iframe.contentWindow = { NAME: "frame",
+    postMessage: (m, o) => (m && m.type === "artifact-hello" ? hellos : posted).push([m, o]) };
+  if (noWindow) iframe.contentWindow = null;
   const sheet = el(); sheet.appendChild = function (c) { c.parentNode = sheet; };
   const d1 = el({ "data-decision-id": "dec1" });
   // A real original parent, so "put it back where it came from" is observable
@@ -61,14 +72,19 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
     const copy = { textContent: "Copy" };
     const menu = { open: false, _inside: [], _copy: null,
       contains(t) { return t === menu || menu._inside.includes(t); },
-      querySelector(sel) { return sel === ".mcopy" ? menu._copy : null; } };
+      // The panel holds the link input; the summary holds nothing the cases click.
+      querySelector(sel) {
+        return sel === ".mcopy" ? menu._copy
+          : sel === ".mpanel" ? { contains: (t) => menu._inside.includes(t) }
+          : sel === "summary" ? { contains: (t) => t === menu.summary, focus() {} } : null;
+      } };
     const input = { value: "https://artifacts.tenfourty.site/a/abc",
       _selected: 0, _focused: 0, _on: {},
       addEventListener(t, fn) { this._on[t] = fn; },
       select() { this._selected++; }, focus() { this._focused++; } };
     input.parentNode = { appendChild(b) { menu._copy = b; input._button = b; } };
     menu._inside.push(input);
-    menu._copyTemplate = copy;
+    menu._copyTemplate = copy; menu.summary = { id: "summary" };
     return { menu, input };
   });
   // The open rename dialog, or nothing. `el` is null when it is closed, which
@@ -112,10 +128,14 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
     "document", "window", "URL", "Map", "Set", "isFinite", "navigator",
     "history", "location", src,
   )(doc, win, URL, Map, Set, isFinite, navigatorStub, history, location);
+  new Function(
+    "document", "window", "URL", "Map", "Set", "isFinite", "navigator",
+    "history", "location", menusSrc,
+  )(doc, win, URL, Map, Set, isFinite, navigatorStub, history, location);
   const send = (e) => listeners.forEach((fn) => fn(e));
   const fire = (t, e) => (docListeners[t] || []).forEach((fn) => fn(e));
   const resize = (h) => { win.innerHeight = h; resizers.forEach((fn) => fn({})); };
-  return { iframe, sheet, d1, d2, send, posted, asks, menus, fire, dlg, queried, home, resize, doc };
+  return { iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, doc };
 }
 
 const good = (over = {}) => ({
@@ -288,7 +308,7 @@ const good = (over = {}) => ({
   const g = build();
   const [a, b] = g.menus;
   a.menu.open = true; b.menu.open = true;
-  g.fire("click", { target: b.menu });
+  g.fire("click", { target: b.menu.summary });
   ok(a.menu.open === false && b.menu.open === true,
      "clicking one tile's dots is a click away from every other tile's");
 }
@@ -549,6 +569,28 @@ navigatorStub = {};
   const tiny = build(390, { innerHeight: 250, barHeight: 48 });
   tiny.send(vpMsg(tiny));
   ok(tiny.iframe.style.height === "200px", "never below the 200px floor");
+}
+
+// The hello: the script loads after the frame, so the frame's reports may have come
+// before it was listening; it asks the shim to report again.
+{
+  const g = build();
+  ok(g.hellos.length === 1, "says hello to the frame as soon as it is listening");
+  ok(g.hellos[0][0].type === "artifact-hello" && Object.keys(g.hellos[0][0]).join() === "type",
+     "the hello is the bare {type} message");
+  ok(g.hellos[0][1] === "https://abc.tenfourty.com", "addressed to the content origin, never '*'");
+  ok(g.frameLoads.length === 1, "listens for the frame's load");
+  g.frameLoads.forEach((fn) => fn({}));
+  ok(g.hellos.length === 2, "says hello again when the frame loads");
+  ok(g.posted.length === 0, "and sends no other message of its own");
+  // The hello leaves the size leg as it was: a state report is still handled.
+  g.send(good({ source: g.iframe.contentWindow }));
+  ok(g.iframe.style.height === "1200px", "a report after the hello still sizes the frame");
+}
+{
+  // No frame window yet (or none at all): nothing is thrown and nothing is sent.
+  const g = build(1280, { noWindow: true });
+  ok(g.hellos.length === 0, "no contentWindow: no hello, no throw");
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);

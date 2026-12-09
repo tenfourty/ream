@@ -598,6 +598,48 @@ def _settle_from_card(pg, db, ident, root_id, timeout=8000):
     raise AssertionError(f"no Reopen in {timeout} ms: {case}; card buttons={seen!r}")
 
 
+def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
+    browser, served, db
+):
+    """runcove-5t3oj.178: the card was redrawn by a live swap of the panel
+    (`ream-marks`) between mouse-down and mouse-up on Mark settled, so the
+    click never came. A swap now waits for the release; the click settles."""
+    origin, ident = served
+    root = _mark(db, ident, 3, "FIRSTNOTE shorten this")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1400)
+    try:
+        _frame_height_settled(pg)
+        pg.frames[1].wait_for_function(
+            "() => CSS.highlights.get('ar-comment')"
+            " && CSS.highlights.get('ar-comment').size === 1",
+            timeout=10000,
+        )
+        _rest_on(pg, 3)
+        btn = pg.locator(".hovercard").get_by_role("button", name="Mark settled")
+        box = btn.bounding_box()
+        pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        pg.mouse.down()
+        pg.evaluate(
+            "() => document.dispatchEvent(new CustomEvent('ream-marks',"
+            " {detail: JSON.parse(document.getElementById('artifact-marks').textContent)}))"
+        )
+        pg.mouse.up()
+        pg.wait_for_function(
+            "() => [...document.querySelectorAll('.hovercard .hcact button')]"
+            ".some(b => b.textContent === 'Reopen')",
+            timeout=8000,
+        )
+        row = [
+            r
+            for r in comments.list_for_artifact(db, ident, include_resolved=True)
+            if r.id == root.id
+        ]
+        assert row and row[0].resolved_at is not None
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_the_card_replies_and_settles_in_place(browser, served, db):
     """9 Nov 2026: the card over marked words does what the panel does. A reply
     typed in it and sent with Enter lands in the thread and the card shows it;
@@ -1029,6 +1071,77 @@ def test_a_page_that_asks_for_a_window_high_frame_gets_one_and_never_grows_it(
             arg=600 - got["bar"],
             timeout=10000,
         )
+    finally:
+        ctx.close()
+    assert errors == []
+
+
+def test_a_frame_whose_reports_came_before_the_gallery_script_still_gets_sized(
+    browser, served, db
+):
+    """The handshake (runcove-5t3oj.192). /gallery.js is `defer`red and `no-cache`, so
+    on a slow fetch (seen in Safari) the page's `load` and ResizeObserver reports all
+    arrive before its listener exists and are dropped; the shim reports again only when
+    the page's size changes, so the frame stayed at its 78vh default for good. Here the
+    script is held back until the page has reported, then let through: the gallery says
+    hello, the shim reports again, and the frame ends at the page's height.
+
+    Without the hello this fails at the wait for the frame's height: nothing ever
+    sizes it."""
+    origin, _ = served
+    page = store.publish(
+        db,
+        "seat",
+        "Tall",
+        '<!doctype html><html><head><title>T</title></head><body style="margin:0">'
+        '<div style="height:2000px">tall</div></body></html>',
+    )
+    ctx = browser.new_context(viewport={"width": 1400, "height": 800})
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    # Counts the page's reports as the gallery window receives them, from before any
+    # script of its own runs: a report counted here and not acted on is one dropped.
+    ctx.add_init_script(
+        """if (window.top === window) {
+             window.__states = 0;
+             addEventListener('message', e => {
+               if (e.data && e.data.type === 'artifact-state') window.__states++;
+             }, true);
+           }"""
+    )
+    held = []
+    ctx.route(
+        lambda url: url == f"{origin}/gallery.js", lambda route: held.append(route)
+    )
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        pg.goto(f"{origin}/a/{page.id}", wait_until="commit")
+        deadline = time.monotonic() + 10
+        while not held and time.monotonic() < deadline:
+            pg.wait_for_timeout(50)
+        assert held, "the gallery never asked for /gallery.js"
+        # The page has reported, with nobody listening yet.
+        pg.wait_for_function("() => window.__states > 0", timeout=10000)
+        assert pg.evaluate(
+            "() => document.getElementById('artifact-frame').style.height"
+        ) in ("", None), "the frame was sized before the script ran"
+        held[0].continue_()
+        _frame_height_settled(pg)
+        pg.wait_for_function(
+            """() => Math.abs(document.getElementById('artifact-frame')
+                       .getBoundingClientRect().height - 2000) <= 2""",
+            timeout=10000,
+        )
+        got = pg.evaluate(
+            """() => {
+              const f = document.getElementById('artifact-frame');
+              return {style: parseFloat(f.style.height),
+                      box: f.getBoundingClientRect().height, innerHeight}
+            }"""
+        )
+        assert abs(got["style"] - 2000) <= 2, got
+        assert got["box"] > got["innerHeight"] * 0.78 + 100, "still the 78vh default"
     finally:
         ctx.close()
     assert errors == []

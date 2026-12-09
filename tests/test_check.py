@@ -278,3 +278,31 @@ def test_a_plain_key_on_a_page_needing_html5lib_is_reported_before_not_checked(
     err = capsys.readouterr().err.splitlines()
     assert "REFUSES" in err[0] and "private_key_header" in err[0], err
     assert "not checked" in err[-1]
+
+
+def _cell(value):
+    return (
+        "<!doctype html><html><head><title>Settings</title></head><body>"
+        f"<table><tr><td><code>flux_token={value}</code></td></tr></table>"
+        "</body></html>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "refused"),
+    [("allowed", False), ("false", False), ("allowed2026", True), ("Zq8Xv2LmP9", True)],
+)
+def test_check_agrees_with_the_scan_on_the_token_setting_word_rule(
+    tmp_path, capsys, value, refused
+):
+    """runcove-5t3oj.200: a code-formatted cell `flux_token=allowed` is no leaked credential
+    (the scan's `_TOKEN_SETTING_WORDS`), `flux_token=allowed2026` is. --check calls the one
+    `scan.scan` the service publishes with, so its verdict is the scan's, either way."""
+    from ream import scan
+
+    body = _cell(value)
+    assert bool(scan.scan(body)) is refused  # what the server decides
+    assert client.main(["--check", _write(tmp_path, body)]) == (1 if refused else 0)
+    err = capsys.readouterr().err
+    assert ("token_assignment" in err) is refused
+    assert value not in err

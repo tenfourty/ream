@@ -480,6 +480,12 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         'addEventListener("message",function(e){'
         f"if(e.origin!=={origin})return;"
         "var d=e.data;"
+        # The hello (the gallery's half of the handshake): its script loads after the
+        # frame and may not have been listening when the reports above were sent, so
+        # it asks for one now. Answered only for the gallery origin (checked above)
+        # AND the window that embeds this page; the reply is the one `send` already
+        # makes, to the same origin, and nothing is read out of the hello.
+        'if(d&&d.type==="artifact-hello"){if(e.source===parent)send();return}'
         'if(!d||d.type!=="artifact-slot-sizes"||!Array.isArray(d.sizes))return;'
         # The message carries the COMPLETE set of slots the gallery filled, so a
         # mark the gallery said nothing about is one nothing fills any more -- an
