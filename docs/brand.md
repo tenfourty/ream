@@ -33,6 +33,9 @@ title menu is the last item, so rename and the other page actions stay. More tha
 fold the middle ones into a "…" menu. Colours are the named values (`--muted`, `--ink`,
 `--accent-soft`); it shrinks to ellipses on a narrow screen and drops the Home word below 34rem.
 An unfiled page has no trail. Folders are flat today, so the trail has one folder level.
+The page's own sub-pages (share, who can read, move, move to a folder, readers) carry the same
+trail with the page as a link to `/a/<id>` and the sub-page's name last (`gallery._crumbs(page=...)`),
+also for an unfiled page, so the way back to the page is always in the bar.
 
 ### Sizes: which drawing, and how small
 

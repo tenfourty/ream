@@ -2745,8 +2745,7 @@ def _share_page(
             "gallery.</p>"
             f'<pre class="prompt">{escape(store.share_url(artifact_id, token))}</pre>'
             f'<form method="post" action="/a/{ident}/share/stop" class="row">'
-            '<button class="btn" type="submit">Stop sharing</button>'
-            f'<a class="btn" href="/a/{ident}">Back to the page</a></form>'
+            '<button class="btn" type="submit">Stop sharing</button></form>'
             "<p>Stopping kills this link at once. Sharing again makes a new one.</p>"
             "</section>"
         )
@@ -3887,13 +3886,34 @@ def _page_menu(
     )
 
 
+def _folder_trail(
+    conn, person_id: str, artifact_id: str, folder_id: str | None
+) -> list[tuple[str, str]]:
+    """The folder levels a page's trail names, `(id, title)`, for `_crumbs`. A folder is named
+    only to a person who may read the page (`access.person_may_read`, over the one read
+    predicate): it is shown through its page, as on the wall. The owner reads all."""
+    if not folder_id or not access.person_may_read(conn, person_id, artifact_id):
+        return []
+    home = folders.get(conn, folder_id)
+    return [(home[0], home[3])] if home else []
+
+
 # More folder levels than this fold their middle into one "..." control.
 CRUMB_MAX_FOLDERS = 3
 
 
-def _crumbs(levels: list[tuple[str, str]], last_html: str) -> str:
+def _crumbs(
+    levels: list[tuple[str, str]],
+    last_html: str,
+    *,
+    page: tuple[str, str] | None = None,
+) -> str:
     """The trail in a page's top bar: Home > folder > ... > the page (`last_html`, which is
     the page's title menu, built by the caller with its own escaping).
+
+    A sub-page of a page (share, readers, move ...) passes `page=(id, title)`: the page is
+    then a link before `last_html`, which names the sub-page, and the trail is drawn even for
+    a page in no folder, so the way back to the page is always in the bar.
 
     `levels` is the folders from the outermost down, each `(id, title)`, already filtered to
     what the request's person may see; an empty list means no trail and `last_html` is
@@ -3901,7 +3921,7 @@ def _crumbs(levels: list[tuple[str, str]], last_html: str) -> str:
     tree needs no new component. Past `CRUMB_MAX_FOLDERS` levels the first and the last stay
     and the middle ones go into a `<details class="menu">` listing them. A folder name is
     user text and is escaped here, in the link text and the title attribute alike."""
-    if not levels:
+    if not levels and page is None:
         return last_html
 
     def href(fid: str) -> str:
@@ -3927,6 +3947,12 @@ def _crumbs(levels: list[tuple[str, str]], last_html: str) -> str:
         items.append(f"<li>{link(*levels[-1])}</li>")
     else:
         items.extend(f"<li>{link(*f)}</li>" for f in levels)
+    if page is not None:
+        pid, name = page
+        items.append(
+            f'<li><a href="/a/{escape(quote(pid, safe=""))}" title="{escape(name)}">'
+            f"{escape(name)}</a></li>"
+        )
     items.append(f'<li class="here" aria-current="page">{last_html}</li>')
     return (
         f'<nav class="crumbs" aria-label="Breadcrumb"><ol>{"".join(items)}</ol></nav>'
@@ -7453,8 +7479,41 @@ def gallery_router(db: Database) -> APIRouter:
             return HTTPException(422, "that name looks like it contains a secret")
         return HTTPException(422, "that name is too long")
 
+    def _subpage_shell(
+        artifact_id: str,
+        person: people.Person,
+        page_title: str,
+        tab: str,
+        here: str,
+        body: str,
+        scripts: str = "",
+    ) -> str:
+        """A sub-page of one page (share, readers, move, folder, stats) in the page view's own
+        bar: Home > [folder >] the page, linked back to `/a/<id>`, > `here`. The page's name is
+        agent-written text and `_crumbs` escapes it. `tab` is the browser tab's title."""
+        with db.connect() as conn:
+            found = conn.execute(
+                "select folder_id from artifact where id = %s", (artifact_id,)
+            ).fetchone()
+            trail = _folder_trail(
+                conn, person.id, artifact_id, found[0] if found else None
+            )
+        return _shell(
+            tab,
+            body,
+            scripts=scripts,
+            title_html=_crumbs(
+                trail,
+                f"<h1>{escape(here)}</h1>",
+                page=(artifact_id, page_title),
+            ),
+            bleed=True,
+        )
+
     @router.get("/a/{artifact_id}/folder", response_class=HTMLResponse)
-    def folder_choices(artifact_id: str) -> HTMLResponse:
+    def folder_choices(
+        artifact_id: str, person: people.Person = people.CURRENT
+    ) -> HTMLResponse:
         """Where a page can go: his folders (any agent's page fits), the page's own agent's
         folders, or a new folder he names here. No script: every choice is a button."""
         found = store.folders_for_page(db, artifact_id)
@@ -7497,7 +7556,9 @@ def gallery_router(db: Database) -> APIRouter:
             f'<p><a class="btn" href="/a/{ident}">Cancel</a></p></div>'
         )
         return HTMLResponse(
-            _shell("Move to folder", body),
+            _subpage_shell(
+                artifact_id, person, row[0], "Move to folder", "Move to a folder", body
+            ),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
 
@@ -8027,15 +8088,9 @@ def gallery_router(db: Database) -> APIRouter:
                 " folder_id from artifact where id = %s",
                 (artifact_id,),
             ).fetchone()
-            # The trail names a folder only to a person who may read this page
-            # (`access.person_may_read`, over the one read predicate): the folder is shown through
-            # its page, as on the wall. The owner reads all.
-            home = None
-            if row and row[9] and access.person_may_read(conn, person.id, artifact_id):
-                home = folders.get(conn, row[9])
+            trail = _folder_trail(conn, person.id, artifact_id, row[9]) if row else []
         if row is None:
             raise HTTPException(404, "no such page")
-        trail = [(home[0], home[3])] if home else []
         # He has opened it: the wall stops calling it unread, and its agent can
         # see that he has (homelab-ij8.103).
         # What he had seen before this visit: a reply under his note is "new"
@@ -8274,7 +8329,9 @@ def gallery_router(db: Database) -> APIRouter:
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
 
-    def _share_response(artifact_id: str, note: str = "") -> HTMLResponse:
+    def _share_response(
+        artifact_id: str, person: people.Person, note: str = ""
+    ) -> HTMLResponse:
         with db.connect() as conn:
             row = conn.execute(
                 "select title from artifact where id = %s and deleted_at is null",
@@ -8283,8 +8340,12 @@ def gallery_router(db: Database) -> APIRouter:
         if row is None:
             raise HTTPException(404, "no such page")
         return HTMLResponse(
-            _shell(
+            _subpage_shell(
+                artifact_id,
+                person,
+                row[0],
                 "Share a page",
+                "Share",
                 _share_page(
                     artifact_id,
                     row[0],
@@ -8303,7 +8364,9 @@ def gallery_router(db: Database) -> APIRouter:
         )
 
     @router.get("/a/{artifact_id}/stats", response_class=HTMLResponse)
-    def readers_page(artifact_id: str) -> HTMLResponse:
+    def readers_page(
+        artifact_id: str, person: people.Person = people.CURRENT
+    ) -> HTMLResponse:
         """Who has read a page: the owner's twin of the agent's stats route. Unscoped (the
         gallery is his); one query path, `pageviews.report`."""
         with db.connect() as conn:
@@ -8314,7 +8377,11 @@ def gallery_router(db: Database) -> APIRouter:
         if row is None:
             raise HTTPException(404, "no such page")
         return HTMLResponse(
-            _shell(
+            _subpage_shell(
+                artifact_id,
+                person,
+                row[0],
+                "Readers",
                 "Readers",
                 _readers_page(pageviews.report(db, artifact_id, 30), row[0]),
             ),
@@ -8322,14 +8389,16 @@ def gallery_router(db: Database) -> APIRouter:
         )
 
     @router.get("/a/{artifact_id}/share", response_class=HTMLResponse)
-    def share_page(artifact_id: str) -> HTMLResponse:
-        return _share_response(artifact_id)
+    def share_page(
+        artifact_id: str, person: people.Person = people.CURRENT
+    ) -> HTMLResponse:
+        return _share_response(artifact_id, person)
 
     @router.post("/a/{artifact_id}/share", response_class=HTMLResponse)
     def share_start(
         artifact_id: str,
         request: Request,
-        _person: people.Person = people.REQUIRE_OWNER,
+        person: people.Person = people.REQUIRE_OWNER,
     ) -> HTMLResponse:
         """His deliberate act, and only his: there is no agent route for it."""
         _same_origin_write(request)
@@ -8337,6 +8406,7 @@ def gallery_router(db: Database) -> APIRouter:
             raise HTTPException(404, "no such page")
         return _share_response(
             artifact_id,
+            person,
             note="Link created. Copy it and send it to whoever should read the page.",
         )
 
@@ -8345,14 +8415,14 @@ def gallery_router(db: Database) -> APIRouter:
         artifact_id: str,
         request: Request,
         email: str = Form(""),
-        _person: people.Person = people.REQUIRE_OWNER,
+        person: people.Person = people.REQUIRE_OWNER,
     ) -> HTMLResponse:
         """His act only: send one person their own link (homelab-ij8.16)."""
         _same_origin_write(request)
         address = email_share.clean_email(email)
         if address is None:
             return _share_response(
-                artifact_id, note="That doesn't look like an email address."
+                artifact_id, person, note="That doesn't look like an email address."
             )
         with db.connect() as conn:
             row = conn.execute(
@@ -8362,7 +8432,7 @@ def gallery_router(db: Database) -> APIRouter:
         if row is None:
             raise HTTPException(404, "no such page")
         if not mail.enabled():
-            return _share_response(artifact_id, note="Email isn't set up yet.")
+            return _share_response(artifact_id, person, note="Email isn't set up yet.")
         share, token = email_share.create(db, artifact_id, address)
         link = store.email_share_url(artifact_id, token)
         try:
@@ -8381,10 +8451,11 @@ def gallery_router(db: Database) -> APIRouter:
             email_share.withdraw(db, artifact_id, share.id)
             return _share_response(
                 artifact_id,
+                person,
                 note="The email could not be sent, so nothing was shared. Try again.",
             )
         return _share_response(
-            artifact_id, note=f"Sent. {address} has their own link now."
+            artifact_id, person, note=f"Sent. {address} has their own link now."
         )
 
     @router.post(
@@ -8394,12 +8465,13 @@ def gallery_router(db: Database) -> APIRouter:
         artifact_id: str,
         share_id: str,
         request: Request,
-        _person: people.Person = people.REQUIRE_OWNER,
+        person: people.Person = people.REQUIRE_OWNER,
     ) -> HTMLResponse:
         _same_origin_write(request)
         done = email_share.withdraw(db, artifact_id, share_id)
         return _share_response(
             artifact_id,
+            person,
             note=(
                 "Withdrawn. Their link and every device they confirmed stop working now."
                 if done
@@ -8411,18 +8483,21 @@ def gallery_router(db: Database) -> APIRouter:
     def share_stop(
         artifact_id: str,
         request: Request,
-        _person: people.Person = people.REQUIRE_OWNER,
+        person: people.Person = people.REQUIRE_OWNER,
     ) -> HTMLResponse:
         _same_origin_write(request)
         stopped = store.stop_sharing(db, artifact_id)
         return _share_response(
             artifact_id,
+            person,
             note="Stopped. The link no longer works."
             if stopped
             else "It was not shared.",
         )
 
-    def _readers_choice(artifact_id: str, note: str = "") -> HTMLResponse:
+    def _readers_choice(
+        artifact_id: str, person: people.Person, note: str = ""
+    ) -> HTMLResponse:
         """His checklist of the agents that may read a page closed to agents: the twin of
         `PUT /api/v1/pages/{id}/readers`, over the same `store.set_readers`."""
         with db.connect() as conn:
@@ -8460,22 +8535,24 @@ def gallery_router(db: Database) -> APIRouter:
             + "</section></div>"
         )
         return HTMLResponse(
-            _shell("Who can read a page", body),
+            _subpage_shell(
+                artifact_id, person, title, "Who can read a page", "Who can read", body
+            ),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
 
     @router.get("/a/{artifact_id}/readers", response_class=HTMLResponse)
     def readers_choice(
-        artifact_id: str, _person: people.Person = people.REQUIRE_OWNER
+        artifact_id: str, person: people.Person = people.REQUIRE_OWNER
     ) -> HTMLResponse:
-        return _readers_choice(artifact_id)
+        return _readers_choice(artifact_id, person)
 
     @router.post("/a/{artifact_id}/readers", response_class=HTMLResponse)
     def readers_choice_do(
         artifact_id: str,
         request: Request,
         reader: Annotated[list[str], Form()] = [],  # noqa: B006 -- never mutated
-        _person: people.Person = people.REQUIRE_OWNER,
+        person: people.Person = people.REQUIRE_OWNER,
     ) -> HTMLResponse:
         """His wall, any page: the same replace-the-whole-list operation the publisher has."""
         _same_origin_write(request)
@@ -8484,23 +8561,27 @@ def gallery_router(db: Database) -> APIRouter:
         ):
             return _readers_choice(
                 artifact_id,
+                person,
                 note=f"Not saved: at most {store.READERS_LIST_MAX} names, "
                 f"each up to {store.READER_NAME_MAX} characters.",
             )
         try:
             stored = store.set_readers(db, artifact_id, reader, agent=None)
         except store.BadReaders as exc:
-            return _readers_choice(artifact_id, note=f"Not saved: {exc}.")
+            return _readers_choice(artifact_id, person, note=f"Not saved: {exc}.")
         if stored is None:
             raise HTTPException(404, "no such page")
         return _readers_choice(
             artifact_id,
+            person,
             note="Saved: "
             + (", ".join(stored) if stored else "no named readers")
             + ".",
         )
 
-    def _move_page(artifact_id: str, note: str = "") -> HTMLResponse:
+    def _move_page(
+        artifact_id: str, person: people.Person, note: str = ""
+    ) -> HTMLResponse:
         with db.connect() as conn:
             row = conn.execute(
                 "select title, agent from artifact where id = %s and deleted_at is null",
@@ -8536,31 +8617,37 @@ def gallery_router(db: Database) -> APIRouter:
             + "</section></div>"
         )
         return HTMLResponse(
-            _shell("Move a page", body),
+            _subpage_shell(artifact_id, person, title, "Move a page", "Move", body),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
 
     @router.get("/a/{artifact_id}/move", response_class=HTMLResponse)
-    def move_page(artifact_id: str) -> HTMLResponse:
-        return _move_page(artifact_id)
+    def move_page(
+        artifact_id: str, person: people.Person = people.CURRENT
+    ) -> HTMLResponse:
+        return _move_page(artifact_id, person)
 
     @router.post("/a/{artifact_id}/move", response_class=HTMLResponse)
     def move_page_do(
         artifact_id: str,
         request: Request,
         to: str = Form(""),
-        _person: people.Person = people.REQUIRE_OWNER,
+        person: people.Person = people.REQUIRE_OWNER,
     ) -> HTMLResponse:
         """His wall, any page (homelab-ij8.87): same operation the agents have."""
         _same_origin_write(request)
         try:
             old = store.transfer(db, artifact_id, to.strip(), agent=None)
         except store.NoSuchAgent:
-            return _move_page(artifact_id, note=f"{to} is not a connected agent.")
+            return _move_page(
+                artifact_id, person, note=f"{to} is not a connected agent."
+            )
         if old is None:
             raise HTTPException(404, "no such page")
         return _move_page(
-            artifact_id, note=f"Moved from {old} to {store.owner(db, artifact_id)}."
+            artifact_id,
+            person,
+            note=f"Moved from {old} to {store.owner(db, artifact_id)}.",
         )
 
     @router.get("/machines", response_class=HTMLResponse)
