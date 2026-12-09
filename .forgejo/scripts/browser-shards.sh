@@ -2,8 +2,8 @@
 # browser-shards.sh -- which browser tests each shard of ci.yml's `browser` job runs
 # (runcove-5t3oj.208). One serial run took 46 min on a 2-CPU slot, 27 of them in
 # tests/test_scan_chromium.py (ten batch tests of ~2.2 min each) and 11 in test_shots_offline.py;
-# the shards below deal about 2,750 s of test work over seven slots, ~390 s each (a slot also spends
-# ~2 min installing chromium and syncing).
+# the shards below deal about 3,270 s of (loaded-runner) test work over seven slots, ~468 s each (a slot also
+# spends ~2 min installing chromium and syncing).
 #
 #   browser-shards.sh run <1..7>   run that shard (pytest, serially; the job sets REAM_REQUIRE_BROWSER)
 #   browser-shards.sh check        collect every shard and the whole list: each browser test must be in
@@ -31,42 +31,45 @@ SPLIT="$SC::test_a_key_split_across_each_tokenizing_context_chromium_shows_is_fo
 FOSTER="$SC::test_a_key_a_table_foster_parents_together_chromium_shows_is_found"
 SO=tests/test_shots_offline.py
 
-# One list per shard, printed one argument per line. Seconds measured on run 1606 (8 Dec 2026), ESTIMATES
-# for the split files (only the slowest 30 tests of a shard are timed): each scan batch 133 (ten of them);
-# line-feed 62 off / 60 on, split 32 / 30, foster 22 / 19; the other scan tests ~2; shots_offline 684 in
-# all (reaches_nothing, stun and spin ~295; the rest ~390), workers_held 211, panel 108, the other
-# browser files under 60 each.
-#   1  shots_offline, the rest                                     ~390
-#   2  shots_offline reaches_nothing, stun, spin; split, foster    ~400
-#   3  workers_held, panel, canvas, session cookie, scan cheap     ~385
-#   4  batches on-0 on-1, line-feed on; renderd, shots             ~340-390
-#   5  batches on-2 on-3, line-feed off; menus, shim, thumbs       ~330-390
-#   6  batches on-4 off-0 off-1                                     ~400
-#   7  batches off-2 off-3 off-4                                    ~400
+# One list per shard, printed one argument per line. Seconds are from the green runs 141459 (loaded runner;
+# the dealing uses these) and 140754 (quieter, ~15% less overall; workers_held and panel ran 1.5-2x slower
+# loaded), 8-9 Dec 2026. Shard totals were 320/520/617/445/464/466/443 s (loaded) before this dealing, with
+# shard 3 the slowest. Only a shard's 30 slowest tests are timed, so the small items are ESTIMATES: each
+# scan batch 152 (ten of them); line-feed 69 on / 72 off; split 76; foster 48; shots_offline
+# reaches_nothing 237; its four stun tests 33 + 30 + ~48 + ~48; the other eight shots_offline functions
+# 310 in all (probe 55, shows_with_the_block_off 100, not_drawn 70, framed ~35, the rest ~50);
+# workers_held 295; panel 130; canvas 16; session cookie plus the five cheap scan tests ~176; renderd and
+# shots ~66; menus, shim, thumbs, wall and findings ~98. Total ~3,270 s over seven shards, ~468 each.
+#   1  workers_held, canvas, batch on-0                              ~463
+#   2  reaches_nothing, split, batch on-1                            ~465
+#   3  batches on-2 on-3 on-4                                        ~456
+#   4  batches off-0 off-1 off-2                                     ~456
+#   5  batches off-3 off-4, panel, stun offline                      ~467
+#   6  session cookie, cheap scan, probe/shows/framed-shows, line-feed on, renderd, shots   ~486
+#   7  not_drawn and the other shots_offline, line-feed off, menus..findings, foster, three stun   ~479
 shard_args() {
   case "$1" in
-    1) printf '%s\n' "$SO::test_the_probe_fires_with_the_block_off" \
-         "$SO::test_another_local_file_shows_with_the_block_off" "$SO::test_another_local_file_is_not_drawn" \
-         "$SO::test_a_framed_local_file_shows_with_the_block_off" "$SO::test_a_framed_local_file_is_not_drawn" \
-         "$SO::test_every_local_way_is_tried" "$SO::test_the_flags_are_in_every_run" \
-         "$SO::test_a_render_runs_on_the_pipe_and_never_by_its_own_screenshot" ;;
-    2) printf '%s\n' "$SO::test_a_page_reaches_nothing" "$SO::test_the_spin_page_sends_stun_with_the_block_off" \
-         "$SO::test_the_webrtc_flags_alone_stop_stun" "$SO::test_stun_leaves_without_the_webrtc_flags" \
-         "$SO::test_the_offline_emulation_alone_stops_stun" \
-         "$SPLIT" "$FOSTER" ;;
-    3) printf '%s\n' tests/test_render_workers_held.py tests/test_panel_browser.py tests/test_canvas_html.py \
-         tests/test_browser_session_cookie.py \
+    1) printf '%s\n' tests/test_render_workers_held.py tests/test_canvas_html.py "${BATCH}[scripting-on-0]" ;;
+    2) printf '%s\n' "$SO::test_a_page_reaches_nothing" "$SPLIT" "${BATCH}[scripting-on-1]" ;;
+    3) printf '%s\n' "${BATCH}[scripting-on-2]" "${BATCH}[scripting-on-3]" "${BATCH}[scripting-on-4]" ;;
+    4) printf '%s\n' "${BATCH}[scripting-off-0]" "${BATCH}[scripting-off-1]" "${BATCH}[scripting-off-2]" ;;
+    5) printf '%s\n' "${BATCH}[scripting-off-3]" "${BATCH}[scripting-off-4]" tests/test_panel_browser.py \
+         "$SO::test_the_offline_emulation_alone_stops_stun" ;;
+    6) printf '%s\n' tests/test_browser_session_cookie.py \
          "$SC::test_a_refusal_is_not_a_miss" "$SC::test_the_comparison_over_the_corpus_with_html5lib_standing_in" \
          "$SC::test_the_comparison_reports_a_miss_when_the_scan_finds_nothing" \
          "$SC::test_the_foster_rows_show_their_key_to_html5lib_and_are_found" \
-         "$SC::test_the_split_rows_show_their_key_to_html5lib_and_are_found_or_refused" ;;
-    4) printf '%s\n' "${BATCH}[scripting-on-0]" "${BATCH}[scripting-on-1]" "${LF}[scripting-on]" \
+         "$SC::test_the_split_rows_show_their_key_to_html5lib_and_are_found_or_refused" \
+         "$SO::test_the_probe_fires_with_the_block_off" "$SO::test_another_local_file_shows_with_the_block_off" \
+         "$SO::test_a_framed_local_file_shows_with_the_block_off" "${LF}[scripting-on]" \
          tests/test_renderd.py tests/test_shots.py ;;
-    5) printf '%s\n' "${BATCH}[scripting-on-2]" "${BATCH}[scripting-on-3]" "${LF}[scripting-off]" \
+    7) printf '%s\n' "$SO::test_another_local_file_is_not_drawn" "$SO::test_a_framed_local_file_is_not_drawn" \
+         "$SO::test_every_local_way_is_tried" "$SO::test_the_flags_are_in_every_run" \
+         "$SO::test_a_render_runs_on_the_pipe_and_never_by_its_own_screenshot" "${LF}[scripting-off]" \
          tests/test_menus_browser.py tests/test_shim_marks.py tests/test_thumbs.py \
-         tests/test_thumbnail_wall.py tests/test_render_findings_browser.py ;;
-    6) printf '%s\n' "${BATCH}[scripting-on-4]" "${BATCH}[scripting-off-0]" "${BATCH}[scripting-off-1]" ;;
-    7) printf '%s\n' "${BATCH}[scripting-off-2]" "${BATCH}[scripting-off-3]" "${BATCH}[scripting-off-4]" ;;
+         tests/test_thumbnail_wall.py tests/test_render_findings_browser.py "$FOSTER" \
+         "$SO::test_the_spin_page_sends_stun_with_the_block_off" "$SO::test_stun_leaves_without_the_webrtc_flags" \
+         "$SO::test_the_webrtc_flags_alone_stop_stun" ;;
     *) echo "browser-shards: no shard '$1' (1..$SHARDS)" >&2; return 2 ;;
   esac
 }
