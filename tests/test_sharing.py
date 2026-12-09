@@ -123,3 +123,51 @@ def test_visibility_follows_the_switch(db, gallery, page):
     assert store.get_owned(db, "seat", page.id).visibility == "link"
     gallery.post(f"/a/{page.id}/share/stop", headers=SAME_ORIGIN)
     assert store.get_owned(db, "seat", page.id).visibility == "private"
+
+
+def _crumbs_of(html):
+    found = re.search(r'<nav class="crumbs".*?</nav>', html, re.DOTALL)
+    assert found, "the share page has no breadcrumb"
+    return found.group(0)
+
+
+def test_the_share_pages_bar_leads_back_to_the_page(db, gallery, page):
+    html = gallery.get(f"/a/{page.id}/share").text
+    trail = _crumbs_of(html)
+    # Home > the page (a link to it) > Share, the last one the current page.
+    assert (
+        trail.index('href="/"')
+        < trail.index(f'href="/a/{page.id}"')
+        < trail.index("Share</h1>")
+    )
+    assert f'<a href="/a/{page.id}" title="Board">Board</a>' in trail
+    assert re.search(r'<li class="here" aria-current="page"><h1>Share</h1>', trail)
+    assert "/f/" not in trail  # a page in no folder
+    # The in-card button that read like a sharing action is gone, in both states.
+    assert "Back to the page" not in html
+    _share(gallery, page)
+    shared = gallery.get(f"/a/{page.id}/share").text
+    assert "Back to the page" not in shared and "Stop sharing" in shared
+    assert f'<a href="/a/{page.id}" title="Board">Board</a>' in _crumbs_of(shared)
+
+
+def test_the_share_crumb_shows_the_pages_folder_and_escapes_its_name(db, gallery):
+    hostile = '<img src=x onerror=alert(1)>"&'
+    filed = store.publish(
+        db, "seat", hostile, PAGE.format("x"), folder="digests", folder_title="Digests"
+    )
+    trail = _crumbs_of(gallery.get(f"/a/{filed.id}/share").text)
+    with db.connect() as conn:
+        fid = conn.execute(
+            "select id from folder where slug = %s", ("digests",)
+        ).fetchone()[0]
+    assert trail.index(f'href="/f/{fid}"') < trail.index(f'href="/a/{filed.id}"')
+    assert "Digests" in trail
+    assert "<img src=x" not in trail
+    assert "&lt;img src=x onerror=alert(1)&gt;" in trail
+
+
+@pytest.mark.parametrize("sub", ["readers", "move", "folder", "stats"])
+def test_the_pages_other_sub_pages_have_the_same_crumb(db, gallery, page, sub):
+    trail = _crumbs_of(gallery.get(f"/a/{page.id}/{sub}").text)
+    assert f'<a href="/a/{page.id}" title="Board">Board</a>' in trail
