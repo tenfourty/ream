@@ -1248,7 +1248,7 @@ body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
 
    NO SEPARATOR OF ITS OWN. The meta row already joins its parts with _SEP,
    and the ::before middot I first wrote here both duplicated that and was
-   malformed -- "\00b7" with no terminating space, so CSS swallowed the next
+   malformed -- the escape for U+00B7 with no terminating space, so CSS swallowed the next
    characters and every tile rendered a literal glyph-and-"b7". Invisible to
    the whole suite; obvious the moment the wall was rendered and looked at. */
 .sess{font:var(--text-2xs)/1 var(--mono);color:var(--muted);letter-spacing:.02em}

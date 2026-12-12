@@ -95,3 +95,9 @@ def test_the_compressed_wall_carries_no_capability(client, db):
     for value in secrets_:
         assert value not in wall
     assert "?t=" not in wall and "csig" not in wall
+
+
+def test_the_wall_holds_no_nul_character(client):
+    """A `"\\00b7"` in the stylesheet's own comment once sent a literal NUL in every gallery
+    page: an HTML parse error, and a page an agent copied from it could not be stored."""
+    assert "\x00" not in client.get("/", headers={"sec-fetch-site": "same-origin"}).text
