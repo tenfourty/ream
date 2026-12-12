@@ -2177,3 +2177,21 @@ its own `core-bare` job on both databases (it is not built from these scripts).
 
 **Evidence:** run 141459 timings (second pass per Postgres shard: 313, 300, 360 and 438 s; SQLite's: 320 and
 309 s); chosen by the artifacts maintainer for the coordinator (9 Dec 2026), not yet confirmed by Jeremy.
+
+## Security fixes land on public main; the embargoed route is retired (12 Dec 2026)
+
+**Decided** (Jeremy, 12 Dec 2026, his answer (a) in #hq-artifacts): from now on a Ream security fix
+lands on public `main` like any other fix. Security still reads it before it lands, and its commit
+subjects, PR text and code comments stay neutral (they name the behaviour, never the weakness), as
+the house disclosure rule asks. There is no private repo copy, no private build and no hand-pinned
+production. The last fix still private at the time (the secret scan's reference values) goes out the
+same way. The private repo `runcove-sec/artifacts-sec`, `sec.yml` and the runbook
+`docs/agent/runbooks/embargoed-fix.md` stay in place, unused, until a later clean-up removes them.
+
+**Why:** the route cost more than it protected. Its last fix waited three days after it was ready
+because the release step was held. Meanwhile production ran a hand-pinned private image that took
+it off the automatic deploy path. A neutral-worded fix on public main, deployed in minutes, exposes
+the weakness for less time than a held private one.
+
+**Review when:** a fix comes up whose public commit alone would hand someone a working attack on a
+deployment we do not control. Then ask Jeremy whether this one goes private.

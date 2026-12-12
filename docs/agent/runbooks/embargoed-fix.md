@@ -1,5 +1,9 @@
 # An embargoed security fix reaches production before it is public
 
+> **Not used since 12 Dec 2026.** Security fixes land on public `main` (security reads first,
+> neutral wording): `docs/decisions.md`, 12 Dec 2026. This runbook, the private repo and `sec.yml`
+> stay until a later clean-up removes them.
+
 `runcove/artifacts` is public (every branch) and its `main` is mirrored to GitHub; its images
 (`runcove/artifacts-core`, `runcove/artifacts`) can be pulled by anyone, and ream-homelab's CI
 installs the core from the public repo and pushes its image to the public owner. So an embargoed
