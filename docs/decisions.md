@@ -2195,3 +2195,17 @@ the weakness for less time than a held private one.
 
 **Review when:** a fix comes up whose public commit alone would hand someone a working attack on a
 deployment we do not control. Then ask Jeremy whether this one goes private.
+
+## What the wall sends (runcove-5t3oj.212, 12 Dec 2026)
+
+The wall's HTML was about 4 KB a tile, two thirds of it the same eight inline icon drawings repeated
+in every tile's pin and menu. Now the icons are drawn once, as a hidden `<symbol>` sprite
+(`gallery._icon_sprite`, put at the top of the wall's body when a tile used one) and each tile points
+at them with `<use href="#i-name">` (`_icon_ref`); the pin button and the tile menu are the only
+users. The wall's document is also gzipped for a reader that sends `Accept-Encoding: gzip`
+(`gallery._compressed_html`, with `Vary`); other pages are not, because a page's share link and
+tokens are the kind of secret length-guessing attacks need. A tile with a picture no longer runs
+`describe` on its head, which it never showed. On a 300-page fixture the first 200-page wall went
+from 866 KB to 587 KB raw and 43 KB on the wire. Not done, deliberately: the 77 KB stylesheet is still
+inline in every page, and a tile's menu is still sent in full (a lazily fetched menu would lose it
+with scripts off, which the menus keep working without).

@@ -17,6 +17,8 @@ a request reaches this app, so the one subject it ever admits is named outright 
 of read from something a request could forge.
 """
 
+import functools
+import gzip
 import hashlib
 import json
 import logging
@@ -1683,6 +1685,37 @@ def _icon(name: str) -> str:
     return f'<svg class="mi" viewBox="0 0 16 16" aria-hidden="true">{_ICON[name]}</svg>'
 
 
+# The icons a wall draws once per tile (the pin and the tile menu's rows), sent ONCE as a
+# hidden sprite and referenced with `<use>` (runcove-5t3oj.212): 200 tiles x nine inline
+# paths were two thirds of the wall's bytes. `_icon_ref` is `_icon` for those names.
+_TILE_ICONS = (
+    "pin",
+    "rename",
+    "copy",
+    "link",
+    "all",
+    "unarchive",
+    "archive",
+    "trash",
+)
+
+
+def _icon_ref(name: str) -> str:
+    return f'<svg class="mi" aria-hidden="true"><use href="#i-{name}"/></svg>'
+
+
+def _icon_sprite() -> str:
+    """The `<symbol>` set `_icon_ref` points at; once on any page that draws a tile."""
+    return (
+        '<svg width="0" height="0" style="position:absolute" aria-hidden="true">'
+        + "".join(
+            f'<symbol id="i-{n}" viewBox="0 0 16 16">{_ICON[n]}</symbol>'
+            for n in _TILE_ICONS
+        )
+        + "</svg>"
+    )
+
+
 # The unread marker (homelab-ij8.103): an ATTRIBUTE on the tile or row, drawn
 # as a dot before the title by the stylesheet, and a word for a screen reader
 # in the meta line. Not markup inside the title: other readers of this page
@@ -1758,7 +1791,7 @@ def _pin_button(artifact_id: str, pinned: bool) -> str:
         f' action="/a/{ident}/pin">'
         f'<input type="hidden" name="pinned" value="{"0" if pinned else "1"}">'
         f'<button type="submit" aria-label="{label}" title="{hint}">'
-        f"{_icon('pin')}</button></form>"
+        f"{_icon_ref('pin')}</button></form>"
     )
 
 
@@ -1768,6 +1801,7 @@ def _act(
     label: str,
     hidden: dict | None = None,
     danger: bool = False,
+    icon_of=_icon,
 ) -> str:
     """One menu row that POSTs. Uniform with `_go` below -- same height, same
     padding, same icon slot. `danger` is the red one, and there is only ever
@@ -1779,13 +1813,13 @@ def _act(
     cls = "mrow danger" if danger else "mrow"
     return (
         f'<form method="post" action="{action}">{fields}'
-        f'<button class="{cls}" type="submit">{_icon(icon)}{label}</button></form>'
+        f'<button class="{cls}" type="submit">{icon_of(icon)}{label}</button></form>'
     )
 
 
-def _go(href: str, icon: str, label: str, extra: str = "") -> str:
+def _go(href: str, icon: str, label: str, extra: str = "", icon_of=_icon) -> str:
     """One menu row that navigates."""
-    return f'<a class="mrow{extra}" href="{href}">{_icon(icon)}{label}</a>'
+    return f'<a class="mrow{extra}" href="{href}">{icon_of(icon)}{label}</a>'
 
 
 def _tile_menu(
@@ -1818,23 +1852,25 @@ def _tile_menu(
     # (`#rename`, `#link`), which is the same :target mechanism the reference's
     # own rename modal uses and needs no script. A menu is a list of actions;
     # anything that needs typing is not a menu item.
+    act = functools.partial(_act, icon_of=_icon_ref)
+    go = functools.partial(_go, icon_of=_icon_ref)
     rows = [
-        _act(
+        act(
             f"/a/{ident}/pin",
             "pin",
             "Unpin" if pinned else "Pin to the front",
             {"pinned": "0" if pinned else "1"},
         ),
-        _go(f"/a/{ident}#rename", "rename", "Rename"),
-        _act(f"/a/{ident}/duplicate", "copy", "Duplicate"),
-        _go(f"/a/{ident}#link", "link", "Copy link"),
+        go(f"/a/{ident}#rename", "rename", "Rename"),
+        act(f"/a/{ident}/duplicate", "copy", "Duplicate"),
+        go(f"/a/{ident}#link", "link", "Copy link"),
         # Folders (docs/agent/specs/2026-11-02-folders-design.md 3.3). "Move to folder" opens
         # a page of choices (`/a/{id}/folder`), never a list drawn into every tile of a wall.
         # Inside a folder the same menu can take the page straight out.
-        _go(f"/a/{ident}/folder", "all", "Move to folder"),
+        go(f"/a/{ident}/folder", "all", "Move to folder"),
         *(
             [
-                _act(
+                act(
                     f"/a/{ident}/folder",
                     "unarchive",
                     "Take out of folder",
@@ -1851,7 +1887,7 @@ def _tile_menu(
         # backwards, and Jeremy said so. (Kept out of the short list for about
         # an hour, with a test asserting its absence. The test is now the
         # other way round.)
-        _act(
+        act(
             f"/a/{ident}/archive",
             "unarchive" if archived else "archive",
             "Unarchive" if archived else "Archive",
@@ -1859,7 +1895,7 @@ def _tile_menu(
         ),
         (
             '<div class="mdanger">'
-            + _act(f"/a/{ident}/delete", "trash", "Delete", danger=True)
+            + act(f"/a/{ident}/delete", "trash", "Delete", danger=True)
             + "</div>"
         ),
     ]
@@ -5156,6 +5192,26 @@ def _shell(
     )
 
 
+def _compressed_html(request: Request, document: str) -> Response:
+    """The wall's document, gzipped when the reader accepts it (runcove-5t3oj.212).
+
+    Two hundred tiles repeat the same markup and compress about fifteen to one. Only the
+    wall is compressed: it holds no secret a reader of the bytes could guess at (page ids,
+    titles and the viewer's own search words), where a page's share token would make
+    compression-length games (BREACH) a question. `Vary` always, so a cache never serves
+    the packed bytes to a reader who did not ask for them."""
+    headers = {**gallery_headers(), "vary": "Accept-Encoding"}
+    raw = document.encode("utf-8")
+    accepted = {
+        part.split(";")[0].strip().lower()
+        for part in request.headers.get("accept-encoding", "").split(",")
+    }
+    if "gzip" in accepted and len(raw) > 1024:
+        headers["content-encoding"] = "gzip"
+        raw = gzip.compress(raw, compresslevel=6, mtime=0)
+    return Response(raw, media_type="text/html; charset=utf-8", headers=headers)
+
+
 def _same_origin_write(request: Request) -> None:
     """The one CSRF guard this app needs, and (per the MVP's "no JavaScript, no CSP
     change" rule) the only kind it CAN have: there is no script here to mint or check
@@ -6808,7 +6864,7 @@ def gallery_router(db: Database) -> APIRouter:
             # origin, so every one is escaped here. `describe` strips tags but
             # makes no claim to produce safe markup -- it returns plain text and
             # escaping is this caller's job, as it is for the title.
-            about = text_module.describe(body or "")
+            about = "" if has_thumb else text_module.describe(body or "")
             # The picture leads when there is one, because recognising a board
             # by its shape is the whole reason he asked for a wall. Everything
             # below it stays: a thumbnail at tile size is recognisable, not
@@ -7156,7 +7212,8 @@ def gallery_router(db: Database) -> APIRouter:
             ]
             href = base + "?" + urlencode([*keep, ("older", paged.cursor)])
             main += f'<p class="older"><a href="{escape(href)}" rel="next">Older pages</a></p>'
-        body = main
+        # The sprite the tiles' `<use>` icons point at, once, when any tile drew one.
+        body = _icon_sprite() + main if 'href="#i-' in main else main
         if selecting:
             keep = {
                 k: v
@@ -7180,35 +7237,33 @@ def gallery_router(db: Database) -> APIRouter:
             visible = archived_pages
         elif active not in ("deleted",):
             visible += 0 if later else folder_pages - len(folder_items)
-        response = HTMLResponse(
-            _shell(
-                in_folder[1] if in_folder else "Ream",
-                body,
-                meta_html=_wall_meta(
-                    waiting_total, inbox.label(*inbox.count(db, person=person))
-                ),
-                controls=_controls_row(
-                    view,
-                    query,
-                    active,
-                    waiting_total,
-                    pinned_total,
-                    visible,
-                    len(deleted_rows),
-                    agents,
-                    chosen_agent,
-                    0 if in_folder else archived_pages,
-                    base,
-                    _select_toggle(request, selecting, active),
-                    in_folder[1] if in_folder else "",
-                ),
-                # Inside a folder the way back is the labelled pill every other index
-                # page has: "All" there means all of THIS folder, and is no way out
-                # (Jeremy, 3 Nov 2026: "no real obvious way to get back").
-                home=bool(in_folder),
+        document = _shell(
+            in_folder[1] if in_folder else "Ream",
+            body,
+            meta_html=_wall_meta(
+                waiting_total, inbox.label(*inbox.count(db, person=person))
             ),
-            headers=gallery_headers(),
+            controls=_controls_row(
+                view,
+                query,
+                active,
+                waiting_total,
+                pinned_total,
+                visible,
+                len(deleted_rows),
+                agents,
+                chosen_agent,
+                0 if in_folder else archived_pages,
+                base,
+                _select_toggle(request, selecting, active),
+                in_folder[1] if in_folder else "",
+            ),
+            # Inside a folder the way back is the labelled pill every other index
+            # page has: "All" there means all of THIS folder, and is no way out
+            # (Jeremy, 3 Nov 2026: "no real obvious way to get back").
+            home=bool(in_folder),
         )
+        response = _compressed_html(request, document)
         # Remember the choice only when he MADE one. Writing the cookie on
         # every load would mean the first visit silently pins a default, and a
         # shared link carrying ?view=list would change what the recipient sees
