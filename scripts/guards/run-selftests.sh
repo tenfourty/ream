@@ -148,6 +148,7 @@ run "ggshield-gate --selftest"          scripts/guards/ggshield-gate.sh --selfte
 fi
 if in_part rest; then
 run "no-environ-guard --selftest"       scripts/guards/no-environ-guard.sh --selftest
+run "ci-image-pins-check --selftest"    scripts/guards/ci-image-pins-check.sh --selftest
 fi
 if in_part runner-guard; then
 run "workflow-runner-guard --selftest"  scripts/guards/workflow-runner-guard.sh --selftest
@@ -158,6 +159,7 @@ if [ "$LIST" -eq 0 ]; then echo; echo "== whole-tree scans (the pre-commit hook 
 run "secret-on-cmdline-guard --tree"    scripts/guards/secret-on-cmdline-guard.sh --tree
 run "no-environ-guard --tree"           scripts/guards/no-environ-guard.sh --tree
 run "workflow-runner-guard (.forgejo + .github workflows)" scripts/guards/workflow-runner-guard.sh
+run "ci-image-pins-check (Dockerfile.ci vs the guard)" scripts/guards/ci-image-pins-check.sh
 
 if [ "$LIST" -eq 0 ]; then echo; echo "== lefthook dispatch =="; fi
 if [ "$SKIP_LEFTHOOK" -eq 1 ]; then

@@ -1,0 +1,39 @@
+# The CI job image (runcove-5t3oj.208): what a test job of .forgejo/workflows/ci.yml and sec.yml
+# needs before its first test, built once instead of installed in every job. Pushed by the `ci-image`
+# job of ci.yml (main only) as git.tenfourty.site/runcove/ream-ci:<first 16 hex of sha256 of this file>;
+# the test jobs name it by digest. It holds no repo code, no secret and no credential.
+#
+# Base: the image docker-light job containers run in today (node:22-bookworm, see the `browser` job
+# of ci.yml), pinned by its manifest-list digest. It carries node (actions/checkout runs inside a
+# job container), git, curl, python3 (the postgres wait loop) and a compiler toolchain. Refresh:
+# change the digest and this file's hash tag changes with it.
+FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
+
+# The same pinned uv as `workflow-runner-guard.sh --install-uv` (UV_VERSION and the two sha256s
+# there). Written twice because a Dockerfile cannot read the script without copying repo code in;
+# `scripts/guards/ci-image-pins-check.sh` (run by run-selftests.sh) fails if the two differ.
+ARG UV_VERSION=0.13.5
+ARG UV_SHA256_X86_64=f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
+ARG UV_SHA256_AARCH64=4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403
+
+# Debian's chromium and the one font set the browser tests expect, as the browser jobs installed them.
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends chromium fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/* \
+ && chromium --version \
+ && test -x /usr/bin/chromium
+
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) arch=x86_64; sum="$UV_SHA256_X86_64" ;; \
+      aarch64) arch=aarch64; sum="$UV_SHA256_AARCH64" ;; \
+      *) echo "no pinned uv for $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    d=$(mktemp -d); \
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$d/uv.tar.gz" \
+      "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$arch-unknown-linux-gnu.tar.gz"; \
+    printf '%s  %s\n' "$sum" "$d/uv.tar.gz" | sha256sum -c --status -; \
+    tar -xzf "$d/uv.tar.gz" -C "$d" --strip-components=1; \
+    install "$d/uv" "$d/uvx" /usr/local/bin/; \
+    rm -rf "$d"; \
+    uv --version
