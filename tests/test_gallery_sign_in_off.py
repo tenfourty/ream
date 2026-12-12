@@ -50,7 +50,9 @@ def test_no_new_header_cookie_or_form_on_a_page(web, db):
         got = web.get(_url(path))
         assert got.status_code == 200, path
         assert "set-cookie" not in got.headers, path
-        assert "vary" not in got.headers, path
+        # the gate adds no Vary on the session cookie; the wall's own Vary: Accept-Encoding
+        # (it is gzipped, runcove-5t3oj.212) is not the gate's
+        assert "cookie" not in got.headers.get("vary", "").lower(), path
         assert "signout" not in got.text and "signin" not in got.text, path
         assert "private, no-store" not in got.headers.get("cache-control", ""), path
     # the profile menu is the bytes it always was
