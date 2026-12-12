@@ -557,8 +557,14 @@ jobs:
       # service, so install the static CLI and wait for the daemon before using it.
       - name: docker cli
         run: |
-          curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-28.3.3.tgz | tar xz -C /tmp
-          install /tmp/docker/docker /usr/local/bin/docker
+          d=$(mktemp -d)
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$d/docker.tgz" \
+            https://download.docker.com/linux/static/stable/x86_64/docker-28.3.3.tgz
+          printf '%s  %s\n' 40c16bcf324f354b382d07e845e6a79e3493fc0c09b252dff9e1a46125589bff "$d/docker.tgz" \
+            | sha256sum -c --status -
+          tar xz -C "$d" -f "$d/docker.tgz"
+          install "$d/docker/docker" /usr/local/bin/docker
+          rm -rf "$d"
           for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done
           docker info >/dev/null
 
