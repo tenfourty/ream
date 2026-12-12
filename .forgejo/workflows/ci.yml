@@ -988,7 +988,7 @@ jobs:
           scripts/guards/ci-image-pins-check.sh
           tag=$(sha256sum Dockerfile.ci | cut -c1-16)
           [ "${#tag}" -eq 16 ] || { echo "no input hash for Dockerfile.ci" >&2; exit 1; }
-          image="git.tenfourty.site/runcove/ream-ci:ci-${tag}"
+          image="git.tenfourty.site/ream-ci/ream-ci:ci-${tag}"
           printf '%s' "$REGISTRY_PASSWORD" | docker login git.tenfourty.site \
             -u artifacts-publisher --password-stdin  # this repo's own push account (package write only)
           if pulled=$(docker pull "$image" 2>&1); then
@@ -1005,6 +1005,6 @@ jobs:
           docker build --network host -f Dockerfile.ci -t "$image" "$ctx"
           docker push "$image"
           digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" \
-            | grep -m1 '^git.tenfourty.site/runcove/ream-ci@sha256:' | cut -d@ -f2)
+            | grep -m1 '^git.tenfourty.site/ream-ci/ream-ci@sha256:' | cut -d@ -f2)
           [ -n "$digest" ] || { echo "no registry digest for $image after the push" >&2; exit 1; }
-          echo "CI-IMAGE image=git.tenfourty.site/runcove/ream-ci:ci-${tag}@${digest}"
+          echo "CI-IMAGE image=git.tenfourty.site/ream-ci/ream-ci:ci-${tag}@${digest}"
