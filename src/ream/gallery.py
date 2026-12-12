@@ -5199,7 +5199,11 @@ def _compressed_html(request: Request, document: str) -> Response:
     wall is compressed: it holds no secret a reader of the bytes could guess at (page ids,
     titles and the viewer's own search words), where a page's share token would make
     compression-length games (BREACH) a question. `Vary` always, so a cache never serves
-    the packed bytes to a reader who did not ask for them."""
+    the packed bytes to a reader who did not ask for them.
+
+    Never pass a document that holds a capability (a read token, share token, image token,
+    csig or nonce): a capability on the wall takes the wall out of compression first, as a
+    page view is (security, 12 Dec 2026; `tests/test_wall_size.py` fails if one appears)."""
     headers = {**gallery_headers(), "vary": "Accept-Encoding"}
     raw = document.encode("utf-8")
     accepted = {

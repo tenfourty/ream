@@ -72,3 +72,26 @@ def test_the_wall_is_gzipped_for_a_reader_that_accepts_it(client):
     assert packed.text == plain.text  # the client undid it: the same wall
     assert int(packed.headers["content-length"]) * 4 < len(plain.content)
     assert "content-security-policy" in packed.headers
+
+
+def test_the_compressed_wall_carries_no_capability(client, db):
+    """The wall is gzipped, so it must never hold a secret (security, 12 Dec 2026): a page's
+    read token or share token on it would make compression-length guessing (BREACH) pay.
+    A capability that has to reach the wall takes the wall out of `_compressed_html` first."""
+    with db.connect() as conn:
+        ids = [r[0] for r in conn.execute("select id from artifact").fetchall()]
+    for artifact_id in ids[:5]:
+        assert store.start_sharing(db, artifact_id)
+    with db.connect() as conn:
+        secrets_ = [
+            r[0] for r in conn.execute("select read_token from artifact").fetchall()
+        ]
+        secrets_ += [
+            r[0] for r in conn.execute("select token from artifact_share").fetchall()
+        ]
+    assert len(secrets_) == N + 5 and all(secrets_)
+    wall = client.get("/", headers={"sec-fetch-site": "same-origin"}).text
+    assert "Page 0" in wall and "Page 1" in wall, "the wall rendered no tiles"
+    for value in secrets_:
+        assert value not in wall
+    assert "?t=" not in wall and "csig" not in wall
