@@ -149,6 +149,7 @@ fi
 if in_part rest; then
 run "no-environ-guard --selftest"       scripts/guards/no-environ-guard.sh --selftest
 run "ci-image-pins-check --selftest"    scripts/guards/ci-image-pins-check.sh --selftest
+run "ci-image-digest-check --selftest"  python3 -I scripts/guards/ci-image-digest-check.py --selftest
 fi
 if in_part runner-guard; then
 run "workflow-runner-guard --selftest"  scripts/guards/workflow-runner-guard.sh --selftest
@@ -160,6 +161,7 @@ run "secret-on-cmdline-guard --tree"    scripts/guards/secret-on-cmdline-guard.s
 run "no-environ-guard --tree"           scripts/guards/no-environ-guard.sh --tree
 run "workflow-runner-guard (.forgejo + .github workflows)" scripts/guards/workflow-runner-guard.sh
 run "ci-image-pins-check (Dockerfile.ci vs the guard)" scripts/guards/ci-image-pins-check.sh
+run "ci-image-digest-check (ci.yml pins one CI image, sec.yml none)" python3 -I scripts/guards/ci-image-digest-check.py
 
 if [ "$LIST" -eq 0 ]; then echo; echo "== lefthook dispatch =="; fi
 if [ "$SKIP_LEFTHOOK" -eq 1 ]; then

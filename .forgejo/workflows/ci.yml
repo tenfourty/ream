@@ -88,6 +88,13 @@ jobs:
     # docker-light, not docker: no docker-in-docker needed, and docker-light has more slots, so
     # tests stop queueing behind every image build (runcove-5t3oj.41).
     runs-on: docker-light
+    # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
+    # from the Dockerfile.ci blob c615b2999ac8 (tag ci-bc480bd9cd6506c6). Same digest in every job (scripts/guards/ci-image-digest-check.py).
+    container:
+      image: git.tenfourty.site/ream-ci/ream-ci@sha256:d99295a710fa65875de15fcc86d0123aea9b43559459e121585c6b9b6bf67d0d
+      credentials:
+        username: ream-ci-registry
+        password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     # A hung job fails here instead of holding a builder for the runner's default of hours.
     # The slowest part (the ggshield-gate selftest) takes ~5 min on a 2-CPU slot; 30 leaves room for the
     # slow runner of 25 Nov 2026 (about 1/10 of contested CPU).
@@ -105,12 +112,6 @@ jobs:
         part: [ggshield, runner-guard, rest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-
-      # A pinned uv release, checked against a sha256 written in the guard script.
-      - name: install uv
-        run: |
-          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - run: uv sync --frozen --all-extras
 
@@ -183,6 +184,13 @@ jobs:
   # the suite jobs, `smoke` is skipped when `prior-pass` says a ci/ run already passed this tree.
   smoke:
     runs-on: docker-light
+    # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
+    # from the Dockerfile.ci blob c615b2999ac8 (tag ci-bc480bd9cd6506c6). Same digest in every job (scripts/guards/ci-image-digest-check.py).
+    container:
+      image: git.tenfourty.site/ream-ci/ream-ci@sha256:d99295a710fa65875de15fcc86d0123aea9b43559459e121585c6b9b6bf67d0d
+      credentials:
+        username: ream-ci-registry
+        password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 20
     needs: prior-pass
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
@@ -190,12 +198,6 @@ jobs:
       REAM_BROWSER: /nonexistent/browser
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-
-      # A pinned uv release, checked against a sha256 written in the guard script.
-      - name: install uv
-        run: |
-          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - run: uv sync --frozen --all-extras
 
@@ -210,6 +212,13 @@ jobs:
     # Postgres service stays: a scaling test may open a database through conftest's fixtures, and starting one
     # here by other means is not available on this runner. Workloads are unchanged.
     runs-on: docker-light
+    # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
+    # from the Dockerfile.ci blob c615b2999ac8 (tag ci-bc480bd9cd6506c6). Same digest in every job (scripts/guards/ci-image-digest-check.py).
+    container:
+      image: git.tenfourty.site/ream-ci/ream-ci@sha256:d99295a710fa65875de15fcc86d0123aea9b43559459e121585c6b9b6bf67d0d
+      credentials:
+        username: ream-ci-registry
+        password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 30
     needs: prior-pass
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
@@ -248,12 +257,6 @@ jobs:
           echo "postgres never became reachable on port 5432" >&2
           exit 1
 
-      # A pinned uv release, checked against a sha256 written in the guard script.
-      - name: install uv
-        run: |
-          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
       - run: uv sync --frozen --all-extras
 
       - name: scaling tests
@@ -277,6 +280,13 @@ jobs:
     # (19 Nov 2026: -9 kills at 5 workers). Each worker has its own database (artifacts_test_<worker>) on this
     # job's one Postgres service. --durations=30 prints the slowest tests.
     runs-on: docker-light
+    # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
+    # from the Dockerfile.ci blob c615b2999ac8 (tag ci-bc480bd9cd6506c6). Same digest in every job (scripts/guards/ci-image-digest-check.py).
+    container:
+      image: git.tenfourty.site/ream-ci/ream-ci@sha256:d99295a710fa65875de15fcc86d0123aea9b43559459e121585c6b9b6bf67d0d
+      credentials:
+        username: ream-ci-registry
+        password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 45
     needs: prior-pass
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
@@ -315,12 +325,6 @@ jobs:
           echo "postgres never became reachable on port 5432" >&2
           exit 1
 
-      # A pinned uv release, checked against a sha256 written in the guard script.
-      - name: install uv
-        run: |
-          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
       - run: uv sync --frozen --all-extras
 
       - name: tests on Postgres
@@ -340,6 +344,13 @@ jobs:
     # 141459: ~355 s then ~315 s a shard of two).
     # No Postgres service: neither step sets PG_TEST_DSN, as before. See `postgres` for how the work is dealt.
     runs-on: docker-light
+    # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
+    # from the Dockerfile.ci blob c615b2999ac8 (tag ci-bc480bd9cd6506c6). Same digest in every job (scripts/guards/ci-image-digest-check.py).
+    container:
+      image: git.tenfourty.site/ream-ci/ream-ci@sha256:d99295a710fa65875de15fcc86d0123aea9b43559459e121585c6b9b6bf67d0d
+      credentials:
+        username: ream-ci-registry
+        password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 45
     needs: prior-pass
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
@@ -355,12 +366,6 @@ jobs:
       REAM_BROWSER: /nonexistent/browser
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-
-      # A pinned uv release, checked against a sha256 written in the guard script.
-      - name: install uv
-        run: |
-          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - run: uv sync --frozen --all-extras
 
@@ -392,6 +397,13 @@ jobs:
   # `test-sqlite` job.
   browser:
     runs-on: docker-light
+    # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
+    # from the Dockerfile.ci blob c615b2999ac8 (tag ci-bc480bd9cd6506c6). Same digest in every job (scripts/guards/ci-image-digest-check.py).
+    container:
+      image: git.tenfourty.site/ream-ci/ream-ci@sha256:d99295a710fa65875de15fcc86d0123aea9b43559459e121585c6b9b6bf67d0d
+      credentials:
+        username: ream-ci-registry
+        password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     # A hung job fails here instead of holding a builder for the runner's default of hours.
     # A shard is ~470 s of test work (a seventh of ~3,270 s, runs 141459 and 140754) plus ~2 min of set-up; 45 leaves room for
     # a slow runner (the whole step took 68 min on one on 8 Dec 2026, main run #1591).
@@ -421,26 +433,10 @@ jobs:
           echo "postgres never became reachable on port 5432" >&2
           exit 1
 
-      # A pinned uv release, checked against a sha256 written in the guard script.
-      - name: install uv
-        run: |
-          scripts/guards/workflow-runner-guard.sh --install-uv "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
       - run: uv sync --frozen --all-extras
 
-      # The browser tests (comments panel, hover cards, thumbnails, shim placement)
-      # skip without a headless browser, and until runcove-5t3oj.81 CI had none, so
-      # they only ever ran on a maintainer's machine. Debian's chromium, as the image
-      # ships it (Dockerfile): the job container is node:22-bookworm and runs as root.
-      # REAM_REQUIRE_BROWSER (below) turns a missing browser into a failure
-      # instead of a skip.
-      - name: install chromium
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends chromium fonts-dejavu-core
-          chromium --version
-          test -x /usr/bin/chromium
+      # The browser tests need REAM_REQUIRE_BROWSER (below): a missing browser fails instead of skipping.
+      # Chromium is in the job image (/usr/bin/chromium).
 
       # The browser tests, serially (-n0) within a shard. With chromium visible to the parallel runs the
       # first CI attempt hung (run 487: four panel tests started at once, none finished, nothing printed
