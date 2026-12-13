@@ -47,6 +47,7 @@ from ream import (
     folders,
     forms_ui,
     frame_pass,
+    history,
     holds,
     image_store,
     images,
@@ -3935,6 +3936,10 @@ def _page_menu(
         f'<form method="post" action="/a/{ident}/duplicate">'
         f'<button class="mrow" type="submit">{_icon("copy")}'
         "Duplicate</button></form>"
+    )
+    # History is never switched off: it is a page of its own, not a thing drawn on this one.
+    rows.append(
+        f'<a class="mrow" href="/a/{ident}/history">{_icon("restore")}History</a>'
     )
     if changes is not None:
         # (the strip is drawn on this page for him, the wall's switch): his own two switches.
@@ -8166,6 +8171,27 @@ def gallery_router(db: Database) -> APIRouter:
         base = rnd.base_version if changes != "0" else None
         return found[0], rnd, base
 
+    def _version_view(
+        artifact_id: str, version: int, live_n: int
+    ) -> tuple[int | None, int | None] | None:
+        """The frame pass for the page view of ONE version from History (runcove-5t3oj.56):
+        `(version to pin, version to mark against)`, or None for a version the page does not
+        have. The live version is the live page (no pin), so it keeps its runtime; an older one
+        is pinned and served inert. Marked against the version before it, when there is one."""
+        with db.connect() as conn:
+            have = {
+                n
+                for (n,) in conn.execute(
+                    "select n from version where artifact_id = %s and n in (%s, %s)"
+                    " and status = 'live'",
+                    (artifact_id, version, max(version - 1, 1)),
+                ).fetchall()
+            }
+        if version not in have:
+            return None
+        base = version - 1 if version > 1 and version - 1 in have else None
+        return (None if version == live_n else version), base
+
     def _bodies(artifact_id: str, ns: list[int]) -> dict[int, str]:
         with db.connect() as conn:
             live = {
@@ -8202,6 +8228,9 @@ def gallery_router(db: Database) -> APIRouter:
         # "Show marks" on the changed-since strip: the marks view (underline and strike-through)
         # of the span from this version to the live one, on any page, not only in a round.
         marks: int | None = Query(None, ge=1, le=10**9),
+        # One version of the page, with its changes marked against the version before it: the
+        # link on each row of History (runcove-5t3oj.56, slice 7).
+        version: int | None = Query(None, ge=1, le=10**9),
         person: people.Person = people.CURRENT,
     ) -> Response:
         # A link a chat app glued punctuation onto: on syntax alone, before any lookup.
@@ -8221,6 +8250,19 @@ def gallery_router(db: Database) -> APIRouter:
             trail = _folder_trail(conn, person.id, artifact_id, row[9]) if row else []
         if row is None:
             raise HTTPException(404, "no such page")
+        # A version from History: the page must be one this person may read (the one
+        # predicate, as History is) and the version one it has; either is the same 404.
+        seen_version = None
+        if version is not None:
+            with db.connect() as conn:
+                may = row[7] is None and access.person_may_read(
+                    conn, person.id, artifact_id
+                )
+            seen_version = (
+                _version_view(artifact_id, version, int(row[5])) if may else None
+            )
+            if seen_version is None:
+                raise HTTPException(404, "no such page")
         # He has opened it: the wall stops calling it unread, and its agent can
         # see that he has (homelab-ij8.103).
         # What he had seen before this visit: a reply under his note is "new"
@@ -8237,10 +8279,14 @@ def gallery_router(db: Database) -> APIRouter:
         # The VERSION he had read before this visit, kept before mark_read moves it: the strip
         # says what changed since then.
         prev_read_version = prev[1] if prev else None
-        store.mark_read(db, artifact_id, person.id)
+        # Looking at an OLDER version in History is not reading the page as it is now: it
+        # records no read and counts no view.
+        older = seen_version is not None and seen_version[0] is not None
+        if not older:
+            store.mark_read(db, artifact_id, person.id)
         # A reader of the page (runcove-5t3oj.158.1): this request's own connections are
         # closed here, and the route is sync, as `pageviews.record` asks. Not a deleted page.
-        if row[7] is None:
+        if row[7] is None and not older:
             pageviews.record(db, artifact_id, pageviews.OWNER, "")
         # Open or answered-but-not-closed decisions: a closed one is the agent
         # saying it no longer needs an answer, so it has nothing left to show
@@ -8309,18 +8355,36 @@ def gallery_router(db: Database) -> APIRouter:
                     ),
                 }
             }
+        # A version from History is marked against the version before it, whatever a review's
+        # own toggle says: the round's changes are then not what the frame shows.
+        if seen_version is not None:
+            changes_from = seen_version[1]
+            for shown_round in (round_view or {}).values():
+                shown_round["on"], shown_round["base"] = False, None
         # THE STRIP (runcove-5t3oj.56, slice 5): what changed since the version he had read
         # before this visit, from the same part diff `/changes` gives agents. A marks view he
         # asked for ("Show marks") is the span from that version, and the strip then stays to
         # turn it off. A page in a round that is already showing its changes keeps those.
         strip_html = ""
         live_now = int(row[5]) if row[5] is not None else None
+        if seen_version is not None:
+            base = seen_version[1]
+            strip_html = history.strip_html(
+                artifact_id,
+                version,
+                live_now,
+                base,
+                changestrip.span(db, artifact_id, base, version)
+                if base is not None
+                else None,
+            )
         marks_view = (
             changestrip.span(db, artifact_id, marks, live_now)
             if row[7] is None
             and live_now is not None
             and changes_from is None
             and marks is not None
+            and seen_version is None
             else None
         )
         if marks_view is not None:
@@ -8328,6 +8392,7 @@ def gallery_router(db: Database) -> APIRouter:
             strip_html = changestrip.strip_html(artifact_id, marks_view, marks_on=True)
         if (
             not strip_html
+            and seen_version is None
             and changes_from is None
             and strip_on
             and row[7] is None
@@ -8410,7 +8475,11 @@ def gallery_router(db: Database) -> APIRouter:
             content_url(
                 artifact_id,
                 frame_pass.mint(
-                    db, artifact_id, changes_from=changes_from, person=person.id
+                    db,
+                    artifact_id,
+                    version=seen_version[0] if seen_version else None,
+                    changes_from=changes_from,
+                    person=person.id,
                 ),
             )
         )
@@ -8537,6 +8606,40 @@ def gallery_router(db: Database) -> APIRouter:
                     },
                 ),
                 scripts='<script src="/connect.js" defer></script>',
+            ),
+            headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.get("/a/{artifact_id}/history", response_class=HTMLResponse)
+    def history_page(
+        artifact_id: str, person: people.Person = people.CURRENT
+    ) -> HTMLResponse:
+        """Each version of a page, newest first: when, who, the note and the parts it changed,
+        and a link to see that version with its changes marked (runcove-5t3oj.56, slice 7). A
+        page this person may not read is the same 404 as one that is not there. Never switched
+        off; read-only; the agent's twin is `GET /api/v1/pages/{id}/versions`."""
+        with db.connect() as conn:
+            row = conn.execute(
+                "select title from artifact where id = %s and deleted_at is null",
+                (artifact_id,),
+            ).fetchone()
+            may = row is not None and access.person_may_read(
+                conn, person.id, artifact_id
+            )
+        if row is None or not may:
+            raise HTTPException(404, "no such page")
+        try:
+            rows = store.history_versions(db, artifact_id)
+        except store.NotFound as exc:
+            raise HTTPException(404, "no such page") from exc
+        return HTMLResponse(
+            _subpage_shell(
+                artifact_id,
+                person,
+                row[0],
+                "History",
+                "History",
+                history.page_html(artifact_id, row[0], rows),
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
@@ -9143,19 +9246,27 @@ def gallery_router(db: Database) -> APIRouter:
     def fresh_frame(
         artifact_id: str,
         changes: str = Query("1", pattern="^(0|1)$"),
+        version: int | None = Query(None, ge=1, le=10**9),
         person: people.Person = people.CURRENT,
     ) -> Response:
         """A new pass for the page in front of him, for gallery.js to re-point a
         frame whose pass was spent (homelab-ij8.101). Behind Authelia like every
         gallery route, and JSON a cross-origin page cannot read. A deleted or
-        unknown page gets 404 and no pass."""
+        unknown page gets 404 and no pass. The page view of one version (History) asks again
+        for that version, marked as before."""
         with db.connect() as conn:
             row = conn.execute(
-                "select 1 from artifact where id = %s and deleted_at is null",
+                "select current_version from artifact where id = %s and deleted_at is null",
                 (artifact_id,),
             ).fetchone()
         if row is None:
             raise HTTPException(404, "no such page")
+        pinned, changes_from = None, _open_round(artifact_id, changes)[2]
+        if version is not None:
+            seen = _version_view(artifact_id, version, int(row[0]))
+            if seen is None:
+                raise HTTPException(404, "no such version")
+            pinned, changes_from = seen
         return Response(
             json.dumps(
                 {
@@ -9164,7 +9275,8 @@ def gallery_router(db: Database) -> APIRouter:
                         frame_pass.mint(
                             db,
                             artifact_id,
-                            changes_from=_open_round(artifact_id, changes)[2],
+                            version=pinned,
+                            changes_from=changes_from,
                             person=person.id,
                         ),
                     )

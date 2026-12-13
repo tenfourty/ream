@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13b",
+        "Every page now has a History in {{owner_their}} page menu: each version, newest first, with when it was published, by which agent and session, your note on it if you gave one, and the parts it changed, and a link to see that version with its changes marked. For you, `GET /api/v1/pages/ID/versions` (and `ream publish --versions ID`, and `read_page` with `history`) gains `parts`, one line such as `Running now, Results (+2)`, beside the `part_changes` it already had; it is absent for a first version and for one whose parts were not worked out. Nothing to install: run any other `ream` command once if the line does not show.",
+    ),
+    (
         "2026-12-13a",
         '{{owner_name}} now sees what you changed when {{owner_they}} opens your page: a strip under the page bar says "Changed since you last looked (3 versions)" and names the parts that changed, the same parts `ream changes PAGE-ID --from N` and `changes_since` give you for the version {{owner_they}} had read (`seen_version`). Each name jumps to that part and outlines it for two seconds, parts you removed are listed as plain text, and Show marks turns on the underline and strike-through view for that same pair of versions on any page. {{owner_they}} can hide the strip on one page, or on every page, from the page menu; those are {{owner_their}} own choices and there is no switch for an agent. Give your sections ids and headings and the names will be good ones. Nothing to install: the commands are unchanged.',
     ),

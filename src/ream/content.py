@@ -1112,8 +1112,11 @@ def create_content_app(db: Database) -> FastAPI:
         # the version he sent back. Diffed on the stored bodies (the stamp is
         # applied after), with the same call and so the same cache as the
         # gallery's card, which shows any fallback reason. Never stored.
+        # A pass for a named older version (the gallery's History, runcove-5t3oj.56) is marked
+        # the same way against the version before it, and stays inert: only the page's own
+        # body is marked, and no runtime is added for it.
         diff_style = ""
-        if spent.changes_from is not None and n is None:
+        if spent.changes_from is not None:
             base = _load(artifact_id, spent.changes_from)
             if base is not None:
                 body, _reason = pagediff.render_changes_safely(base[0], body)
@@ -1134,7 +1137,7 @@ def create_content_app(db: Database) -> FastAPI:
             ]
             shim = SHIM + _viewer_report(missing) + diff_style
         else:
-            shim = INERT_SHIM
+            shim = INERT_SHIM + diff_style
         html = inject(body, shim)
         return HTMLResponse(html, headers=headers_for(live))
 
