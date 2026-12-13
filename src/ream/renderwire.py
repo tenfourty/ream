@@ -93,6 +93,11 @@ class RenderAnswerInvalid(ValueError):
     """A render's answer failed a check. The message is a fixed phrase."""
 
 
+class PdfTooManyPages(RenderAnswerInvalid):
+    """A PDF has more than PDF_MAX_PAGES pages (`validate_pdf`): the one refusal
+    the renderer answers as an outcome (`too_many_pages`), not as a failure."""
+
+
 class RenderRequestInvalid(ValueError):
     """A render request's query failed a check (a 400). A fixed phrase."""
 
@@ -1161,7 +1166,7 @@ def validate_pdf(data: bytes) -> int:
         if _pdf_unescape(found.group(1)) == b"Page":
             pages += 1
             if pages > PDF_MAX_PAGES:
-                raise RenderAnswerInvalid("pdf has too many pages")
+                raise PdfTooManyPages("pdf has too many pages")
     if pages < 1:
         raise RenderAnswerInvalid("pdf has no pages")
     counts = [int(c) for c in _PDF_COUNT.findall(data)]

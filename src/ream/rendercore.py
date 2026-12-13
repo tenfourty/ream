@@ -1045,9 +1045,9 @@ def _pdf_converse(pipe: devtools.Pipe, page_url: str, request, offline: _Offline
         return renderwire.Pdf("pdf_too_big")
     try:
         pages = renderwire.validate_pdf(raw)
-    except renderwire.RenderAnswerInvalid as exc:
-        if "too many pages" in str(exc):
-            return renderwire.Pdf("too_many_pages")
+    except renderwire.PdfTooManyPages:
+        return renderwire.Pdf("too_many_pages")
+    except renderwire.RenderAnswerInvalid:
         raise devtools.CommandFailed("the browser's document is not usable") from None
     return renderwire.Pdf("pdf", raw, pages=pages)
 

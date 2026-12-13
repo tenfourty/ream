@@ -150,6 +150,16 @@ def test_a_pdf_with_no_page_object_is_refused():
         renderwire.validate_pdf(data)
 
 
+def test_too_many_pages_is_its_own_refusal():
+    with pytest.raises(renderwire.PdfTooManyPages):
+        renderwire.validate_pdf(make_pdf(renderwire.PDF_MAX_PAGES + 1))
+    # still a RenderAnswerInvalid for every caller that only asks that
+    assert issubclass(renderwire.PdfTooManyPages, RenderAnswerInvalid)
+    with pytest.raises(RenderAnswerInvalid) as other:
+        renderwire.validate_pdf(make_pdf(1, count=5))
+    assert not isinstance(other.value, renderwire.PdfTooManyPages)
+
+
 def test_too_many_pages_is_refused():
     with pytest.raises(RenderAnswerInvalid):
         renderwire.validate_pdf(make_pdf(renderwire.PDF_MAX_PAGES + 1))
