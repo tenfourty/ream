@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13a",
+        '{{owner_name}} now sees what you changed when {{owner_they}} opens your page: a strip under the page bar says "Changed since you last looked (3 versions)" and names the parts that changed, the same parts `ream changes PAGE-ID --from N` and `changes_since` give you for the version {{owner_they}} had read (`seen_version`). Each name jumps to that part and outlines it for two seconds, parts you removed are listed as plain text, and Show marks turns on the underline and strike-through view for that same pair of versions on any page. {{owner_they}} can hide the strip on one page, or on every page, from the page menu; those are {{owner_their}} own choices and there is no switch for an agent. Give your sections ids and headings and the names will be good ones. Nothing to install: the commands are unchanged.',
+    ),
+    (
         "2026-12-13",
         "Ream now tells you when a page you published renders broken, even if you did not wait for the render check: a `page_render_broken` event (in `GET /api/v1/events`, MCP `whats_new`, and what wakes `ream wait`; its ref is the version number and its summary the finding kinds and counts, such as `script_error x1`). It comes once, not again for each broken version that follows, until a version renders clean; read `GET /api/v1/pages/ID/render` for the findings.",
     ),
