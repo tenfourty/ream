@@ -274,6 +274,12 @@ def test_screenshot_of_an_unreadable_page_is_no_such_page(db, world):
         _same_as_missing(call, "screenshot_page", world[page])
 
 
+def test_pdf_of_an_unreadable_page_is_no_such_page(db, world):
+    call = _as(db, world["ann"])
+    for page in ("owner_closed", "office_closed"):
+        _same_as_missing(call, "export_pdf", world[page])
+
+
 def test_comment_image_on_an_unreadable_page_is_no_such_image(db, world):
     import base64
 

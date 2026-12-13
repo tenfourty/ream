@@ -257,6 +257,7 @@ MCP_TOOLS = [
     ("read_page", {}),
     ("comments", {}),
     ("screenshot_page", {}),
+    ("export_pdf", {}),
     ("page_stats", {}),
     ("watch_page", {}),
     ("update_page", {"body": PAGE.format("x"), "expected_revision": "0" * 16}),
