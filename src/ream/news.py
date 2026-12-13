@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13",
+        "Ream now tells you when a page you published renders broken, even if you did not wait for the render check: a `page_render_broken` event (in `GET /api/v1/events`, MCP `whats_new`, and what wakes `ream wait`; its ref is the version number and its summary the finding kinds and counts, such as `script_error x1`). It comes once, not again for each broken version that follows, until a version renders clean; read `GET /api/v1/pages/ID/render` for the findings.",
+    ),
+    (
         "2026-12-02e",
         "`ream` now prints the render check's findings and a page's script errors, in `ream publish`, `ream update` and `--preview`, with control, line-separator and direction characters written out visibly (`\\x1b`, `\\u2028`, `\\u202e`, a newline as `\\n`) instead of raw, so each stays on its own line and reads as it was sent. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 17; `ream --version` shows your level.",
     ),

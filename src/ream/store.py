@@ -3592,7 +3592,8 @@ def save_render_errors(
     it (runcove-5t3oj.56); left out, they stay unset and read as `unchecked`."""
     if verdict not in (None, "ok", "broken", "unchecked"):
         raise ValueError(f"not a render verdict: {verdict!r}")
-    with db.connect() as conn:
+    emission = None
+    with db.connect() as conn, conn.transaction():
         conn.execute(
             "update version set render_errors = %s, rendered_at = %s,"
             " render_verdict = %s, render_findings = %s"
@@ -3606,6 +3607,63 @@ def save_render_errors(
                 version_n,
             ),
         )
+        if verdict == "broken":
+            emission = _note_render_broken(conn, artifact_id, version_n, findings or [])
+    if emission is not None:
+        emission.fire()
+
+
+_RENDER_FINDING_KINDS = ("script_error", "blank", "missing_file", "too_wide")
+
+
+def _note_render_broken(conn, artifact_id: str, version_n: int, findings: list[dict]):
+    """`page_render_broken` for the page's agent, in the verdict's own transaction. Once per
+    broken version, and for a later one only when the latest version before it that rendered
+    to a verdict (`ok` or `broken`; `unchecked` is skipped) was `ok`, so a page that stays
+    broken is told once. The summary holds finding kinds and counts only, from a fixed list."""
+    page = conn.execute(
+        "select a.agent, v.session from artifact a join version v"
+        " on v.artifact_id = a.id and v.n = %s where a.id = %s",
+        (version_n, artifact_id),
+    ).fetchone()
+    if page is None:
+        return None
+    if conn.execute(
+        "select 1 from event where artifact_id = %s and kind = 'page_render_broken'"
+        " and ref_id = %s",
+        (artifact_id, str(version_n)),
+    ).fetchone():
+        return None
+    earlier = conn.execute(
+        "select render_verdict from version where artifact_id = %s and n < %s"
+        " and render_verdict in ('ok', 'broken') order by n desc limit 1",
+        (artifact_id, version_n),
+    ).fetchone()
+    if earlier is not None and earlier[0] == "broken":
+        return None
+    counts = {k: 0 for k in _RENDER_FINDING_KINDS}
+    for f in findings:
+        if isinstance(f, dict) and f.get("kind") in counts:
+            counts[f["kind"]] += 1
+    named = ", ".join(f"{k} x{n}" for k, n in counts.items() if n)
+    summary = f"version {version_n} rendered broken" + (f": {named}" if named else "")
+    return events.emit(
+        conn,
+        events.Event(
+            kind="page_render_broken",
+            artifact_id=artifact_id,
+            agent=page[0],
+            actor="ream",
+            ref_id=str(version_n),
+            summary=summary,
+            session=page[1],
+            data={
+                "version": version_n,
+                "findings": [k for k, n in counts.items() if n],
+                "counts": {k: n for k, n in counts.items() if n},
+            },
+        ),
+    )
 
 
 def render_report(db: Database, artifact_id: str) -> dict:

@@ -110,6 +110,13 @@ KINDS = (
     # waiter unless the caller asks (`include_watched`). Stored names: never renamed.
     "page_shared",
     "page_readers_changed",
+    # The background render of this agent's page stored the verdict `broken` (13 Dec 2026;
+    # `store.save_render_errors`). ref_id is the version number; the summary names the finding
+    # kinds and their counts, never a finding's detail. Written once for a broken version, and
+    # again only after a version in between rendered `ok` (`unchecked` neither writes nor
+    # resets). In a feed and waking a waiter by default: it is about the agent's own page.
+    # Stored name: never renamed.
+    "page_render_broken",
 )
 
 # The kinds a caller sees only by asking (`include_watched`): the two watching kinds and the two
