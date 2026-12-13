@@ -32,10 +32,12 @@ deployed. It holds only fixes that are not yet out.
    Then push to a public `ci/<name>` branch and land on `main` the usual way. **A public `ci/`
    branch is publication**: the public forge repo mirrors every branch to GitHub, and the branch,
    its CI log and its commits are readable at once. So nothing goes to a public branch before the SHIP.
-5. **Once public and deployed, tell security** in the same thread, for its live retest. Then delete
-   the `sec/<name>` branch from the staging repo (`git push origin --delete sec/<name>`, and
-   `git branch -D sec/<name>` in the working clone) so the repo holds only fixes not yet out. If the
-   forge refuses the deletion (a `sec/*` deletion protection is set), ask homelab to lift it.
+5. **Once public and deployed, tell security** in the same thread, for its live retest. Then ask the
+   homelab maintainer to delete the `sec/<name>` branch, so the repo holds only fixes not yet out. Do not
+   delete it yourself: `sec/**` is protected (push only for `artifacts-maintainer`, no force-push) and this
+   forge cannot let anyone delete a protected branch. Homelab's scripted step
+   `forge-artifacts-sec-access.sh --delete-sec-branches <names>` lifts the rule, deletes only the
+   named branches, restores the rule and reads it back. Then `git branch -D sec/<name>` in the working clone.
 
 ## Wording of anything public
 
