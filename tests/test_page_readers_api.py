@@ -90,6 +90,7 @@ ROUTES = [
     ("GET", "/comments", None),
     ("POST", "/comments", {"body": "hello"}),
     ("GET", "/screenshot", None),
+    ("GET", "/pdf", None),
     ("GET", "/stats", None),
     ("PUT", "/watch", None),
     ("DELETE", "/watch", None),
@@ -135,6 +136,7 @@ READER_OK = {
     "/changes?from=1",
     "/comments",
     "/screenshot",
+    "/pdf",
     "/watch",
     "/decisions",
 }
@@ -217,9 +219,9 @@ def test_a_named_reader_gets_through_only_where_a_reader_may(
         and method != "PATCH"
         and (method, tail) != ("POST", "/decisions")
     ):
-        # (a screenshot needs a renderer: 501 here, never the missing page's 404)
+        # (a screenshot or a PDF needs a renderer: 501 here, never the missing page's 404)
         assert real.status_code < 400 or (
-            tail == "/screenshot" and real.status_code == 501
+            tail in ("/screenshot", "/pdf") and real.status_code == 501
         ), (
             method,
             tail,
