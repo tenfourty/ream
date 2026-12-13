@@ -248,9 +248,27 @@ def test_bytes_inside_a_stream_are_not_read(body):
     assert renderwire.validate_pdf(data) == 1
 
 
-def test_a_stream_is_ended_by_its_length_when_the_body_holds_endstream():
+def test_a_body_that_holds_endstream_before_its_end_is_refused():
+    # A reader that searches for `endstream` would stop inside the body and read the
+    # rest (here /JS) as objects; one that trusts the length would skip it. Refused.
     body = b"/JS endstream /JS more"
     data = with_stream(body, str(len(body)).encode())
+    with pytest.raises(RenderAnswerInvalid, match="ends twice"):
+        renderwire.validate_pdf(data)
+
+
+def test_a_value_position_length_cannot_hide_bytes():
+    # `/Foo /Length 5` is a value the lexer cannot tell from a key; whatever length it
+    # gives, the stream must end at the one `endstream`, so nothing is skipped that a
+    # searching reader would read.
+    hidden = b"ab endstream\n/JS"
+    data = with_stream(
+        hidden, dict_extra=b"/Foo /Length " + str(len(hidden)).encode() + b" "
+    )
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+    clean = b"abcde"
+    data = with_stream(clean, dict_extra=b"/Foo /Length 5 ")
     assert renderwire.validate_pdf(data) == 1
 
 

@@ -1152,7 +1152,9 @@ def _pdf_outside_streams(data: bytes) -> bytes:
     `/Length` is found by the lexer: a name at dictionary depth 1, outside strings,
     comments and arrays, followed by a plain integer that is not the start of an
     indirect reference. A stream whose dictionary has none, more than one, or one
-    that is not so, is refused, and there is no search for another `endstream`.
+    that is not so, is refused, and there is no search for another `endstream`; a body
+    that holds `endstream` before its stated end is refused too, so every reader ends a
+    stream at the same byte.
     Strings stay in what is returned (the `/URI` check reads them).
     Anything else (a string or stream that does not end, a depth below zero, a
     `stream` anywhere else, a lone `>`) is RenderAnswerInvalid. Linear in
@@ -1235,6 +1237,12 @@ def _pdf_outside_streams(data: bytes) -> bytes:
             tail = _PDF_ENDSTREAM.match(data, body + lengths[0])
             if tail is None:
                 raise RenderAnswerInvalid("pdf has a stream that does not end")
+            # No `endstream` inside the body either: then a reader that trusts the
+            # length and one that searches for `endstream` end the stream at the same
+            # byte, and a `/Length` the lexer cannot tell from a value (`/Foo /Length 5`)
+            # cannot steer the skip past bytes another reader would read as objects.
+            if data.find(b"endstream", body, body + lengths[0]) != -1:
+                raise RenderAnswerInvalid("pdf has a stream that ends twice")
             out.append(data[seg:at])
             seg = pos = tail.end()
             closed_at = -1
