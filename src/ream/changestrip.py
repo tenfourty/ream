@@ -154,7 +154,7 @@ def strip_html(
     hide = (
         f'<form method="post" action="/a/{page}/changes-strip">'
         '<input type="hidden" name="state" value="hide">'
-        '<button type="submit" title="Hide this on this page; Show changes in the page menu '
+        '<button type="submit" title="Hide this on this page; Show what changed in the page menu '
         'brings it back">Hide here</button></form>'
     )
     return (
@@ -189,7 +189,7 @@ def menu_rows(
             f'<form method="post" action="/a/{page}/changes-strip">'
             f'<input type="hidden" name="state" value="{"hide" if shown else "show"}">'
             f'<button class="mrow" type="submit">{icon_off if shown else icon_on}'
-            f"{'Hide what changed on this page' if shown else 'Show changes'}</button></form>"
+            f"{'Hide what changed on this page' if shown else 'Show what changed on this page'}</button></form>"
         ),
         (
             f'<form method="post" action="/changes-strip">'

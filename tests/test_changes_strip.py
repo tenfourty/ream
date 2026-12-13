@@ -252,7 +252,9 @@ def test_a_page_hide_is_kept_for_that_page_only_and_show_changes_brings_it_back(
     assert done.status_code == 303
     html = gallery.get(f"/a/{page.id}").text
     assert _strip(html) is None
-    assert "Show changes</button>" in html  # the page menu offers it back
+    assert (
+        "Show what changed on this page</button>" in html
+    )  # the page menu offers it back
     assert _strip(gallery.get(f"/a/{other.id}").text) is not None
     _republish(db, page, V3)
     assert _strip(gallery.get(f"/a/{page.id}").text) is None  # stays hidden until shown
@@ -410,5 +412,21 @@ def test_the_gallery_obeys_only_the_frame_and_the_last_ask():
     start = js.index('d.type!=="artifact-part-at"')
     leg = js[start - 160 : start + 120]
     assert "e.source!==f.contentWindow||e.origin!==o" in leg
-    assert "d.seq!==pseq" in leg
+    assert "!ppend||d.seq!==pseq" in leg  # an answer is taken only to an ask, once
+    assert "Math.abs(q.top)>1e7" in js
     assert "postMessage(m,o)" in js  # asked of the frame's own origin, never "*"
+
+
+def test_a_page_in_an_open_round_with_an_unread_newer_version_shows_only_the_round_list(
+    db, gallery
+):
+    from ream import decisions
+
+    page = store.publish(db, "seat", "Board", V1)
+    gallery.get(f"/a/{page.id}")  # he reads v1
+    review = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    decisions.answer(db, review.id, letter="c", note="redo", by="jeremy")
+    _republish(db, page, V2)  # round 2, unread
+    html = gallery.get(f"/a/{page.id}").text
+    assert "Round 2" in html and "chgstrip chground" in html
+    assert _strip(html) is None

@@ -3508,17 +3508,19 @@ window.addEventListener("message",function(e){try{
 // scrolls at all, outlines the part for two seconds with its own script, and answers where it
 // is (`artifact-part-at`); this page then scrolls to that. Only the answer to the LAST ask
 // counts, and only from this frame and its origin.
-var pseq=0;
+var pseq=0,ppend=false,ptm=0;
 if(document.addEventListener)document.addEventListener("click",function(e){try{
   var a=e.target&&e.target.closest?e.target.closest("a.chgpart"):null;if(!a)return;
-  e.preventDefault();var m={type:"artifact-part-show",seq:++pseq},
+  e.preventDefault();ppend=true;clearTimeout(ptm);ptm=setTimeout(function(){ppend=false},3000);
+  var m={type:"artifact-part-show",seq:++pseq},
     id=a.getAttribute("data-part-id"),lb=a.getAttribute("data-part-label");
   if(id)m.id=id;if(a.getAttribute("data-part-top")==="1")m.top=true;if(lb)m.label=lb;
   f.contentWindow.postMessage(m,o)}catch(x){}});
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
-  if(!d||d.type!=="artifact-part-at"||!fin(d.seq)||d.seq!==pseq)return;
-  var q=d.rect;if(!q||typeof q!=="object"||!fin(q.top)||document.fullscreenElement)return;
+  if(!d||d.type!=="artifact-part-at"||!fin(d.seq)||!ppend||d.seq!==pseq)return;
+  ppend=false;clearTimeout(ptm);
+  var q=d.rect;if(!q||typeof q!=="object"||!fin(q.top)||Math.abs(q.top)>1e7||document.fullscreenElement)return;
   var fr=f.getBoundingClientRect(),y=window.scrollY+fr.top+(vpf()?-barH():q.top-(window.innerHeight||0)/3);
   if(window.scrollTo)window.scrollTo({top:Math.max(0,y),behavior:"smooth"})}catch(x){}});
 // THE COMMENT CONTROL. Pressing it lights comment mode and opens the panel on Open
@@ -8326,6 +8328,7 @@ def gallery_router(db: Database) -> APIRouter:
             strip_html = changestrip.strip_html(artifact_id, marks_view, marks_on=True)
         if (
             not strip_html
+            and changes_from is None
             and strip_on
             and row[7] is None
             and live_now is not None

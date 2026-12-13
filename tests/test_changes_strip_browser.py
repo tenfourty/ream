@@ -214,3 +214,27 @@ def test_show_marks_marks_the_changes_on_a_page_that_is_not_under_review(
         assert not errors, errors
     finally:
         ctx.close()
+
+
+def test_an_unsolicited_reply_from_the_page_does_not_scroll_the_gallery(
+    browser, served, db
+):
+    origin, ident = served
+    _read_v1_then_publish_v2(browser, db, origin, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1200)
+    try:
+        pg.locator("#artifact-changes").wait_for(timeout=10000)
+        pg.frame_locator("#artifact-frame").locator("#results").wait_for(
+            state="attached", timeout=10000
+        )
+        for seq in (0, 1):
+            _frame(pg).evaluate(
+                """(seq) => parent.postMessage({type: 'artifact-part-at', seq: seq,
+                                                rect: {top: 3000}}, '*')""",
+                seq,
+            )
+        pg.wait_for_timeout(600)
+        assert pg.evaluate("() => window.scrollY") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
