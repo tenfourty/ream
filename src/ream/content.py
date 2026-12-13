@@ -1163,9 +1163,16 @@ def create_content_app(db: Database) -> FastAPI:
     # Not linking it stays a supported choice: every shipped template still
     # carries the block inline, because a template's own promise is that you
     # can open the file in a browser with nothing installed and see the page.
-    @app.get("/_shared.css")
-    def shared_css(request: Request) -> Response:
-        css, etag = templates.shared_css()
+    #
+    # A PINNED LOOK: `/_shared.<digest>.css`. The latest address changes under a page
+    # whenever the look does, so a page that wants the look it was made with links the
+    # versioned one. The digest is of the raw file (`sharedcss.digest`), every version is
+    # archived (`templates/_shared/<digest>.css`) and an old address is kept for good,
+    # because published pages link it. An unknown or malformed digest is a plain 404. Not
+    # `immutable`: the install's theme is appended at serve time and may change, so the
+    # body behind one address can too; a day of cache with revalidation is what is safe.
+    def _css_response(request: Request, found, max_age: int) -> Response:
+        css, etag = found
         # Revalidate rather than guess: the ETag is content-derived, so a pod
         # serving new CSS answers a stale conditional with 200 and every other
         # one with an empty 304. Five minutes of cache on top of that keeps a
@@ -1173,12 +1180,23 @@ def create_content_app(db: Database) -> FastAPI:
         headers = {
             "content-type": "text/css; charset=utf-8",
             "etag": etag,
-            "cache-control": "public, max-age=300",
+            "cache-control": f"public, max-age={max_age}",
             **base_headers(),
         }
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
         return Response(css, media_type="text/css; charset=utf-8", headers=headers)
+
+    @app.get("/_shared.css")
+    def shared_css(request: Request) -> Response:
+        return _css_response(request, templates.shared_css(), 300)
+
+    @app.get("/_shared.{digest}.css")
+    def shared_css_version(request: Request, digest: str) -> Response:
+        found = templates.shared_css_version(digest)
+        if found is None:
+            return Response("not found", status_code=404, media_type="text/plain")
+        return _css_response(request, found, 86400)
 
     # A PICTURE ON A COMMENT (pinned comments, slice 3). The only way a reader's
     # browser gets one: this page's own origin, which holds no session of his, never

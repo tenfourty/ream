@@ -29,7 +29,7 @@ import functools
 import hashlib
 from pathlib import Path
 
-from ream import textvars, theme
+from ream import sharedcss, textvars, theme
 
 DIR = Path(__file__).resolve().parent / "templates"
 
@@ -126,9 +126,20 @@ def shared_css() -> tuple[str, str]:
     and cannot change under a running pod. The ETag is content-derived, so a pod serving new CSS
     answers a stale revalidation with 200 and the rest with 304.
     """
-    css = (
-        textvars.render((DIR / "_shared.css").read_text(encoding="utf-8")) + theme.css()
-    )
+    return _served((DIR / "_shared.css").read_text(encoding="utf-8"))
+
+
+def shared_css_version(d: str) -> tuple[str, str] | None:
+    """A pinned version of the shared stylesheet, as `shared_css()` serves the latest: (css, etag),
+    or None when `d` names no version (`sharedcss.raw_for`). The raw text is the archived file's,
+    the words and the install's theme are added at serve time, so the ETag follows them too."""
+    raw = sharedcss.raw_for(d)
+    return None if raw is None else _served(raw)
+
+
+def _served(raw: str) -> tuple[str, str]:
+    """The one render path of a shared stylesheet: the deployment's words, then the theme."""
+    css = textvars.render(raw) + theme.css()
     digest = hashlib.sha256(css.encode("utf-8")).hexdigest()[:16]
     return css, f'"{digest}"'
 

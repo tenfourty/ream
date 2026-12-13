@@ -25,7 +25,12 @@ A deployment that keeps filled-in copies of the templates (a skill directory wit
 its own words in) makes them from these canonical files with its own script; none
 is kept here.
 
-`--check` writes nothing and exits 1 if anything is out of date.
+It then archives the current `_shared.css` as `templates/_shared/<digest>.css` (`ream.sharedcss`),
+the address a page links to keep this look; older archive files are never deleted, because published
+pages link them.
+
+`--check` writes nothing and exits 1 if anything is out of date (a missing or different archive
+file for the current version included).
 """
 
 from __future__ import annotations
@@ -39,9 +44,10 @@ END = "/* ==== shared: end ==== */"
 
 REPO = Path(__file__).resolve().parent.parent
 CANON = REPO / "src" / "ream" / "templates"
+VERSIONS = CANON / "_shared"
 sys.path.insert(0, str(REPO / "src"))
 
-from ream import design
+from ream import design, sharedcss
 
 
 def templates() -> list[Path]:
@@ -103,6 +109,22 @@ def main() -> int:
             else:
                 path.write_text(wanted, encoding="utf-8")
                 written += 1
+
+    # The archive of the current look, a byte copy under its own digest. `shared` is the text
+    # as it stands after the write above (or as it would stand, with --check).
+    wanted_bytes = shared.encode("utf-8")
+    archive = VERSIONS / f"{sharedcss.digest(shared)}.css"
+    have = archive.read_bytes() if archive.exists() else None
+    if have != wanted_bytes:
+        if args.check:
+            stale.append(
+                f"src/ream/templates/_shared/{archive.name}: "
+                + ("missing" if have is None else "differs from _shared.css")
+            )
+        else:
+            VERSIONS.mkdir(exist_ok=True)
+            archive.write_bytes(wanted_bytes)
+            written += 1
 
     if args.check:
         for line in stale:
