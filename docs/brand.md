@@ -81,7 +81,8 @@ another refuses a raw colour or font stack in the gallery's rules.
   the margin, padding and gap steps used ten times or more. Other spacings, positions,
   radii and line heights are left as literals.
 - Pages share the standard set. The pages' own token blocks (`src/ream/templates/_shared.css`,
-  inlined in every template and linked as `/_shared.css`) take `--paper --ink --muted --card
+  linked as `/_shared.css`; every template links the pinned copy and inlines only its floor, the
+  tokens and base rules between the `floor: begin` and `floor: end` lines) take `--paper --ink --muted --card
   --line --accent --accent-soft --accent-ink --ok --now --shadow --display --sans --mono` from
   this table: `scripts/sync-templates.py` writes them in, and `tests/test_theme_pages.py` fails
   if the two disagree. `--wait`, `--bar`, `--bar-soft` and `--rule` are the pages' own. The

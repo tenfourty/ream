@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Splice the shared stylesheet into every template.
+"""Keep every template's shared floor, and its link to the shared stylesheet, in step.
 
-Templates are self-contained files on purpose: an agent opens one in a browser
-with nothing installed, which is the property that makes the reference repo this
-set is modelled on useful at all. That means the shared token block is
-physically repeated in every template, and repeated blocks drift.
-
-So `_shared.css` is the one authoritative copy and this script writes it into
-the region each template marks off:
+A template LINKS the pinned shared stylesheet (`<link rel="stylesheet" href="{{shared_css_href}}">`,
+before its own `<style>`), and keeps inline only a small FLOOR: the design tokens (light and dark)
+and the base rules (`*`, `html`, `body`), so the page is readable if the link fails (opened as a
+local file, say). The floor is the region of `_shared.css` between its `floor: begin` and
+`floor: end` comment lines; this script writes it into the region each template marks off:
 
     /* ==== shared: begin ... ==== */
     ...
@@ -58,7 +56,8 @@ def templates() -> list[Path]:
 
 
 def splice(text: str, shared: str, where: Path) -> str:
-    """Return `text` with the region between the sentinels replaced by `shared`.
+    """Return `text` with the region between the sentinels replaced by `shared`, and the link
+    to the shared sheet present once (inserted before the first `<style>` when missing).
 
     Both sentinels must be present and in order. A file that has lost one fails
     loudly here rather than being silently written with an empty shared block —
@@ -75,7 +74,14 @@ def splice(text: str, shared: str, where: Path) -> str:
         raise SystemExit(f"{where}: shared-end comes before shared-begin")
     head = text[: start + len(BEGIN)]
     tail = text[end:]
-    return f"{head}\n{shared.rstrip(chr(10))}\n{tail}"
+    out = f"{head}\n{shared.rstrip(chr(10))}\n{tail}"
+    if out.count(sharedcss.LINK_TAG) == 0:
+        if out.count("<style>") != 1:
+            raise SystemExit(
+                f"{where}: needs exactly one <style> to put the link before"
+            )
+        out = out.replace("<style>", sharedcss.LINK_TAG + "\n<style>", 1)
+    return out
 
 
 def main() -> int:
@@ -87,6 +93,10 @@ def main() -> int:
 
     current_shared = (CANON / "_shared.css").read_text(encoding="utf-8")
     shared = design.sync_shared_css(current_shared)
+    try:
+        floor = sharedcss.floor(shared)
+    except ValueError as exc:
+        raise SystemExit(f"src/ream/templates/_shared.css: {exc}") from None
     stale: list[str] = []
     written = 0
     if shared != current_shared:
@@ -100,11 +110,11 @@ def main() -> int:
 
     for path in templates():
         current = path.read_text(encoding="utf-8")
-        wanted = splice(current, shared, path)
+        wanted = splice(current, floor, path)
         if current != wanted:
             if args.check:
                 stale.append(
-                    f"{path.relative_to(REPO)}: shared block differs from _shared.css"
+                    f"{path.relative_to(REPO)}: floor or link differs from _shared.css"
                 )
             else:
                 path.write_text(wanted, encoding="utf-8")

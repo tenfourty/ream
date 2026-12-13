@@ -254,7 +254,8 @@ After the restart:
 | The tab icon (`/favicon.svg`) | The icon has a content-hash `ETag`, but a browser keeps it for up to a day before asking, so a tab may show the old one until then. |
 | A published page that links `/_shared.css` | Within 5 minutes, the stylesheet's cache time, then by ETag. |
 | A template an agent fetches to start a page from | At serve time, so a page started from it afterwards has the new look. |
-| A page already published with the shared styles inlined (a template-made page, a markdown page) | **Never.** It keeps the look it had when it was made; only a new publish takes the new theme. |
+| A page made from a template (it links the pinned `/_shared.<version>.css` and inlines the floor, the tokens and base, with the theme after it) | The linked sheet is served with the theme in force, so the page follows a theme change within the cache time; the inline floor keeps the theme it was made with, and shows only if the link fails. |
+| A page already published with the shared styles inlined (a markdown page, an older template-made page) | **Never.** It keeps the look it had when it was made; only a new publish takes the new theme. |
 | A page that hard-codes its own colours | Never. It is the agent's page, not the theme's. |
 | Thumbnails and screenshots | Only what the page's HTML carries; the renderer reads no theme. |
 | Mail and webhooks | Not themed. |

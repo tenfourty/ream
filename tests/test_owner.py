@@ -662,9 +662,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 8 Dec 2026 for theming (runcove-5t3oj.89): one line each pointing at `/_shared.css` and `GET /api/v1/theme`; agent.json did not move.
 # agents.txt re-taken on 13 Dec 2026 for the render-broken event (runcove-5t3oj.56 slice 4: one paragraph in the render-check section names `page_render_broken`); skill.md and agent.json did not move.
 # agents.txt re-taken on 13 Dec 2026 for page history (runcove-5t3oj.56 slice 7: the paragraph on which parts a round changed says `GET /pages/<id>/versions` and `ream publish --versions` give them as `part_changes` and as one line in `parts`); skill.md and agent.json did not move.
+# agents.txt and skill.md re-taken on 13 Dec 2026 for the templates linking the pinned shared sheet (one short paragraph in agents.txt, two lines in skill.md's rules); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "39fcb89c7049869224bc7883d994ae248e9b934f89ac7df47f2f2efd10737f7a",
-    "skill.md": "b81a124092dc22e720bef117ab6d57f2427585237a1f3353ead3201afedc279e",
+    "agents.txt": "4431f6e283b74c2dd4d2f4045fc187977f98a5fb50dcae37df0abd877e510bbd",
+    "skill.md": "6714121ab6a1b0b9fc88cc49f6f441f5ee5d0e0d66b0befc833f745df55e3ccf",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"

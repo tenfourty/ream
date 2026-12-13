@@ -181,6 +181,8 @@ def test_every_template_carries_the_block_once_after_the_shared_block():
             body = templates.body(name)
             assert body.count(block) == 1, name
             assert body.index(templates.SHARED_END) < body.index(block), name
+            # the theme follows the floor's tokens, which are what it overrides
+            assert body.index("--paper:") < body.index(block), name
             assert body.index(block) < body.index("</style>"), name
     # the files on disk are untouched
     assert all(block not in templates.raw(n) for n in templates.names())

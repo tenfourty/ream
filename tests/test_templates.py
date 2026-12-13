@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from ream import csp, stamp
+from ream import csp, sharedcss, stamp, templates
 
 REPO = Path(__file__).resolve().parent.parent
 CANON = REPO / "src" / "ream" / "templates"
@@ -162,8 +162,9 @@ def test_the_gallery_link_opens_a_new_tab(path: Path):
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.stem)
-def test_the_shared_block_is_the_shared_block(path: Path):
-    """Both sentinels present, and the region between them equal to _shared.css.
+def test_the_shared_block_is_the_floor_of_the_shared_sheet(path: Path):
+    """Both sentinels present, and the region between them equal to the floor of _shared.css
+    (what `scripts/sync-templates.py` writes: tokens and base rules, not the whole sheet).
 
     Asserting the markers FIRST is the point: a file that had lost one would
     otherwise contribute an empty region, and an all-empty comparison passes.
@@ -174,12 +175,59 @@ def test_the_shared_block_is_the_shared_block(path: Path):
     start = body.index(BEGIN) + len(BEGIN)
     end = body.index(END)
     assert end > start, f"{path.name}: the sentinels are in the wrong order"
-    assert body[start:end].strip("\n") == SHARED.read_text(encoding="utf-8").strip(
-        "\n"
-    ), (
-        f"{path.name}: the shared block has drifted from _shared.css — "
+    floor = sharedcss.floor(SHARED.read_text(encoding="utf-8"))
+    assert floor.strip(), "the floor is empty"
+    assert body[start:end].strip("\n") == floor.strip("\n"), (
+        f"{path.name}: the floor has drifted from _shared.css — "
         "run scripts/sync-templates.py"
     )
+
+
+def test_the_floor_is_small_and_holds_the_tokens_and_the_base():
+    """The floor is a fraction of the sheet, and still carries what makes a page readable
+    without it: both token sets and the body's colours and font."""
+    raw = SHARED.read_text(encoding="utf-8")
+    floor = sharedcss.floor(raw)
+    assert len(floor) < len(raw) / 3
+    for needle in (
+        "--paper:",
+        "--ink:",
+        "prefers-color-scheme:dark",
+        "body{",
+        "var(--paper)",
+    ):
+        assert needle in floor, needle
+    assert ".masthead" not in floor and ".card" not in floor
+
+
+def test_floor_markers_are_required():
+    raw = SHARED.read_text(encoding="utf-8")
+    for bad in (
+        raw.replace("floor: begin", "gone", 1),
+        raw.replace("floor: end", "gone", 1),
+        "",
+    ):
+        with pytest.raises(ValueError):
+            sharedcss.floor(bad)
+
+
+@pytest.mark.parametrize("name", templates.names())
+def test_a_served_template_links_the_current_pinned_sheet_once(name: str):
+    """`{{shared_css_href}}` is filled with the current pinned address, in one link placed
+    before the template's own style; the floor is still inline."""
+    served = templates.body(name)
+    href = sharedcss.href()
+    link = f'<link rel="stylesheet" href="{href}">'
+    assert served.count(link) == 1, name
+    assert len(re.findall(r"/_shared\.[0-9a-f]{16}\.css", served)) == 1, name
+    assert served.index(link) < served.index("<style>"), name
+    assert "{{shared_css_href}}" not in served, name
+    assert served.index(link) < served.index(templates.SHARED_END), name
+
+
+def test_the_link_is_in_every_raw_template_as_the_variable():
+    for path in TEMPLATES:
+        assert _body(path).count(sharedcss.LINK_TAG) == 1, path.name
 
 
 def test_the_sync_script_agrees_that_nothing_is_stale():

@@ -5,6 +5,7 @@
      (src/ream/design.py), written in by scripts/sync-templates.py: change a
      value there, never here. --wait, --bar and --bar-soft are the pages' own;
      --rule is the ink. */
+  /* ==== floor: begin (a template inlines from here to the floor end, so a page stays readable if the sheet cannot be fetched) ==== */
   :root{
     /* ==== design tokens (light): generated from design.py by scripts/sync-templates.py, do not edit ==== */
     --paper:#fcfcfb;
@@ -55,6 +56,7 @@
   html{-webkit-text-size-adjust:100%}
   body{margin:0;background:var(--paper);color:var(--ink);
        font:16px/1.55 var(--sans)}
+  /* ==== floor: end ==== */
   a{color:var(--accent-ink);text-underline-offset:.15em}
   main{max-width:52rem;margin:0 auto;padding:1.8rem 1rem 4rem}
 

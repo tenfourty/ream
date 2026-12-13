@@ -4,8 +4,8 @@ homelab-ij8.69. The templates are files in this package, so the wheel carries
 them and the same bytes reach an agent two ways: a skill directory a deployment
 keeps, and these two routes. A skill directory is a copy of these files with the
 deployment's own words filled in; THESE are the canonical bytes, and
-`scripts/sync-templates.py` keeps their shared stylesheet block in step, guarded by
-a test.
+`scripts/sync-templates.py` keeps their inline floor of the shared stylesheet (tokens and base
+rules) and their link to the pinned sheet (`{{shared_css_href}}`) in step, guarded by a test.
 
 The routes exist because a skill directory is a Claude Code notion. Jeremy's
 brief is that this has to work for "agents anywhere that I give access to", and
@@ -83,7 +83,7 @@ def raw(name: str) -> str:
     return (DIR / f"{name}.html").read_text(encoding="utf-8")
 
 
-# The line that ends the shared block in every template (`scripts/sync-templates.py`).
+# The line that ends the shared floor in every template (`scripts/sync-templates.py`).
 SHARED_END = "/* ==== shared: end ==== */"
 
 
@@ -113,10 +113,9 @@ def shared_css() -> tuple[str, str]:
     project-status template.
 
     The SAME FILE the templates are built from, not a copy: `sync-templates.py`
-    splices this text between each template's `shared:` sentinels, and a test
-    fails if a checked-in template has drifted from it. So a page that links
-    the stylesheet and a page that inlines the block are looking at one source
-    -- which is the only version of this worth having.
+    splices this text's floor (tokens and base rules) between each template's
+    `shared:` sentinels, the templates link the pinned copy of the whole, and a test fails
+    if a checked-in template has drifted from it: one source.
 
     With a theme (`REAM_THEME_FILE`) the theme's token block follows the standard sheet, so a
     page that links this stylesheet takes the install's look within the cache time; with none

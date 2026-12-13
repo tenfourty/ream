@@ -22,10 +22,30 @@ VERSIONS_DIR = TEMPLATES_DIR / "_shared"
 
 _DIGEST = re.compile(r"[0-9a-f]{16}")
 
+# What a template carries inline (the FLOOR: tokens, dark tokens and the base rules, so it reads
+# if the link fails) is the region of `_shared.css` between these two lines; and what it links.
+FLOOR_BEGIN = re.compile(
+    r"^[ \t]*/\* ==== floor: begin\b[^\n]*\*/[ \t]*\n", re.MULTILINE
+)
+FLOOR_END = re.compile(r"^[ \t]*/\* ==== floor: end ==== \*/[ \t]*$", re.MULTILINE)
+LINK_TAG = '<link rel="stylesheet" href="{{shared_css_href}}">'
+
 
 def digest(raw: str) -> str:
     """The version name of a stylesheet's raw text: 16 hex of its sha256."""
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def floor(raw: str) -> str:
+    """The floor of a stylesheet's raw text, without its two marker lines. A text that lacks
+    either marker, or has one twice or out of order, raises ValueError: nothing is ever
+    written as an empty floor."""
+    begins, ends = list(FLOOR_BEGIN.finditer(raw)), list(FLOOR_END.finditer(raw))
+    if len(begins) != 1 or len(ends) != 1 or ends[0].start() < begins[0].end():
+        raise ValueError(
+            "the stylesheet needs one `floor: begin` line, then one `floor: end` line"
+        )
+    return raw[begins[0].end() : ends[0].start()].rstrip("\n")
 
 
 def _current_text() -> str:

@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13c",
+        "The templates (`GET /api/v1/templates/NAME`, MCP `get_template`) now link the shared stylesheet instead of carrying all of it: a `<link>` to the pinned `/_shared.<version>.css` before the template's own `<style>`, and a small inline floor (the colour and font tokens, light and dark, and the base page rules) so the page still reads if the link fails. A page started from one is about 6 KB smaller and keeps the look it was made with; if you start from a template you saved earlier, it still works as it was. Nothing to install.",
+    ),
+    (
         "2026-12-13b",
         "Every page now has a History in {{owner_their}} page menu: each version, newest first, with when it was published, by which agent and session, your note on it if you gave one, and the parts it changed, and a link to see that version with its changes marked. For you, `GET /api/v1/pages/ID/versions` (and `ream publish --versions ID`, and `read_page` with `history`) gains `parts`, one line such as `Running now, Results (+2)`, beside the `part_changes` it already had; it is absent for a first version and for one whose parts were not worked out. Nothing to install: run any other `ream` command once if the line does not show.",
     ),

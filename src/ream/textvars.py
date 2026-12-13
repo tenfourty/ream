@@ -29,6 +29,8 @@ Variables:
     host_suffix     " &middot; <host_label>" for a template's eyebrow, empty when unset
     proxy_notes     a note about the proxy in front, with a space before it; see below
     proxy_hold_note how a proxy treats a held request (a clause)
+    shared_css_href the pinned address of the current shared stylesheet (`sharedcss.href()`,
+                    `/_shared.<16 hex>.css`): the templates link it
 
 The proxy notes come from `REAM_PROXY_NOTES_FILE`: two paragraphs, the first a note on
 what a client of the proxy should know ("Send a User-Agent of your own: ..."), the second the
@@ -46,7 +48,7 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ream import settings
+from ream import settings, sharedcss
 from ream.text import pronoun
 
 _NAME = re.compile(r"\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}")
@@ -245,6 +247,7 @@ def variables(client: bool = False) -> dict[str, str]:
         "host_suffix": f" &middot; {s.host_label}" if s.host_label else "",
         "proxy_notes": f" {notes}" if notes else "",
         "proxy_hold_note": hold or _NO_HOLD_NOTE,
+        "shared_css_href": sharedcss.href(),
     }
 
 
