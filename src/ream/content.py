@@ -1160,6 +1160,11 @@ def create_content_app(db: Database) -> FastAPI:
     # sec-fetch-dest: style and no capability token, because a <link> cannot
     # carry one. Making it token-only would mean no page could ever use it.
     #
+    # RENDERS INLINE A LINKED SHEET: a thumbnail, preview or screenshot is handed an HTML string
+    # with no origin to fetch from, so `sharedinline.inline_shared_for_render` pastes the sheet
+    # these two routes would serve into the copy the renderer gets (thumbs.render_report,
+    # shots.take). Only that copy: what is stored and what is served here keep the link.
+    #
     # Not linking it stays a supported choice: every shipped template still
     # carries the block inline, because a template's own promise is that you
     # can open the file in a browser with nothing installed and see the page.

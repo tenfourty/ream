@@ -32,7 +32,15 @@ import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from ream import rendercore, renderwire, scanslots, settings, stamp, store
+from ream import (
+    rendercore,
+    renderwire,
+    scanslots,
+    settings,
+    sharedinline,
+    stamp,
+    store,
+)
 
 log = logging.getLogger("ream.shots")
 
@@ -166,6 +174,8 @@ def take(
     with one_per_agent(agent):
         # Stamped as a reader would see it, as a render is (`thumbs.render_report`).
         html = stamp.apply(stored.body, datetime.now(UTC))
+        # A linked shared stylesheet is pasted in: a render has no origin to fetch it from.
+        html = sharedinline.inline_shared_for_render(html)
         if url:
             try:
                 shot = renderwire.call_shot(url, html, request)

@@ -19,8 +19,9 @@ only the ones with our CLI. Every office was asked what it needs
 The first `#` heading becomes the masthead title and, when the publisher gives
 none, the page's name. The house look is the shared stylesheet, INLINED, as the
 templates do: a page that only links `/_shared.css` is styled on its own origin
-but plain in its wall thumbnail, in `--preview` and in a fetched copy, because
-those render the body with no origin to load it from. Jeremy's 19 Sep 2026
+and, since `sharedinline` pastes a linked sheet into the copy a render is handed,
+in its wall thumbnail, `--preview` and screenshots too; a fetched copy
+(`read_page`) still has only the link, with no origin to load it from. Jeremy's 19 Sep 2026
 ruling (serve it as a stylesheet) spared agents pasting 150 lines by hand;
 here the service does the pasting, so nobody carries it.
 """
