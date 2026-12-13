@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from ream import (
+    access,
     agents,
     csp,
     events,
@@ -2801,6 +2802,10 @@ def across_seats(
         # agent feeds read it; they never pass a person.
         sql += " and " + addressed_sql("decision.addressed_to")
         params.append(person)
+        # And only on a page this person may read (the owner's clause is empty).
+        reads, reads_params = access.and_reads(person)
+        sql += reads
+        params.extend(reads_params)
     if after is not None:
         sql += _AFTER.format(op=">")
         params.append(after)
@@ -3049,6 +3054,8 @@ def open_counts(db: Database, person: str | None = None) -> tuple[int, int, int]
             " and " + addressed_sql("d.addressed_to", agent_col="a.agent"),
             (person,),
         )
+        reads, reads_params = access.and_reads(person, "a")
+        where, params = where + reads, (*params, *reads_params)
     with db.connect() as conn:
         found = conn.execute(
             "select d.id, d.kind, d.depends_on from decision d"  # noqa: S608 -- fixed text

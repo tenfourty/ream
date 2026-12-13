@@ -28,7 +28,7 @@ offers something better, and a review is already flagged on the wall by its page
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from ream import comments, decisions, folders, partner_in, readside
+from ream import access, comments, decisions, folders, partner_in, readside
 from ream.db import Database
 
 URGENCY_RANK = {"blocking": 0, "by": 1, "when_you_can": 2}
@@ -188,13 +188,14 @@ def _slack_items(db: Database, limit: int) -> tuple[list[Item], bool]:
 
 
 def _reply_items(db: Database, limit: int, person: str) -> tuple[list[Item], bool]:
+    reads, reads_params = access.and_reads(person, "a")
     with db.connect() as conn:
         found = conn.execute(
             "select c.id, c.artifact_id, a.title, a.agent,"
             "       coalesce(nullif(c.session, ''), c.author), c.body, c.created_at"
-            f"{_REPLY_FROM_WHERE}"
+            f"{_REPLY_FROM_WHERE}{reads}"
             " order by c.created_at asc, c.id asc limit %s",
-            (person, person, limit),
+            (person, person, *reads_params, limit),
         ).fetchall()
     return [
         Item(
@@ -251,9 +252,10 @@ def count(
     limit = limit or _LIMIT
     reviews, questions, open_rows = decisions.open_counts(db, person or folders.his())
     me = person or folders.his()
+    reads, reads_params = access.and_reads(me, "a")
     with db.connect() as conn:
         replies = conn.execute(
-            f"select count(*){_REPLY_FROM_WHERE}", (me, me)
+            f"select count(*){_REPLY_FROM_WHERE}{reads}", (me, me, *reads_params)
         ).fetchone()[0]
     slacked = readside.count_waiting(db, limit) if me == folders.his() else 0
     capped = open_rows >= limit or replies >= limit or slacked >= limit

@@ -6482,6 +6482,10 @@ def gallery_router(db: Database) -> APIRouter:
         else:
             scope, extra = "", ()
         found, found_params = "", ()
+        # A person who is not the owner lists only the pages they may read (`access.and_reads`).
+        reads, reads_params = access.and_reads(person, "a")
+        scope += reads
+        extra += reads_params
         # The live version's head and session come from `wall_tile`, never from `version`:
         # a wide row whose body and thumbnail sit before `session`. See `walltile`.
         body_sql = "lower(coalesce(wt.head, ''))"
@@ -6610,6 +6614,7 @@ def gallery_router(db: Database) -> APIRouter:
         """Every page that is in a folder and not binned, one line each, with the folder's
         own fields: the facts a folder tile is made of. Not capped like `_wall`, so a folder
         of a thousand daily digests still counts them all."""
+        reads, reads_params = access.and_reads(person, "a")
         return conn.execute(
             "select f.id, f.title, f.archived_at, a.agent, a.updated_at,"  # noqa: S608
             "       (a.archived_at is not null) as page_archived,"
@@ -6623,8 +6628,9 @@ def gallery_router(db: Database) -> APIRouter:
             "            and d.closed_at is null) as waiting"
             "  from artifact a join folder f on f.id = a.folder_id"
             + _PERSON_JOINS
-            + " where a.deleted_at is null",
-            (person, person, person),
+            + " where a.deleted_at is null"
+            + reads,
+            (person, person, person, *reads_params),
         ).fetchall()
 
     def _folder_items(pages, archived: bool) -> list:
@@ -6787,17 +6793,32 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.get("/", response_class=HTMLResponse)
     def index(request: Request, person: people.Person = people.CURRENT) -> HTMLResponse:
-        return _wall_page(request, person.id)
+        return _wall_page(request, person.id, is_owner=person.is_owner)
 
     @router.get("/f/{folder_id}", response_class=HTMLResponse)
     def open_folder(
         folder_id: str, request: Request, person: people.Person = people.CURRENT
     ) -> HTMLResponse:
         # The opaque id, never the slug: a slug is only unique per owner.
-        return _wall_page(request, person.id, folder_id)
+        return _wall_page(request, person.id, folder_id, is_owner=person.is_owner)
+
+    def _folder_readable(conn, person: str, folder_id: str) -> bool:
+        """Whether `person` may read any page (live or archived) in the folder."""
+        reads, reads_params = access.and_reads(person, "a")
+        return (
+            conn.execute(
+                "select 1 from artifact a where a.folder_id = %s"  # noqa: S608 -- `reads` is access.and_reads' fixed text
+                " and a.deleted_at is null" + reads + " limit 1",
+                (folder_id, *reads_params),
+            ).fetchone()
+            is not None
+        )
 
     def _wall_page(
-        request: Request, person: str, folder_id: str | None = None
+        request: Request,
+        person: str,
+        folder_id: str | None = None,
+        is_owner: bool = False,
     ) -> HTMLResponse:
         query = (request.query_params.get("q") or "").strip()
         needle = query.lower()
@@ -6830,6 +6851,10 @@ def gallery_router(db: Database) -> APIRouter:
                     (folder_id,),
                 ).fetchone()
                 if in_folder is None:
+                    raise HTTPException(404, "no such folder")
+                if not is_owner and not _folder_readable(conn, person, folder_id):
+                    # A folder none of whose pages the person may read says nothing: its
+                    # title is the owner's, and this is the answer of a folder not there.
                     raise HTTPException(404, "no such folder")
                 shelved = in_folder[2] is not None
                 # A shelved folder lists its archived pages; a live one its live pages.
@@ -7113,8 +7138,11 @@ def gallery_router(db: Database) -> APIRouter:
                 "archived",
             )
         )
+        if not is_owner:
+            shown = tuple(t for t in shown if t != "deleted")
         active = chosen if chosen in shown else "all"
-        deleted_rows = [] if in_folder else store.list_deleted(db)
+        # The bin is the owner's alone.
+        deleted_rows = [] if in_folder or not is_owner else store.list_deleted(db)
         if active == "waiting":
             rows = [r for r in rows if r[5]]
         elif active == "pinned":

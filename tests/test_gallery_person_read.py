@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import pathlib
 import textwrap
 
 import pytest
@@ -78,7 +79,10 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("POST", "/a/{artifact_id}/move"): "owner",
     ("POST", "/d/{decision_id}/mode"): "owner",
     ("POST", "/pq/{question_id}/answer"): "owner",
-    ("GET", "/f/{folder_id}"): "exempt: listing filtered under runcove-5t3oj.216",
+    ("GET", "/f/{folder_id}"): (
+        "exempt: a listing, not a page: its SQL is filtered by access.and_reads in "
+        "_wall_fetch and _folder_pages, and a folder with no readable page is a 404"
+    ),
     ("GET", "/f/{folder_id}/rename"): "owner",
     ("POST", "/f/{folder_id}/rename"): "owner",
     ("GET", "/f/{folder_id}/archive"): "owner",
@@ -355,3 +359,200 @@ def test_the_all_pages_drawer_leaves_out_a_page_closed_to_the_person(app, db, pa
     app.dependency_overrides.clear()
     mine = TestClient(app).get(f"/a/{open_}?comments=all").text
     assert "SECRETWORDS" in mine
+
+
+# ---- the list views: the wall, a folder, "older pages", search, the inbox, the bin ----
+
+CLOSED_TITLE = "ClosedSecretTitle"
+OPEN_TITLE = "OpenVisibleTitle"
+
+
+@pytest.fixture()
+def listed(db):
+    """A closed page and an open one, each in its own folder with a question and a comment."""
+    from ream import folders
+
+    out = {}
+    for key, title, can in (
+        ("closed", CLOSED_TITLE, False),
+        ("open", OPEN_TITLE, True),
+    ):
+        pid = store.publish(db, "bot", title, PAGE, agents_can_read=can).id
+        with db.connect() as conn:
+            folders.file_page(
+                conn, pid, people.owner_person().id, f"f-{key}", f"F {title}"
+            )
+            fid = conn.execute(
+                "select folder_id from artifact where id = %s", (pid,)
+            ).fetchone()[0]
+        asked = decisions.ask(
+            db,
+            agent="bot",
+            artifact_id=pid,
+            question=f"question on {title}?",
+            options=[{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+        )
+        with db.connect() as conn:  # addressed to ann, so it is hers to answer
+            conn.execute(
+                "update decision set addressed_to = %s where id = %s",
+                (OTHER.id, asked.id),
+            )
+        decisions.ask(  # one for the page's owner (the wall's owner)
+            db,
+            agent="bot",
+            artifact_id=pid,
+            question=f"owner question on {title}?",
+            options=[{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+        )
+        root = comments.add(
+            db,
+            artifact_id=pid,
+            author_kind="human",
+            author=OTHER.id,
+            body="mine",
+        )
+        comments.add(
+            db,
+            artifact_id=pid,
+            author_kind="agent",
+            author="bot",
+            body=f"reply on {title}",
+            thread_root=root.id,
+            agent="bot",
+        )
+        out[key] = (pid, fid)
+    return out
+
+
+def _mine(app):
+    app.dependency_overrides.clear()
+    return TestClient(app)
+
+
+def test_the_wall_lists_only_what_the_person_may_read(app, listed):
+    for path in (
+        "/",
+        "/?q=closedsecrettitle",
+        "/?q=OpenVisibleTitle",
+        "/?filter=pinned",
+        "/?filter=waiting",
+        "/?filter=archived",
+        "/?filter=deleted",
+        "/?agent=bot",
+    ):
+        r = _as_other(app).get(path)
+        assert r.status_code == 200, path
+        assert CLOSED_TITLE not in r.text, path
+        assert listed["closed"][0] not in r.text, path
+        assert listed["closed"][1] not in r.text, path
+    wall = _as_other(app).get("/")
+    assert OPEN_TITLE in wall.text or "F " + OPEN_TITLE in wall.text
+    owner = _mine(app).get("/").text
+    assert "F " + CLOSED_TITLE in owner and "F " + OPEN_TITLE in owner
+
+
+def test_the_wall_counts_do_not_count_a_closed_page(app, db, listed):
+    # Flat (a search lists pages, not folder tiles): one open page, one waiting question.
+    other = _as_other(app).get("/?agent=bot").text
+    assert OPEN_TITLE in other
+    assert "1 question for you" in other
+    assert "2 question" not in other
+    both = _mine(app).get("/?agent=bot").text
+    assert CLOSED_TITLE in both and OPEN_TITLE in both
+
+
+def test_older_pages_never_reaches_a_closed_page(app, db, listed, monkeypatch):
+    from ream import gallery
+
+    monkeypatch.setattr(gallery, "_WALL_PAGE", 1)
+    for q in ("", "?q=Visible"):
+        got = _as_other(app).get("/" + q)
+        assert CLOSED_TITLE not in got.text
+        got = _as_other(app).get("/?older=zzzz&agent=bot")
+        assert got.status_code in (200, 400)
+        assert CLOSED_TITLE not in got.text
+
+
+def test_a_folder_of_closed_pages_is_a_404_to_the_person(app, listed):
+    closed_folder = listed["closed"][1]
+    open_folder = listed["open"][1]
+    other = _as_other(app)
+    missing = other.get("/f/nofolder0000")
+    got = other.get(f"/f/{closed_folder}")
+    assert got.status_code == 404 == missing.status_code
+    assert CLOSED_TITLE not in got.text
+    ok = other.get(f"/f/{open_folder}")
+    assert ok.status_code == 200 and OPEN_TITLE in ok.text
+    assert _mine(app).get(f"/f/{closed_folder}").status_code == 200
+
+
+def test_a_folder_holding_both_lists_only_the_readable_page(app, db, listed):
+    from ream import folders
+
+    with db.connect() as conn:
+        folders.file_page(
+            conn, listed["closed"][0], people.owner_person().id, "f-open", None
+        )
+    got = _as_other(app).get(f"/f/{listed['open'][1]}")
+    assert got.status_code == 200
+    assert OPEN_TITLE in got.text and CLOSED_TITLE not in got.text
+    both = _mine(app).get(f"/f/{listed['open'][1]}").text
+    assert OPEN_TITLE in both and CLOSED_TITLE in both
+
+
+def test_the_inbox_and_its_count_leave_out_a_closed_page(app, db, listed):
+    from ream import inbox
+
+    rows, _ = inbox.gather(db, person=OTHER.id)
+    pages = {i.artifact_id for i in rows}
+    assert listed["open"][0] in pages and listed["closed"][0] not in pages
+    kinds = {(i.kind, i.artifact_id) for i in rows}
+    assert ("question", listed["open"][0]) in kinds
+    assert ("reply", listed["open"][0]) in kinds
+    total, _ = inbox.count(db, person=OTHER.id)
+    assert total == len(rows)
+    page = _as_other(app).get("/inbox")
+    assert page.status_code == 200
+    assert CLOSED_TITLE not in page.text and OPEN_TITLE in page.text
+    owner_rows, _ = inbox.gather(db, person=people.owner_person().id)
+    assert {i.artifact_id for i in owner_rows if i.kind == "question"} == {
+        listed["open"][0],
+        listed["closed"][0],
+    }
+
+
+def test_the_bin_is_the_owners_alone(app, db, listed):
+    assert store.set_deleted(db, listed["open"][0], True, agent=None)
+    other = _as_other(app).get("/?filter=deleted")
+    assert OPEN_TITLE not in other.text
+    assert OPEN_TITLE in _mine(app).get("/?filter=deleted").text
+
+
+def _called_in(path: str, name: str) -> set[str]:
+    tree = ast.parse(pathlib.Path(path).read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return _calls(ast.unparse(node))
+    raise AssertionError(f"{name} not found in {path}")
+
+
+def test_every_list_query_goes_through_the_read_clause():
+    """The list views read pages for a person without a page id, so the route guard above cannot
+    see them: this names each function whose SQL lists pages and says it asks `and_reads`.
+    A new list view is added here, or its reason for needing none is."""
+    src = pathlib.Path(__file__).resolve().parent.parent / "src" / "ream"
+    for file, fn in (
+        ("gallery.py", "_wall_fetch"),
+        ("gallery.py", "_folder_pages"),
+        ("gallery.py", "_folder_readable"),
+        ("decisions.py", "across_seats"),
+        ("decisions.py", "open_counts"),
+        ("inbox.py", "_reply_items"),
+        ("inbox.py", "count"),
+    ):
+        assert "and_reads" in _called_in(str(src / file), fn), (file, fn)
+
+
+def test_a_search_finds_the_closed_page_for_the_owner_only(app, listed):
+    assert CLOSED_TITLE in _mine(app).get("/?q=closedsecrettitle").text
+    assert CLOSED_TITLE not in _as_other(app).get("/?q=closedsecrettitle").text

@@ -31,6 +31,16 @@ def reads_sql(person: str, table: str = "artifact") -> tuple[str, tuple]:
     return clause, (person, person)
 
 
+def and_reads(person: str, table: str = "artifact") -> tuple[str, tuple]:
+    """`reads_sql` as an extra ` and ...` for a listing that is the person's: ("", ()) for the
+    owner, who reads everything, so the owner's query text and results are unchanged. `table` is
+    the alias the query gives `artifact`."""
+    if person == people.owner_person().id:
+        return "", ()
+    clause, params = reads_sql(person, table)
+    return f" and {clause}", params
+
+
 def page_read_clause(person: people.Person) -> tuple[str, tuple] | None:
     """`reads_sql` over `artifact` for a listing that is not the owner's, or None for the owner
     (who reads everything): what `comments.across_pages(read_clause=)` takes."""

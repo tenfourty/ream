@@ -277,6 +277,13 @@ Every gallery route with an id-like path parameter is classified by `tests/test_
 the owner's own data) or exempt with a reason. A page, comment or decision a person may not read answers
 exactly as one that is not there.
 
+The list views have no page id, so that guard cannot see them. They filter with
+`access.and_reads(person, alias)` (an extra `and ...`, empty for the owner): `_wall_fetch` (the wall,
+a folder, search, "older pages", pinned and waiting, the counts and agent picker), `_folder_pages` (folder
+tiles and their counts), the inbox (`inbox.gather`, `inbox.count`, through `decisions.across_seats`,
+`decisions.open_counts` and the reply query). A folder with no page the person may read is a 404, and the
+bin (`Deleted`) is the owner's alone. `test_every_list_query_goes_through_the_read_clause` names each.
+
 ## Not yet checked
 
 Checked in slice 2: every `page_read` / `human_pref` / `pinned_at` call site (the grep is the list in
