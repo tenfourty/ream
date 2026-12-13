@@ -848,3 +848,380 @@ def call_shot(url: str, html: str, request: ShotRequest) -> Shot:
         return parse_shot_answer(raw)
     except RenderAnswerInvalid:
         raise RenderUnavailable() from None
+
+
+# --- a PDF -------------------------------------------------------------------------
+#
+# A PDF is a page as a reader prints it, made on request (`Page.printToPDF`) and
+# never stored. Over the wire it is its own route, `POST /v1/pdf?paper=&orientation=
+# &theme=`, with the stamped HTML as the body; a renderer that does not know the
+# route answers 404, so an old renderer fails loudly. It answers 200 with JSON:
+#
+#     {"v": 1, "outcome": ..., "pdf_base64": ..., "pages": ...}
+#
+# `outcome` is one of PDF_OUTCOMES (`Pdf.outcome` says what each means). A busy
+# renderer answers 503 with Retry-After, as for a render. `validate_pdf` is fail
+# closed and a tripwire: the control over what a PDF can do is what the renderer
+# does to the page before printing it, not this check.
+
+PDF_PAPERS = ("a4", "letter")
+PDF_ORIENTATIONS = ("portrait", "landscape")
+PDF_THEMES = ("light", "dark")
+# The largest PDF kept, decoded; a larger one is the outcome `pdf_too_big`.
+PDF_MAX_BYTES = 5 * 1024 * 1024
+PDF_BASE64_MAX_CHARS = 4 * ((PDF_MAX_BYTES + 2) // 3)
+# The longest DevTools message the renderer reads a PDF in (the base64 of the most
+# a PDF may be, plus 64 KiB of the rest of the message); a longer one is `pdf_too_big`.
+PDF_MESSAGE_MAX_CHARS = 4 * ((PDF_MAX_BYTES + 64 * 1024 + 2) // 3)
+# The most pages a PDF holds; the browser is asked for one more, and a page past
+# this refuses the request (`too_many_pages`), never a silent cut.
+PDF_MAX_PAGES = 100
+PDF_QUERY_MAX_CHARS = 256
+
+PDF_OUTCOMES = (
+    "pdf",
+    "page_too_big",
+    "pdf_too_big",
+    "too_many_pages",
+    "timeout",
+    "memory",
+    "busy",
+    "no_browser",
+    "failed",
+)
+_PDF_KEYS = frozenset({"v", "outcome", "pdf_base64", "pages"})
+_PDF_QUERY_KEYS = frozenset({"paper", "orientation", "theme"})
+
+# A name's end in PDF syntax: white space and the delimiters.
+_PDF_NAME = re.compile(rb"/([^\s/<>\[\]()%{}]*)")
+_PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
+_PDF_TYPE_PAGE = re.compile(rb"/Type\s*/([^\s/<>\[\]()%{}]*)")
+_PDF_COUNT = re.compile(rb"/Count\s+(-?[0-9]{1,9})(?![0-9])")
+_PDF_URI_OK = re.compile(rb"(?:https?|mailto):", re.IGNORECASE)
+_PDF_TAIL_BYTES = 1024
+_PDF_FORBIDDEN = frozenset(
+    {
+        b"JavaScript",
+        b"JS",
+        b"Launch",
+        b"OpenAction",
+        b"AA",
+        b"EmbeddedFile",
+        b"SubmitForm",
+        b"GoToR",
+        b"XFA",
+        b"Encrypt",
+    }
+)
+_PDF_WHITE = b"\x00\t\n\x0c\r "
+_PDF_ESCAPES = {
+    ord("n"): b"\n",
+    ord("r"): b"\r",
+    ord("t"): b"\t",
+    ord("b"): b"\b",
+    ord("f"): b"\x0c",
+}
+_PDF_HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
+
+
+class PdfRequestInvalid(ValueError):
+    """A PDF's parameters failed a check. `field` names the one at fault; the
+    message is a fixed phrase."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
+
+
+class PdfRequest(tuple):
+    """`(paper, orientation, theme)`, checked (`pdf_request`)."""
+
+    def __new__(cls, paper, orientation, theme):
+        return super().__new__(cls, (paper, orientation, theme))
+
+    paper = property(lambda self: self[0])
+    orientation = property(lambda self: self[1])
+    theme = property(lambda self: self[2])
+
+
+def pdf_request(paper="a4", orientation="portrait", theme="light") -> PdfRequest:
+    """The checked parameters of a PDF, or PdfRequestInvalid naming the field."""
+    if paper not in PDF_PAPERS:
+        raise PdfRequestInvalid("paper", "paper is not a4 or letter")
+    if orientation not in PDF_ORIENTATIONS:
+        raise PdfRequestInvalid(
+            "orientation", "orientation is not portrait or landscape"
+        )
+    if theme not in PDF_THEMES:
+        raise PdfRequestInvalid("theme", "theme is not light or dark")
+    return PdfRequest(paper, orientation, theme)
+
+
+def pdf_query(request: PdfRequest) -> str:
+    """The query string of `POST /v1/pdf` for `request`."""
+    return (
+        f"paper={request.paper}&orientation={request.orientation}&theme={request.theme}"
+    )
+
+
+def parse_pdf_query(query: str | bytes) -> PdfRequest:
+    """The `PdfRequest` a `/v1/pdf` query stands for, or PdfRequestInvalid. An
+    unknown or repeated key is refused, as on `/v1/shot`; all three keys are
+    needed."""
+    if isinstance(query, bytes):
+        try:
+            query = query.decode("ascii")
+        except UnicodeDecodeError:
+            raise PdfRequestInvalid("query", "query is not plain text") from None
+    if not isinstance(query, str) or len(query) > PDF_QUERY_MAX_CHARS:
+        raise PdfRequestInvalid("query", "query is too long")
+    found: dict[str, str] = {}
+    for part in query.split("&") if query else []:
+        key, sep, value = part.partition("=")
+        if not sep:
+            raise PdfRequestInvalid("query", "query has a key with no value")
+        if key not in _PDF_QUERY_KEYS:
+            raise PdfRequestInvalid("query", "query has an unknown key")
+        if key in found:
+            raise PdfRequestInvalid("query", "query repeats a key")
+        found[key] = value
+    if set(found) != _PDF_QUERY_KEYS:
+        raise PdfRequestInvalid("query", "query needs paper, orientation and theme")
+    return pdf_request(found["paper"], found["orientation"], found["theme"])
+
+
+class Pdf(tuple):
+    """What a PDF came to: `(outcome, pdf)`, with the rest as attributes.
+
+    `outcome`, one of PDF_OUTCOMES:
+      * `pdf`: `pdf` is the document, `pages` pages long.
+      * `page_too_big`: the page is over the render limit; no browser ran.
+      * `pdf_too_big`: the document came to more than PDF_MAX_BYTES.
+      * `too_many_pages`: the page prints on more than PDF_MAX_PAGES pages.
+      * `timeout`, `memory`: the browser ran out of time, or past the memory
+        ceiling, and was ended.
+      * `busy`: another render held the browser past the wait.
+      * `no_browser`: there is no browser here.
+      * `failed`: anything else; nothing of what went wrong is passed on.
+    """
+
+    outcome: str
+    pdf: bytes | None
+    pages: int
+
+    def __new__(cls, outcome, pdf=None, *, pages=0):
+        self = super().__new__(cls, (outcome, pdf))
+        self.outcome = outcome
+        self.pdf = pdf
+        self.pages = pages
+        return self
+
+    def __repr__(self) -> str:  # never the document's bytes
+        return f"Pdf({self.outcome!r}, pages={self.pages})"
+
+
+def _pdf_unescape(name: bytes) -> bytes:
+    if b"#" not in name:
+        return name
+    return _PDF_HEX_ESCAPE.sub(lambda m: bytes([int(m.group(1), 16)]), name)
+
+
+def _pdf_names(data: bytes):
+    """Each name in `data`, with `#xx` escapes decoded."""
+    for found in _PDF_NAME.finditer(data):
+        yield found.end(), _pdf_unescape(found.group(1))
+
+
+def _pdf_uri_value(data: bytes, pos: int) -> bytes | None:
+    """The string after `/URI` at `pos`: a literal `( ... )` or a hex `< ... >`,
+    decoded; None when `/URI` is itself a value (`/S /URI`, followed by the next
+    key's name or the dictionary's end); RenderAnswerInvalid for anything else."""
+    n = len(data)
+    while pos < n and data[pos] in _PDF_WHITE:
+        pos += 1
+    if pos >= n:
+        raise RenderAnswerInvalid("pdf has a link that is not a string")
+    if data[pos] == 0x2F or data[pos : pos + 2] == b">>":  # "/", ">>"
+        return None
+    out = bytearray()
+    if data[pos] == 0x28:  # "("
+        depth, pos = 1, pos + 1
+        while pos < n:
+            c = data[pos]
+            pos += 1
+            if c == 0x5C:  # backslash
+                if pos >= n:
+                    break
+                e = data[pos]
+                pos += 1
+                if e in _PDF_ESCAPES:
+                    out += _PDF_ESCAPES[e]
+                elif 0x30 <= e <= 0x37:
+                    digits = bytes([e])
+                    while len(digits) < 3 and pos < n and 0x30 <= data[pos] <= 0x37:
+                        digits += bytes([data[pos]])
+                        pos += 1
+                    out.append(int(digits, 8) & 0xFF)
+                elif e == 0x0D:  # a line break after a backslash is dropped
+                    if pos < n and data[pos] == 0x0A:
+                        pos += 1
+                elif e != 0x0A:
+                    out.append(e)
+            elif c == 0x28:
+                depth += 1
+                out.append(c)
+            elif c == 0x29:
+                depth -= 1
+                if depth == 0:
+                    return bytes(out)
+                out.append(c)
+            else:
+                out.append(c)
+            if len(out) > 8192:
+                raise RenderAnswerInvalid("pdf has a link that is too long")
+        raise RenderAnswerInvalid("pdf has a link that is not a string")
+    if data[pos] == 0x3C and data[pos + 1 : pos + 2] != b"<":  # "<", not "<<"
+        end = data.find(b">", pos, pos + 16384)
+        if end < 0:
+            raise RenderAnswerInvalid("pdf has a link that is not a string")
+        digits = bytes(c for c in data[pos + 1 : end] if c not in _PDF_WHITE)
+        if any(c not in _PDF_HEX_DIGITS for c in digits):
+            raise RenderAnswerInvalid("pdf has a link that is not a string")
+        if len(digits) % 2:
+            digits += b"0"
+        return bytes.fromhex(digits.decode("ascii"))
+    raise RenderAnswerInvalid("pdf has a link that is not a string")
+
+
+def validate_pdf(data: bytes) -> int:
+    """The number of pages of `data` if it is a PDF this service will pass on, else
+    RenderAnswerInvalid. Fail closed: a `%PDF-1.` header and a `%%EOF` in the last
+    KiB; at most PDF_MAX_BYTES; a page count from the `/Type /Page` objects (not
+    `/Pages`) of at least 1 and at most PDF_MAX_PAGES, and equal to the largest
+    `/Count` there is (which must exist); none of the names `/JavaScript`, `/JS`,
+    `/Launch`, `/OpenAction`, `/AA`, `/EmbeddedFile`, `/SubmitForm`, `/GoToR`,
+    `/XFA`, `/Encrypt` (read with `#xx` escapes decoded); and every `/URI` a string
+    that starts `http:`, `https:` or `mailto:`. A tripwire over the whole file,
+    streams included, not a parser: what a PDF may do is decided before it is
+    printed (the design's Security)."""
+    if not isinstance(data, bytes):
+        raise RenderAnswerInvalid("pdf is not bytes")
+    if len(data) > PDF_MAX_BYTES:
+        raise RenderAnswerInvalid("pdf is over the size limit")
+    if not re.match(rb"%PDF-1\.[0-9]", data):
+        raise RenderAnswerInvalid("pdf is not a PDF")
+    if b"%%EOF" not in data[-_PDF_TAIL_BYTES:]:
+        raise RenderAnswerInvalid("pdf has no end marker")
+    pages = 0
+    for found in _PDF_TYPE_PAGE.finditer(data):
+        if _pdf_unescape(found.group(1)) == b"Page":
+            pages += 1
+            if pages > PDF_MAX_PAGES:
+                raise RenderAnswerInvalid("pdf has too many pages")
+    if pages < 1:
+        raise RenderAnswerInvalid("pdf has no pages")
+    counts = [int(c) for c in _PDF_COUNT.findall(data)]
+    if not counts or max(counts) != pages:
+        raise RenderAnswerInvalid("pdf's page count does not agree with itself")
+    for end, name in _pdf_names(data):
+        if name in _PDF_FORBIDDEN:
+            raise RenderAnswerInvalid("pdf holds a feature that is not allowed")
+        if name == b"URI":
+            uri = _pdf_uri_value(data, end)
+            if uri is not None and not _PDF_URI_OK.match(uri):
+                raise RenderAnswerInvalid("pdf has a link that is not allowed")
+    return pages
+
+
+def check_pdf(pdf: Pdf) -> Pdf:
+    """`pdf` if it holds together (the same rule both sides apply), else
+    RenderAnswerInvalid: a document only with `pdf`, passing `validate_pdf`, of
+    the page count stated."""
+    if not isinstance(pdf, Pdf) or pdf.outcome not in PDF_OUTCOMES:
+        raise RenderAnswerInvalid("pdf has an unknown outcome")
+    if pdf.outcome == "pdf":
+        if not isinstance(pdf.pdf, bytes) or len(pdf.pdf) > PDF_MAX_BYTES:
+            raise RenderAnswerInvalid("pdf is over the size limit")
+        pages = _bounded_int(pdf.pages, 1, PDF_MAX_PAGES, "pdf pages")
+        if validate_pdf(pdf.pdf) != pages:
+            raise RenderAnswerInvalid("pdf's page count is not the one stated")
+        return pdf
+    if pdf.pdf is not None or not _is_int(pdf.pages) or pdf.pages != 0:
+        raise RenderAnswerInvalid("a pdf not made has no document")
+    return pdf
+
+
+def encode_pdf_answer(pdf: Pdf) -> bytes:
+    """The JSON answer for `pdf`, the renderer's side of `parse_pdf_answer`;
+    RenderAnswerInvalid rather than send one the app would refuse."""
+    check_pdf(pdf)
+    encoded = None
+    if pdf.pdf is not None:
+        encoded = binascii.b2a_base64(pdf.pdf, newline=False).decode("ascii")
+    return json.dumps(
+        {
+            "v": WIRE_VERSION,
+            "outcome": pdf.outcome,
+            "pdf_base64": encoded,
+            "pages": pdf.pages,
+        },
+        separators=(",", ":"),
+    ).encode("ascii")
+
+
+def parse_pdf_answer(raw: bytes) -> Pdf:
+    """The `Pdf` a renderer's JSON answer stands for, or RenderAnswerInvalid."""
+    if not isinstance(raw, bytes) or len(raw) > RESPONSE_MAX_BYTES:
+        raise RenderAnswerInvalid("answer is over the size limit")
+    try:
+        answer = json.loads(
+            raw, object_pairs_hook=_no_duplicates, parse_constant=_no_constant
+        )
+    except RenderAnswerInvalid:
+        raise
+    except (ValueError, RecursionError):
+        raise RenderAnswerInvalid("answer is not JSON") from None
+    if not isinstance(answer, dict) or set(answer) != _PDF_KEYS:
+        raise RenderAnswerInvalid("answer does not have exactly its keys")
+    if not _is_int(answer["v"]) or answer["v"] != WIRE_VERSION:
+        raise RenderAnswerInvalid("answer is of an unknown version")
+    if not isinstance(answer["outcome"], str):
+        raise RenderAnswerInvalid("pdf has an unknown outcome")
+    encoded, data = answer["pdf_base64"], None
+    if encoded is not None:
+        if (
+            not isinstance(encoded, str)
+            or len(encoded) > PDF_BASE64_MAX_CHARS
+            or not encoded.isascii()
+        ):
+            raise RenderAnswerInvalid("pdf is over the size limit")
+        try:
+            data = binascii.a2b_base64(encoded.encode("ascii"), strict_mode=True)
+        except binascii.Error:
+            raise RenderAnswerInvalid("pdf is not strict base64") from None
+    return check_pdf(Pdf(answer["outcome"], data, pages=answer["pages"]))
+
+
+def call_pdf(url: str, html: str, request: PdfRequest) -> Pdf:
+    """Make a PDF of `html` (already stamped) on the renderer at `url`, as `call`
+    renders: the same deadline, no redirect, no proxy. A 503 is the outcome `busy`
+    (the caller says so to whoever asked, rather than wait here); anything else
+    short of a 200 whose answer passes `parse_pdf_answer` raises
+    RenderUnavailable."""
+    parts = urlsplit(url)
+    try:
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise RenderUnavailable() from None
+    if parts.scheme != "http" or not host or port is None:
+        raise RenderUnavailable()
+    target = "/v1/pdf?" + pdf_query(request)
+    deadline = time.monotonic() + CALL_DEADLINE_SECONDS
+    try:
+        raw = _post(host, port, target, html.encode("utf-8"), deadline)
+    except _Busy:
+        return Pdf("busy")
+    try:
+        return parse_pdf_answer(raw)
+    except RenderAnswerInvalid:
+        raise RenderUnavailable() from None

@@ -1,0 +1,466 @@
+"""The PDF section of `renderwire`: the query, the answer, `validate_pdf` and the
+app's call. Stdlib only on the code side; the PDFs here are built by hand."""
+
+import base64
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
+
+import pytest
+
+from ream import renderwire
+from ream.renderwire import Pdf, RenderAnswerInvalid
+
+
+def make_pdf(pages=1, extra="", count=None, header=b"%PDF-1.4\n", tail=b"%%EOF\n"):
+    """A small valid PDF of `pages` blank pages, with a real xref. `extra` is put in
+    the catalog's dictionary; `count` overrides the page tree's /Count."""
+    count = pages if count is None else count
+    objects = [
+        f"<< /Type /Catalog /Pages 2 0 R {extra} >>",
+        "<< /Type /Pages /Kids ["
+        + " ".join(f"{3 + i} 0 R" for i in range(pages))
+        + f"] /Count {count} >>",
+    ] + [
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>" for _ in range(pages)
+    ]
+    out = bytearray(header)
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode()
+    start = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{start}\n".encode()
+    return bytes(out) + tail
+
+
+def a_pdf(pages=2, **kw):
+    return Pdf("pdf", make_pdf(pages), pages=pages, **kw)
+
+
+# --- the parameters ------------------------------------------------------------------
+
+
+def test_the_defaults_are_a4_portrait_light():
+    assert tuple(renderwire.pdf_request()) == ("a4", "portrait", "light")
+
+
+@pytest.mark.parametrize(
+    ("kw", "field"),
+    [
+        ({"paper": "a3"}, "paper"),
+        ({"paper": None}, "paper"),
+        ({"orientation": "sideways"}, "orientation"),
+        ({"theme": "sepia"}, "theme"),
+    ],
+)
+def test_a_bad_request_names_its_field(kw, field):
+    with pytest.raises(renderwire.PdfRequestInvalid) as caught:
+        renderwire.pdf_request(**kw)
+    assert caught.value.field == field
+
+
+def test_the_query_goes_there_and_back():
+    for paper in renderwire.PDF_PAPERS:
+        for orientation in renderwire.PDF_ORIENTATIONS:
+            for theme in renderwire.PDF_THEMES:
+                request = renderwire.pdf_request(paper, orientation, theme)
+                query = renderwire.pdf_query(request)
+                assert renderwire.parse_pdf_query(query) == request
+                assert renderwire.parse_pdf_query(query.encode()) == request
+    assert (
+        renderwire.pdf_query(renderwire.pdf_request("letter", "landscape", "dark"))
+        == "paper=letter&orientation=landscape&theme=dark"
+    )
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "paper=a4&orientation=portrait",
+        "paper=a4&orientation=portrait&theme=light&scale=2",
+        "paper=a4&paper=letter&orientation=portrait&theme=light",
+        "paper=a4&orientation=portrait&theme",
+        "paper=a5&orientation=portrait&theme=light",
+        "paper=a4&orientation=portrait&theme=%6Cight",
+        "w=1280&theme=light",
+        "paper=a4&orientation=portrait&theme=light&x=" + "a" * 300,
+        b"paper=a4&orientation=portrait&theme=l\xffght",
+    ],
+)
+def test_a_bad_query_is_refused(query):
+    with pytest.raises(renderwire.PdfRequestInvalid):
+        renderwire.parse_pdf_query(query)
+
+
+@pytest.mark.parametrize("key", ["paper=a4", "orientation=portrait"])
+def test_a_pdf_key_sent_to_the_render_route_is_refused(key):
+    """So a renderer that knows only renders fails loudly on a PDF."""
+    with pytest.raises(renderwire.RenderRequestInvalid):
+        renderwire.parse_request_query(f"w=900&h=640&check=1&{key}")
+
+
+# --- validate_pdf ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("pages", [1, 2, renderwire.PDF_MAX_PAGES])
+def test_a_good_pdf_gives_its_page_count(pages):
+    assert renderwire.validate_pdf(make_pdf(pages)) == pages
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b"hello",
+        b"%PDF-2.0\n" + make_pdf()[9:],
+        b" " + make_pdf(),
+        make_pdf(header=b"%PDF-1.\n"),
+        make_pdf(tail=b""),
+        make_pdf(tail=b"%%EO"),
+        make_pdf(tail=b"%%EOF\n" + b"\n" * 2000),  # the marker is not near the end
+        make_pdf()[:-200],
+        bytearray(make_pdf()),
+        "%PDF-1.4",
+    ],
+)
+def test_a_malformed_pdf_is_refused(data):
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_trailing_bytes_within_the_last_kib_are_allowed():
+    assert renderwire.validate_pdf(make_pdf(tail=b"%%EOF\n" + b"\n" * 500)) == 1
+
+
+def test_pages_is_counted_from_page_objects_not_the_tree():
+    # /Pages objects must not count: one /Pages and one /Page is one page.
+    assert renderwire.validate_pdf(make_pdf(1)) == 1
+
+
+def test_a_pdf_with_no_page_object_is_refused():
+    data = make_pdf(1).replace(b"/Type /Page ", b"/Type /Pagf ")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_too_many_pages_is_refused():
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(renderwire.PDF_MAX_PAGES + 1))
+
+
+@pytest.mark.parametrize("count", [0, 1, 3, 99999])
+def test_a_count_that_disagrees_is_refused(count):
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(2, count=count))
+
+
+def test_a_pdf_with_no_count_is_refused():
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1).replace(b"/Count", b"/Cxunt"))
+
+
+def test_a_hex_escaped_page_type_is_counted_as_a_page():
+    data = make_pdf(2).replace(b"/Type /Page /Parent", b"/Type /P#61ge /Parent")
+    assert renderwire.validate_pdf(data) == 2
+
+
+def test_the_size_cap(monkeypatch):
+    assert renderwire.validate_pdf(make_pdf(1) + b"") == 1
+    monkeypatch.setattr(renderwire, "PDF_MAX_BYTES", len(make_pdf(1)) - 1)
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1))
+
+
+def test_a_pdf_at_the_real_size_cap_passes_and_one_byte_over_does_not():
+    base = make_pdf(1, tail=b"")
+    pad = renderwire.PDF_MAX_BYTES - len(base) - len(b"%%EOF\n")
+    big = base + b"\x00" * pad + b"%%EOF\n"
+    assert len(big) == renderwire.PDF_MAX_BYTES
+    assert renderwire.validate_pdf(big) == 1
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(b"\x00" + big)
+
+
+@pytest.mark.parametrize("name", sorted(n.decode() for n in renderwire._PDF_FORBIDDEN))
+def test_each_forbidden_name_is_refused(name):
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra=f"/{name} 4 0 R"))
+
+
+def test_a_forbidden_name_is_refused_with_a_hex_escape_too():
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra="/J#53 (x)"))
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra="/#4Aava#53cript (x)"))
+
+
+@pytest.mark.parametrize("name", ["JSON", "AAAAAA+Arial", "AAA", "Launcher", "XFAx"])
+def test_a_name_that_only_starts_like_one_is_allowed(name):
+    assert renderwire.validate_pdf(make_pdf(1, extra=f"/{name} 1")) == 1
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "(http://example.com/a?b=(c))",
+        "(https://example.com)",
+        "(HTTPS://EXAMPLE.COM)",
+        "(mailto:a@example.com)",
+        "<68747470733A2F2F6578616D706C652E636F6D>",
+        "(h\\164tps://example.com)",
+        "(https://exa\\\nmple.com)",
+    ],
+)
+def test_an_allowed_uri_passes(uri):
+    assert (
+        renderwire.validate_pdf(make_pdf(1, extra=f"/A << /S /URI /URI {uri} >>")) == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "(javascript:alert(1))",
+        "(file:///etc/passwd)",
+        "(data:text/html,x)",
+        "(ftp://example.com)",
+        "(//example.com)",
+        "(example.com)",
+        "( https://example.com)",
+        "()",
+        "(j\\141vascript:alert(1))",
+        "<6A6176617363726970743A>",
+        "<zz>",
+        "<68747470",
+        "(https://example.com",
+        "4 0 R",
+        "<< /Base (https://x) >>",
+    ],
+)
+def test_a_bad_uri_is_refused(uri):
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra=f"/A << /S /URI /URI {uri} >>"))
+
+
+def test_an_action_type_named_uri_is_not_a_link():
+    # `/S /URI` names the kind of action; the link is the /URI key's string after it.
+    assert renderwire.validate_pdf(make_pdf(1, extra="/A << /S /URI >>")) == 1
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra="/A << /S /URI /URI (ftp://x) >>"))
+
+
+def test_a_hex_escaped_uri_name_is_read_too():
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra="/U#52I (javascript:x)"))
+
+
+def test_a_refusal_never_quotes_the_pdf():
+    target = "javascript:SECRET-TOKEN"
+    with pytest.raises(RenderAnswerInvalid) as caught:
+        renderwire.validate_pdf(make_pdf(1, extra=f"/URI ({target})"))
+    assert "SECRET" not in str(caught.value)
+
+
+# --- check_pdf and the answer ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    [
+        a_pdf(1),
+        a_pdf(2),
+        *(Pdf(o) for o in renderwire.PDF_OUTCOMES if o != "pdf"),
+    ],
+)
+def test_an_answer_goes_there_and_back(pdf):
+    back = renderwire.parse_pdf_answer(renderwire.encode_pdf_answer(pdf))
+    assert (back.outcome, back.pdf, back.pages) == (pdf.outcome, pdf.pdf, pdf.pages)
+
+
+def test_every_outcome_is_covered():
+    assert set(renderwire.PDF_OUTCOMES) == {
+        "pdf",
+        "page_too_big",
+        "pdf_too_big",
+        "too_many_pages",
+        "timeout",
+        "memory",
+        "busy",
+        "no_browser",
+        "failed",
+    }
+
+
+def test_the_answer_has_exactly_these_keys():
+    body = json.loads(renderwire.encode_pdf_answer(a_pdf()))
+    assert set(body) == {"v", "outcome", "pdf_base64", "pages"}
+    assert body["v"] == renderwire.WIRE_VERSION == 1
+    body = json.loads(renderwire.encode_pdf_answer(Pdf("timeout")))
+    assert body == {"v": 1, "outcome": "timeout", "pdf_base64": None, "pages": 0}
+
+
+def test_a_pdf_never_shows_its_bytes():
+    assert "%PDF" not in repr(a_pdf())
+
+
+def answer(**changes) -> bytes:
+    body = json.loads(renderwire.encode_pdf_answer(a_pdf()))
+    body.update(changes)
+    return json.dumps(body).encode()
+
+
+def test_the_message_bound_is_the_pdf_cap_plus_64_kib_of_base64():
+    assert renderwire.PDF_BASE64_MAX_CHARS < renderwire.PDF_MESSAGE_MAX_CHARS
+    assert renderwire.PDF_MESSAGE_MAX_CHARS >= (
+        (renderwire.PDF_MAX_BYTES + 64 * 1024) * 4 // 3
+    )
+    assert renderwire.PDF_MESSAGE_MAX_CHARS * 3 // 4 <= renderwire.RESPONSE_MAX_BYTES
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        answer(outcome="maybe"),
+        answer(outcome="failed"),  # a document with an outcome that has none
+        answer(pages=1),  # not the document's pages
+        answer(pages=0),
+        answer(pages=True),
+        answer(pages=101),
+        answer(v=2),
+        answer(extra=1),
+        answer(pdf_base64="!!!"),
+        answer(pdf_base64=None),
+        answer(pdf_base64=1),
+        json.dumps(
+            {"v": 1, "outcome": "timeout", "pdf_base64": None, "pages": 1}
+        ).encode(),
+        json.dumps(
+            {"v": 1, "outcome": "timeout", "pdf_base64": "JVBERg==", "pages": 0}
+        ).encode(),
+        json.dumps(
+            {"v": 1, "outcome": "pdf", "pdf_base64": "JVBERg==", "pages": 1}
+        ).encode(),
+        b'{"v":1,"v":1,"outcome":"busy","pdf_base64":null,"pages":0}',
+        b'{"v":1,"outcome":"busy","pdf_base64":null,"pages":NaN}',
+        b"[]",
+        b"{",
+        b"",
+    ],
+)
+def test_a_bad_answer_is_refused(raw):
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.parse_pdf_answer(raw)
+
+
+def test_an_answer_whose_document_is_forbidden_is_refused_at_both_ends():
+    bad = Pdf("pdf", make_pdf(1, extra="/OpenAction 4 0 R"), pages=1)
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.encode_pdf_answer(bad)
+
+    raw = answer(
+        pdf_base64=base64.b64encode(bad.pdf).decode("ascii"),
+        pages=1,
+    )
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.parse_pdf_answer(raw)
+
+
+def test_a_document_over_the_limit_is_refused(monkeypatch):
+    monkeypatch.setattr(renderwire, "PDF_MAX_BYTES", 10)
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.check_pdf(a_pdf())
+
+
+def test_base64_over_the_limit_is_refused(monkeypatch):
+    monkeypatch.setattr(renderwire, "PDF_BASE64_MAX_CHARS", 10)
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.parse_pdf_answer(answer())
+
+
+def test_check_pdf_refuses_what_is_not_a_pdf_result():
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.check_pdf(("pdf", b"x"))
+
+
+# --- the app's call ---------------------------------------------------------------------
+
+
+class _Stub(BaseHTTPRequestHandler):
+    status = 200
+    body = b""
+    seen: ClassVar[list] = []
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        type(self).seen.append((self.path, dict(self.headers), self.rfile.read(length)))
+        self.send_response(type(self).status)
+        self.send_header("Content-Length", str(len(type(self).body)))
+        if type(self).status == 503:
+            self.send_header("Retry-After", "1")
+        self.end_headers()
+        self.wfile.write(type(self).body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture()
+def stub():
+    _Stub.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_call_sends_the_request_and_reads_its_answer(stub):
+    pdf = a_pdf(2)
+    _Stub.status, _Stub.body = 200, renderwire.encode_pdf_answer(pdf)
+    request = renderwire.pdf_request("letter", "landscape", "dark")
+    got = renderwire.call_pdf(
+        f"http://127.0.0.1:{stub.server_port}", "<p>é</p>", request
+    )
+    assert (got.outcome, got.pdf, got.pages) == ("pdf", pdf.pdf, 2)
+    path, headers, body = _Stub.seen[0]
+    assert path == "/v1/pdf?paper=letter&orientation=landscape&theme=dark"
+    assert headers["X-Ream-Render"] == "1"
+    assert body == "<p>é</p>".encode()
+
+
+def test_a_busy_renderer_is_the_outcome_busy(stub):
+    _Stub.status, _Stub.body = 503, b"busy\n"
+    got = renderwire.call_pdf(
+        f"http://127.0.0.1:{stub.server_port}", "<p>x</p>", renderwire.pdf_request()
+    )
+    assert got.outcome == "busy"
+    assert len(_Stub.seen) == 1, "not asked again: the caller says busy instead"
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(404, b""), (400, b"query has an unknown key\n"), (200, b"{}"), (302, b"")],
+)
+def test_anything_else_is_unavailable(stub, status, body):
+    _Stub.status, _Stub.body = status, body
+    with pytest.raises(renderwire.RenderUnavailable):
+        renderwire.call_pdf(
+            f"http://127.0.0.1:{stub.server_port}", "<p>x</p>", renderwire.pdf_request()
+        )
+
+
+@pytest.mark.parametrize(
+    "url", ["https://127.0.0.1:1", "http://127.0.0.1", "ftp://x:1", "http://:1"]
+)
+def test_a_renderer_address_that_is_not_host_and_port_is_unavailable(url):
+    with pytest.raises(renderwire.RenderUnavailable):
+        renderwire.call_pdf(url, "<p>x</p>", renderwire.pdf_request())
