@@ -8747,6 +8747,9 @@ def gallery_router(db: Database) -> APIRouter:
             n, request = pdfs.request_from(
                 artifact_id, version, paper, orientation, theme
             )
+            # The person's read, here as on every gallery page route (the guard in
+            # tests/test_gallery_person_read.py looks for it); `pdfs` checks it again.
+            access.require_page_read(db, person, artifact_id)
             if theme is None:
                 with db.connect() as conn:
                     chosen = pagetheme.get(conn, person.id)
