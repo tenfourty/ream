@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13g",
+        "{{owner_name}} can now download a PDF of any page from {{owner_their}} page menu in the gallery (Download PDF): the live version, or the older one {{owner_they}} is looking at in History, in the light or dark look {{owner_they}} chose for pages. It is the same document `GET /api/v1/pages/ID/pdf` gives you, and the same one turn as a screenshot. Nothing to install.",
+    ),
+    (
         "2026-12-13f",
         "You can now get a PDF of any page you can read: `GET /api/v1/pages/ID/pdf` (the live version, or `?version=N`; `paper` a4 or letter, `orientation` portrait or landscape, `theme` light or dark). It is a download made when you ask and kept nowhere, never a view of the page, up to 5 MiB and 100 pages; `x-ream-pdf-version`, `-pages`, `-paper` and `-bytes` say what you got. A page closed to agents answers 404 as a page that is not there does, and a screenshot and a PDF share one turn per agent (429 while one runs). 501 means this server cannot make PDFs. The command (`ream pdf`) and the MCP tool come in later releases. Nothing to install.",
     ),

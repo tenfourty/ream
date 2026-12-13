@@ -2854,19 +2854,7 @@ def agent_router(
         return Response(
             made.pdf,
             media_type="application/pdf",
-            headers={
-                **image_store.SERVE_HEADERS,
-                "content-disposition": made.content_disposition,
-                "cache-control": "private, no-store",
-                **_both_headers(
-                    {
-                        "x-ream-pdf-version": str(made.version),
-                        "x-ream-pdf-pages": str(made.pages),
-                        "x-ream-pdf-paper": made.paper,
-                        "x-ream-pdf-bytes": str(made.bytes),
-                    }
-                ),
-            },
+            headers=pdfs.response_headers(made),
         )
 
     @router.get("/artifacts/{artifact_id}/stats")

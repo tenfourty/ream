@@ -26,10 +26,13 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime
 from urllib.parse import quote
 
 from ream import (
+    access,
     fence,
+    image_store,
     rendercore,
     renderwire,
     scanslots,
@@ -189,17 +192,23 @@ def filename_for(title: str, artifact_id: str, version: int) -> tuple[str, str]:
     )
 
 
-def take(
-    db,
-    agent: str,
-    artifact_id: str,
-    version: int | None,
-    request: renderwire.PdfRequest,
-) -> Made:
-    """The `Made` PDF of a page `agent` may read, or PdfRefused / PdfBusy. A page it
-    may not read answers exactly as "not there". The version printed is the current one
-    unless `version` names another; its stamp is that version's own publication time.
-    The turn (`shots.one_per_agent`) is taken here, whoever wrote the page."""
+@dataclass(frozen=True)
+class Source:
+    """What a reader was let read of a page, ready to print: the version's stored body,
+    its number, the page's title and when that version was published."""
+
+    body: str
+    version: int
+    title: str
+    published_at: datetime
+
+    def __repr__(self) -> str:  # never the page's body
+        return f"Source(version={self.version}, bytes={len(self.body)})"
+
+
+def read_as_agent(db, agent: str, artifact_id: str, version: int | None) -> Source:
+    """The page as `agent` may read it (the current version unless `version` names
+    another), or PdfRefused 404: a page it may not read answers exactly as "not there"."""
     try:
         if version is None:
             stored = store.get_body(db, agent, artifact_id, as_reader=True)
@@ -211,9 +220,82 @@ def take(
             db, agent, artifact_id, stored.version, as_reader=True
         )
     except store.NotFound:
-        raise PdfRefused(
-            404, "no such page" if version is None else "no such page or version"
-        ) from None
+        raise _not_found(version) from None
+    return Source(stored.body, stored.version, title, published_at)
+
+
+def read_as_person(db, person_id: str, artifact_id: str, version: int | None) -> Source:
+    """The page as the gallery's `person_id` may read it (`access.person_may_read`, the
+    one predicate the page view asks), or PdfRefused 404, the same for a page that is
+    not there, one in the trash, one that person may not read and a version the page
+    has not (a version the page view would not show: only a live one)."""
+    with db.connect() as conn:
+        row = conn.execute(
+            "select title, current_version from artifact"
+            " where id = %s and deleted_at is null",
+            (artifact_id,),
+        ).fetchone()
+        if row is None or not access.person_may_read(conn, person_id, artifact_id):
+            raise _not_found(version)
+        title, current = row
+        n = int(current) if version is None else version
+        made = conn.execute(
+            "select created_at from version where artifact_id = %s and n = %s"
+            " and (status = 'live' or n = %s)",
+            (artifact_id, n, int(current)),
+        ).fetchone()
+        if made is None:
+            raise _not_found(version)
+        body = store.version_bodies(conn, artifact_id, [n])[n]
+    return Source(body, n, title, made[0])
+
+
+def _not_found(version: int | None) -> PdfRefused:
+    return PdfRefused(
+        404, "no such page" if version is None else "no such page or version"
+    )
+
+
+def take(
+    db,
+    agent: str,
+    artifact_id: str,
+    version: int | None,
+    request: renderwire.PdfRequest,
+) -> Made:
+    """The `Made` PDF of a page `agent` may read, or PdfRefused / PdfBusy. A page it
+    may not read answers exactly as "not there". The version printed is the current one
+    unless `version` names another; its stamp is that version's own publication time.
+    The turn (`shots.one_per_agent`) is taken here, whoever wrote the page."""
+    return make(
+        read_as_agent(db, agent, artifact_id, version), artifact_id, agent, request
+    )
+
+
+def take_for_person(
+    db,
+    person_id: str,
+    artifact_id: str,
+    version: int | None,
+    request: renderwire.PdfRequest,
+) -> Made:
+    """`take` for a gallery request: the page as the person may read it, and the turn
+    held under `person:<id>` (so it is shared with that person's own other PDF and
+    screenshot, never with an agent's, whose keys are agent names)."""
+    return make(
+        read_as_person(db, person_id, artifact_id, version),
+        artifact_id,
+        f"person:{person_id}",
+        request,
+    )
+
+
+def make(
+    source: Source, artifact_id: str, turn_key: str, request: renderwire.PdfRequest
+) -> Made:
+    """Print what a reader was let read. `turn_key` names whose one turn this is
+    (`shots.one_per_agent`), shared with that key's screenshots."""
+    stored = source
     url = settings.current().renderer_url
     binary = None
     if not url:
@@ -224,11 +306,11 @@ def take(
         raise PdfRefused.of(shots.page_too_big(stored.body))
     with contextlib.ExitStack() as turn:
         try:
-            turn.enter_context(shots.one_per_agent(agent))
+            turn.enter_context(shots.one_per_agent(turn_key))
         except shots.ShotRefused as refused:
             raise PdfRefused(refused.status, IN_FLIGHT, refused.headers) from None
         # Stamped as a reader would see it: with when this version was published.
-        html = stamp.apply(stored.body, published_at)
+        html = stamp.apply(stored.body, stored.published_at)
         # A linked shared stylesheet is pasted in: a render has no origin to fetch it from.
         html = sharedinline.inline_shared_for_render(html)
         if url:
@@ -245,7 +327,7 @@ def take(
         else:
             pdf = rendercore.print_pdf(binary, html, request)
     done = _taken(pdf, stored.body)
-    filename, filename_star = filename_for(title, artifact_id, stored.version)
+    filename, filename_star = filename_for(stored.title, artifact_id, stored.version)
     return Made(
         pdf=done.pdf,
         pages=done.pages,
@@ -256,6 +338,25 @@ def take(
         filename=filename,
         filename_star=filename_star,
     )
+
+
+def response_headers(made: Made) -> dict[str, str]:
+    """The headers every surface that serves the PDF as a download sends: the stored
+    answer's safe set, an attachment named from the title, never cached, and the
+    document's facts under both header spellings (`x-ream-*` and the old `x-artifacts-*`)."""
+    facts = {
+        "x-ream-pdf-version": str(made.version),
+        "x-ream-pdf-pages": str(made.pages),
+        "x-ream-pdf-paper": made.paper,
+        "x-ream-pdf-bytes": str(made.bytes),
+    }
+    return {
+        **image_store.SERVE_HEADERS,
+        "content-disposition": made.content_disposition,
+        "cache-control": "private, no-store",
+        **facts,
+        **{k.replace("x-ream-", "x-artifacts-", 1): v for k, v in facts.items()},
+    }
 
 
 def _unavailable() -> PdfRefused:

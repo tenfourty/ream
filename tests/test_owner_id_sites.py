@@ -164,7 +164,7 @@ OWNER_ONLY_READS = {"/machines", "/connect", "/a/{artifact_id}/readers"}
 READS_THAT_WRITE = {"/a/{artifact_id}", "/a/{artifact_id}/frame"}
 # Reads that are a person's own (read marks, pins, the inbox's unseen replies): they take the
 # request's person (people design, slice 2).
-READS_BY_PERSON = {"/", "/f/{folder_id}", "/inbox"}
+READS_BY_PERSON = {"/", "/f/{folder_id}", "/inbox", "/a/{artifact_id}/pdf"}
 
 
 def test_every_gallery_route_that_writes_names_its_person(db):

@@ -62,9 +62,11 @@ from ream import (
     pagetheme,
     pageviews,
     partner,
+    pdfs,
     people,
     readside,
     rename,
+    renderwire,
     settings,
     sinks,
     stamp,
@@ -1691,6 +1693,7 @@ _ICON = {
     # cannot lift, so this is drawn to match our own icons rather than theirs.
     "comment": '<path d="M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 13 11.5H7.9l-3 2.6a.5.5 0 0 1-.83-.38V11.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5Zm0 1.2a.3.3 0 0 0-.3.3v6c0 .17.13.3.3.3h1.87c.33 0 .6.27.6.6v1.3l2.1-1.77a.6.6 0 0 1 .39-.14H13a.3.3 0 0 0 .3-.3V4a.3.3 0 0 0-.3-.3H3Z"/>',
     "page": '<path d="M4 1.5h5l3 3v10a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-13a.5.5 0 0 1 .5-.5Zm4.6 1.4v2.1h2.1L8.6 2.9ZM5.4 7.4h5.2v1H5.4v-1Zm0 2.3h5.2v1H5.4v-1Zm0 2.3h3.4v1H5.4v-1Z"/>',
+    "download": '<path d="M7.3 2h1.4v6.1l2-2 1 1L8 11 3.3 7.1l1-1 2 2V2ZM2.5 12.8h11v1.3h-11v-1.3Z"/>',
     "link": '<path d="M6.9 9.1a2.9 2.9 0 0 0 4.3.3l1.7-1.7a2.9 2.9 0 0 0-4.1-4.1l-1 1 .9.9 1-1a1.6 1.6 0 0 1 2.3 2.3L10.3 8.5a1.6 1.6 0 0 1-2.4-.2l-1 .8Zm2.2-2.2a2.9 2.9 0 0 0-4.3-.3L3.1 8.3a2.9 2.9 0 0 0 4.1 4.1l1-1-.9-.9-1 1a1.6 1.6 0 0 1-2.3-2.3l1.7-1.7a1.6 1.6 0 0 1 2.4.2l1-.8Z"/>',
 }
 
@@ -3847,6 +3850,25 @@ def _connect_page(
 _MHEAD_SEP = '<span aria-hidden="true"> &middot; </span>'
 
 
+def _pdf_refused(
+    artifact_id: str, status: int, detail, headers: dict[str, str] | None
+) -> HTMLResponse:
+    """The gallery's small answer to a PDF that could not be made: the reason in words, a
+    way back, and the refusal's own status and headers (a Retry-After on busy)."""
+    text = detail.get("detail") if isinstance(detail, dict) else detail
+    body = (
+        '<div class="cx"><section><h2>No PDF</h2>'
+        f"<p>{escape(str(text))}</p>"
+        f'<p><a href="/a/{escape(artifact_id)}">Back to the page</a></p>'
+        "</section></div>"
+    )
+    return HTMLResponse(
+        _shell("No PDF", _CONNECT_CSS + body),
+        status_code=status,
+        headers={**gallery_headers(), "cache-control": "no-store", **(headers or {})},
+    )
+
+
 def _page_menu(
     artifact_id: str,
     title: str,
@@ -3858,6 +3880,7 @@ def _page_menu(
     readers: tuple[str, ...] = (),
     changes: tuple[bool, bool] | None = None,
     page_theme: str | None = None,
+    pdf_href: str | None = None,
 ) -> str:
     """The title's dropdown: what this page is, and what can be done to it.
 
@@ -3957,6 +3980,12 @@ def _page_menu(
     if page_theme is not None:
         # How pages are drawn for him (light, dark, or the device's own): one row that cycles.
         rows.append(pagetheme.menu_row(artifact_id, page_theme, _icon("open")))
+    if pdf_href is not None:
+        # A plain link, so it downloads with scripts off; shown only where PDFs can be made.
+        rows.append(
+            f'<a class="mrow" href="{escape(pdf_href)}">{_icon("download")}'
+            "Download PDF</a>"
+        )
     rows.append(
         f'<a class="mrow" href="/a/{ident}" target="_blank" rel="noopener">'
         f"{_icon('open')}Open in a new tab</a>"
@@ -8565,6 +8594,12 @@ def gallery_router(db: Database) -> APIRouter:
             readers=tuple(store.readers_of(db, artifact_id)) if not row[6] else (),
             changes=(strip_on, wall_is_on),
             page_theme=page_theme_choice,
+            pdf_href=(
+                f"/a/{artifact_id}/pdf"
+                + (f"?version={seen_version[0]}" if older else "")
+                if pdfs.available()
+                else None
+            ),
         )
         return HTMLResponse(
             _shell(
@@ -8690,6 +8725,48 @@ def gallery_router(db: Database) -> APIRouter:
                 history.page_html(artifact_id, row[0], rows),
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.get("/a/{artifact_id}/pdf")
+    def pdf_download(
+        artifact_id: str,
+        version: str | None = None,
+        paper: str | None = None,
+        orientation: str | None = None,
+        theme: str | None = None,
+        person: people.Person = people.CURRENT,
+    ) -> Response:
+        """A PDF of a page this person may read, as the page view shows it: the twin of
+        `GET /api/v1/pages/{id}/pdf`, over the same `pdfs` (runcove-5t3oj.159.3). The
+        parameters are checked before anything is read; a theme not asked for is the
+        person's own page theme (`pagetheme`), light when they follow the device. A page
+        this person may not read is the same 404 as one that is not there. Made on
+        demand, kept nowhere, never a view; the turn is shared with this person's own
+        screenshots. A plain link, so it works with scripts off."""
+        try:
+            n, request = pdfs.request_from(
+                artifact_id, version, paper, orientation, theme
+            )
+            if theme is None:
+                with db.connect() as conn:
+                    chosen = pagetheme.get(conn, person.id)
+                if chosen == "dark":
+                    request = renderwire.pdf_request(
+                        request.paper, request.orientation, chosen
+                    )
+            made = pdfs.take_for_person(db, person.id, artifact_id, n, request)
+        except pdfs.PdfRefused as exc:
+            if exc.status == 404:
+                raise HTTPException(404, "no such page") from None
+            return _pdf_refused(artifact_id, exc.status, exc.detail, exc.headers)
+        except pdfs.PdfBusy as exc:
+            return _pdf_refused(
+                artifact_id, 503, str(exc), {"retry-after": str(exc.retry_after)}
+            )
+        return Response(
+            made.pdf,
+            media_type="application/pdf",
+            headers=pdfs.response_headers(made),
         )
 
     @router.get("/a/{artifact_id}/stats", response_class=HTMLResponse)
