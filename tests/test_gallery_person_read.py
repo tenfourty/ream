@@ -12,12 +12,14 @@ from __future__ import annotations
 import ast
 import inspect
 import pathlib
+import re
 import textwrap
 
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import comments, decisions, people, store
+from ream import access, comments, decisions, people, store
+from ream import db as ream_db
 from ream.app import create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>t</title></head><body>hello</body></html>"
@@ -556,3 +558,99 @@ def test_every_list_query_goes_through_the_read_clause():
 def test_a_search_finds_the_closed_page_for_the_owner_only(app, listed):
     assert CLOSED_TITLE in _mine(app).get("/?q=closedsecrettitle").text
     assert CLOSED_TITLE not in _as_other(app).get("/?q=closedsecrettitle").text
+
+
+# --- the recorder: every statement a list page runs, read as the second person --------------------
+
+# A fragment only `access.reads_sql`'s clause for a non-owner holds (whatever alias it is given),
+# read from its output so a change to the clause moves this with it.
+READ_MARK = (
+    access.reads_sql("x")[0].split(" or ")[0].split("(", 1)[1].split(" in ", 1)[1]
+)
+READS_ARTIFACT = re.compile(r"\b(?:from|join)\s+artifact\b", re.IGNORECASE)
+
+# Statements that read `artifact` with no read clause on purpose, matched by a fragment of their
+# text, each with its reason. Anything else a list page runs must carry READ_MARK.
+UNFILTERED: dict[str, str] = {
+    "select count(*) from artifact a where a.current_version is not null and not exists": (
+        "walltile's housekeeping: a count of pages missing a wall tile, never listed or shown"
+    ),
+}
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def reset(self) -> None:
+        self.statements.clear()
+
+
+@pytest.fixture()
+def recorder(monkeypatch):
+    """Records the SQL of every statement run on either connection class."""
+    rec = Recorder()
+    for cls in (ream_db.Connection, ream_db.SqliteConnection):
+        real = cls.execute
+
+        def execute(self, query, params=None, _real=real):
+            rec.statements.append(query)
+            return _real(self, query, params)
+
+        monkeypatch.setattr(cls, "execute", execute)
+    return rec
+
+
+def _offenders(statements: list[str]) -> list[str]:
+    return [
+        s
+        for s in statements
+        if READS_ARTIFACT.search(s)
+        and READ_MARK not in s
+        and not any(frag in s for frag in UNFILTERED)
+    ]
+
+
+LIST_PATHS = (
+    "/",
+    "/?q=OpenVisibleTitle",
+    "/?q=closedsecrettitle",
+    "/?filter=pinned",
+    "/?filter=waiting",
+    "/?filter=archived",
+    "/?filter=deleted",
+    "/?agent=bot",
+    "/?older=zzzz&agent=bot",
+    "/?older=zzzz",
+    "/inbox",
+)
+
+
+def test_the_read_mark_is_in_the_clause_and_not_in_the_owners():
+    assert READ_MARK in access.reads_sql("ann")[0]
+    assert READ_MARK in access.reads_sql("ann", "a2")[0]
+    assert READ_MARK not in access.reads_sql(people.owner_person().id)[0]
+
+
+def test_every_statement_a_list_page_runs_on_artifact_carries_the_read_clause(
+    app, db, listed, recorder, monkeypatch
+):
+    """The list views are found by running them: a new one that forgets the clause fails here
+    without being named. Run as a person who is not the owner, with the wall paged to one."""
+    from ream import gallery
+
+    monkeypatch.setattr(gallery, "_WALL_PAGE", 1)
+    assert store.set_pinned(db, listed["open"][0], True, agent=None, person=OTHER.id)
+    # Page routes (`/a/{id}...`) are not lists: the route guard and `require_page_read` hold them.
+    paths = LIST_PATHS + (f"/f/{listed['open'][1]}",)
+    for path in paths:
+        recorder.reset()
+        r = _as_other(app).get(path)
+        assert r.status_code in (200, 400), path
+        assert any(READS_ARTIFACT.search(s) for s in recorder.statements), (
+            f"{path} read no artifact: the recorder is not seeing its SQL"
+        )
+        assert not _offenders(recorder.statements), (
+            path,
+            "\n".join(_offenders(recorder.statements)),
+        )
