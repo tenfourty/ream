@@ -25,6 +25,7 @@ _OTHER = {
     "connect": ("ream.connect_cli", "run"),
     "mcp-headers": ("ream.mcp_headers", "main"),
     "screenshot": ("ream.client", "screenshot_run"),
+    "pdf": ("ream.client", "pdf_run"),
     "stats": ("ream.client", "stats_run"),
     "theme": ("ream.client", "theme_run"),
     "watch": ("ream.client", "watch_run"),
@@ -65,6 +66,7 @@ the command line on unchanged, so `ream VERB --help` shows that program's own he
   publish        publish or update a page             (artifacts-publish)
   changes        which parts of a page a round changed (artifacts-publish --changes)
   screenshot     save a PNG of a page you can read, as a reader sees it
+  pdf            save a PDF of a page you can read, as a reader sees it
   stats          how often your own page was read, and by whom
   theme          this deployment's look: colours and fonts (--css for a :root block)
   watch          follow a page, so its changes and comments reach your feed

@@ -665,9 +665,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 13 Dec 2026 for the templates linking the pinned shared sheet (one short paragraph in agents.txt, two lines in skill.md's rules); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 13 Dec 2026 for the PDF route (runcove-5t3oj.159.3 slice 5: a section in agents.txt and a paragraph in skill.md naming `GET /pages/<id>/pdf`); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 13 Dec 2026 for the MCP `export_pdf` tool (runcove-5t3oj.159.3 slice 7: a sentence in agents.txt's PDF section, the tool in its MCP tool list, and a clause in skill.md's PDF paragraph); agent.json and the help digests did not move.
+# agents.txt and skill.md re-taken on 13 Dec 2026 for `ream pdf` (runcove-5t3oj.159.3 slice 8: a paragraph in agents.txt's PDF section and a line in skill.md naming the command); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "0c50d301597d77ce80c349793000b574330fbc406277b42fd4f6f669848030da",
-    "skill.md": "7108e2943be96a8d353ca0e0282bdb1b72efde77acb787fc42e056911198c358",
+    "agents.txt": "f32870c72af00d74a259867771b65f0efeebc1e30fd948c1a85db9e2a15257a3",
+    "skill.md": "d0e278f1f1835672d7f440d370446be293e87e31f08fde503c79316578cb5414",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
