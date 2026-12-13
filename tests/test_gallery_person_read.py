@@ -9,12 +9,14 @@ classified (as `tests/test_gate_covers_every_route.py` does for the gate)."""
 
 from __future__ import annotations
 
+import ast
 import inspect
+import textwrap
 
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import people, store
+from ream import comments, decisions, people, store
 from ream.app import create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>t</title></head><body>hello</body></html>"
@@ -26,7 +28,15 @@ OTHER = people.Person(id="ann", name="Ann", is_owner=False)
 #            `person_may_read`) before it reads or changes anything;
 #   "owner"  the route depends on `people.require_owner` (404 to anyone else);
 #   anything else is an exemption with its reason.
-PAGE_ID_PARAMS = {"artifact_id", "comment_id", "decision_id", "question_id"}
+ID_PARAMS = {
+    "id",
+    "artifact_id",
+    "comment_id",
+    "decision_id",
+    "question_id",
+    "folder_id",
+    "page_id",
+}
 CLASSIFIED: dict[tuple[str, str], str] = {
     ("GET", "/a/{artifact_id}"): "read",
     ("GET", "/a/{artifact_id}/current"): "read",
@@ -34,10 +44,10 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("GET", "/a/{artifact_id}/live"): "read",
     ("GET", "/a/{artifact_id}/frame"): "read",
     ("GET", "/a/{artifact_id}/history"): "read",
-    ("GET", "/a/{artifact_id}/stats"): "read",
-    ("GET", "/a/{artifact_id}/share"): "read",
-    ("GET", "/a/{artifact_id}/move"): "read",
-    ("GET", "/a/{artifact_id}/folder"): "read",
+    ("GET", "/a/{artifact_id}/stats"): "owner",
+    ("GET", "/a/{artifact_id}/share"): "owner",
+    ("GET", "/a/{artifact_id}/move"): "owner",
+    ("GET", "/a/{artifact_id}/folder"): "owner",
     ("GET", "/a/{artifact_id}/forms.json"): "read",
     ("POST", "/a/{artifact_id}/forms/{form}"): "read",
     ("POST", "/a/{artifact_id}/changes-strip"): "read",
@@ -67,6 +77,15 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("POST", "/a/{artifact_id}/move"): "owner",
     ("POST", "/d/{decision_id}/mode"): "owner",
     ("POST", "/pq/{question_id}/answer"): "owner",
+    ("GET", "/f/{folder_id}"): "exempt: listing filtered under runcove-5t3oj.216",
+    ("GET", "/f/{folder_id}/rename"): "owner",
+    ("POST", "/f/{folder_id}/rename"): "owner",
+    ("GET", "/f/{folder_id}/archive"): "owner",
+    ("POST", "/f/{folder_id}/archive"): "owner",
+    ("POST", "/machines/{key_id}/rename"): "owner",
+    ("POST", "/machines/{key_id}/belongs"): "owner",
+    ("POST", "/machines/{key_id}/revoke"): "owner",
+    ("POST", "/machines/apps/{app_id}/revoke"): "owner",
     ("HEAD", "/a/{artifact_id}"): (
         "exempt: answers only a mangled link's redirect or a 405, never anything about the page"
     ),
@@ -88,7 +107,7 @@ def _id_routes(app):
         # `/api/v1/` is the agent API: scoped to the calling key, not to a person.
         if route.path.startswith("/api/v1/") or route.path.startswith("/mcp"):
             continue
-        if PAGE_ID_PARAMS & set(route.param_convertors):
+        if any(p in ID_PARAMS or p.endswith("_id") for p in route.param_convertors):
             for method in sorted(route.methods):
                 yield method, route
 
@@ -99,8 +118,39 @@ def app(db, monkeypatch):
     return create_gallery_app(db=db)
 
 
+def _calls(source: str) -> set[str]:
+    """The names of everything called in `source`, as code (a docstring or a comment is not a
+    call), as `f(...)` or `x.f(...)`, also handed on as `run_in_threadpool(x.f, ...)`."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(textwrap.dedent(source))):
+        if isinstance(node, ast.Call):
+            args = [node.func, *node.args]
+            for a in args:
+                if isinstance(a, ast.Attribute):
+                    names.add(a.attr)
+                elif isinstance(a, ast.Name):
+                    names.add(a.id)
+    return names
+
+
 def _checks_read(route) -> bool:
-    return any(c in inspect.getsource(route.endpoint) for c in READ_CALLS)
+    return bool(_calls(inspect.getsource(route.endpoint)) & set(READ_CALLS))
+
+
+def test_the_call_walk_ignores_a_docstring_and_a_comment():
+    src = (
+        "def f():\n"
+        '    """calls require_page_read(x)"""\n'
+        "    # access.person_may_read(x)\n"
+        "    return 1\n"
+    )
+    assert not _calls(src) & set(READ_CALLS)
+    assert "require_page_read" in _calls(
+        "def f():\n    access.require_page_read(db, p, a)\n"
+    )
+    assert "require_page_read" in _calls(
+        "async def f():\n    await run_in_threadpool(access.require_page_read, db)\n"
+    )
 
 
 def _owner_only(route) -> bool:
@@ -184,3 +234,71 @@ def test_a_page_in_the_bin_is_the_owners_alone(app, db, pages):
     assert store.set_deleted(db, open_, True, agent=None)
     assert TestClient(app).get(f"/a/{open_}").status_code == 200
     assert _as_other(app).get(f"/a/{open_}").status_code == 404
+
+
+def test_the_owner_only_pages_say_nothing_to_another_person(app, pages):
+    _, open_ = pages
+    client = _as_other(app)
+    for path in (
+        "/a/{p}/stats",
+        "/a/{p}/share",
+        "/a/{p}/move",
+        "/a/{p}/folder",
+        "/f/nofolder0000/rename",
+    ):
+        assert client.get(path.format(p=open_)).status_code == 404, path
+
+
+def _answer(r):
+    return r.status_code, r.content, dict(r.headers)
+
+
+def test_a_missing_comment_or_decision_is_the_answer_of_one_on_a_closed_page(
+    app, db, pages
+):
+    closed, _ = pages
+    cid = comments.add(
+        db,
+        artifact_id=closed,
+        author_kind="agent",
+        author="bot",
+        body="x",
+        agent="bot",
+    ).id
+    did = decisions.ask(
+        db,
+        agent="bot",
+        artifact_id=closed,
+        question="q?",
+        options=[{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+    ).id
+    client = _as_other(app)
+    for verb, path in (("post", "/c/{i}/resolve"), ("post", "/c/{i}/delete")):
+        a = getattr(client, verb)(path.format(i=cid), headers=SAME)
+        b = getattr(client, verb)(path.format(i="c-nothere-0000"), headers=SAME)
+        assert a.status_code == 404, path
+        assert _answer(a) == _answer(b), path
+    a = client.post(f"/d/{did}/answer", data={"letter": "a"}, headers=SAME)
+    b = client.post("/d/d-nothere-0000/answer", data={"letter": "a"}, headers=SAME)
+    assert a.status_code == b.status_code == 404
+    assert _answer(a) == _answer(b)
+
+
+def test_the_all_pages_drawer_leaves_out_a_page_closed_to_the_person(app, db, pages):
+    closed, open_ = pages
+    comments.add(
+        db,
+        artifact_id=closed,
+        author_kind="agent",
+        author="bot",
+        body="SECRETWORDS",
+        agent="bot",
+    )
+    other = _as_other(app).get(f"/a/{open_}?comments=all")
+    assert other.status_code == 200
+    assert "SECRETWORDS" not in other.text
+    live = _as_other(app).get(f"/a/{open_}/comments-live?comments=all")
+    assert "SECRETWORDS" not in live.text
+    app.dependency_overrides.clear()
+    mine = TestClient(app).get(f"/a/{open_}?comments=all").text
+    assert "SECRETWORDS" in mine

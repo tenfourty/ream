@@ -268,6 +268,15 @@ Where it differs from the design above:
   `people.OPEN_SIGN_IN` is flipped: with one person who may sign in there is no second reader to
   test it against.
 
+## Gallery id routes and a person's read
+
+Every gallery route with an id-like path parameter is classified by `tests/test_gallery_person_read.py`
+(a new one fails it until classified): "read" (its handler calls `access.require_page_read`,
+`require_row_read` or `person_may_read`, checked as a call in the handler's syntax tree), "owner"
+(`people.REQUIRE_OWNER`: share, stats, move, folder and the folder and machine controls show or change
+the owner's own data) or exempt with a reason. A page, comment or decision a person may not read answers
+exactly as one that is not there.
+
 ## Not yet checked
 
 Checked in slice 2: every `page_read` / `human_pref` / `pinned_at` call site (the grep is the list in

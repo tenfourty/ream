@@ -1579,7 +1579,11 @@ class PageComments:
 
 
 def across_pages(
-    db: Database, *, include_resolved: bool = False, limit: int = 500
+    db: Database,
+    *,
+    include_resolved: bool = False,
+    limit: int = 500,
+    read_clause: tuple[str, tuple] | None = None,
 ) -> list[PageComments]:
     """Every page's conversations, grouped by page, most recently active page
     first (homelab-ij8.18's "all pages" filter).
@@ -1598,6 +1602,9 @@ def across_pages(
     that. An ARCHIVED one's are, flagged, because archiving is "not now", not
     "gone" -- and a question waiting in an archived page's thread is exactly
     the kind of thing that gets lost.
+
+    `read_clause` is a person's read predicate over `artifact` (`access.page_read_clause`; None
+    for the owner, who reads everything): a page closed to that person is left out.
     """
     sql = (
         f"select {_COLUMNS}, artifact.title, artifact.archived_at from comment"  # noqa: S608 -- clause from the db layer, no caller input
@@ -1608,12 +1615,16 @@ def across_pages(
         " and (select root.anchor->>'kind' from comment as root"
         " where root.id = coalesce(comment.thread_root, comment.id)) <> 'decision'"
     )
+    params: tuple = ()
+    if read_clause is not None:
+        sql += f" and {read_clause[0]}"
+        params = read_clause[1]
     if not include_resolved:
         sql += f" and {_ROOT_RESOLVED_AT} is null"
     sql += " order by comment.created_at asc, comment.id asc limit %s"
 
     with db.connect() as conn:
-        rows = conn.execute(sql, (limit,)).fetchall()
+        rows = conn.execute(sql, (*params, limit)).fetchall()
     stated = _with_quote_state(db, [_row_to_comment(row) for row in rows])
     found = [
         (comment, row[-2], row[-1]) for comment, row in zip(stated, rows, strict=True)

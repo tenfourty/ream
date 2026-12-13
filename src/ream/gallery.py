@@ -7666,11 +7666,10 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.get("/a/{artifact_id}/folder", response_class=HTMLResponse)
     def folder_choices(
-        artifact_id: str, person: people.Person = people.CURRENT
+        artifact_id: str, person: people.Person = people.REQUIRE_OWNER
     ) -> HTMLResponse:
         """Where a page can go: his folders (any agent's page fits), the page's own agent's
         folders, or a new folder he names here. No script: every choice is a button."""
-        access.require_page_read(db, person, artifact_id)
         found = store.folders_for_page(db, artifact_id)
         if found is None:
             raise HTTPException(404, "no such page")
@@ -7890,7 +7889,9 @@ def gallery_router(db: Database) -> APIRouter:
         return row
 
     @router.get("/f/{folder_id}/rename", response_class=HTMLResponse)
-    def folder_rename_form(folder_id: str) -> HTMLResponse:
+    def folder_rename_form(
+        folder_id: str, _person: people.Person = people.REQUIRE_OWNER
+    ) -> HTMLResponse:
         _fid, _owner, _slug, title, _archived = _folder_or_404(folder_id)
         ident = escape(folder_id)
         body = (
@@ -8083,7 +8084,7 @@ def gallery_router(db: Database) -> APIRouter:
                 _watchers.release()
         if since and sig == since:
             return {"same": True, "sig": sig}
-        return _comments_payload(artifact_id, row[0], comments_scope, sig)
+        return _comments_payload(artifact_id, row[0], comments_scope, sig, person)
 
     @router.get("/a/{artifact_id}/live")
     def page_live(
@@ -8148,14 +8149,25 @@ def gallery_router(db: Database) -> APIRouter:
             ).fetchone()
         if drow is None:
             raise HTTPException(404, "no such page")
-        return {**out, **_comments_payload(artifact_id, drow[0], comments_scope, sig)}
+        return {
+            **out,
+            **_comments_payload(artifact_id, drow[0], comments_scope, sig, person),
+        }
 
     def _comments_payload(
-        artifact_id: str, comments_default, comments_scope: str, sig: str
+        artifact_id: str,
+        comments_default,
+        comments_scope: str,
+        sig: str,
+        person: people.Person,
     ) -> dict:
         rows = _page_comment_rows(artifact_id)
         everywhere = (
-            comments.across_pages(db, include_resolved=True)
+            comments.across_pages(
+                db,
+                include_resolved=True,
+                read_clause=access.page_read_clause(person),
+            )
             if comments_scope == "all"
             else None
         )
@@ -8534,7 +8546,11 @@ def gallery_router(db: Database) -> APIRouter:
         # still there, and doing that on every page view to render a drawer
         # nobody opened would be a real cost for no answer.
         everywhere = (
-            comments.across_pages(db, include_resolved=True)
+            comments.across_pages(
+                db,
+                include_resolved=True,
+                read_clause=access.page_read_clause(person),
+            )
             if comments_scope == "all"
             else None
         )
@@ -8678,11 +8694,10 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.get("/a/{artifact_id}/stats", response_class=HTMLResponse)
     def readers_page(
-        artifact_id: str, person: people.Person = people.CURRENT
+        artifact_id: str, person: people.Person = people.REQUIRE_OWNER
     ) -> HTMLResponse:
         """Who has read a page: the owner's twin of the agent's stats route. Unscoped (the
         gallery is his); one query path, `pageviews.report`."""
-        access.require_page_read(db, person, artifact_id)
         with db.connect() as conn:
             row = conn.execute(
                 "select title from artifact where id = %s and deleted_at is null",
@@ -8704,9 +8719,8 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.get("/a/{artifact_id}/share", response_class=HTMLResponse)
     def share_page(
-        artifact_id: str, person: people.Person = people.CURRENT
+        artifact_id: str, person: people.Person = people.REQUIRE_OWNER
     ) -> HTMLResponse:
-        access.require_page_read(db, person, artifact_id)
         return _share_response(artifact_id, person)
 
     @router.post("/a/{artifact_id}/share", response_class=HTMLResponse)
@@ -8938,9 +8952,8 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.get("/a/{artifact_id}/move", response_class=HTMLResponse)
     def move_page(
-        artifact_id: str, person: people.Person = people.CURRENT
+        artifact_id: str, person: people.Person = people.REQUIRE_OWNER
     ) -> HTMLResponse:
-        access.require_page_read(db, person, artifact_id)
         return _move_page(artifact_id, person)
 
     @router.post("/a/{artifact_id}/move", response_class=HTMLResponse)
@@ -9437,7 +9450,7 @@ def gallery_router(db: Database) -> APIRouter:
         # The round the form was drawn for. A form with none was drawn before
         # rounds existed, when every review was in round 1; a question's form
         # has none either, and a question ignores it.
-        access.require_row_read(db, person, "decision", decision_id, "no such decision")
+        access.require_row_read(db, person, "decision", decision_id)
         try:
             asked_round = int(round_field) if round_field else 1
             shown_version = int(version_field) if version_field else None
@@ -9700,7 +9713,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
-        access.require_row_read(db, person, "comment", comment_id, "no such comment")
+        access.require_row_read(db, person, "comment", comment_id)
         try:
             # agent=None: the gallery owns nothing in the `agent` column's
             # sense, and Jeremy owns everything in the sense that matters. Same
@@ -9716,7 +9729,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
-        access.require_row_read(db, person, "comment", comment_id, "no such comment")
+        access.require_row_read(db, person, "comment", comment_id)
         try:
             # agent=None, as for resolve: the gallery acts for Jeremy.
             row = comments.reopen(db, comment_id, agent=None, by=person.id)
@@ -9736,7 +9749,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
-        access.require_row_read(db, person, "comment", comment_id, "no such comment")
+        access.require_row_read(db, person, "comment", comment_id)
         try:
             row = comments.delete(db, comment_id, author_kind="human", author=person.id)
         except store.NotFound as exc:
@@ -9750,7 +9763,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
-        access.require_row_read(db, person, "comment", comment_id, "no such comment")
+        access.require_row_read(db, person, "comment", comment_id)
         try:
             row = comments.restore(
                 db, comment_id, author_kind="human", author=person.id

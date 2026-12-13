@@ -31,6 +31,14 @@ def reads_sql(person: str, table: str = "artifact") -> tuple[str, tuple]:
     return clause, (person, person)
 
 
+def page_read_clause(person: people.Person) -> tuple[str, tuple] | None:
+    """`reads_sql` over `artifact` for a listing that is not the owner's, or None for the owner
+    (who reads everything): what `comments.across_pages(read_clause=)` takes."""
+    if person.is_owner:
+        return None
+    return reads_sql(person.id)
+
+
 def person_may_read(conn, person: str, artifact_id: str) -> bool:
     """Whether `person` may read the page `artifact_id`: `reads_sql` run for one page. Call
     sites outside this module ask here, so the clause is built in one place."""
@@ -62,10 +70,10 @@ def require_page_read(db, person: people.Person, artifact_id: str) -> None:
         raise HTTPException(404, "no such page")
 
 
-def require_row_read(
-    db, person: people.Person, table: str, row_id: str, what: str
-) -> None:
-    """`require_page_read` for a route that names a comment or a decision: the page it sits on."""
+def require_row_read(db, person: people.Person, table: str, row_id: str) -> None:
+    """`require_page_read` for a route that names a comment or a decision: the page it sits on.
+    A row that is not there and a row on a page closed to `person` give the one answer of
+    `require_page_read` ("no such page"), so the owner's "no such comment" is never a probe."""
     if person.is_owner:
         return
     if table not in ("comment", "decision"):
@@ -75,9 +83,7 @@ def require_row_read(
             f"select artifact_id from {table} where id = %s",  # noqa: S608 -- `table` is one of two fixed names
             (row_id,),
         ).fetchone()
-    if row is None:
-        raise HTTPException(404, what)
-    require_page_read(db, person, row[0])
+    require_page_read(db, person, row[0] if row else "")
 
 
 def agent_reads_sql(
