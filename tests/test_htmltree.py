@@ -293,7 +293,9 @@ def test_an_html_template_still_stops_the_clearing_of_the_stack_to_a_row():
 # 10 (continued). clearing the stack back to a table, table body or table row context stops at an HTML
 #    element of those names, not at a foreign one: an svg `thead` left open in a table body made
 #    `</table>` clear nothing, find no HTML `thead` in scope and reprocess the token without end
-_FOREIGN_TBODY = "<table><tbody> <svg>B</th><tbody><thead></table>--></table><colgroup><input>"
+_FOREIGN_TBODY = (
+    "<table><tbody> <svg>B</th><tbody><thead></table>--></table><colgroup><input>"
+)
 
 
 @pytest.mark.parametrize("tail", ["", "<noscript></noscript>"])
