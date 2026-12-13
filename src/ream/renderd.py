@@ -19,6 +19,10 @@ process stamps nothing, makes the check script's nonce, runs the browser through
     the one browser, what is left after); it answers `renderwire.encode_shot_answer`.
     An unknown key is a 400 on either route, so a shot key sent to `/v1/render`
     fails rather than being answered as a render.
+  * `POST /v1/pdf?paper=&orientation=&theme=`: the page printed to a PDF
+    (`rendercore.print_pdf`), under the same rules again; it answers
+    `renderwire.encode_pdf_answer`. A shot or render key sent here, or a pdf key
+    sent there, is a 400. A renderer older than this route answers 404.
   * `GET /healthz`: the process is up. `GET /readyz`: the browser, prlimit and a
     writable work directory are there.
   * `--selfcheck`: render a built-in page, check the answer, exit 0 or 1. It
@@ -484,6 +488,33 @@ class Renderd:
             log.warning("shot answer refused: %s", exc)
             return renderwire.encode_shot_answer(renderwire.Shot("failed"))
 
+    def print_pdf(self, html: str, request):
+        """A PDF's answer bytes, _BUSY or _LEFT, as `shoot`: the same slot, held
+        for all of it, and the same check of what is left after."""
+        if not rendercore._RENDER_SLOT.acquire(timeout=SLOT_WAIT_SECONDS):
+            return _BUSY
+        try:
+            try:
+                pdf = rendercore.print_pdf(
+                    rendercore.browser_path(),
+                    html,
+                    request,
+                    work_root=self.work_root,
+                    slot_held=True,
+                )
+            except Exception as exc:  # noqa: BLE001 -- what it left is still checked
+                log.warning("pdf raised %s", type(exc).__name__)
+                pdf = renderwire.Pdf("failed")
+            if not self._after_render():
+                return _LEFT
+        finally:
+            rendercore._RENDER_SLOT.release()
+        try:
+            return renderwire.encode_pdf_answer(pdf)
+        except renderwire.RenderAnswerInvalid as exc:
+            log.warning("pdf answer refused: %s", exc)
+            return renderwire.encode_pdf_answer(renderwire.Pdf("failed"))
+
     def _after_render(self) -> bool:
         """True when the render left nothing behind; otherwise logs what, and exits.
         Armed, every process of its uid is ended first and its children reaped."""
@@ -559,7 +590,7 @@ class Renderd:
                     send, 503, ("not ready: " + ", ".join(missing) + "\n").encode()
                 )
             return await _answer(send, 200, b"ready\n")
-        if path not in ("/v1/render", "/v1/shot"):
+        if path not in ("/v1/render", "/v1/shot", "/v1/pdf"):
             return await _answer(send, 404, b"")
         if method == "OPTIONS":
             return await _answer(send, 403, b"")
@@ -575,9 +606,15 @@ class Renderd:
         try:
             if path == "/v1/shot":
                 job = (self.shoot, renderwire.parse_shot_query(query))
+            elif path == "/v1/pdf":
+                job = (self.print_pdf, renderwire.parse_pdf_query(query))
             else:
                 job = (self.render, *renderwire.parse_request_query(query))
-        except (renderwire.RenderRequestInvalid, renderwire.ShotRequestInvalid) as exc:
+        except (
+            renderwire.RenderRequestInvalid,
+            renderwire.ShotRequestInvalid,
+            renderwire.PdfRequestInvalid,
+        ) as exc:
             return await _answer(send, 400, f"{exc}\n".encode())
         if not _is_html(headers.get(b"content-type")):
             return await _answer(send, 415, b"text/html only\n")

@@ -49,6 +49,19 @@ cut to it and the answer says `truncated`. The service asks for one when an agen
 a renderer with no usable answer is a 503 to the agent. A renderer older than this answers 404 on that
 route (so the agent gets that 503), and 400 to a shot key sent to `/v1/render`.
 
+## PDFs
+
+The renderer also answers `POST /v1/pdf?paper=<a4|letter>&orientation=<portrait|landscape>&theme=<light|dark>`
+(`renderwire.call_pdf`, `rendercore.print_pdf`): the page printed to one PDF, under the same rules as a
+shot (the header, the type and length, the one browser, everything ended after). All three query keys are
+needed; an unknown or repeated key, or a render or shot key sent here (or a PDF key sent to `/v1/render`
+or `/v1/shot`), is a 400. It answers JSON with an `outcome` (`renderwire.PDF_OUTCOMES`) and the document
+base64-encoded; busy is a 503 with `Retry-After`, as for a shot.
+
+**Deploy the renderer image before an app image that calls `/v1/pdf`.** A renderer older than this route
+answers 404, which the app reads as "renderer unavailable" (a 503 to the agent or person, with no
+`Retry-After`), so until both are deployed PDF export is off rather than wrong.
+
 ## What a deployment adds
 
 1. **A Deployment** of one replica, running its own pinned `runcove/artifacts-renderer:<sha12>`: the

@@ -20,7 +20,7 @@ ALL=(tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_mar
   tests/test_renderd.py tests/test_shots.py tests/test_shots_offline.py
   tests/test_render_workers_held.py tests/test_canvas_html.py
   tests/test_browser_session_cookie.py tests/test_scan_chromium.py tests/test_changes_strip_browser.py
-  tests/test_pdf_browser.py)
+  tests/test_pdf_browser.py tests/test_renderd_pdf.py)
 SHARDS=7
 
 # Test items, so a file can be dealt across shards (a function id selects all its parameters; the check
@@ -40,7 +40,7 @@ SO=tests/test_shots_offline.py
 # reaches_nothing 237; its four stun tests 33 + 30 + ~48 + ~48; the other eight shots_offline functions
 # 310 in all (probe 55, shows_with_the_block_off 100, not_drawn 70, framed ~35, the rest ~50);
 # workers_held 295; panel 130; canvas 16; session cookie plus the five cheap scan tests ~176; renderd and
-# shots ~66; menus, shim, thumbs, wall and findings ~98. Total ~3,270 s over seven shards, ~468 each.
+# shots ~66 (renderd_pdf ~3); menus, shim, thumbs, wall and findings ~98. Total ~3,270 s over seven shards, ~468 each.
 #   1  workers_held, canvas, batch on-0                              ~463
 #   2  reaches_nothing, split, batch on-1                            ~465
 #   3  batches on-2 on-3 on-4                                        ~456
@@ -63,7 +63,7 @@ shard_args() {
          "$SC::test_the_split_rows_show_their_key_to_html5lib_and_are_found_or_refused" \
          "$SO::test_the_probe_fires_with_the_block_off" "$SO::test_another_local_file_shows_with_the_block_off" \
          "$SO::test_a_framed_local_file_shows_with_the_block_off" "${LF}[scripting-on]" \
-         tests/test_renderd.py tests/test_shots.py ;;
+         tests/test_renderd.py tests/test_renderd_pdf.py tests/test_shots.py ;;
     7) printf '%s\n' "$SO::test_another_local_file_is_not_drawn" "$SO::test_a_framed_local_file_is_not_drawn" \
          "$SO::test_every_local_way_is_tried" "$SO::test_the_flags_are_in_every_run" \
          "$SO::test_a_render_runs_on_the_pipe_and_never_by_its_own_screenshot" "${LF}[scripting-off]" \
