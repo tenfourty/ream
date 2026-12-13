@@ -5,6 +5,7 @@ import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -198,6 +199,74 @@ def test_a_forbidden_name_is_refused_with_a_hex_escape_too():
         renderwire.validate_pdf(make_pdf(1, extra="/J#53 (x)"))
     with pytest.raises(RenderAnswerInvalid):
         renderwire.validate_pdf(make_pdf(1, extra="/#4Aava#53cript (x)"))
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.mark.parametrize(
+    ("name", "pages"), [("chromium-two-pages.pdf", 2), ("chromium-links.pdf", 1)]
+)
+def test_a_pdf_chromium_wrote_is_accepted(name, pages):
+    # Real output of `rendercore.print_pdf` (Chromium 147, Skia/PDF m147): a classic
+    # xref table, Flate streams, no object or cross-reference streams.
+    data = (FIXTURES / name).read_bytes()
+    assert b"/ObjStm" not in data and b"/XRef" not in data
+    assert renderwire.validate_pdf(data) == pages
+
+
+def with_stream(body: bytes, length=None, dict_extra=b""):
+    """A valid PDF with one stream of `body` added to the catalog's objects."""
+    pdf = make_pdf(1)
+    stream = b"<< " + dict_extra
+    if length is not None:
+        stream += b"/Length " + length + b" "
+    stream += b">> stream\n" + body + b"\nendstream"
+    return pdf.replace(b"endobj\n", b"endobj\n9 0 obj\n" + stream + b"\nendobj\n", 1)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"/JS /JavaScript /Launch /Encrypt (x)",
+        b"/Type /Page /Count 7 /URI (javascript:alert(1))",
+        b"/ObjStm /XRef",
+    ],
+)
+@pytest.mark.parametrize("length", [None, b"x"])
+def test_bytes_inside_a_stream_are_not_read(body, length):
+    data = with_stream(body, None if length is None else str(len(body)).encode())
+    assert renderwire.validate_pdf(data) == 1
+
+
+def test_a_stream_is_ended_by_its_length_when_the_body_holds_endstream():
+    body = b"/JS endstream /JS more"
+    data = with_stream(body, str(len(body)).encode())
+    assert renderwire.validate_pdf(data) == 1
+
+
+def test_a_stream_with_a_wrong_length_is_ended_by_endstream():
+    data = with_stream(b"/JS", b"9999")
+    assert renderwire.validate_pdf(data) == 1
+
+
+def test_a_name_after_a_stream_is_still_read():
+    data = with_stream(b"abc", b"3").replace(b"/Root 1 0 R", b"/Root 1 0 R /JS 1 0 R")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_stream_that_does_not_end_is_refused():
+    data = with_stream(b"abc").replace(b"endstream", b"endstrea")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+@pytest.mark.parametrize("name", ["ObjStm", "XRef"])
+def test_an_object_or_xref_stream_is_refused(name):
+    data = with_stream(b"abc", dict_extra=f"/Type /{name} ".encode())
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
 
 
 @pytest.mark.parametrize("name", ["JSON", "AAAAAA+Arial", "AAA", "Launcher", "XFAx"])

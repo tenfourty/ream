@@ -949,6 +949,188 @@ def _shoot_in(argv: list[str], workdir: str, page_url: str, request) -> renderwi
         return renderwire.Shot("failed")
 
 
+# A PDF's paper: the width and height in inches that `Page.printToPDF` is given, and
+# the page's width and height in CSS pixels (96 to the inch) it is first laid out at.
+_PDF_PAPER_INCHES = {"a4": (8.27, 11.69), "letter": (8.5, 11.0)}
+_PDF_MARGIN_INCHES = 0.4
+_PDF_PAPER_PX = {
+    ("a4", "portrait"): (794, 1123),
+    ("a4", "landscape"): (1123, 794),
+    ("letter", "portrait"): (816, 1056),
+    ("letter", "landscape"): (1056, 816),
+}
+# What an anchor may keep of its `href` in a PDF (the design's Security): a
+# fragment, or an http, https or mailto address. Run in an isolated world, so
+# the page's own scripts cannot see or undo it. Returns how many it removed.
+_PDF_LINKS_JS = r"""(function(){
+  var ok = {"http:": 1, "https:": 1, "mailto:": 1}, removed = 0;
+  var els = document.querySelectorAll("a, area");
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    ["href", "xlink:href"].forEach(function(name){
+      if (!el.hasAttribute(name)) return;
+      var h = el.getAttribute(name).trim(), keep = false;
+      if (h.charAt(0) === "#") keep = true;
+      else { try { keep = !!ok[new URL(h, document.baseURI).protocol]; } catch (e) {} }
+      if (!keep) { el.removeAttribute(name); removed++; }
+    });
+  }
+  return removed;
+})()"""
+PDF_MESSAGE_MAX_BYTES = renderwire.PDF_MESSAGE_MAX_CHARS
+
+
+def _pdf_converse(pipe: devtools.Pipe, page_url: str, request, offline: _Offline):
+    """The DevTools conversation of one PDF, on a browser just started."""
+    width, _ = _PDF_PAPER_PX[(request.paper, request.orientation)]
+    paper_w, paper_h = _PDF_PAPER_INCHES[request.paper]
+    if request.orientation == "landscape":
+        paper_w, paper_h = paper_h, paper_w
+    session = _open_page(pipe, offline)
+    pipe.call("Page.enable", session=session)
+    pipe.call(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": width, "height": 640, "deviceScaleFactor": 1, "mobile": False},
+        session,
+    )
+    pipe.call(
+        "Emulation.setEmulatedMedia",
+        {"features": [{"name": "prefers-color-scheme", "value": request.theme}]},
+        session,
+    )
+    _load(pipe, session, page_url)
+    frame = pipe.call("Page.getFrameTree", session=session)["frameTree"]["frame"]["id"]
+    world = pipe.call(
+        "Page.createIsolatedWorld",
+        {"frameId": frame, "worldName": "ream-pdf", "grantUniveralAccess": False},
+        session,
+    )["executionContextId"]
+    evaluated = pipe.call(
+        "Runtime.evaluate",
+        {"expression": _PDF_LINKS_JS, "contextId": world, "returnByValue": True},
+        session,
+    )
+    if evaluated.get("exceptionDetails"):
+        raise devtools.CommandFailed("the page's links could not be read")
+    try:
+        printed = pipe.call(
+            "Page.printToPDF",
+            {
+                "printBackground": True,
+                "displayHeaderFooter": False,
+                "preferCSSPageSize": False,
+                "pageRanges": f"1-{renderwire.PDF_MAX_PAGES + 1}",
+                "paperWidth": paper_w,
+                "paperHeight": paper_h,
+                "marginTop": _PDF_MARGIN_INCHES,
+                "marginBottom": _PDF_MARGIN_INCHES,
+                "marginLeft": _PDF_MARGIN_INCHES,
+                "marginRight": _PDF_MARGIN_INCHES,
+                "transferMode": "ReturnAsBase64",
+            },
+            session,
+        )
+    except devtools.AnswerTooBig:
+        return renderwire.Pdf("pdf_too_big")
+    data = printed.get("data")
+    if not isinstance(data, str) or not data.isascii():
+        raise devtools.CommandFailed("the browser gave no document")
+    if len(data) > renderwire.PDF_BASE64_MAX_CHARS:
+        return renderwire.Pdf("pdf_too_big")
+    try:
+        raw = binascii.a2b_base64(data.encode("ascii"), strict_mode=True)
+    except binascii.Error:
+        raise devtools.CommandFailed("the browser's document is not base64") from None
+    if len(raw) > renderwire.PDF_MAX_BYTES:
+        return renderwire.Pdf("pdf_too_big")
+    try:
+        pages = renderwire.validate_pdf(raw)
+    except renderwire.RenderAnswerInvalid as exc:
+        if "too many pages" in str(exc):
+            return renderwire.Pdf("too_many_pages")
+        raise devtools.CommandFailed("the browser's document is not usable") from None
+    return renderwire.Pdf("pdf", raw, pages=pages)
+
+
+def print_pdf(
+    binary: str | None,
+    html: str,
+    request,
+    *,
+    work_root: str | os.PathLike | None = None,
+    slot_held: bool = False,
+) -> renderwire.Pdf:
+    """A PDF of `html` (already stamped as a reader would see it), as `request` (a
+    `renderwire.PdfRequest`) asks: a `renderwire.Pdf`, whose outcome says what came
+    of it. Never raises. The same envelope, limits and slot as `shoot`."""
+    if binary is None:
+        return renderwire.Pdf("no_browser")
+    if too_big_to_render(html):
+        return renderwire.Pdf("page_too_big")
+    with tempfile.TemporaryDirectory(
+        prefix="artifacts-pdf-", dir=work_root, ignore_cleanup_errors=True
+    ) as workdir:
+        page = Path(workdir) / "page.html"
+        try:
+            page.write_text(html, encoding="utf-8")
+        except (OSError, UnicodeEncodeError):
+            return renderwire.Pdf("failed")
+        width, height = _PDF_PAPER_PX[(request.paper, request.orientation)]
+        argv = [
+            _SHELL,
+            "-c",
+            _PIPE_SHIM,
+            binary,
+            *_isolation_flags(),
+            f"--window-size={width},{height}",
+            "--remote-debugging-pipe",
+            "about:blank",
+        ]
+        if not slot_held and not _RENDER_SLOT.acquire(timeout=SHOT_SLOT_WAIT_SECONDS):
+            log.warning("pdf not made: no turn within %ss", SHOT_SLOT_WAIT_SECONDS)
+            return renderwire.Pdf("busy")
+        try:
+            return _pdf_in(argv, workdir, page.as_uri(), request)
+        finally:
+            if not slot_held:
+                _RENDER_SLOT.release()
+
+
+def _pdf_in(argv: list[str], workdir: str, page_url: str, request) -> renderwire.Pdf:
+    """Start the browser on its pipe, talk to it, and end its whole group, whatever
+    happened."""
+    try:
+        ran = _on_pipe(
+            _data_limited(argv, RENDER_MAX_DATA_BYTES),
+            workdir,
+            page_url,
+            lambda pipe, offline: _pdf_converse(pipe, page_url, request, offline),
+            deadline=time.monotonic() + TIMEOUT_SECONDS,
+            max_message=PDF_MESSAGE_MAX_BYTES,
+            max_rss=RENDER_MAX_RSS_BYTES,
+        )
+    except (OSError, ValueError) as exc:
+        log.warning("pdf could not start: %s", exc)
+        return renderwire.Pdf("failed")
+    pdf = ran.value
+    if isinstance(ran.error, devtools.MessageTooBig):
+        log.warning("pdf: a message from the browser was too long")
+        pdf = renderwire.Pdf("failed")
+    elif isinstance(ran.error, devtools.Timeout):
+        pdf = renderwire.Pdf("timeout")
+    elif ran.error is not None:
+        log.warning("pdf: %s", _said(ran.error))
+        pdf = renderwire.Pdf("failed")
+    if ran.reason is not None:
+        log.warning("pdf: the browser was ended (%s)", ran.reason)
+        return renderwire.Pdf(ran.reason)
+    try:
+        return renderwire.check_pdf(pdf)
+    except renderwire.RenderAnswerInvalid as exc:
+        log.warning("pdf gave no usable document: %s", exc)
+        return renderwire.Pdf("failed")
+
+
 def _said(error: Exception) -> str:
     """What to log of a run's error: the DevTools error's fixed phrase, or only
     the type of anything else (its text may hold the page's)."""

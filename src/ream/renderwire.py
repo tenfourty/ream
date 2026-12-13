@@ -911,8 +911,17 @@ _PDF_FORBIDDEN = frozenset(
         b"GoToR",
         b"XFA",
         b"Encrypt",
+        # Object and cross-reference streams hide other objects inside a compressed
+        # body, where the scan below does not look (Chromium writes neither).
+        b"ObjStm",
+        b"XRef",
     }
 )
+# A stream's start: the dictionary's close, then the keyword and its line end. The
+# length is the dictionary's own direct `/Length`, when it has one.
+_PDF_STREAM_START = re.compile(rb">>[\x00\t\n\x0c\r ]*stream(?:\r\n|\n)")
+_PDF_LENGTH = re.compile(rb"/Length[\x00\t\n\x0c\r ]+([0-9]{1,9})(?![0-9 ]*[0-9R])")
+_PDF_ENDSTREAM = re.compile(rb"(?:\r\n|\n|\r)?endstream")
 _PDF_WHITE = b"\x00\t\n\x0c\r "
 _PDF_ESCAPES = {
     ord("n"): b"\n",
@@ -1093,6 +1102,38 @@ def _pdf_uri_value(data: bytes, pos: int) -> bytes | None:
     raise RenderAnswerInvalid("pdf has a link that is not a string")
 
 
+def _pdf_outside_streams(data: bytes) -> bytes:
+    """`data` without the bodies of its streams (from after `stream` to
+    `endstream`), which are compressed bytes any pattern may match by chance. A
+    body ends where the dictionary's direct `/Length` says if `endstream` is
+    there, else at the next `endstream`; a stream with neither is RenderAnswerInvalid
+    (fail closed)."""
+    out = []
+    pos = 0
+    while True:
+        start = _PDF_STREAM_START.search(data, pos)
+        if start is None:
+            out.append(data[pos:])
+            return b"\n".join(out)
+        out.append(data[pos : start.start() + 2])
+        body = start.end()
+        end = None
+        lengths = _PDF_LENGTH.findall(
+            data, max(pos, start.start() - 512), start.start()
+        )
+        if lengths:
+            at = body + int(lengths[-1])
+            tail = _PDF_ENDSTREAM.match(data, at)
+            if tail is not None:
+                end = tail.end()
+        if end is None:
+            tail = _PDF_ENDSTREAM.search(data, body)
+            if tail is None:
+                raise RenderAnswerInvalid("pdf has a stream that does not end")
+            end = tail.end()
+        pos = end
+
+
 def validate_pdf(data: bytes) -> int:
     """The number of pages of `data` if it is a PDF this service will pass on, else
     RenderAnswerInvalid. Fail closed: a `%PDF-1.` header and a `%%EOF` in the last
@@ -1101,8 +1142,10 @@ def validate_pdf(data: bytes) -> int:
     `/Count` there is (which must exist); none of the names `/JavaScript`, `/JS`,
     `/Launch`, `/OpenAction`, `/AA`, `/EmbeddedFile`, `/SubmitForm`, `/GoToR`,
     `/XFA`, `/Encrypt` (read with `#xx` escapes decoded); and every `/URI` a string
-    that starts `http:`, `https:` or `mailto:`. A tripwire over the whole file,
-    streams included, not a parser: what a PDF may do is decided before it is
+    that starts `http:`, `https:` or `mailto:`. A tripwire over the
+    whole file, not a parser, read without the bodies of its streams (compressed
+    bytes would match by chance; a stream that does not end is refused), and
+    refusing `/ObjStm` and `/XRef` streams, which could hide the rest in them: what a PDF may do is decided before it is
     printed (the design's Security)."""
     if not isinstance(data, bytes):
         raise RenderAnswerInvalid("pdf is not bytes")
@@ -1112,6 +1155,7 @@ def validate_pdf(data: bytes) -> int:
         raise RenderAnswerInvalid("pdf is not a PDF")
     if b"%%EOF" not in data[-_PDF_TAIL_BYTES:]:
         raise RenderAnswerInvalid("pdf has no end marker")
+    data = _pdf_outside_streams(data)
     pages = 0
     for found in _PDF_TYPE_PAGE.finditer(data):
         if _pdf_unescape(found.group(1)) == b"Page":
