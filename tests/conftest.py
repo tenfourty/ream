@@ -248,6 +248,10 @@ class _ReusedApps:
         app, limiters, held = entry
         assert limiters, "a reused app must have its limiter to reset"
         held.target = db
+        # A dependency override a test put on it (`dependency_overrides[people.current]`, a
+        # person other than the owner) would otherwise be every later test's too: the
+        # owner's wall acting as someone else (runcove-5t3oj.56, CI run 160206).
+        app.dependency_overrides.clear()
         for limiter in limiters:
             # A new limiter's state, whatever subclass recorded it.
             ratelimit.FailedAuthLimiter.__init__(limiter)

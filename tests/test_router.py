@@ -7,6 +7,7 @@ WHICH app answered, not just a status code.
 """
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -334,7 +335,10 @@ def test_the_onboarding_document_is_open_and_names_the_address_it_was_asked_on(
 def test_the_onboarding_document_carries_no_key_and_no_secret(client, api_host, db):
     keys.mint(db, agent="outside-seat")
     body = client.get("/agents.txt", headers={"host": api_host}).text
-    assert "art_" not in body.replace("`art_`", ""), "no token, not even an example one"
+    # A token starts a word (`part_changes`, a field name, is not one).
+    assert not re.search(r"\bart_", body.replace("`art_`", "")), (
+        "no token, not even an example one"
+    )
     assert "Bearer " not in body
 
 

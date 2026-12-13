@@ -14,6 +14,7 @@ from ream import (
     partchanges,
     partdiff,
     people,
+    ratelimit,
     settings,
     store,
 )
@@ -61,7 +62,10 @@ def gallery(db, monkeypatch):
 def ann_wall(db, monkeypatch):
     monkeypatch.setattr(people, "OPEN_SIGN_IN", True)
     monkeypatch.setenv("REAM_CONTENT_DOMAIN", "tenfourty.com")
-    other = create_gallery_app(db=db)
+    # A limiter of its own makes the factory build a fresh app: the plain call may hand out the
+    # worker's reused one, and an override left on that is every later test's owner wall
+    # (tests/conftest.py `_ReusedApps`).
+    other = create_gallery_app(db=db, limiter=ratelimit.FailedAuthLimiter())
     other.dependency_overrides[people.current] = lambda: ANN
     return TestClient(other)
 
