@@ -1952,6 +1952,26 @@ def get_version_body(
     return StoredBody(id=artifact_id, version=n, revision=revision[0], body=body)
 
 
+def version_facts(
+    db: Database, agent: str, artifact_id: str, n: int, *, as_reader: bool = False
+) -> tuple[str, datetime]:
+    """(the page's title, when version `n` was published), to whoever `get_version_body`
+    would give that version: the same scoped check, and a page it may not read, or a
+    version it has not, is NotFound. A PDF names its file from the title and stamps the
+    version with the time that version was published, as the content origin does."""
+    with db.connect() as conn:
+        row = _owned(conn, artifact_id, agent, as_reader)
+        if row is None:
+            raise NotFound()
+        created = conn.execute(
+            "select created_at from version where artifact_id = %s and n = %s",
+            (artifact_id, n),
+        ).fetchone()
+    if created is None:
+        raise NotFound()
+    return row[1], created[0]
+
+
 class _Rebuilt:
     """A small least-recently-used store of rebuilt versions, bounded by bytes, so browsing
     a page's history does not decode the same chain again for each click. Keyed by the
