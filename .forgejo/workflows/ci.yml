@@ -39,7 +39,8 @@ jobs:
   #            script selftests, the shard checks; ~3 min). One serial job took 9m51 (run 1606)
   #   scaling  x3 shards of the timing tests (serial, dealt by seconds; ~400 s of test work each)
   #   postgres x3 shards of the suite on Postgres, once (~450 s each; ~600 s loaded)
-  #   sqlite   x3 shards of the suite on SQLite, then with REAM_PLUGINS=none (core-bare, here only; ~450 s each)
+  #   sqlite   x3 shards of the suite on SQLite, then with REAM_PLUGINS=none (core-bare, here only; ~450 s each),
+#            on Ream's own `ream-ci` runner; every other job is on docker-light
   #            These three were one `suite` job of four shards, each running five steps in turn: 16-21 min on a
   #            quiet runner, 20-32 busy (run 1606). `.forgejo/scripts/suite-shards.sh` holds their counts and
   #            what each runs, and `check` proves every test is in one shard of each kind.
@@ -343,7 +344,10 @@ jobs:
     # then again with REAM_PLUGINS=none (core-bare, the only place it runs), 3 shards of ~450 s of tests (run
     # 141459: ~355 s then ~315 s a shard of two).
     # No Postgres service: neither step sets PG_TEST_DSN, as before. See `postgres` for how the work is dealt.
-    runs-on: docker-light
+    # On `ream-ci`, Ream's own runner (3 slots, one on each of c01-ci-xxl-02/03/04, organisation-level label; homelab
+    # #1627, sized by runcove-pmo 12 Dec 2026 and reviewed after a week of queue data, runcove-5t3oj.207): these are the
+    # run's three longest jobs (two passes each), so they no longer queue behind docker-light. One label, no fallback.
+    runs-on: ream-ci
     # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
     # from the Dockerfile.ci blob c615b2999ac8 (tag ci-bc480bd9cd6506c6). Same digest in every job (scripts/guards/ci-image-digest-check.py).
     container:
