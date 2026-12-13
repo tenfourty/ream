@@ -14,6 +14,8 @@ Step 4 (private until shared) changes only this function.
 
 from __future__ import annotations
 
+from fastapi import HTTPException
+
 from ream import people
 
 
@@ -40,6 +42,42 @@ def person_may_read(conn, person: str, artifact_id: str) -> bool:
         ).fetchone()
         is not None
     )
+
+
+def require_page_read(db, person: people.Person, artifact_id: str) -> None:
+    """404 ("no such page", the same answer as a page that is not there, so ids cannot be probed)
+    unless `person` may read the page: `access.person_may_read`, the one read predicate, and a
+    page in the trash only to the owner. The owner passes; the caller's own lookup still says
+    404 for a page that does not exist. Every gallery route that takes a page id and is not
+    owner-only calls this first (`tests/test_gallery_person_read.py` classifies each)."""
+    if person.is_owner:
+        return
+    with db.connect() as conn:
+        row = conn.execute(
+            "select deleted_at from artifact where id = %s", (artifact_id,)
+        ).fetchone()
+        may = row is not None and row[0] is None
+        may = may and person_may_read(conn, person.id, artifact_id)
+    if not may:
+        raise HTTPException(404, "no such page")
+
+
+def require_row_read(
+    db, person: people.Person, table: str, row_id: str, what: str
+) -> None:
+    """`require_page_read` for a route that names a comment or a decision: the page it sits on."""
+    if person.is_owner:
+        return
+    if table not in ("comment", "decision"):
+        raise ValueError(table)
+    with db.connect() as conn:
+        row = conn.execute(
+            f"select artifact_id from {table} where id = %s",  # noqa: S608 -- `table` is one of two fixed names
+            (row_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, what)
+    require_page_read(db, person, row[0])
 
 
 def agent_reads_sql(

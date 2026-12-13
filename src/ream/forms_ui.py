@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from ream import agents, decisions, formanswer, formrecord, forms, people, store
+from ream import access, agents, decisions, formanswer, formrecord, forms, people, store
 from ream.content import _script_json
 
 _STYLE = (
@@ -164,6 +164,7 @@ def register(
         carries, for a form that turned up after the page loaded. Display only, behind
         the same sign-in as the page; an archived, binned or unknown page is 404, as
         its view draws no bar."""
+        access.require_page_read(db, person, artifact_id)
         with db.connect() as conn:
             row = conn.execute(
                 "select archived_at, deleted_at from artifact where id = %s",
@@ -184,6 +185,7 @@ def register(
         person: people.Person = people.CURRENT,
     ):
         same_origin(request)
+        access.require_page_read(db, person, artifact_id)
         ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
         if ctype != "application/json":
             raise HTTPException(415, "send application/json")

@@ -7374,7 +7374,7 @@ def gallery_router(db: Database) -> APIRouter:
         )
 
     @router.get("/thumb/{artifact_id}.png")
-    def thumbnail(artifact_id: str) -> Response:
+    def thumbnail(artifact_id: str, person: people.Person = people.CURRENT) -> Response:
         """The picture of the version currently being served, or a 404.
 
         On the GALLERY origin, behind Jeremy's login like everything else here —
@@ -7391,6 +7391,7 @@ def gallery_router(db: Database) -> APIRouter:
         picture of a board he republished this morning, which is the exact drift
         this service exists to prevent.
         """
+        access.require_page_read(db, person, artifact_id)
         png = store.live_thumbnail(db, artifact_id)
         if png is None:
             raise HTTPException(404, "no thumbnail for that page")
@@ -7478,6 +7479,7 @@ def gallery_router(db: Database) -> APIRouter:
         """Hide the changed-since strip on this page, or bring it back (his own choice for this
         page, which wins over the wall's switch). A person's own state: no agent twin."""
         _same_origin_write(request)
+        access.require_page_read(db, person, artifact_id)
         with db.connect() as conn:
             if (
                 conn.execute(
@@ -7668,6 +7670,7 @@ def gallery_router(db: Database) -> APIRouter:
     ) -> HTMLResponse:
         """Where a page can go: his folders (any agent's page fits), the page's own agent's
         folders, or a new folder he names here. No script: every choice is a button."""
+        access.require_page_read(db, person, artifact_id)
         found = store.folders_for_page(db, artifact_id)
         if found is None:
             raise HTTPException(404, "no such page")
@@ -7996,6 +7999,7 @@ def gallery_router(db: Database) -> APIRouter:
         artifact_id: str,
         since: int = -1,
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
+        person: people.Person = people.CURRENT,
     ) -> dict:
         """Which version of this page is live, HELD until it is not `since`.
 
@@ -8019,6 +8023,7 @@ def gallery_router(db: Database) -> APIRouter:
         this answers at once rather than queueing, because an answer now is
         always better than a thread later.
         """
+        access.require_page_read(db, person, artifact_id)
         row = conn_current(artifact_id)
         if row is None:
             raise HTTPException(404, "no such page")
@@ -8043,6 +8048,7 @@ def gallery_router(db: Database) -> APIRouter:
         since: str = "",
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
         comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
+        person: people.Person = people.CURRENT,
     ) -> dict:
         """The comments panel as it is now, HELD until it is not what `since` says.
 
@@ -8055,6 +8061,7 @@ def gallery_router(db: Database) -> APIRouter:
         count and the marks, so the page does no rendering of its own and a
         thread looks exactly as it does after a reload. `{"same": true}` when the
         hold runs out with nothing new (the caller asks again)."""
+        access.require_page_read(db, person, artifact_id)
         with db.connect() as conn:
             row = conn.execute(
                 "select comments_default from artifact"
@@ -8085,6 +8092,7 @@ def gallery_router(db: Database) -> APIRouter:
         csig: str | None = None,
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
         comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
+        person: people.Person = people.CURRENT,
     ) -> dict:
         """ONE held read for an open tab: the page's version AND its comments.
 
@@ -8099,6 +8107,7 @@ def gallery_router(db: Database) -> APIRouter:
         `marks`); `same: true` otherwise. Without `csig` only the version is
         watched (a page with no comments panel). The two older routes stay as
         they were, for cached scripts and agents."""
+        access.require_page_read(db, person, artifact_id)
         row = conn_current(artifact_id)
         if row is None:
             raise HTTPException(404, "no such page")
@@ -8257,6 +8266,7 @@ def gallery_router(db: Database) -> APIRouter:
         moved = _link_with_junk(artifact_id, request)
         if moved is not None:
             return moved
+        access.require_page_read(db, person, artifact_id)
         # Look the artifact up rather than framing whatever the URL said: an
         # unchecked id renders a frame pointing at an invented subdomain, and
         # the title is wanted on the page anyway.
@@ -8672,6 +8682,7 @@ def gallery_router(db: Database) -> APIRouter:
     ) -> HTMLResponse:
         """Who has read a page: the owner's twin of the agent's stats route. Unscoped (the
         gallery is his); one query path, `pageviews.report`."""
+        access.require_page_read(db, person, artifact_id)
         with db.connect() as conn:
             row = conn.execute(
                 "select title from artifact where id = %s and deleted_at is null",
@@ -8695,6 +8706,7 @@ def gallery_router(db: Database) -> APIRouter:
     def share_page(
         artifact_id: str, person: people.Person = people.CURRENT
     ) -> HTMLResponse:
+        access.require_page_read(db, person, artifact_id)
         return _share_response(artifact_id, person)
 
     @router.post("/a/{artifact_id}/share", response_class=HTMLResponse)
@@ -8928,6 +8940,7 @@ def gallery_router(db: Database) -> APIRouter:
     def move_page(
         artifact_id: str, person: people.Person = people.CURRENT
     ) -> HTMLResponse:
+        access.require_page_read(db, person, artifact_id)
         return _move_page(artifact_id, person)
 
     @router.post("/a/{artifact_id}/move", response_class=HTMLResponse)
@@ -9424,6 +9437,7 @@ def gallery_router(db: Database) -> APIRouter:
         # The round the form was drawn for. A form with none was drawn before
         # rounds existed, when every review was in round 1; a question's form
         # has none either, and a question ignores it.
+        access.require_row_read(db, person, "decision", decision_id, "no such decision")
         try:
             asked_round = int(round_field) if round_field else 1
             shown_version = int(version_field) if version_field else None
@@ -9575,6 +9589,7 @@ def gallery_router(db: Database) -> APIRouter:
     ):
         # A reply is always talk (comments.add forces its kind to `comment`), so
         # it needs words whatever kind the form named.
+        access.require_page_read(db, person, artifact_id)
         if (kind == "comment" or thread_root) and not body.strip():
             raise HTTPException(422, "a comment needs some words")
         parsed_anchor = None
@@ -9669,6 +9684,7 @@ def gallery_router(db: Database) -> APIRouter:
         file in the field `file`, the same limits and answers as the agent route
         (`api.upload_comment_image`). Returns `{image_id, ...}`; the comment form names
         the id in a repeated `image` field. Pictures are not checked for secrets."""
+        await run_in_threadpool(access.require_page_read, db, person, artifact_id)
         if not await run_in_threadpool(store.exists, db, artifact_id):
             raise HTTPException(404, "no such page")
         try:
@@ -9684,6 +9700,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
+        access.require_row_read(db, person, "comment", comment_id, "no such comment")
         try:
             # agent=None: the gallery owns nothing in the `agent` column's
             # sense, and Jeremy owns everything in the sense that matters. Same
@@ -9699,6 +9716,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
+        access.require_row_read(db, person, "comment", comment_id, "no such comment")
         try:
             # agent=None, as for resolve: the gallery acts for Jeremy.
             row = comments.reopen(db, comment_id, agent=None, by=person.id)
@@ -9718,6 +9736,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
+        access.require_row_read(db, person, "comment", comment_id, "no such comment")
         try:
             row = comments.delete(db, comment_id, author_kind="human", author=person.id)
         except store.NotFound as exc:
@@ -9731,6 +9750,7 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
+        access.require_row_read(db, person, "comment", comment_id, "no such comment")
         try:
             row = comments.restore(
                 db, comment_id, author_kind="human", author=person.id
