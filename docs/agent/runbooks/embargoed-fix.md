@@ -5,7 +5,7 @@ wording (`docs/decisions.md`, 12 Dec 2026). Since 13 Dec 2026 the private repo
 `runcove-sec/artifacts-sec` is only a **read-only staging place**: the one way to let security read
 an embargoed fix before it is published, because security's VM cannot reach the management machine
 (`docs/decisions.md`, 13 Dec 2026). It has no CI, builds no image and pins nothing; nothing in it is
-deployed. It holds only fixes that are not yet out.
+deployed. Its `sec/` branches are embargoed only until their fix is public; old ones stay.
 
 ## The steps
 
@@ -32,12 +32,12 @@ deployed. It holds only fixes that are not yet out.
    Then push to a public `ci/<name>` branch and land on `main` the usual way. **A public `ci/`
    branch is publication**: the public forge repo mirrors every branch to GitHub, and the branch,
    its CI log and its commits are readable at once. So nothing goes to a public branch before the SHIP.
-5. **Once public and deployed, tell security** in the same thread, for its live retest. Then ask the
-   homelab maintainer to delete the `sec/<name>` branch, so the repo holds only fixes not yet out. Do not
-   delete it yourself: `sec/**` is protected (push only for `artifacts-maintainer`, no force-push) and this
-   forge cannot let anyone delete a protected branch. Homelab's scripted step
-   `forge-artifacts-sec-access.sh --delete-sec-branches <names>` lifts the rule, deletes only the
-   named branches, restores the rule and reads it back. Then `git branch -D sec/<name>` in the working clone.
+5. **Once public and deployed, tell security** in the same thread, for its live retest. There is no
+   deletion step: `sec/**` stays protected (push only for `artifacts-maintainer`, force-push off, nobody can
+   delete), and old `sec/` branches stay. A branch is embargoed only while its fix is not public, and the
+   repo's privacy covers that; once the fix is public its branch holds nothing unpublished. Lifting the
+   protection to delete one would open a window with no force-push protection, so the condition to delete
+   was dropped.
 
 ## Wording of anything public
 
