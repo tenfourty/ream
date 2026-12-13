@@ -161,6 +161,49 @@ def test_the_publish_route_does_not_wait_for_it(db, api, seat, monkeypatch):
     assert called and called[0][1:] == (seat["id"], 4)
 
 
+def test_the_versions_list_carries_a_one_line_summary_beside_the_round(db, api, seat):
+    before = {v["n"]: v for v in get(api, seat, "/versions").json()}
+    assert before[2]["parts"] is None and before[1]["parts"] is None
+    partchanges.record(db, seat["id"], 2)
+    partchanges.record(db, seat["id"], 3)
+    after = {v["n"]: v for v in get(api, seat, "/versions").json()}
+    assert after[2]["parts"] == "Running"
+    assert after[3]["parts"] == "Risks"
+    assert after[1]["parts"] is None  # the first version has no round before it
+    assert after[3]["part_changes"]["parts"][0]["change"] == "added"
+
+
+def test_the_summary_names_two_parts_counts_the_rest_and_never_reads_as_empty():
+    from ream import partdiff
+
+    parts = [{"label": x, "change": "changed"} for x in ("A", "B", "C", "D")]
+    assert partdiff.summary_line({"parts": parts, "more": 1}) == "A, B (+3)"
+    assert partdiff.summary_line({"parts": parts[:1], "more": 0}) == "A"
+    assert partdiff.summary_line({"parts": [], "more": 0}) == (
+        "no part with visible text"
+    )
+    assert partdiff.summary_line(
+        {"parts": [], "unknown_reason": "this page draws itself with script"}
+    ) == ("could not tell which parts changed (this page draws itself with script)")
+    assert partdiff.summary_line(None) is None
+
+
+def test_the_versions_of_a_page_that_is_not_yours_are_a_404_like_a_missing_one(
+    db, api, seat
+):
+    other = keys.mint(db, agent="other")[0]
+    store.set_agents_can_read(db, seat["id"], False, agent="seat")
+    theirs = api.get(
+        f"/api/v1/pages/{seat['id']}/versions",
+        headers={"Authorization": f"Bearer {other}"},
+    )
+    nope = api.get(
+        "/api/v1/pages/nope/versions", headers={"Authorization": f"Bearer {other}"}
+    )
+    assert theirs.status_code == nope.status_code == 404
+    assert theirs.text == nope.text
+
+
 # --- the tool ---------------------------------------------------------------------
 
 
@@ -343,3 +386,46 @@ def test_two_versions_are_both_rebuilt_when_the_newer_one_is_already_cached(db, 
         store.version_bodies(conn, seat["id"], [2])
         got = store.version_bodies(conn, seat["id"], [1, 2])
     assert sorted(got) == [1, 2]
+
+
+def test_ream_publish_versions_prints_the_parts_last_and_labelled(capsys):
+    from ream import client
+
+    client._print_versions(
+        [
+            {
+                "n": 3,
+                "revision": "r3",
+                "bytes": 10,
+                "created_at": "2026-12-13T10:00:00",
+                "session": "seat/s",
+                "live": True,
+                "note": "five jobs",
+                "parts": "Running now, Results (+2)\x1b[31m",
+            },
+            {
+                "n": 2,
+                "revision": "r2",
+                "bytes": 9,
+                "created_at": "2026-12-13T09:00:00",
+                "session": "seat/s",
+                "live": False,
+                "note": None,
+                "parts": "Results",
+            },
+            {
+                "n": 1,
+                "revision": "r1",
+                "bytes": 8,
+                "created_at": "2026-12-13T08:00:00",
+                "session": "seat/s",
+                "live": False,
+                "parts": None,
+            },
+        ]
+    )
+    first, second, third = capsys.readouterr().out.splitlines()
+    assert first.endswith("\tfive jobs\tparts: Running now, Results (+2)[31m")
+    assert "\x1b" not in first
+    assert second.endswith("\tseat/s\tparts: Results")
+    assert "parts:" not in third

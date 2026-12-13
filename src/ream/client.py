@@ -1349,9 +1349,12 @@ def _print_versions(rows: list[dict]) -> None:
         # A section update's note ("#rows: prepend"), last and only when set,
         # so the columns every existing caller splits on are unchanged.
         note = f"\t{_printable(row['note'])}" if row.get("note") else ""
+        # Which parts the round changed, last and only when the server worked it out
+        # (runcove-5t3oj.56): a `parts: ` label, so it is never read as the note.
+        parts = f"\tparts: {_printable(row['parts'])}" if row.get("parts") else ""
         print(
             f"{mark} v{_printable(row['n'])}\t{_printable(row.get('revision'))}\t"
-            f"{_printable(row.get('bytes', 0))}\t{when}\t{who}{note}"
+            f"{_printable(row.get('bytes', 0))}\t{when}\t{who}{note}{parts}"
         )
     print("* is the version on the wall now", file=sys.stderr)
 

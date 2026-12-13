@@ -661,8 +661,9 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt, skill.md and the artifacts-publish help re-taken on 4 Dec 2026: a new page needs `--comments on|off` (usage line, --help, and the onboarding text say it is required, no longer 'coming'); agent.json, the artifacts-decide help and the news tail did not move.
 # agents.txt and skill.md re-taken on 8 Dec 2026 for theming (runcove-5t3oj.89): one line each pointing at `/_shared.css` and `GET /api/v1/theme`; agent.json did not move.
 # agents.txt re-taken on 13 Dec 2026 for the render-broken event (runcove-5t3oj.56 slice 4: one paragraph in the render-check section names `page_render_broken`); skill.md and agent.json did not move.
+# agents.txt re-taken on 13 Dec 2026 for page history (runcove-5t3oj.56 slice 7: the paragraph on which parts a round changed says `GET /pages/<id>/versions` and `ream publish --versions` give them as `part_changes` and as one line in `parts`); skill.md and agent.json did not move.
 GOLDEN = {
-    "agents.txt": "9b002808b4a9c30a3ff52fe87eeb1ec87a53fed000192f4f13ed1c1cd358d226",
+    "agents.txt": "39fcb89c7049869224bc7883d994ae248e9b934f89ac7df47f2f2efd10737f7a",
     "skill.md": "b81a124092dc22e720bef117ab6d57f2427585237a1f3353ead3201afedc279e",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }

@@ -155,7 +155,9 @@ def test_cli_update_with_a_note(live, key_file, tmp_path, capsys):
     capsys.readouterr()
     assert cli.main(["--key-file", str(path), "--versions", made["id"]]) == 0
     first = capsys.readouterr().out.splitlines()[0]
-    assert first.endswith("\t1 PR ready")
+    # The note is the sixth column; the parts the round changed, when worked out by now,
+    # come after it (`parts: ...`), so the columns callers split on do not move.
+    assert first.split("\t")[5] == "1 PR ready"
 
 
 @pytest.mark.parametrize("pin", ["revision", "version", "prefix", "upper-prefix"])

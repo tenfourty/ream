@@ -60,6 +60,7 @@ from ream import (
     ids,
     keys,
     packing,
+    partdiff,
     scan,
     scanners,
     scanslots,
@@ -1766,6 +1767,8 @@ class VersionRow:
     # Which parts this round changed against the version before it (partdiff's answer), or None
     # when it was not computed yet or is the first version (runcove-5t3oj.56).
     part_changes: dict | None = None
+    # The same, in one line ("Running now, Results (+2)"); None when `part_changes` is.
+    parts: str | None = None
 
 
 def list_versions(
@@ -1789,18 +1792,36 @@ def list_versions(
         row = _owned(conn, artifact_id, agent, as_reader)
         if row is None:
             raise NotFound()
-        rows = conn.execute(
-            # Bytes, not length: `length` counts CHARACTERS, and a page with
-            # any non-ASCII in it would report fewer bytes than it has --
-            # which is the one number this row exists to give honestly.
-            "select n, revision, created_at, created_by, session,"  # noqa: S608 -- clause from the db layer, no caller input
-            # `body_bytes` is the plain text's size whatever is stored; a version not packed
-            # yet has none, and its text is still here to measure.
-            f"       coalesce(body_bytes, {conn.byte_length('body')}), note, part_changes"
-            " from version"
-            " where artifact_id = %s order by n desc",
+        return _version_rows(conn, artifact_id, row[4])
+
+
+def history_versions(db: Database, artifact_id: str) -> list[VersionRow]:
+    """`list_versions` for the gallery's History view: the same rows, newest first, for a page
+    that is there and not in the bin. Who may read it is the caller's check (`access`), not an
+    agent's key. NotFound for a page that is not there."""
+    with db.connect() as conn:
+        row = conn.execute(
+            "select current_version from artifact where id = %s and deleted_at is null",
             (artifact_id,),
-        ).fetchall()
+        ).fetchone()
+        if row is None:
+            raise NotFound()
+        return _version_rows(conn, artifact_id, row[0])
+
+
+def _version_rows(conn, artifact_id: str, live: int) -> list[VersionRow]:
+    rows = conn.execute(
+        # Bytes, not length: `length` counts CHARACTERS, and a page with
+        # any non-ASCII in it would report fewer bytes than it has --
+        # which is the one number this row exists to give honestly.
+        "select n, revision, created_at, created_by, session,"  # noqa: S608 -- clause from the db layer, no caller input
+        # `body_bytes` is the plain text's size whatever is stored; a version not packed
+        # yet has none, and its text is still here to measure.
+        f"       coalesce(body_bytes, {conn.byte_length('body')}), note, part_changes"
+        " from version"
+        " where artifact_id = %s order by n desc",
+        (artifact_id,),
+    ).fetchall()
     return [
         VersionRow(
             n=r[0],
@@ -1809,9 +1830,10 @@ def list_versions(
             created_by=r[3],
             session=r[4],
             bytes=r[5],
-            live=r[0] == row[4],
+            live=r[0] == live,
             note=r[6],
             part_changes=r[7],
+            parts=partdiff.summary_line(r[7]),
         )
         for r in rows
     ]

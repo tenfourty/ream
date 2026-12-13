@@ -226,9 +226,10 @@ version is in; `ream changes <page-id> [--from N] [--to M]` lists each part as `
 `removed` with its id and name (exit 3 with the reason when Ream could not read the page: a page
 drawn by its script, or too large, never gets an empty list). Over HTTP it is `GET
 /pages/<id>/changes?from=N[&to=M][&format=marked]`; over MCP, `read_page` with `changes_since` (and
-`changes_to`, or `changes_format marked` for the marked-up page); `GET /pages/<id>/versions` lists
-the parts each round changed. A span of several versions is one comparison between its two ends. A
-change to markup with no visible text (a class, a style) is not a changed part.
+`changes_to`, or `changes_format marked` for the marked-up page); `GET /pages/<id>/versions` (and
+`ream publish --versions <page-id>`) lists the parts each round changed, as `part_changes` and as
+one line in `parts`, which is what {{owner_name}}'s History view of the page shows. A span of
+several versions is one comparison between its two ends. A change to markup with no visible text (a class, a style) is not a changed part.
 
 ## The loop
 

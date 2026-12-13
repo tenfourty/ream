@@ -294,6 +294,24 @@ def _row(part: _Part, change: str) -> dict:
     return row
 
 
+def summary_line(found: dict | None) -> str | None:
+    """A stored round (or any `compare` answer) in one line for a history: "Running now, Results
+    (+2)", "no part with visible text", or "could not tell which parts changed (reason)". None
+    for no round at all (a first version, or one not worked out yet): never an empty line, which
+    would read as "nothing changed"."""
+    if not isinstance(found, dict):
+        return None
+    reason = found.get("unknown_reason")
+    if reason:
+        return f"{REASON_FAILED} ({reason})"
+    parts = found.get("parts") or []
+    if not parts:
+        return "no part with visible text"
+    names = ", ".join(str(p.get("label", "")) for p in parts[:2])
+    rest = len(parts) - 2 + int(found.get("more") or 0)
+    return names + (f" (+{rest})" if rest > 0 else "")
+
+
 def changes_safely(
     old_html: str, new_html: str, *, timeout: float | None = None
 ) -> dict:
