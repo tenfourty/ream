@@ -2228,3 +2228,31 @@ tokens are the kind of secret length-guessing attacks need. A tile with a pictur
 from 866 KB to 587 KB raw and 43 KB on the wire. Not done, deliberately: the 77 KB stylesheet is still
 inline in every page, and a tile's menu is still sent in full (a lazily fetched menu would lose it
 with scripts off, which the menus keep working without).
+
+## PDF export mirrors screenshots (runcove-5t3oj.159.3, 13 Dec 2026)
+
+**Decided** (artifacts maintainer office; reversible): a PDF of a page is made the way a screenshot is, and by
+the same code path where it can be: `pdfs.take` reads the page as a reader (a page the caller cannot read is "no such
+page"), stamps it, pastes in its shared stylesheet and prints it with `Page.printToPDF` in the browser the
+screenshot uses (`rendercore.print_pdf`, or `POST /v1/pdf` on the renderer, which never falls back to a render here).
+It is made on demand and kept nowhere, so it cannot go stale and needs no storage, and it is never a page view or an
+event. The agent route is `GET /api/v1/pages/{id}/pdf`, both words, an `attachment` with `Cache-Control: private,
+no-store`, the screenshot's serve headers and `x-ream-pdf-*` facts. A screenshot and a PDF share one turn per agent.
+A4 portrait on the light theme is the default (`letter`, `landscape` and `dark` by option); the background is printed,
+margins are fixed and the page's own `@page` size is ignored. Caps: 5 MiB and 100 pages (the browser is asked for 101
+and a 101st page refuses the request, 413, never a silent cut), and the 1 MiB page-in cap as for a screenshot.
+
+The renderer's answer is trusted no further than a screenshot's: `renderwire.validate_pdf` runs at both ends and fails
+closed. It uses a small lexer that walks the file outside stream bodies (skipping comments, literal and hex strings,
+tracking dictionary depth), takes a stream only where a top-level `obj` dictionary's own `/Length` says it ends and
+refuses a body holding `endstream` early, a stream with no or more than one `/Length`, and `/ObjStm` and `/XRef`
+streams, so that every reader ends a stream at the same byte. It refuses `/JavaScript`, `/JS`, `/Launch`,
+`/OpenAction`, `/AA`, `/EmbeddedFile`, `/SubmitForm`, `/GoToR`, `/XFA` and `/Encrypt` (with `#xx` name escapes decoded),
+a `/URI` that is not http, https or mailto, and a page count that does not agree with `/Count`. That check is a
+tripwire; the control is that the render removes the `href` of every link with another scheme before printing.
+
+**Not chosen:** (a) a `kind` on `/v1/shot`: the shot request and its checks are built around width, element and
+section, and a route of its own fails loudly (404 to "renderer unavailable", 503) against an older renderer; (b) a
+server-side HTML-to-PDF library: a second renderer that would differ from what a reader sees; (c) storing PDFs: they go
+stale and need a place to live. Left out of v1: element or section, scale, margins, page ranges, tagged PDF and
+outline, custom CSS.

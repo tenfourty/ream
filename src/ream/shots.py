@@ -54,7 +54,7 @@ FAILED = "the screenshot failed on the server's side"
 # a malformed id is a field error, while a well-formed one that you may not read or
 # that is not there is the 404 every other route gives.
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_VERSION_RE = re.compile(r"[0-9]{1,9}")
+VERSION_RE = re.compile(r"[0-9]{1,9}")
 _WIDTH_RE = re.compile(r"[0-9]{1,5}")
 
 # How long an agent whose own shot is still running is told to wait.
@@ -96,7 +96,7 @@ def request_from(
     n = None
     if version is not None:
         text = str(version)
-        if not _VERSION_RE.fullmatch(text) or int(text) < 1:
+        if not VERSION_RE.fullmatch(text) or int(text) < 1:
             raise ShotRefused(
                 422, {"field": "version", "detail": "version is not a version number"}
             )
@@ -170,7 +170,7 @@ def take(
         if binary is None:
             raise ShotRefused(501, {"renderer": False, "detail": NO_BROWSER})
     if rendercore.too_big_to_render(stored.body):
-        raise _page_too_big(stored.body)
+        raise page_too_big(stored.body)
     with one_per_agent(agent):
         # Stamped as a reader would see it, as a render is (`thumbs.render_report`).
         html = stamp.apply(stored.body, datetime.now(UTC))
@@ -181,18 +181,18 @@ def take(
                 shot = renderwire.call_shot(url, html, request)
             except renderwire.RenderUnavailable:
                 log.warning("screenshot not taken: the renderer gave no usable answer")
-                raise _unavailable() from None
+                raise unavailable() from None
             if shot.outcome == "no_browser":
                 # The renderer has no browser: the renderer is unusable, not this
                 # server short of one.
                 log.warning("screenshot not taken: the renderer has no browser")
-                raise _unavailable()
+                raise unavailable()
         else:
             shot = rendercore.shoot(binary, html, request)
     return stored.version, _taken(shot, request, stored.body)
 
 
-def _unavailable() -> ShotRefused:
+def unavailable() -> ShotRefused:
     """The renderer gave no usable answer: 503, with no Retry-After (do not hammer it)."""
     return ShotRefused(
         503,
@@ -200,7 +200,7 @@ def _unavailable() -> ShotRefused:
     )
 
 
-def _page_too_big(body: str) -> ShotRefused:
+def page_too_big(body: str) -> ShotRefused:
     return ShotRefused(
         413,
         {
@@ -253,7 +253,7 @@ def _taken(
             },
         )
     if outcome == "page_too_big":
-        raise _page_too_big(body)
+        raise page_too_big(body)
     if outcome == "picture_too_big":
         raise ShotRefused(
             413,

@@ -67,6 +67,7 @@ from ream import (
     pageviews,
     partchanges,
     partner_in,
+    pdfs,
     ratelimit,
     reach,
     readside,
@@ -2821,6 +2822,48 @@ def agent_router(
                         "x-ream-shot-height": str(shot.height),
                         "x-ream-shot-truncated": "true" if shot.truncated else "false",
                         "x-ream-shot-page-height": str(shot.page_height),
+                    }
+                ),
+            },
+        )
+
+    @router.get("/artifacts/{artifact_id}/pdf")
+    def read_pdf(
+        artifact_id: str,
+        version: str | None = None,
+        paper: str | None = None,
+        orientation: str | None = None,
+        theme: str | None = None,
+        agent: str = Depends(caller),
+    ):
+        """A PDF of a page you can read, as a reader sees it (runcove-5t3oj.159.3): the
+        live version or `version`, on `paper` a4 (the default) or letter, `orientation`
+        portrait (the default) or landscape and `theme` light or dark. Made on demand
+        and kept nowhere, never counted as a view and never an event. Scoped as a
+        screenshot is: a page closed to agents answers exactly as a page that is not
+        there. The document's facts ride in headers: `x-ream-pdf-version`, `-pages`,
+        `-paper` and `-bytes`. A download (`attachment`), named from the page's title.
+        Refusals are JSON (`pdfs.py`): 413 for a document past 5 MiB or 100 pages."""
+        try:
+            n, request = pdfs.request_from(
+                artifact_id, version, paper, orientation, theme
+            )
+            made = pdfs.take(db, agent, artifact_id, n, request)
+        except pdfs.PdfRefused as exc:
+            raise HTTPException(exc.status, exc.detail, headers=exc.headers) from None
+        return Response(
+            made.pdf,
+            media_type="application/pdf",
+            headers={
+                **image_store.SERVE_HEADERS,
+                "content-disposition": made.content_disposition,
+                "cache-control": "private, no-store",
+                **_both_headers(
+                    {
+                        "x-ream-pdf-version": str(made.version),
+                        "x-ream-pdf-pages": str(made.pages),
+                        "x-ream-pdf-paper": made.paper,
+                        "x-ream-pdf-bytes": str(made.bytes),
                     }
                 ),
             },

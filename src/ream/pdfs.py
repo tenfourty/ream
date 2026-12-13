@@ -133,7 +133,7 @@ def request_from(
     n = None
     if version is not None:
         text = str(version)
-        if not shots._VERSION_RE.fullmatch(text) or int(text) < 1:
+        if not shots.VERSION_RE.fullmatch(text) or int(text) < 1:
             raise PdfRefused(
                 422, {"field": "version", "detail": "version is not a version number"}
             )
@@ -152,7 +152,7 @@ def request_from(
 # What a download name must not hold: what a terminal must not be handed (`fence`), a
 # tab or newline, and the invisible marks and spaces that reorder or hide text.
 _UNSAFE = re.compile(
-    "(?:" + fence._BODY_CONTROL.pattern + r")|[\t\n\u061c\u200b-\u200f\ufeff]"
+    "(?:" + fence.BODY_CONTROL.pattern + r")|[\t\n\u061c\u200b-\u200f\ufeff]"
 )
 # Quotes, slashes and backslashes end a quoted name or a path; the rest is what a file
 # system or a header would treat as more than a name.
@@ -221,7 +221,7 @@ def take(
         if binary is None:
             raise PdfRefused(501, {"renderer": False, "detail": NO_BROWSER})
     if rendercore.too_big_to_render(stored.body):
-        raise PdfRefused.of(shots._page_too_big(stored.body))
+        raise PdfRefused.of(shots.page_too_big(stored.body))
     with contextlib.ExitStack() as turn:
         try:
             turn.enter_context(shots.one_per_agent(agent))
@@ -260,7 +260,7 @@ def take(
 
 def _unavailable() -> PdfRefused:
     """The renderer gave no usable answer: 503, with no Retry-After (do not hammer it)."""
-    return PdfRefused.of(shots._unavailable())
+    return PdfRefused.of(shots.unavailable())
 
 
 def _taken(pdf: renderwire.Pdf, body: str) -> renderwire.Pdf:
@@ -269,7 +269,7 @@ def _taken(pdf: renderwire.Pdf, body: str) -> renderwire.Pdf:
     if outcome == "pdf":
         return pdf
     if outcome == "page_too_big":
-        raise PdfRefused.of(shots._page_too_big(body))
+        raise PdfRefused.of(shots.page_too_big(body))
     if outcome == "pdf_too_big":
         raise PdfRefused(
             413,

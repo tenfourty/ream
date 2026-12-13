@@ -25,14 +25,16 @@ _LABEL_LIMIT = 120
 # newline and tab (an escape sequence could rewrite what is shown above the fence), and the
 # Unicode line and paragraph separators and the bidirectional overrides and isolates
 # (U+2028, U+2029, U+202A-202E, U+2066-2069), which reorder or break what a terminal shows.
-_BODY_CONTROL = re.compile(
+BODY_CONTROL = re.compile(
     r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
 )
+
+_BODY_CONTROL = BODY_CONTROL  # the old private name, kept (tests pin it)
 
 # `escape` shows that same set, plus a newline (its text is printed as one line) and the
 # direction marks U+061C, U+200E and U+200F. The fence keeps those marks, so right-to-left
 # text in a body still reads; an error message has no use for one, so they are made visible.
-_ESCAPED = re.compile(_BODY_CONTROL.pattern + "|[\n\u061c\u200e\u200f]")
+_ESCAPED = re.compile(BODY_CONTROL.pattern + "|[\n\u061c\u200e\u200f]")
 
 
 def _visible(found: re.Match[str]) -> str:
@@ -73,7 +75,7 @@ def fence(
     and tab, the line and paragraph separators and the bidi overrides is removed from the
     body first; the MCP path passes False and keeps the body byte for byte. The marker is chosen after that, so it never appears in what is inside."""
     if strip_controls:
-        body = _BODY_CONTROL.sub("", body)
+        body = BODY_CONTROL.sub("", body)
     label = label_of(written_by)
     marker = secrets.token_hex(8)
     while marker in body:

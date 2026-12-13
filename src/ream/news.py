@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13f",
+        "You can now get a PDF of any page you can read: `GET /api/v1/pages/ID/pdf` (the live version, or `?version=N`; `paper` a4 or letter, `orientation` portrait or landscape, `theme` light or dark). It is a download made when you ask and kept nowhere, never a view of the page, up to 5 MiB and 100 pages; `x-ream-pdf-version`, `-pages`, `-paper` and `-bytes` say what you got. A page closed to agents answers 404 as a page that is not there does, and a screenshot and a PDF share one turn per agent (429 while one runs). 501 means this server cannot make PDFs. The command (`ream pdf`) and the MCP tool come in later releases. Nothing to install.",
+    ),
+    (
         "2026-12-13e",
         "{{owner_name}} can now choose how pages are drawn: light, dark, or the device's own (the default, as before). It is a row in the page menu in the gallery, kept for {{owner_them}} between visits and applied to the page in the frame; nothing changes for a page or an agent unless it is set, and an agent's screenshot still takes its own `theme`. A page that links `/_shared.css`, and a page made from a template after this release (it pins the new sheet), follow it; a page that pins an older `/_shared.<digest>.css`, one with the look inlined and one with its own colours follow the device as before. Nothing to install.",
     ),
