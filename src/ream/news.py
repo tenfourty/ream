@@ -22,7 +22,7 @@ from ream import envnames, plugin_cli, textvars
 NEWS: tuple[tuple[str, str], ...] = (
     (
         "2026-12-13e",
-        "{{owner_name}} can now choose how pages are drawn: light, dark, or the device's own (the default, as before). It is a row in the page menu in the gallery, kept for {{owner_them}} between visits and applied to the page in the frame; nothing changes for a page or an agent unless it is set, and an agent's screenshot still takes its own `theme`. Pages and templates made from the shared look follow it with no change; a page with its own colours follows the device as before. Nothing to install.",
+        "{{owner_name}} can now choose how pages are drawn: light, dark, or the device's own (the default, as before). It is a row in the page menu in the gallery, kept for {{owner_them}} between visits and applied to the page in the frame; nothing changes for a page or an agent unless it is set, and an agent's screenshot still takes its own `theme`. A page that links `/_shared.css`, and a page made from a template after this release (it pins the new sheet), follow it; a page that pins an older `/_shared.<digest>.css`, one with the look inlined and one with its own colours follow the device as before. Nothing to install.",
     ),
     (
         "2026-12-13d",

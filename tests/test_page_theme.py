@@ -86,11 +86,14 @@ def test_a_bad_value_is_refused_and_a_bad_stored_one_reads_as_auto(db):
         assert pagetheme.get(conn, "jeremy") == "auto"
 
 
-def test_an_older_version_is_set_too(db, content, published):
+def test_an_inert_snapshot_gets_no_theme_script(db, content, published):
+    """An older version and the changes view are inert: no theme script, whatever was chosen."""
     with db.connect() as conn:
         pagetheme.put(conn, "jeremy", "dark")
     token = frame_pass.mint(db, published.id, 1, person="jeremy")
-    assert ATTR in content.get(f"/p/{token}/", headers=FRAMED).text
+    assert "data-theme" not in content.get(f"/p/{token}/", headers=FRAMED).text
+    token = frame_pass.mint(db, published.id, 1, changes_from=1, person="jeremy")
+    assert "data-theme" not in content.get(f"/p/{token}/", headers=FRAMED).text
 
 
 def test_the_shim_comes_before_the_pages_own_script(db, content, published):

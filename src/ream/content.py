@@ -1142,8 +1142,11 @@ def create_content_app(db: Database) -> FastAPI:
         # THE READER'S CHOICE OF LIGHT OR DARK (`pagetheme.py`): the pass names the person, the
         # choice is read here and written into the page as a root attribute, so it needs no cookie
         # on this origin. Auto adds nothing, and the bytes are as they were.
-        with db.connect() as conn:
-            shim += pagetheme.shim(pagetheme.get(conn, spent.person))
+        # Only the live page: an inert snapshot (an older version, the changes view) is read-only
+        # and gets no runtime beyond its own.
+        if live:
+            with db.connect() as conn:
+                shim += pagetheme.shim(pagetheme.get(conn, spent.person))
         html = inject(body, shim)
         return HTMLResponse(html, headers=headers_for(live))
 
