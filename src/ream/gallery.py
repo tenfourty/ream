@@ -9259,13 +9259,18 @@ def gallery_router(db: Database) -> APIRouter:
                 "select current_version from artifact where id = %s and deleted_at is null",
                 (artifact_id,),
             ).fetchone()
-        if row is None:
+            # The same read predicate as the page view: a page this person may not read
+            # gets the same 404 as no page, and no pass, for any version.
+            may = row is not None and access.person_may_read(
+                conn, person.id, artifact_id
+            )
+        if row is None or not may:
             raise HTTPException(404, "no such page")
         pinned, changes_from = None, _open_round(artifact_id, changes)[2]
         if version is not None:
             seen = _version_view(artifact_id, version, int(row[0]))
             if seen is None:
-                raise HTTPException(404, "no such version")
+                raise HTTPException(404, "no such page")
             pinned, changes_from = seen
         return Response(
             json.dumps(

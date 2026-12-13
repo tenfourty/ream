@@ -347,6 +347,19 @@ def test_a_page_closed_to_agents_is_a_404_to_another_person_like_a_missing_one(
     assert ann_wall.get(f"/a/{pg.id}?version=1").status_code == 404
 
 
+def test_the_frame_renewal_gives_no_pass_for_a_page_the_person_may_not_read(
+    db, ann_wall, gallery
+):
+    # `/frame` asks the same read predicate as the page view, for the live page and for a version
+    pg = store.publish(db, "seat", "Board", V1, agents_can_read=False)
+    assert gallery.get(f"/a/{pg.id}/frame").status_code == 200
+    missing = ann_wall.get("/a/nope/frame")
+    for path in (f"/a/{pg.id}/frame", f"/a/{pg.id}/frame?version=1"):
+        closed = ann_wall.get(path)
+        assert closed.status_code == missing.status_code == 404
+        assert closed.json() == missing.json()
+
+
 def test_a_page_open_to_agents_is_readable_to_another_person(db, ann_wall):
     pg = store.publish(db, "seat", "Board", V1)
     assert ann_wall.get(f"/a/{pg.id}/history").status_code == 200
