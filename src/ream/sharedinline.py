@@ -33,8 +33,8 @@ class _Links(BoundedParser):
     """Every `<link>` that asks for the shared stylesheet: (start, source text, digest or
     None for the latest, media)."""
 
-    def __init__(self) -> None:
-        super().__init__(meter=Budget())
+    def __init__(self, meter: Budget | None = None) -> None:
+        super().__init__(meter=meter if meter is not None else Budget())
         self.found: list[tuple[int, str, str | None, str | None]] = []
 
     def handle_starttag(self, tag, attrs):

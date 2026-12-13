@@ -29,7 +29,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ream import htmlbound, renderfind, settings, textvars
+from ream import htmlbound, renderfind, settings, sharedlook, textvars
 from ream.csp import CspWarning, Lines, outside_comments
 from ream.renderfind import Budget, TooComplex
 
@@ -224,7 +224,7 @@ def _templates() -> tuple[frozenset[str], frozenset[str]]:
 
 NOT_RUN = (
     "this page is too large or complex for the page checks (placeholder title, "
-    "template marker, page id placeholder, link to the gallery) to read in the time "
+    "template marker, page id placeholder, link to the gallery, shared look) to read in the time "
     "allowed: they did not run, so their silence on this page means nothing"
 )
 
@@ -345,6 +345,30 @@ def _check(body: str, client: bool, budget: Budget) -> list[CspWarning]:
                 ),
             )
         )
+
+    # Last: it is the only check that runs the page through a parser. A page with no `<style>`
+    # and no `--` has nothing to read, so the parse is skipped for it. ADVISORY ONLY: the
+    # publish answer carries it, but `ream publish --check` (client=True) exits non-zero on
+    # every finding it prints, and a look that differs on purpose must not fail a check.
+    if not client and "--" in visible and "<style" in visible.lower():
+        drifted = sharedlook.drift(visible, budget)
+        if drifted is not None:
+            found.append(
+                CspWarning(
+                    shape="shared_look_drift",
+                    line=newlines.of(max(drifted.first_at, 0)),
+                    hint=(
+                        f"this page declares {drifted.drifted} of the shared look's colour and "
+                        "font tokens (--paper, --ink, --accent and the like) with values of its "
+                        "own, and does not link the shared stylesheet, so it has drifted from "
+                        "the house look and will not follow the install's theme. To take the "
+                        'look, add <link rel="stylesheet" href="/_shared.css"> (or a pinned '
+                        "/_shared.<version>.css, which never changes) before your own <style> "
+                        "and delete the pasted token block. If the different look is "
+                        "deliberate, ignore this: it is advice, nothing is refused."
+                    ),
+                )
+            )
 
     return sorted(found, key=lambda w: (w.line, w.shape))
 

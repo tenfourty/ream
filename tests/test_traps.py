@@ -19,7 +19,7 @@ import pytest
 import scalecheck
 from fastapi.testclient import TestClient
 
-from ream import keys, renderfind, settings, textvars, traps
+from ream import keys, renderfind, settings, sharedcss, sharedlook, textvars, traps
 from ream.app import create_gallery_app
 from ream.renderfind import Budget
 
@@ -498,3 +498,124 @@ def test_a_publish_that_could_not_be_checked_succeeds_and_says_so(
     )
     assert response.status_code == 201
     assert "trap_checks_not_run" in [w["shape"] for w in response.json()["warnings"]]
+
+
+# --- a page that pastes the shared tokens with other values, and links no sheet -----------
+
+DRIFT = ["shared_look_drift"]
+
+
+def _floor_css() -> str:
+    return sharedcss.floor(sharedcss.CURRENT_FILE.read_text(encoding="utf-8"))
+
+
+def _tokens(**changed: str) -> str:
+    """A :root block of the current light tokens, with `changed` names given other values."""
+    light, _dark = sharedlook._sheet()
+    light = {**light, **{"--" + k: v for k, v in changed.items()}}
+    return ":root{" + ";".join(f"{k}:{v}" for k, v in light.items()) + "}"
+
+
+def _styled(css: str, head: str = "") -> str:
+    return page(head=f"<title>The look</title>{head}<style>{css}</style>")
+
+
+def test_three_other_values_and_no_link_is_advised():
+    body = _styled(_tokens(paper="#fff", ink="#111", accent="#c00"))
+    [w] = traps.check(body)
+    assert w.shape == "shared_look_drift"
+    assert "#c00" not in w.hint and "/_shared.css" in w.hint
+    assert w.line == 3  # the style's own line
+
+
+def test_the_floor_as_it_ships_is_not_drift():
+    assert traps.check(_styled(_floor_css())) == []
+
+
+def test_two_other_values_is_not_drift():
+    assert traps.check(_styled(_tokens(paper="#fff", ink="#111"))) == []
+
+
+def test_a_page_that_links_the_latest_sheet_is_never_drift():
+    link = '<link rel="stylesheet" href="/_shared.css">'
+    assert (
+        traps.check(_styled(_tokens(paper="#fff", ink="#111", accent="#c00"), link))
+        == []
+    )
+
+
+def test_a_page_that_links_an_older_pinned_version_is_never_drift():
+    link = '<link rel="stylesheet" href="/_shared.0123456789abcdef.css">'
+    assert (
+        traps.check(_styled(_tokens(paper="#fff", ink="#111", accent="#c00"), link))
+        == []
+    )
+
+
+def test_a_link_in_a_comment_does_not_count_as_a_link():
+    link = '<!-- <link rel="stylesheet" href="/_shared.css"> -->'
+    body = _styled(_tokens(paper="#fff", ink="#111", accent="#c00"), link)
+    assert kinds(traps.check(body)) == DRIFT
+
+
+def test_spelling_differences_are_not_differences():
+    light, _ = sharedlook._sheet()
+    spaced = {
+        k: (v.upper().replace(",", " , ") if v.startswith(("#", "rgba")) else v)
+        for k, v in light.items()
+    }
+    css = ":root{" + ";".join(f"{k} : {v} !important" for k, v in spaced.items()) + "}"
+    assert traps.check(_styled(css)) == []
+
+
+def test_a_short_hex_is_the_long_one():
+    assert sharedlook._norm("#FFF") == sharedlook._norm("#ffffff")
+
+
+def test_tokens_set_in_a_component_rule_are_not_read():
+    css = ".card{--paper:#fff;--ink:#111;--accent:#c00;--muted:#222}"
+    assert traps.check(_styled(css)) == []
+
+
+def test_tokens_in_a_script_or_text_are_not_read():
+    body = page(
+        body="<p>:root{--paper:#fff;--ink:#111;--accent:#c00}</p>"
+        "<script>var s=':root{--paper:#fff;--ink:#111;--accent:#c00}'</script>"
+    )
+    assert traps.check(body) == []
+
+
+def test_the_advice_is_not_given_to_the_command_line_check():
+    body = _styled(_tokens(paper="#fff", ink="#111", accent="#c00"))
+    assert traps.check(body, client=True) == []
+
+
+def test_the_shipped_templates_are_not_drift():
+    for path in TEMPLATES.glob("*.html"):
+        assert "shared_look_drift" not in kinds(traps.check(path.read_text())), path
+
+
+def test_the_declaration_reader_is_not_quadratic():
+    import time
+
+    junk = "/*" * 200_000 + ":root{" + "--paper:#fff;" * 50_000 + "}"
+    start = time.thread_time()
+    sharedlook.declarations(junk)
+    sharedlook.declarations("{" * 300_000 + "--a:1;" * 100_000)
+    assert time.thread_time() - start < 2.0
+
+
+def test_a_spent_budget_gives_not_run_not_a_silent_pass():
+    body = _styled(_tokens(paper="#fff", ink="#111", accent="#c00"))
+    assert kinds(traps.check(body, budget=Budget(0))) == NOT_RUN
+
+
+def test_a_page_over_the_cap_is_still_one_not_run_warning(monkeypatch):
+    body = _styled(_tokens(paper="#fff", ink="#111", accent="#c00"))
+    monkeypatch.setattr(renderfind, "MAX_SCAN_CHARS", 20)
+    assert kinds(traps.check(body)) == NOT_RUN
+
+
+def test_a_style_of_many_tokens_is_read_within_the_bounds():
+    css = ":root{" + "".join(f"--x{i}:{i};" for i in range(100_000)) + "}"
+    assert traps.check(_styled(css)) == []

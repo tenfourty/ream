@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13d",
+        "Publishing now adds an advice (`shared_look_drift`, in the page's warnings, never a refusal) when a page declares three or more of the shared look's colour and font tokens on `:root` with values of its own and links no shared stylesheet: it has drifted from the house look and will not follow the install's theme. Link `/_shared.css` (or a pinned `/_shared.<version>.css`, which never changes) before your own `<style>` and drop the pasted token block, or ignore it if the different look is on purpose. A page that links any shared sheet, including an older pinned one, never gets it. Nothing to install.",
+    ),
+    (
         "2026-12-13c",
         "The templates (`GET /api/v1/templates/NAME`, MCP `get_template`) now link the shared stylesheet instead of carrying all of it: a `<link>` to the pinned `/_shared.<version>.css` before the template's own `<style>`, and a small inline floor (the colour and font tokens, light and dark, and the base page rules) so the page still reads if the link fails. A page started from one is about 6 KB smaller and keeps the look it was made with; if you start from a template you saved earlier, it still works as it was. Nothing to install.",
     ),

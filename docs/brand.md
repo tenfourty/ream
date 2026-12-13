@@ -87,6 +87,13 @@ another refuses a raw colour or font stack in the gallery's rules.
   this table: `scripts/sync-templates.py` writes them in, and `tests/test_theme_pages.py` fails
   if the two disagree. `--wait`, `--bar`, `--bar-soft` and `--rule` are the pages' own. The
   standard `--muted` meets WCAG AA (4.5:1) on `--paper` and `--card` in both schemes.
+- A page that pastes those tokens with its own values and links no shared sheet gets an advisory
+  publish warning, `shared_look_drift` (`src/ream/sharedlook.py`, run from `traps.py`): three or more
+  of the floor's token names declared on `:root` or `html` with a value that is neither the current
+  light nor the current dark one. A page that links `/_shared.css` or any pinned
+  `/_shared.<version>.css` never gets it, the check does not run in `ream publish --check`, and the
+  warning echoes none of the page. Values are compared after lower-casing, whitespace and `!important`
+  are dropped and a three-digit hex is written in six.
 - "Themable" says what an install's theme file may set (`REAM_THEME_FILE`, slice 1 of
   `docs/agent/specs/2026-12-08-theming-design.md`: applied to the gallery and to pages): a `colour`
   in each scheme, a `font` stack, or `no`. `sans` also sets `--sans-system` and
