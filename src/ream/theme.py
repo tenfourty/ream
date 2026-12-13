@@ -153,7 +153,8 @@ class Theme:
     mark: Mark | None = None
 
     def css(self) -> str:
-        """One `:root{}` block, then a dark-scheme block shaped like `design.ROOT_CSS`'s.
+        """One `:root{}` block, then the dark blocks (the media query's, and the one a reader's
+        choice of dark selects) shaped like `_shared.css`'s.
         The dark block restates the standard dark value of every name the theme sets in
         light only: the standard dark block comes first, so a later light `:root` would
         otherwise win in dark mode."""
@@ -166,8 +167,14 @@ class Theme:
         if light:
             out += ":root{" + _block(light) + "\n}\n"
         if dark:
+            # The same selectors as the standard sheet's dark blocks (`_shared.css`), which are
+            # more specific than a bare `:root`: a theme's dark values must follow them there,
+            # and win again when the reader has chosen dark (`data-theme`, the page menu).
             out += (
-                "@media (prefers-color-scheme:dark){\n:root{" + _block(dark) + "\n}}\n"
+                "@media (prefers-color-scheme:dark){\n:root:not([data-theme=light]){"
+                + _block(dark)
+                + "\n}}\n"
+                ":root[data-theme=dark]{" + _block(dark) + "\n}\n"
             )
         return out
 

@@ -61,7 +61,7 @@
     --rule:var(--ink);
   }
   @media (prefers-color-scheme:dark){
-    :root{
+    :root:not([data-theme=light]){
       /* ==== design tokens (dark): generated from design.py by scripts/sync-templates.py, do not edit ==== */
       --paper:#141619;
       --ink:#e9eae4;
@@ -79,6 +79,26 @@
       --bar:#069c97; --bar-soft:rgba(6,156,151,.18);
       --rule:var(--ink);
     }
+  }
+  /* The reader's own choice (the gallery's page menu), set on the root element by the frame's
+     script: dark here, light by leaving the dark block above out. Auto sets nothing. */
+  :root[data-theme=dark]{
+    /* ==== design tokens (dark): generated from design.py by scripts/sync-templates.py, do not edit ==== */
+    --paper:#141619;
+    --ink:#e9eae4;
+    --muted:#989a90;
+    --card:#1c1f23;
+    --line:#2b2e34;
+    --accent:#5ec9b8;
+    --accent-soft:rgba(94,201,184,.12);
+    --accent-ink:#9fe3d7;
+    --ok:#6cc48a;
+    --now:#e0a458;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 10px 30px -20px rgba(0,0,0,.8);
+    /* ==== design tokens end ==== */
+    --wait:#8fa6e0;
+    --bar:#069c97; --bar-soft:rgba(6,156,151,.18);
+    --rule:var(--ink);
   }
   *{box-sizing:border-box}
   html{-webkit-text-size-adjust:100%}

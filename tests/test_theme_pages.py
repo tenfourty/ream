@@ -69,11 +69,11 @@ def test_the_page_only_names_stay_the_pages_own():
     text = _on_disk()
     for name in ("wait", "bar", "bar-soft"):
         assert name not in design.BY_NAME
-        assert text.count(f"--{name}:") == 2  # light and dark
+        assert text.count(f"--{name}:") == 3  # light, dark, and dark by choice
 
 
 def test_the_page_rule_is_the_ink_in_both_schemes():
-    assert _on_disk().count("--rule:var(--ink);") == 2
+    assert _on_disk().count("--rule:var(--ink);") == 3
     assert theme._RULE_STANDARD == (design.light("ink"), design.dark("ink"))
 
 
@@ -120,8 +120,11 @@ def test_with_no_theme_the_sheet_is_the_file_and_nothing_more(client):
     assert css == expected and got.text == expected
     assert etag == f'"{hashlib.sha256(expected.encode()).hexdigest()[:16]}"'
     assert got.headers["etag"] == etag
-    # exactly the file's two :root blocks, no third
-    assert css.count(":root{") == 2
+    # exactly the file's three root blocks: light, the device's dark (not when light is chosen),
+    # and the dark a reader's choice sets
+    assert css.count(":root{") == 1
+    assert css.count(":root:not([data-theme=light]){") == 1
+    assert css.count(":root[data-theme=dark]{") == 1
 
 
 def test_with_no_theme_a_template_is_the_rendered_file():

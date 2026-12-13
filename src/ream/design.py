@@ -270,12 +270,13 @@ def page_tokens(scheme: str, indent: str = "    ") -> str:
 
 
 def sync_shared_css(text: str) -> str:
-    """`_shared.css` with both generated token spans rewritten from this table. Both spans
-    must be there, once each: a file that lost one fails here rather than passing unsynced."""
+    """`_shared.css` with its generated token spans rewritten from this table: one light and
+    two dark (the dark block of `prefers-color-scheme`, and the `[data-theme=dark]` one a reader's
+    choice sets), so a file that lost one fails here rather than passing unsynced."""
     spans = [m.group("scheme") for m in _TOKEN_SPAN.finditer(text)]
-    if sorted(spans) != ["dark", "light"]:
+    if sorted(spans) != ["dark", "dark", "light"]:
         raise ValueError(
-            f"_shared.css needs one light and one dark token span, has {spans}"
+            f"_shared.css needs one light and two dark token spans, has {spans}"
         )
     return _TOKEN_SPAN.sub(
         lambda m: page_tokens(m.group("scheme"), m.group("indent")), text

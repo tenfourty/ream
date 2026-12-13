@@ -50,6 +50,9 @@ class Spent:
     # The base version of a changes view (page review step 4): the frame shows
     # the page marked up against it. None for the plain page.
     changes_from: int | None = None
+    # Who the gallery minted it for (None: a pass made before people, or for no one). The content
+    # app reads that person's page-theme choice from it, so no cookie is needed on its origin.
+    person: str | None = None
 
 
 def mint(
@@ -62,8 +65,8 @@ def mint(
     """A fresh pass for one page (the live one when `version` is None). The
     plaintext is returned once and never stored. `changes_from` makes it a pass
     for the changes view: the page marked up against that earlier version.
-    `person` is who the gallery minted it for (people design, slice 2); nothing
-    reads it yet, the spend is by the pass alone."""
+    `person` is who the gallery minted it for (people design, slice 2); the spend is by the
+    pass alone, and the content app reads the person's page theme (`pagetheme`) from it."""
     token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
     with db.connect() as conn:
@@ -102,9 +105,11 @@ def spend(db: Database, token: str, artifact_id: str) -> Spent | None:
             "update frame_pass set used_at = %s"
             " where token_sha256 = %s and artifact_id = %s"
             " and used_at is null and expires_at > %s"
-            " returning artifact_id, version, changes_from",
+            " returning artifact_id, version, changes_from, person",
             (now, _hash(token), artifact_id, now),
         ).fetchone()
     return (
-        Spent(artifact_id=row[0], version=row[1], changes_from=row[2]) if row else None
+        Spent(artifact_id=row[0], version=row[1], changes_from=row[2], person=row[3])
+        if row
+        else None
     )

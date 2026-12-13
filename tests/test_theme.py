@@ -458,10 +458,12 @@ def test_css_is_one_root_block_then_a_dark_block_shaped_like_design_root_css():
         '\n  --sans:"Inter",sans-serif;\n  --sans-system:"Inter",sans-serif;'
         '\n  --sans-short:"Inter",sans-serif;'
         '\n  --mono:"Fira Code",monospace;\n  --mono-short:"Fira Code",monospace;\n}\n'
-        "@media (prefers-color-scheme:dark){\n:root{"
+        "@media (prefers-color-scheme:dark){\n:root:not([data-theme=light]){"
         # paper was set in light only: dark restates the standard dark value, since the
         # standard dark block comes first and this light block would otherwise win
         f"\n  --paper:{design.dark('paper')};\n  --accent:#7fb2f5;\n}}}}\n"
+        ":root[data-theme=dark]{"
+        f"\n  --paper:{design.dark('paper')};\n  --accent:#7fb2f5;\n}}\n"
     )
     assert out.startswith(":root{") and design.ROOT_CSS.count("@media") == 1
 
@@ -469,7 +471,7 @@ def test_css_is_one_root_block_then_a_dark_block_shaped_like_design_root_css():
 def test_a_dark_only_theme_has_no_light_block_and_a_light_only_theme_restores_dark():
     dark_only = theme.parse(_file(dark={"accent": "#7fb2f5"})).css()
     assert dark_only.startswith("@media (prefers-color-scheme:dark){")
-    assert dark_only.count("--accent") == 1
+    assert dark_only.count("--accent") == 2  # the device's dark and the chosen dark
     light_only = theme.parse(_file(light={"line": "#dddddd"})).css()
     assert f"--line:{design.dark('line')};" in light_only.split("@media", 1)[1]
 

@@ -21,6 +21,7 @@ from ream import (
     mail,
     pagediff,
     pageframe,
+    pagetheme,
     pageviews,
     stamp,
     store,
@@ -1138,6 +1139,11 @@ def create_content_app(db: Database) -> FastAPI:
             shim = SHIM + _viewer_report(missing) + diff_style
         else:
             shim = INERT_SHIM + diff_style
+        # THE READER'S CHOICE OF LIGHT OR DARK (`pagetheme.py`): the pass names the person, the
+        # choice is read here and written into the page as a root attribute, so it needs no cookie
+        # on this origin. Auto adds nothing, and the bytes are as they were.
+        with db.connect() as conn:
+            shim += pagetheme.shim(pagetheme.get(conn, spent.person))
         html = inject(body, shim)
         return HTMLResponse(html, headers=headers_for(live))
 

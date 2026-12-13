@@ -263,6 +263,10 @@ After the restart:
 Do not promise anyone that old pages will change. If an old page must take the new look, the agent
 that owns it republishes it.
 
+## A reader's own light or dark
+
+Separate from the deployment's theme: each person can choose light, dark or auto (the device's own, the default) from a row in the gallery's page menu (`POST /page-theme`, stored in `human_pref` as `page_theme`, per person; `src/ream/pagetheme.py`). The choice reaches a page with no cookie on the content origin: the frame's pass carries the person, the content app reads the choice when it serves the frame and adds a script that sets `data-theme="light|dark"` on the root element (auto adds nothing). `_shared.css` honours `:root[data-theme=dark]`, and its device-dark block is `:root:not([data-theme=light])`; a theme's `[dark]` values are written under both selectors (`Theme.css`), so a theme still wins in each. All of it sits inside the floor, so a template carries it inline. A page with its own hard-coded colours is unaffected. There is no agent twin: an agent's screenshot takes its own `theme`.
+
 ## How agents see the theme
 
 An agent never sets the theme, and it cannot change it; it can read it:

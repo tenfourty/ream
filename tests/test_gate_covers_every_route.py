@@ -69,6 +69,7 @@ GATED = {
     "/c/{comment_id}/resolve",
     "/c/{comment_id}/restore",
     "/changes-strip",
+    "/page-theme",
     "/comments.js",
     "/connect",
     "/connect.js",

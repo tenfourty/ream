@@ -59,6 +59,7 @@ from ream import (
     mcp_apps,
     oauth,
     pagediff,
+    pagetheme,
     pageviews,
     partner,
     people,
@@ -3856,6 +3857,7 @@ def _page_menu(
     shared: bool = False,
     readers: tuple[str, ...] = (),
     changes: tuple[bool, bool] | None = None,
+    page_theme: str | None = None,
 ) -> str:
     """The title's dropdown: what this page is, and what can be done to it.
 
@@ -3952,6 +3954,9 @@ def _page_menu(
                 icon_on=_icon("open"),
             )
         )
+    if page_theme is not None:
+        # How pages are drawn for him (light, dark, or the device's own): one row that cycles.
+        rows.append(pagetheme.menu_row(artifact_id, page_theme, _icon("open")))
     rows.append(
         f'<a class="mrow" href="/a/{ident}" target="_blank" rel="noopener">'
         f"{_icon('open')}Open in a new tab</a>"
@@ -7485,6 +7490,21 @@ def gallery_router(db: Database) -> APIRouter:
             changestrip.set_page(conn, person.id, artifact_id, state == "show")
         return RedirectResponse(f"/a/{artifact_id}", status_code=303)
 
+    @router.post("/page-theme")
+    def page_theme_set(
+        request: Request,
+        choice: str = Form(..., pattern="^(auto|light|dark)$"),
+        page: str = Form("", max_length=64, pattern="^[A-Za-z0-9_-]*$"),
+        person: people.Person = people.CURRENT,
+    ):
+        """How pages are drawn for this person: light, dark, or auto (the device's own, the
+        default). Kept between visits and read by the content app from the frame's pass; a
+        person's own state, so no agent twin. Back to the page he was on."""
+        _same_origin_write(request)
+        with db.connect() as conn:
+            pagetheme.put(conn, person.id, choice)
+        return RedirectResponse(f"/a/{page}" if page else "/", status_code=303)
+
     @router.post("/changes-strip")
     def changes_strip_wall(
         request: Request,
@@ -8273,6 +8293,7 @@ def gallery_router(db: Database) -> APIRouter:
                 " where artifact_id = %s and person = %s",
                 (artifact_id, person.id),
             ).fetchone()
+            page_theme_choice = pagetheme.get(conn, person.id)
             strip_on = changestrip.wanted(conn, person.id, artifact_id)
             wall_is_on = changestrip.wall_on(conn, person.id)
         prev_read_at = prev[0] if prev else None
@@ -8517,6 +8538,7 @@ def gallery_router(db: Database) -> APIRouter:
             shared=store.share_token(db, artifact_id) is not None,
             readers=tuple(store.readers_of(db, artifact_id)) if not row[6] else (),
             changes=(strip_on, wall_is_on),
+            page_theme=page_theme_choice,
         )
         return HTMLResponse(
             _shell(

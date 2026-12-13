@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-13e",
+        "{{owner_name}} can now choose how pages are drawn: light, dark, or the device's own (the default, as before). It is a row in the page menu in the gallery, kept for {{owner_them}} between visits and applied to the page in the frame; nothing changes for a page or an agent unless it is set, and an agent's screenshot still takes its own `theme`. Pages and templates made from the shared look follow it with no change; a page with its own colours follows the device as before. Nothing to install.",
+    ),
+    (
         "2026-12-13d",
         "Publishing now adds an advice (`shared_look_drift`, in the page's warnings, never a refusal) when a page declares three or more of the shared look's colour and font tokens on `:root` with values of its own and links no shared stylesheet: it has drifted from the house look and will not follow the install's theme. Link `/_shared.css` (or a pinned `/_shared.<version>.css`, which never changes) before your own `<style>` and drop the pasted token block, or ignore it if the different look is on purpose. A page that links any shared sheet, including an older pinned one, never gets it. Nothing to install.",
     ),
