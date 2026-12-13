@@ -118,19 +118,49 @@ def app(db, monkeypatch):
     return create_gallery_app(db=db)
 
 
-def _calls(source: str) -> set[str]:
-    """The names of everything called in `source`, as code (a docstring or a comment is not a
-    call), as `f(...)` or `x.f(...)`, also handed on as `run_in_threadpool(x.f, ...)`."""
-    names: set[str] = set()
-    for node in ast.walk(ast.parse(textwrap.dedent(source))):
+_NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _walk_reached(body, names: set[str], nested: dict[str, ast.AST]) -> None:
+    """Collect the calls in `body`, not descending into a nested function or lambda: those
+    are recorded in `nested` and read only if the reached code calls or hands them on."""
+    stack = list(body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            nested[node.name] = node
+            continue
+        if isinstance(node, ast.Lambda):
+            continue  # never counted: a lambda's call may never run
         if isinstance(node, ast.Call):
-            args = [node.func, *node.args]
-            for a in args:
+            for a in (node.func, *node.args):
                 if isinstance(a, ast.Attribute):
                     names.add(a.attr)
                 elif isinstance(a, ast.Name):
                     names.add(a.id)
-    return names
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _calls(source: str) -> set[str]:
+    """The names of everything called in the function `source` as code (a docstring or a
+    comment is not a call), as `f(...)` or `x.f(...)`, also handed on as
+    `run_in_threadpool(x.f, ...)`. A nested function counts only once the reached code calls
+    it or hands it on (`run_in_threadpool(inner)`); one defined and never used does not, so a
+    read check placed in dead code cannot satisfy the guard. (Order is not checked: that the
+    check runs before the first read is held by the behaviour tests below, which see a 404.)"""
+    tree = ast.parse(textwrap.dedent(source))
+    top = tree.body[0] if tree.body and isinstance(tree.body[0], _NESTED[:2]) else tree
+    names: set[str] = set()
+    nested: dict[str, ast.AST] = {}
+    _walk_reached(top.body, names, nested)
+    done: set[str] = set()
+    while True:
+        todo = [n for n in nested if n in names and n not in done]
+        if not todo:
+            return names
+        for n in todo:
+            done.add(n)
+            _walk_reached(nested[n].body, names, nested)
 
 
 def _checks_read(route) -> bool:
@@ -151,6 +181,28 @@ def test_the_call_walk_ignores_a_docstring_and_a_comment():
     assert "require_page_read" in _calls(
         "async def f():\n    await run_in_threadpool(access.require_page_read, db)\n"
     )
+
+
+def test_a_check_in_dead_code_does_not_count():
+    dead = (
+        "async def f():\n"
+        "    def never():\n"
+        "        access.require_page_read(db, p, a)\n"
+        "    g = lambda: access.person_may_read(db, p, a)\n"
+        "    return 1\n"
+    )
+    assert not _calls(dead) & set(READ_CALLS)
+    used = (
+        "async def f():\n"
+        "    def work():\n"
+        "        access.require_page_read(db, p, a)\n"
+        "    return await run_in_threadpool(work)\n"
+    )
+    assert "require_page_read" in _calls(used)
+    called = (
+        "def f():\n    def inner():\n        access.require_row_read(db)\n    inner()\n"
+    )
+    assert "require_row_read" in _calls(called)
 
 
 def _owner_only(route) -> bool:
