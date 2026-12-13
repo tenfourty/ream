@@ -3026,6 +3026,36 @@ def _retry_after(headers: dict) -> int | None:
     return min(int(value), _SHOT_RETRY_AFTER_MAX)
 
 
+def _fetch_rendered(url: str, key: str) -> tuple[dict, bytes] | None:
+    """GET a rendered file (`ream screenshot`, `ream pdf`) as the two verbs share it.
+
+    A 503 WITH Retry-After is a busy browser: wait as it says, up to `_SHOT_RETRIES` more
+    tries; a 503 without one is never retried. Returns `(headers, body)` on a 200; for any
+    other answer prints `STATUS detail` to stderr and returns None (the caller exits 1).
+    HTTPFailure (no answer) propagates."""
+    for attempt in range(_SHOT_RETRIES + 1):
+        status, headers, raw = _get_bytes(url, key, _SHOT_TIMEOUT)
+        wait = _retry_after(headers) if status == 503 else None
+        if wait is None or attempt == _SHOT_RETRIES:
+            break
+        print(f"the browser is busy: trying again in {wait} s", file=sys.stderr)
+        time.sleep(wait)
+    if status == 200:
+        return headers, raw
+    parsed = _json_object(raw)
+    if parsed is not None and "detail" in parsed:
+        detail = parsed["detail"]
+        said = (
+            detail
+            if isinstance(detail, str)
+            else json.dumps(detail, ensure_ascii=False)
+        )
+    else:
+        said = _detail(raw, headers)
+    print(f"{status} {_printable(said)}", file=sys.stderr)
+    return None
+
+
 def _write_atomically(path: Path, data: bytes) -> None:
     """`data` at `path`, whole or not at all: a temporary file beside it, then one rename.
     The file is owner-only (mkstemp's 0600), and a symlink at `path` is replaced by it,
@@ -3109,26 +3139,10 @@ def _screenshot(args, key: str) -> int:
     url = f"{_api_base()}/pages/{quote(args.page_id, safe='')}/screenshot?" + urlencode(
         query, quote_via=quote
     )
-    for attempt in range(_SHOT_RETRIES + 1):
-        status, headers, raw = _get_bytes(url, key, _SHOT_TIMEOUT)
-        wait = _retry_after(headers) if status == 503 else None
-        if wait is None or attempt == _SHOT_RETRIES:
-            break
-        print(f"the browser is busy: trying again in {wait} s", file=sys.stderr)
-        time.sleep(wait)
-    if status != 200:
-        parsed = _json_object(raw)
-        if parsed is not None and "detail" in parsed:
-            detail = parsed["detail"]
-            said = (
-                detail
-                if isinstance(detail, str)
-                else json.dumps(detail, ensure_ascii=False)
-            )
-        else:
-            said = _detail(raw, headers)
-        print(f"{status} {_printable(said)}", file=sys.stderr)
+    got = _fetch_rendered(url, key)
+    if got is None:
         return 1
+    headers, raw = got
     if not raw.startswith(_PNG_SIGNATURE):
         print(
             "the service answered 200 with something that is not a PNG", file=sys.stderr
@@ -3257,27 +3271,10 @@ def _pdf(args, key: str) -> int:
     url = f"{_api_base()}/pages/{quote(args.page_id, safe='')}/pdf?" + urlencode(
         query, quote_via=quote
     )
-    # The same wait as a screenshot's: the browser is shared, and so is the one turn.
-    for attempt in range(_SHOT_RETRIES + 1):
-        status, headers, raw = _get_bytes(url, key, _SHOT_TIMEOUT)
-        wait = _retry_after(headers) if status == 503 else None
-        if wait is None or attempt == _SHOT_RETRIES:
-            break
-        print(f"the browser is busy: trying again in {wait} s", file=sys.stderr)
-        time.sleep(wait)
-    if status != 200:
-        parsed = _json_object(raw)
-        if parsed is not None and "detail" in parsed:
-            detail = parsed["detail"]
-            said = (
-                detail
-                if isinstance(detail, str)
-                else json.dumps(detail, ensure_ascii=False)
-            )
-        else:
-            said = _detail(raw, headers)
-        print(f"{status} {_printable(said)}", file=sys.stderr)
+    got = _fetch_rendered(url, key)
+    if got is None:
         return 1
+    headers, raw = got
     if not raw.startswith(_PDF_SIGNATURE):
         print(
             "the service answered 200 with something that is not a PDF", file=sys.stderr

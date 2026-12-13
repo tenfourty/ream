@@ -337,3 +337,28 @@ def test_the_png_is_owner_only_and_replaces_a_symlink(scripted, tmp_path):
     assert elsewhere.read_bytes() == b"untouched"
     help_text = " ".join(client.build_screenshot_parser().format_help().split())
     assert "mode 600" in help_text and "never written through" in help_text
+
+
+def test_the_shared_fetch_retries_only_a_503_with_retry_after(monkeypatch, capsys):
+    """`client._fetch_rendered`, the one loop `ream screenshot` and `ream pdf` share."""
+    slept: list = []
+    monkeypatch.setattr(client.time, "sleep", slept.append)
+    answers = [
+        (503, {"retry-after": "2"}, b""),
+        (200, {"x": "y"}, b"body"),
+    ]
+    monkeypatch.setattr(client, "_get_bytes", lambda *a: answers.pop(0))
+    assert client._fetch_rendered("u", "k") == ({"x": "y"}, b"body")
+    assert slept == [2]
+    assert "trying again in 2 s" in capsys.readouterr().err
+
+    slept.clear()
+    calls: list = []
+    monkeypatch.setattr(
+        client,
+        "_get_bytes",
+        lambda *a: calls.append(1) or (503, {}, b'{"detail": "no renderer"}'),
+    )
+    assert client._fetch_rendered("u", "k") is None
+    assert len(calls) == 1 and slept == []
+    assert capsys.readouterr().err == "503 no renderer\n"
