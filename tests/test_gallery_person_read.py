@@ -654,3 +654,60 @@ def test_every_statement_a_list_page_runs_on_artifact_carries_the_read_clause(
             path,
             "\n".join(_offenders(recorder.statements)),
         )
+
+
+# Enough form fields for any "read" route to get past its own validation to the check.
+FORM = {"state": "hide", "body": "hi", "letter": "a"}
+# Statements that look a page up from a comment or decision id: they read the page's id and
+# nothing of its content, which is how the read check learns which page to ask about.
+ID_LOOKUPS = (
+    "select artifact_id from comment where id = %s",
+    "select artifact_id from decision where id = %s",
+)
+CONTENT_READ = re.compile(
+    r"\b(?:from|join)\s+(?:version|comment|decision|wall_tile)\b", re.IGNORECASE
+)
+
+
+def test_a_read_route_reads_no_page_content_before_it_says_404(
+    app, db, pages, recorder
+):
+    """The route guard shows a read check is CALLED; this shows it runs FIRST: for each route
+    classified "read", asked by a second person about a closed page, no statement reads the page's
+    versions, comments or decisions (the whole request is "before the 404": it ends in one)."""
+    closed, _ = pages
+    ids = {
+        "artifact_id": closed,
+        "form": "x",
+        "comment_id": comments.add(
+            db,
+            artifact_id=closed,
+            author_kind="agent",
+            author="bot",
+            body="x",
+            agent="bot",
+        ).id,
+        "decision_id": decisions.ask(
+            db,
+            agent="bot",
+            artifact_id=closed,
+            question="q?",
+            options=[{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+        ).id,
+    }
+    client = _as_other(app)
+    seen = 0
+    for (method, path), kind in CLASSIFIED.items():
+        if kind != "read":
+            continue
+        recorder.reset()
+        got = client.request(method, path.format(**ids), data=FORM, headers=SAME)
+        assert got.status_code == 404, (method, path, got.status_code)
+        reads = [
+            s
+            for s in recorder.statements
+            if CONTENT_READ.search(s) and s.strip() not in ID_LOOKUPS
+        ]
+        assert not reads, (method, path, "\n".join(reads))
+        seen += 1
+    assert seen >= 15
