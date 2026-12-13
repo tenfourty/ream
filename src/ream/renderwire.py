@@ -924,7 +924,16 @@ _PDF_FORBIDDEN = frozenset(
 )
 # A stream's start: the dictionary's close, then the keyword and its line end. The
 # length is the dictionary's own direct `/Length`, when it has one.
-_PDF_STREAM_START = re.compile(rb">>[\x00\t\n\x0c\r ]*stream(?:\r\n|\n)")
+# The lexer's tokens (`_pdf_outside_streams`): a comment, the starts of strings, the
+# dictionary delimiters, and the keywords `stream`, `obj`, `endobj` only as whole
+# tokens (not inside a name, a longer word or `endstream`).
+_PDF_TOKEN = re.compile(
+    rb"%[^\r\n]*|\(|<<|<|>>|>"
+    rb"|(?<![^\x00\t\n\x0c\r \]>)])(?:stream|endobj|obj)(?![^\x00\t\n\x0c\r <>\[\](/%{}])"
+)
+_PDF_LITERAL_STEP = re.compile(rb"\\.|\(+|\)+", re.DOTALL)
+_PDF_HEX_STRING = re.compile(rb"[0-9A-Fa-f\x00\t\n\x0c\r ]*>")
+_PDF_LINE_END = re.compile(rb"\r\n|\n")
 _PDF_LENGTH = re.compile(rb"/Length[\x00\t\n\x0c\r ]+([0-9]{1,9})(?![0-9 ]*[0-9R])")
 _PDF_ENDSTREAM = re.compile(rb"(?:\r\n|\n|\r)?endstream")
 _PDF_WHITE = b"\x00\t\n\x0c\r "
@@ -1107,36 +1116,103 @@ def _pdf_uri_value(data: bytes, pos: int) -> bytes | None:
     raise RenderAnswerInvalid("pdf has a link that is not a string")
 
 
+def _pdf_skip_literal(data: bytes, pos: int) -> int:
+    """The index after the literal string whose `(` is at `pos - 1` (parentheses
+    balance, a backslash takes the byte after it), or RenderAnswerInvalid."""
+    depth = 1
+    for found in _PDF_LITERAL_STEP.finditer(data, pos):
+        text = found.group()
+        if text[0] == 0x5C:  # backslash and the byte it escapes
+            continue
+        if text[0] == 0x28:
+            depth += len(text)
+        elif len(text) >= depth:
+            return found.start() + depth  # the run closes it, maybe with some to spare
+        else:
+            depth -= len(text)
+    raise RenderAnswerInvalid("pdf has a string that does not end")
+
+
 def _pdf_outside_streams(data: bytes) -> bytes:
     """`data` without the bodies of its streams (from after `stream` to
-    `endstream`), which are compressed bytes any pattern may match by chance. A
-    body ends where the dictionary's direct `/Length` says if `endstream` is
-    there, else at the next `endstream`; a stream with neither is RenderAnswerInvalid
-    (fail closed)."""
+    `endstream`), which are compressed bytes any pattern may match by chance.
+
+    A small fail-closed lexer walks the whole file outside the streams: it skips
+    `%` comments, literal strings and hex strings (so a `stream` written inside
+    one starts nothing), tracks `<<` and `>>` depth, and takes the `stream`
+    keyword only as a delimited token that directly follows the `>>` closing a
+    top-level dictionary inside an `obj`, then CRLF or LF. A body ends where the
+    dictionary's direct `/Length` says if `endstream` is there, else at the next
+    `endstream`. Strings stay in what is returned (the `/URI` check reads them).
+    Anything else (a string or stream that does not end, a depth below zero, a
+    `stream` anywhere else, a lone `>`) is RenderAnswerInvalid. Linear in
+    len(data): each byte is looked at a bounded number of times."""
     out = []
+    n = len(data)
+    seg = 0  # the start of what has not been put in `out`
     pos = 0
+    depth = 0
+    in_obj = False
+    closed_at = -1  # the end of the last top-level `>>`
     while True:
-        start = _PDF_STREAM_START.search(data, pos)
-        if start is None:
-            out.append(data[pos:])
-            return b"\n".join(out)
-        out.append(data[pos : start.start() + 2])
-        body = start.end()
-        end = None
-        lengths = _PDF_LENGTH.findall(
-            data, max(pos, start.start() - 512), start.start()
-        )
-        if lengths:
-            at = body + int(lengths[-1])
-            tail = _PDF_ENDSTREAM.match(data, at)
-            if tail is not None:
+        found = _PDF_TOKEN.search(data, pos)
+        if found is None:
+            break
+        tok = found.group()
+        at = found.start()
+        pos = found.end()
+        if tok[0] == 0x25:  # "%": a comment to the end of the line
+            continue
+        if tok == b"(":
+            pos = _pdf_skip_literal(data, pos)
+        elif tok == b"<":
+            end = _PDF_HEX_STRING.match(data, pos)
+            if end is None:
+                raise RenderAnswerInvalid("pdf has a string that does not end")
+            pos = end.end()
+        elif tok == b"<<":
+            depth += 1
+        elif tok == b">>":
+            depth -= 1
+            if depth < 0:
+                raise RenderAnswerInvalid("pdf has a dictionary that closes twice")
+            if depth == 0:
+                closed_at = pos
+        elif tok == b">":
+            raise RenderAnswerInvalid("pdf has a stray delimiter")
+        elif tok == b"obj":
+            in_obj = True
+        elif tok == b"endobj":
+            in_obj = False
+        else:  # "stream"
+            line_end = _PDF_LINE_END.match(data, pos)
+            if (
+                depth != 0
+                or not in_obj
+                or closed_at < 0
+                or data[closed_at:at].strip(_PDF_WHITE)
+                or line_end is None
+            ):
+                raise RenderAnswerInvalid("pdf has a stream where none belongs")
+            body = line_end.end()
+            end = None
+            lengths = _PDF_LENGTH.findall(data, max(seg, closed_at - 512), closed_at)
+            if lengths:
+                tail = _PDF_ENDSTREAM.match(data, body + int(lengths[-1]))
+                if tail is not None:
+                    end = tail.end()
+            if end is None:
+                tail = _PDF_ENDSTREAM.search(data, body)
+                if tail is None:
+                    raise RenderAnswerInvalid("pdf has a stream that does not end")
                 end = tail.end()
-        if end is None:
-            tail = _PDF_ENDSTREAM.search(data, body)
-            if tail is None:
-                raise RenderAnswerInvalid("pdf has a stream that does not end")
-            end = tail.end()
-        pos = end
+            out.append(data[seg:at])
+            seg = pos = end
+            closed_at = -1
+    if depth != 0:
+        raise RenderAnswerInvalid("pdf has a dictionary that does not close")
+    out.append(data[seg:n])
+    return b"\n".join(out)
 
 
 def validate_pdf(data: bytes) -> int:

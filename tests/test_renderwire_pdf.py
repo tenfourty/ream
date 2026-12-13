@@ -543,3 +543,124 @@ def test_anything_else_is_unavailable(stub, status, body):
 def test_a_renderer_address_that_is_not_host_and_port_is_unavailable(url):
     with pytest.raises(renderwire.RenderUnavailable):
         renderwire.call_pdf(url, "<p>x</p>", renderwire.pdf_request())
+
+
+# --- the lexer that finds the streams ------------------------------------------------
+
+FAKE = b">> stream\n/JavaScript (x) endstream"
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        b"%" + FAKE + b"\n",
+        b"(" + FAKE + b")",
+        b"(a (nested (" + FAKE + b") deeper) b)",
+        b"(an escaped \\) paren then " + FAKE + b")",
+        b"<48656c6c6f " + b"6>",  # a plain hex string is fine
+    ],
+)
+def test_a_fake_stream_in_a_comment_or_string_is_not_skipped(hidden):
+    data = make_pdf(1, extra="/X " + hidden.decode("latin-1"))
+    if b"JavaScript" in hidden:
+        # the name is outside any real stream, so it must be seen
+        with pytest.raises(RenderAnswerInvalid):
+            renderwire.validate_pdf(data.replace(b"/X ", b"/X\n", 1))
+    else:
+        assert renderwire.validate_pdf(data) == 1
+
+
+def test_a_fake_stream_in_a_hex_string_is_refused_not_skipped():
+    # `>> stream\n` is not hex, so the string is malformed and nothing is hidden.
+    data = make_pdf(1, extra="/X <" + FAKE.decode() + ">")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_name_after_a_fake_stream_in_a_comment_is_read():
+    data = make_pdf(1, extra="/X 1 0 R\n%" + FAKE.decode() + "\n/JavaScript 1 0 R")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_name_after_a_fake_stream_in_a_string_is_read():
+    data = make_pdf(1, extra="/X (a \\) " + FAKE.decode() + ") /OpenAction 1 0 R")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_uri_after_a_fake_stream_in_a_string_is_checked():
+    data = make_pdf(1, extra="/X (>> stream\n) /URI (javascript:alert(1))")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_string_with_a_fake_stream_and_a_real_stream_after_it():
+    pdf = with_stream(b"/JS", b"3")
+    data = pdf.replace(b"/Root 1 0 R", b"/Root 1 0 R /X (>> stream\n)")
+    assert renderwire.validate_pdf(data) == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["/X (never closed", "/X (a (b) c", "/X <4865", "/X <zz>", "/X (a \\"],
+)
+def test_an_unterminated_string_is_refused(extra):
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra=extra))
+
+
+def test_a_stream_not_after_a_dictionary_is_refused():
+    data = make_pdf(1).replace(
+        b"endobj\n", b"endobj\n9 0 obj\nstream\nabc\nendstream\nendobj\n", 1
+    )
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_stream_outside_an_object_is_refused():
+    data = make_pdf(1).replace(
+        b"endobj\n", b"endobj\n<< >> stream\nabc\nendstream\n", 1
+    )
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_stream_inside_a_nested_dictionary_is_refused():
+    data = make_pdf(1, extra="/D << /A 1 stream\nx\nendstream >>")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_stream_with_no_line_end_is_refused():
+    data = with_stream(b"abc").replace(b"stream\n", b"stream ", 1)
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_name_that_holds_the_word_stream_is_no_stream():
+    assert renderwire.validate_pdf(make_pdf(1, extra="/stream /obj (x)")) == 1
+
+
+def test_a_dictionary_that_closes_twice_is_refused():
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra=">> /X 1"))
+
+
+def test_a_dictionary_left_open_is_refused():
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(make_pdf(1, extra="/X << /A 1"))
+
+
+@pytest.mark.parametrize(
+    "unit", [b"(", b"()", b"<<", b"<< ", b"%(\n", b"\\(", b"<", b"((()"]
+)
+def test_adversarial_input_is_bounded(unit):
+    import time
+
+    size = renderwire.PDF_MAX_BYTES - 2048
+    data = b"%PDF-1.4\n" + unit * (size // len(unit)) + b"\n%%EOF\n"
+    started = time.process_time()
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+    assert time.process_time() - started < 30
