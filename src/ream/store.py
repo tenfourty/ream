@@ -1838,21 +1838,36 @@ def changes_pair(
         if row is None:
             raise NotFound()
         to = row[4] if to is None else to
-        have = {
-            r[0]: r[1]
-            for r in conn.execute(
-                "select n, part_changes from version where artifact_id = %s"
-                " and n in (%s, %s)",
-                (artifact_id, frm, to),
-            ).fetchall()
-        }
-        if frm not in have or to not in have:
-            raise NotFound()
-        if frm > to:
-            raise BadSpan()
-        bodies = version_bodies(conn, artifact_id, sorted({frm, to}))
+        return _span(conn, artifact_id, frm, to)
+
+
+def _span(
+    conn, artifact_id: str, frm: int, to: int
+) -> tuple[int, str, str, dict | None]:
+    have = {
+        r[0]: r[1]
+        for r in conn.execute(
+            "select n, part_changes from version where artifact_id = %s"
+            " and n in (%s, %s)",
+            (artifact_id, frm, to),
+        ).fetchall()
+    }
+    if frm not in have or to not in have:
+        raise NotFound()
+    if frm > to:
+        raise BadSpan()
+    bodies = version_bodies(conn, artifact_id, sorted({frm, to}))
     stored = have[to] if to == frm + 1 else None
     return to, bodies[frm], bodies[to], stored
+
+
+def changes_span(
+    db: Database, artifact_id: str, frm: int, to: int
+) -> tuple[int, str, str, dict | None]:
+    """`changes_pair` for the gallery: the same two bodies and stored round, for a person who
+    may read the page (the caller's check), not an agent's key. NotFound or BadSpan as there."""
+    with db.connect() as conn:
+        return _span(conn, artifact_id, frm, to)
 
 
 def stored_part_changes(db: Database, artifact_id: str, n: int) -> dict | None:

@@ -66,7 +66,6 @@ from ream import (
     pagediff,
     pageviews,
     partchanges,
-    partdiff,
     partner_in,
     ratelimit,
     reach,
@@ -2888,16 +2887,7 @@ def agent_router(
             raise HTTPException(404, "no such page or version") from exc
         except store.BadSpan as exc:
             raise HTTPException(422, "from must not be after to") from exc
-        if stored is not None:
-            found = {k: v for k, v in stored.items() if k != "from"}
-        elif frm == end:
-            found = {"parts": [], "more": 0, "unknown_reason": None}
-        else:
-            found = partdiff.changes_safely(old, new)
-            if end == frm + 1 and partchanges.keepable_from_a_read(found):
-                store.save_part_changes(
-                    db, artifact_id, end, partchanges.round_of(found, frm)
-                )
+        found = partchanges.found_for(db, artifact_id, frm, end, old, new, stored)
         out = {"from": frm, "to": end, **found}
         if format == "marked":
             marked, reason = pagediff.render_changes_safely(old, new)

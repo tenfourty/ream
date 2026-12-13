@@ -268,7 +268,7 @@ def test_a_diff_that_timed_out_is_not_kept_by_a_read_and_is_asked_again(
         calls.append(1)
         return _answer(partchanges.partdiff.REASON_SLOW)
 
-    monkeypatch.setattr("ream.api.partdiff.changes_safely", slow)
+    monkeypatch.setattr("ream.partchanges.partdiff.changes_safely", slow)
     first = get(api, seat, "/changes", **{"from": 1, "to": 2}).json()
     second = get(api, seat, "/changes", **{"from": 1, "to": 2}).json()
     assert (
@@ -309,7 +309,7 @@ def test_a_read_still_keeps_a_real_answer_and_one_that_is_too_large(
         calls.append(1)
         return _answer(reason)
 
-    monkeypatch.setattr("ream.api.partdiff.changes_safely", answer)
+    monkeypatch.setattr("ream.partchanges.partdiff.changes_safely", answer)
     get(api, seat, "/changes", **{"from": 1, "to": 2})
     get(api, seat, "/changes", **{"from": 1, "to": 2})
     assert len(calls) == 1
