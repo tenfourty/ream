@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import db as dbmod
 from ream import keys, scan, store
 from ream.app import create_gallery_app
 
@@ -513,16 +512,17 @@ def test_a_failed_publish_leaves_no_artifact_row(client, db):
     unpatchable orphan (current_version stays NULL forever). Postgres `text`
     cannot hold a NUL byte, which is the cheapest way to force exactly that
     failure -- wrapping the writes in one transaction is what actually fixes
-    it, so this asserts on the row count, not the (still-500) status code."""
+    it, so this asserts on the row count as well as the 422 it answers."""
     token, _ = keys.mint(db, agent="ops-seat")
     with db.connect() as conn:
         before = conn.execute("select count(*) from artifact").fetchone()[0]
-    with pytest.raises(dbmod.DataError):
-        client.post(
-            "/api/v1/artifacts",
-            json={"title": "x", "body": PAGE + "\x00"},
-            headers=auth(token),
-        )
+    response = client.post(
+        "/api/v1/artifacts",
+        json={"title": "x", "body": PAGE + "\x00"},
+        headers=auth(token),
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "unstorable_text"
     with db.connect() as conn:
         after = conn.execute("select count(*) from artifact").fetchone()[0]
     assert after == before

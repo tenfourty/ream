@@ -23,7 +23,7 @@ from ream import (
 )
 from ream.api import agent_card_response, agent_router
 from ream.content import create_content_app
-from ream.db import Database
+from ream.db import UNSTORABLE_CODE, Database, DataError, unstorable_detail
 from ream.gallery import gallery_router
 from ream.mcp import mcp_router
 from ream.oauth import oauth_router
@@ -37,6 +37,22 @@ def _refuse_bad_forms(app: FastAPI) -> None:
     @app.exception_handler(forms.FormRefused)
     async def _on_form_refused(_request: Request, exc: forms.FormRefused):
         return JSONResponse(status_code=422, content={"detail": exc.as_detail()})
+
+
+def _refuse_unstorable_text(app: FastAPI) -> None:
+    """A request held text no column can store (`db.DataError`: a NUL character, a lone
+    surrogate): 422 naming the kind and the way out, never the text, whichever route met
+    it. Never a 500, which an agent reads as an outage and retries."""
+
+    @app.exception_handler(DataError)
+    async def _on_unstorable_text(_request: Request, exc: DataError):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": unstorable_detail(exc.kind),
+                "code": UNSTORABLE_CODE,
+            },
+        )
 
 
 def _refuse_failed_answer_hooks(app: FastAPI) -> None:
@@ -134,6 +150,7 @@ def create_gallery_app(
     )
 
     _refuse_bad_forms(app)
+    _refuse_unstorable_text(app)
     _scrub_validation_errors(app)
     _refuse_failed_answer_hooks(app)
     _refuse_held_inbound(app)
@@ -231,6 +248,7 @@ def create_api_app(
     """
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     _refuse_bad_forms(app)
+    _refuse_unstorable_text(app)
     _scrub_validation_errors(app)
     _refuse_failed_answer_hooks(app)
     _refuse_held_inbound(app)

@@ -66,17 +66,47 @@ class DataError(ValueError):
     """A parameter no database column can hold: a NUL character, or a lone
     surrogate (half of a UTF-16 pair, which JSON can deliver). Refused here,
     before the statement is sent, for every string and every JSON value, so
-    the refusal is the same whichever database is underneath. Callers that
-    let it through answer 500, as they did when Postgres raised it."""
+    the refusal is the same whichever database is underneath. `kind` is `"nul"`
+    or `"surrogate"`; `unstorable_detail(kind)` is the words the apps give for
+    it (a 422, `code: "unstorable_text"`, and an MCP tool error), never the
+    value. A caller that lets it through gets that answer from the apps'
+    handler (`app._refuse_unstorable_text`)."""
+
+    def __init__(self, kind: str) -> None:
+        if kind not in _UNSTORABLE_KINDS:
+            raise ValueError(f"unknown kind of unstorable text: {kind!r}")
+        super().__init__(f"{_UNSTORABLE_KINDS[kind][0]} cannot be stored")
+        self.kind = kind
+
+
+UNSTORABLE_CODE = "unstorable_text"
+
+# kind -> (what it is, in the words of a refusal; what it is in the words of a sentence)
+_UNSTORABLE_KINDS = {
+    "nul": ("a NUL character", "a NUL character"),
+    "surrogate": (
+        "a lone surrogate",
+        "a lone surrogate (half of a UTF-16 pair)",
+    ),
+}
+
+
+def unstorable_detail(kind: str) -> str:
+    """What an agent is told when its request held text that cannot be stored: the
+    kind of character and the way out, never the text."""
+    return (
+        f"the request holds {_UNSTORABLE_KINDS[kind][1]}, which cannot be stored; "
+        "remove it and send again"
+    )
 
 
 def refuse_unstorable(value: str) -> None:
     if "\x00" in value:
-        raise DataError("a NUL character cannot be stored")
+        raise DataError("nul")
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
-        raise DataError("a lone surrogate cannot be stored") from None
+        raise DataError("surrogate") from None
 
 
 def _refuse_in_json(value) -> None:

@@ -56,6 +56,7 @@ from ream import (
     settings,
     text,
 )
+from ream import db as dbmod
 from ream.db import Database
 
 _log = logging.getLogger("ream.mcp")
@@ -730,6 +731,10 @@ def _call_tool(call: Call, params: dict, id: Any) -> dict:
         # Core's partner stage refused and the action rolled back (step 9e-4): the
         # same words the HTTP routes give with their 503.
         return _tool_error(partner.inbound_held_detail(exc.owner))
+    except dbmod.DataError as exc:
+        # Text no column can store (a NUL, a lone surrogate): the routes' 422 words, as a
+        # tool error naming the kind and the way out, never the text
+        return _tool_error(dbmod.unstorable_detail(exc.kind))
     except forms.FormRefused as exc:
         # A form that cannot be stored or read: the route's 422 detail as JSON, as a tool error
         # (the app's handler would answer a bare HTTP 422, which is no tool result)
