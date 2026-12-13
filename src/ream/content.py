@@ -746,6 +746,56 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         'parent.postMessage({type:"artifact-mark-at",id:d.id,rect:'
         "{top:q.top,left:q.left,width:q.width,height:q.height}},"
         f"{origin})}}catch(x){{}}}});"
+        # SHOW A CHANGED PART (the gallery's "Changed since you last looked" strip,
+        # runcove-5t3oj.56). The gallery names a part by its id, or by its heading's words, or
+        # as the top of the page (`artifact-part-show`, from the gallery window and its origin
+        # only, a sequence number it will check in the answer). The page scrolls itself when it
+        # scrolls at all, outlines the part for two seconds with an overlay it draws and
+        # removes (the page's own markup is never touched), and answers `artifact-part-at`
+        # {seq, rect} so the gallery can scroll ITS page. Nothing from the page goes back but
+        # a rectangle: no text, no id.
+        "var PO=null,pt=0;"
+        'function pNorm(t){return String(t||"").replace(/\\s+/g," ").trim()}'
+        "function pFind(d){var el=null,i,hs,w,lb,n;"
+        'if(typeof d.id==="string"&&d.id&&d.id.length<=200){el=document.getElementById(d.id);if(el)return[el]}'
+        "if(d.top===true){var b=document.body,k=b?b.firstElementChild:null;"
+        "while(k&&/^(SCRIPT|STYLE|LINK|META|TEMPLATE)$/.test(k.tagName))k=k.nextElementSibling;return k?[k]:[]}"
+        'lb=typeof d.label==="string"?pNorm(d.label).slice(0,100):"";if(!lb)return[];'
+        'var cut=lb.slice(-1)==="\\u2026"?lb.slice(0,-1):null;'
+        'hs=document.querySelectorAll("h1,h2,h3");'
+        "for(i=0;i<hs.length&&i<2000;i++){n=pNorm(hs[i].textContent);"
+        "if(n===lb||(cut!==null&&n.indexOf(cut)===0)){el=hs[i];break}}"
+        "if(!el)return[];var out=[el],x=el.nextElementSibling;"
+        "while(x&&out.length<200&&!/^H[1-3]$/.test(x.tagName)){out.push(x);x=x.nextElementSibling}"
+        "return out}"
+        "function pBox(els){var t=1e9,l=1e9,r=-1e9,b=-1e9,i,q;"
+        "for(i=0;i<els.length;i++){q=els[i].getBoundingClientRect();"
+        "if(!q||!(q.width>0||q.height>0))continue;"
+        "t=Math.min(t,q.top);l=Math.min(l,q.left);r=Math.max(r,q.right);b=Math.max(b,q.bottom)}"
+        "return r>l&&b>t?{top:t,left:l,width:r-l,height:b-t}:null}"
+        "function pDraw(q){clearTimeout(pt);if(PO&&PO.parentNode)PO.parentNode.removeChild(PO);"
+        'var de=document.documentElement,o=document.createElement("div");'
+        'o.setAttribute("data-ream-outline","");'
+        'o.style.cssText="position:absolute;z-index:2147483647;pointer-events:none;'
+        "box-sizing:border-box;border:3px solid #ff8c00;border-radius:4px;"
+        'box-shadow:0 0 0 4px rgba(255,140,0,.28);left:"+(q.left+(window.scrollX||0)-4)+"px;top:"'
+        '+(q.top+(window.scrollY||0)-4)+"px;width:"+(q.width+8)+"px;height:"+(q.height+8)+"px";'
+        "de.appendChild(o);PO=o;"
+        "pt=setTimeout(function(){try{if(o.parentNode)o.parentNode.removeChild(o)}catch(x){}},2000)}"
+        'addEventListener("message",function(e){try{'
+        f"if(e.origin!=={origin}||e.source!==parent)return;"
+        "var d=e.data;"
+        'if(!d||d.type!=="artifact-part-show"||typeof d.seq!=="number"||!isFinite(d.seq))return;'
+        "var els=pFind(d),q=els.length?pBox(els):null;"
+        "if(!q){if(d.top===true&&window.scrollTo)window.scrollTo(0,0);"
+        'parent.postMessage({type:"artifact-part-at",seq:d.seq,rect:null},'
+        f"{origin});return}}"
+        "var de=document.documentElement,H=window.innerHeight||de.clientHeight||0;"
+        "if(de.scrollHeight>de.clientHeight+1&&H&&window.scrollTo)"
+        'window.scrollTo({top:Math.max(0,(window.scrollY||0)+q.top-H/3),behavior:"smooth"});'
+        "pDraw(q);"
+        'parent.postMessage({type:"artifact-part-at",seq:d.seq,rect:q},'
+        f"{origin})}}catch(x){{}}}});"
         # The element path a selection or a pin reports: a fast path only, as the
         # service verifies it against the quote before relying on it.
         "function pth(n){var p=[],e=n;while(e&&e!==document.body&&e.nodeType===1){"
