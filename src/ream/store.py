@@ -3653,7 +3653,7 @@ def _note_render_broken(conn, artifact_id: str, version_n: int, findings: list[d
             kind="page_render_broken",
             artifact_id=artifact_id,
             agent=page[0],
-            actor="ream",
+            actor="artifacts",
             ref_id=str(version_n),
             summary=summary,
             session=page[1],

@@ -44,7 +44,7 @@ def test_a_broken_render_tells_the_page_agent_once(db, page):
     _render(db, page, 1, "broken", BROKEN)
     (e,) = events.list_for_agent(db, "seat")
     assert e.kind == "page_render_broken" and e.artifact_id == page
-    assert e.ref_id == "1" and e.actor == "ream"
+    assert e.ref_id == "1" and e.actor == "artifacts"
     assert e.summary == "version 1 rendered broken: script_error x2, missing_file x1"
     assert "SECRET-DETAIL" not in e.summary
     # the same version stored again says nothing more
