@@ -462,6 +462,8 @@ PATCH_PAGES = {
     # is a real one (and the key in it a decoded reference), not part of a CDATA section
     12: "<table><tr><td><svg><td><desc><tr>"
     "<textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>",
+    # `</br>` makes a later `<frameset>` ignored, so the key is in the body, not dropped
+    13: "</br><frameset><textarea><![CDATA[ &#x41;KIAQWERTZUIOPASDF2H ]]></textarea>",
 }
 _PATCH_SHAPE = {8: "rsa_private_key_header"}
 

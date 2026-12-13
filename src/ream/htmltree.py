@@ -70,6 +70,13 @@ changed), each patch with its spec section and a test in `tests/test_htmltree.py
      to the first node of that name, which an svg or math `td`, `th` or `caption` is, leaving the
      real cell or caption open and the parse in foreign content while a browser is in HTML.
 
+  13. an end tag `br` in body sets frameset-ok to "not ok" (13.2.6.4.7), as the `br` start tag it
+     acts as does; html5lib's did not, so `</br><frameset>` made a frameset page and dropped
+     the rest of it. The other tokens that set it (a non-space character, `pre`, `listing`, `li`,
+     `dd`, `dt`, `button`, `applet`, `marquee`, `object`, `table`, `area`, `br`, `embed`, `img`,
+     `keygen`, `wbr`, a visible `input`, `hr`, `textarea`, `xmp`, `iframe`, `select`, `body`,
+     `template`) were each read in html5lib and set it already.
+
 The other pops by name (`</p>`, a block, `li`, a heading, `applet`/`marquee`/`object`, the table
 end tag) are not patched: each is guarded by a scope test that is namespace-aware and whose
 boundary list includes every element that can hold such a foreign element open under an
@@ -721,6 +728,19 @@ def _patch() -> dict:
             handlers(in_cell, "endTagHandler")[name] = end_cell
         in_caption.endTagCaption = end_caption
         handlers(in_caption, "endTagHandler")["caption"] = end_caption
+
+    # 13. an end tag `br` in body acts as a `br` start tag, which sets frameset-ok to "not ok"
+    # (13.2.6.4.7); html5lib's `endTagBr` did not, so `</br><frameset>` replaced the body, and
+    # what followed was dropped from the tree, where a browser ignores the frameset and shows it
+    if 13 not in _SKIP:
+        original_br = body.endTagBr
+
+        def end_br(self, token):
+            original_br(self, token)
+            self.parser.framesetOK = False
+
+        body.endTagBr = end_br
+        end["br"] = end_br
 
     # 6. foreign content: `</br>` and `</p>`
     if 6 not in _SKIP:

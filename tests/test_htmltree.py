@@ -470,3 +470,55 @@ def test_a_start_tag_at_an_integration_point_closes_the_html_caption():
         "<body>x<table><caption><svg><caption><desc></desc></caption></svg></caption>"
         "<tbody><tr></tr></tbody></table></body>"
     )
+
+
+# 13. `</br>` sets frameset-ok to "not ok" like the `br` start tag it acts as (html5lib did not,
+#     so the `<frameset>` after it replaced the body and the rest of the page left the tree)
+@pytest.mark.parametrize("before", ["", "<p>", "<div>", "<svg><desc>"])
+def test_an_end_br_makes_a_later_frameset_ignored(before):
+    out = _plain(f"{before}</br><frameset>{_KEY}")
+    assert out.startswith("<body>") and "<frameset" not in out
+    assert "<br>" in out
+    assert "<textarea>&lt;![CDATA[ AKIAQWERTZUIOPASDF2H ]]&gt;</textarea>" in out
+
+
+def test_an_end_br_tree_equals_the_start_br_tree():
+    assert _plain("</br><frameset>x") == _plain("<br><frameset>x")
+    assert _plain("<p></br><frameset>x") == "<body><p><br>x</p></body>"
+
+
+@pytest.mark.parametrize("before", ["</br>", "<p></br>"])
+def test_the_scan_finds_a_key_after_an_end_br_and_a_frameset(before):
+    page = f"{before}<frameset>{_KEY}"
+    assert [f.shape for f in scan.scan(page)] == ["aws_access_key_id"]
+
+
+# the audit of every token the spec says sets frameset-ok to "not ok" (13.2.6.4.7): after each,
+# a `<frameset>` is ignored and the textarea after it is in the body
+@pytest.mark.parametrize(
+    "token",
+    [
+        "x", "<pre>", "<listing>", "<li>", "<dd>", "<dt>", "<button>", "<applet>",
+        "<marquee>", "<object>", "<table>", "<area>", "<br>", "<embed>", "<img>",
+        "<image>", "<keygen>", "<wbr>", "<input>", "<input type=text>", "<hr>",
+        "<textarea></textarea>", "<xmp></xmp>", "<iframe></iframe>", "<select>",
+        "<body>", "<div><template></template>", "</br>", "<svg>x</svg>",
+    ],
+)  # fmt: skip
+def test_every_token_that_sets_frameset_ok_makes_a_later_frameset_ignored(token):
+    out = _plain(f"{token}<frameset>{_KEY}", relaxed_select=True)
+    assert "<frameset" not in out, out
+    assert "AKIAQWERTZUIOPASDF2H" in out
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["<input type=hidden>", "<a>", "<b>", "<p>", "<div>", " "],
+)
+def test_a_token_that_leaves_frameset_ok_lets_a_frameset_replace_the_body(token):
+    assert (
+        htmltree.parse(
+            f"{token}<frameset>", scan._Deadline(10.0, 30.0), patched=True
+        ).find("body")
+        is None
+    )
