@@ -462,7 +462,7 @@ def selftest():
         False,
         [_run(1, C_CI, ref="ci-x")],
     )
-    case("other workflow ignored", False, [_run(1, C_CI, wf="sec.yml")])
+    case("other workflow ignored", False, [_run(1, C_CI, wf="other.yml")])
     case("pull_request event ignored", False, [_run(1, C_CI, event="pull_request")])
     case("gate job failed -> run", False, [_run(1, C_CI)], {1: _jobs(test="failure")})
     case("gate job skipped -> run", False, [_run(1, C_CI)], {1: _jobs(test="skipped")})

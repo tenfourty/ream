@@ -2196,6 +2196,23 @@ the weakness for less time than a held private one.
 **Review when:** a fix comes up whose public commit alone would hand someone a working attack on a
 deployment we do not control. Then ask Jeremy whether this one goes private.
 
+## The private repo stays as staging for embargoed fixes, without CI (13 Dec 2026)
+
+**Decided** (runcove-5t3oj.214, agreed with security, 13 Dec 2026): `runcove-sec/artifacts-sec` is kept, but only
+as a read-only staging place. An embargoed fix is pushed there as a `sec/<name>` branch so security can read it before
+it is published; it is then published the normal way (public `ci/` branch, then `main`) only after security's SHIP in
+its thread, and the `sec/` branch is deleted once the fix is public and deployed, so the repo holds only fixes not yet
+out. It has no CI, builds no image and pins nothing: `sec.yml`, `sec-private-check.sh` and `sec-public-main-check.sh`
+and the guard rules that served them are removed. Security's three conditions: the repo is private with no push mirror
+and no pull mirror (read back by homelab through the forge API, recorded in the runbook); nothing from it is built or
+deployed; and a public `ci/` branch, which the forge mirrors to GitHub, counts as publication, so none is pushed before
+the SHIP. `sec-branch-guard.sh` stays as the pre-push control that `sec/*` goes only to this repo, and
+`workflow-runner-guard.sh` still refuses any public job on the `runcove-sec` label and any job without the repository gate.
+Runbook: `docs/agent/runbooks/embargoed-fix.md`.
+
+**Not chosen:** (b) remove the private repo and the whole route. Security's VM cannot reach the management machine, so it
+would have no other way to read a port before publication.
+
 ## What the wall sends (runcove-5t3oj.212, 12 Dec 2026)
 
 The wall's HTML was about 4 KB a tile, two thirds of it the same eight inline icon drawings repeated
