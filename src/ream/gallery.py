@@ -37,6 +37,7 @@ from starlette.concurrency import run_in_threadpool
 from ream import (
     access,
     agents,
+    changestrip,
     comments,
     connect,
     decisions,
@@ -278,6 +279,17 @@ main{display:block}
 .verdict{margin:var(--space-3) 0}
 .rround{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-5);font-size:.85rem;color:var(--muted);margin:var(--space-2) 0}
 .rround a{color:var(--accent)}
+.chgstrip{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2) var(--space-4);
+  padding:var(--space-3) var(--space-6);border-bottom:1px solid var(--line);background:var(--accent-soft);
+  font-size:.85rem;color:var(--ink)}
+.chgstrip .chgtag{font-weight:600}
+.chgstrip a{color:var(--accent);text-decoration:underline}
+.chgstrip .chgremoved{color:var(--muted)}
+.chgstrip .chgacts{margin-left:auto;display:flex;align-items:baseline;gap:var(--space-5)}
+.chgstrip form{display:inline;margin:0}
+.chgstrip .chgacts button{border:0;background:none;padding:0;font:inherit;color:var(--muted);
+  text-decoration:underline;cursor:pointer}
+.chgstrip.chground{border:0;background:transparent;padding:0;margin:var(--space-2) 0;color:var(--muted)}
 .carried{font-size:.85rem;margin:var(--space-3) 0}
 .carried ul{margin:var(--space-2) 0;padding-left:1.1rem}
 .carried .cstate{font:600 .68rem var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-right:var(--space-4)}
@@ -3490,6 +3502,25 @@ window.addEventListener("message",function(e){try{
   if(nav&&nav.id===d.id&&nav.ph===0){nav.ph=1;navSettle()}}
   var fr=f.getBoundingClientRect(),y=window.scrollY+fr.top+(vpf()?-barH():q.top-(window.innerHeight||0)/3);
   if(window.scrollTo)window.scrollTo({top:Math.max(0,y),behavior:"smooth"})}catch(x){}});
+// THE CHANGED-SINCE STRIP (runcove-5t3oj.56). A part's name in the strip, or in a review
+// round's list, asks the frame to go to that part: the frame is told which one (an id, the
+// words of its heading, or the top of the page) and a sequence number, scrolls itself when it
+// scrolls at all, outlines the part for two seconds with its own script, and answers where it
+// is (`artifact-part-at`); this page then scrolls to that. Only the answer to the LAST ask
+// counts, and only from this frame and its origin.
+var pseq=0;
+if(document.addEventListener)document.addEventListener("click",function(e){try{
+  var a=e.target&&e.target.closest?e.target.closest("a.chgpart"):null;if(!a)return;
+  e.preventDefault();var m={type:"artifact-part-show",seq:++pseq},
+    id=a.getAttribute("data-part-id"),lb=a.getAttribute("data-part-label");
+  if(id)m.id=id;if(a.getAttribute("data-part-top")==="1")m.top=true;if(lb)m.label=lb;
+  f.contentWindow.postMessage(m,o)}catch(x){}});
+window.addEventListener("message",function(e){try{
+  if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
+  if(!d||d.type!=="artifact-part-at"||!fin(d.seq)||d.seq!==pseq)return;
+  var q=d.rect;if(!q||typeof q!=="object"||!fin(q.top)||document.fullscreenElement)return;
+  var fr=f.getBoundingClientRect(),y=window.scrollY+fr.top+(vpf()?-barH():q.top-(window.innerHeight||0)/3);
+  if(window.scrollTo)window.scrollTo({top:Math.max(0,y),behavior:"smooth"})}catch(x){}});
 // THE COMMENT CONTROL. Pressing it lights comment mode and opens the panel on Open
 // with the steps showing; pressing it again turns the mode off and closes the panel.
 // While lit the frame boxes a chart, table, cell or picture that is pointed at and a
@@ -3821,6 +3852,7 @@ def _page_menu(
     agents_can_read: bool = True,
     shared: bool = False,
     readers: tuple[str, ...] = (),
+    changes: tuple[bool, bool] | None = None,
 ) -> str:
     """The title's dropdown: what this page is, and what can be done to it.
 
@@ -3902,6 +3934,17 @@ def _page_menu(
         f'<button class="mrow" type="submit">{_icon("copy")}'
         "Duplicate</button></form>"
     )
+    if changes is not None:
+        # (the strip is drawn on this page for him, the wall's switch): his own two switches.
+        rows.extend(
+            changestrip.menu_rows(
+                artifact_id,
+                shown=changes[0],
+                wall_is_on=changes[1],
+                icon_off=_icon("archive"),
+                icon_on=_icon("open"),
+            )
+        )
     rows.append(
         f'<a class="mrow" href="/a/{ident}" target="_blank" rel="noopener">'
         f"{_icon('open')}Open in a new tab</a>"
@@ -5870,7 +5913,9 @@ def _render_decisions(
             toggle = f'<a href="/a/{page}?changes=1">Show changes</a>'
         out = (
             f'<div class="rround"><span class="rtag">Round {int(view["n"])}</span>'
-            f"{toggle}</div>" + _presence_line(row)
+            f"{toggle}</div>"
+            + _presence_line(row)
+            + changestrip.round_list_html(view.get("parts"))
         )
         if view["on"] and view["reason"]:
             out += (
@@ -7411,6 +7456,42 @@ def gallery_router(db: Database) -> APIRouter:
             raise HTTPException(404, "no such page")
         return RedirectResponse("/", status_code=303)
 
+    @router.post("/a/{artifact_id}/changes-strip")
+    def changes_strip_page(
+        artifact_id: str,
+        request: Request,
+        state: str = Form(..., pattern="^(show|hide)$"),
+        person: people.Person = people.CURRENT,
+    ):
+        """Hide the changed-since strip on this page, or bring it back (his own choice for this
+        page, which wins over the wall's switch). A person's own state: no agent twin."""
+        _same_origin_write(request)
+        with db.connect() as conn:
+            if (
+                conn.execute(
+                    "select 1 from artifact where id = %s and deleted_at is null",
+                    (artifact_id,),
+                ).fetchone()
+                is None
+            ):
+                raise HTTPException(404, "no such page")
+            changestrip.set_page(conn, person.id, artifact_id, state == "show")
+        return RedirectResponse(f"/a/{artifact_id}", status_code=303)
+
+    @router.post("/changes-strip")
+    def changes_strip_wall(
+        request: Request,
+        state: str = Form(..., pattern="^(on|off)$"),
+        page: str = Form("", max_length=64, pattern="^[A-Za-z0-9_-]*$"),
+        person: people.Person = people.CURRENT,
+    ):
+        """The wall-wide switch for the strip, kept between visits. Back to the page he was on
+        (a plain id, never a free address)."""
+        _same_origin_write(request)
+        with db.connect() as conn:
+            changestrip.set_wall(conn, person.id, state == "on")
+        return RedirectResponse(f"/a/{page}" if page else "/", status_code=303)
+
     @router.post("/a/{artifact_id}/duplicate")
     def duplicate_page(
         artifact_id: str,
@@ -8116,6 +8197,9 @@ def gallery_router(db: Database) -> APIRouter:
         comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
         # Round 2 and later open on what changed; "0" is his Hide changes.
         changes: str = Query("1", pattern="^(0|1)$"),
+        # "Show marks" on the changed-since strip: the marks view (underline and strike-through)
+        # of the span from this version to the live one, on any page, not only in a round.
+        marks: int | None = Query(None, ge=1, le=10**9),
         person: people.Person = people.CURRENT,
     ) -> Response:
         # A link a chat app glued punctuation onto: on syntax alone, before any lookup.
@@ -8141,10 +8225,16 @@ def gallery_router(db: Database) -> APIRouter:
         # against it, and mark_read is about to move it.
         with db.connect() as conn:
             prev = conn.execute(
-                "select read_at from page_read where artifact_id = %s and person = %s",
+                "select read_at, read_version from page_read"
+                " where artifact_id = %s and person = %s",
                 (artifact_id, person.id),
             ).fetchone()
+            strip_on = changestrip.wanted(conn, person.id, artifact_id)
+            wall_is_on = changestrip.wall_on(conn, person.id)
         prev_read_at = prev[0] if prev else None
+        # The VERSION he had read before this visit, kept before mark_read moves it: the strip
+        # says what changed since then.
+        prev_read_version = prev[1] if prev else None
         store.mark_read(db, artifact_id, person.id)
         # A reader of the page (runcove-5t3oj.158.1): this request's own connections are
         # closed here, and the route is sync, as `pageviews.record` asks. Not a deleted page.
@@ -8193,6 +8283,12 @@ def gallery_router(db: Database) -> APIRouter:
                 )
             else:
                 changes_from = None
+            # The same list of parts as the strip, for the round's own span.
+            round_parts = (
+                changestrip.span(db, artifact_id, rnd.base_version, live_n)
+                if rnd.base_version is not None
+                else None
+            )
             asked = next(
                 (r.created_at for r in decision_rows if r.id == review_id), None
             )
@@ -8205,11 +8301,44 @@ def gallery_router(db: Database) -> APIRouter:
                     "on": changes_from is not None,
                     "base": changes_from,
                     "reason": reason,
+                    "parts": round_parts,
                     "carried": comments.carried_marks(
                         comment_rows, rnd.n, asked, bodies.get(live_n, "")
                     ),
                 }
             }
+        # THE STRIP (runcove-5t3oj.56, slice 5): what changed since the version he had read
+        # before this visit, from the same part diff `/changes` gives agents. A marks view he
+        # asked for ("Show marks") is the span from that version, and the strip then stays to
+        # turn it off. A page in a round that is already showing its changes keeps those.
+        strip_html = ""
+        live_now = int(row[5]) if row[5] is not None else None
+        marks_view = (
+            changestrip.span(db, artifact_id, marks, live_now)
+            if row[7] is None
+            and live_now is not None
+            and changes_from is None
+            and marks is not None
+            else None
+        )
+        if marks_view is not None:
+            changes_from = marks
+            strip_html = changestrip.strip_html(artifact_id, marks_view, marks_on=True)
+        if (
+            not strip_html
+            and strip_on
+            and row[7] is None
+            and live_now is not None
+            and prev_read_version is not None
+            and prev_read_version < live_now
+        ):
+            shown_view = changestrip.span(
+                db, artifact_id, int(prev_read_version), live_now
+            )
+            if changestrip.worth_showing(shown_view):
+                strip_html = changestrip.strip_html(
+                    artifact_id, shown_view, marks_on=False
+                )
         presence = {
             r.id: found
             for r in decision_rows
@@ -8315,10 +8444,12 @@ def gallery_router(db: Database) -> APIRouter:
             agents_can_read=row[6],
             shared=store.share_token(db, artifact_id) is not None,
             readers=tuple(store.readers_of(db, artifact_id)) if not row[6] else (),
+            changes=(strip_on, wall_is_on),
         )
         return HTMLResponse(
             _shell(
                 row[0],
+                f"{strip_html}"
                 f"{f'''<div class="col top">{asks_above}</div>''' if asks_above else ''}"
                 f'<div class="sheet" id="artifact-sheet"'
                 # WHICH VERSION IS IN FRONT OF HIM. gallery.js compares this
