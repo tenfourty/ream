@@ -922,19 +922,25 @@ _PDF_FORBIDDEN = frozenset(
         b"XRef",
     }
 )
-# A stream's start: the dictionary's close, then the keyword and its line end. The
-# length is the dictionary's own direct `/Length`, when it has one.
-# The lexer's tokens (`_pdf_outside_streams`): a comment, the starts of strings, the
-# dictionary delimiters, and the keywords `stream`, `obj`, `endobj` only as whole
+# The lexer's tokens (`_pdf_outside_streams`): a comment, a name, the starts of
+# strings, the dictionary and array delimiters, and the keywords `stream`, `obj`, `endobj` only as whole
 # tokens (not inside a name, a longer word or `endstream`).
 _PDF_TOKEN = re.compile(
-    rb"%[^\r\n]*|\(|<<|<|>>|>"
+    rb"%[^\r\n]*|/[^\x00\t\n\x0c\r ()<>\[\]{}/%]*|\(|<<|<|>>|>|\[|\]"
     rb"|(?<![^\x00\t\n\x0c\r \]>)])(?:stream|endobj|obj)(?![^\x00\t\n\x0c\r <>\[\](/%{}])"
 )
 _PDF_LITERAL_STEP = re.compile(rb"\\.|\(+|\)+", re.DOTALL)
 _PDF_HEX_STRING = re.compile(rb"[0-9A-Fa-f\x00\t\n\x0c\r ]*>")
 _PDF_LINE_END = re.compile(rb"\r\n|\n")
-_PDF_LENGTH = re.compile(rb"/Length[\x00\t\n\x0c\r ]+([0-9]{1,9})(?![0-9 ]*[0-9R])")
+# What follows a direct `/Length`: white space, then digits as a whole token (a sign, a
+# point, a letter or a missing value does not match) ...
+_PDF_LENGTH_VALUE = re.compile(
+    rb"[\x00\t\n\x0c\r ]+([0-9]{1,9})(?![^\x00\t\n\x0c\r /<>\[\](%{}])"
+)
+# ... and not `<int> R`, an indirect reference.
+_PDF_LENGTH_REF = re.compile(
+    rb"[\x00\t\n\x0c\r ]+[0-9]+[\x00\t\n\x0c\r ]+R(?![^\x00\t\n\x0c\r /<>\[\](%{}])"
+)
 _PDF_ENDSTREAM = re.compile(rb"(?:\r\n|\n|\r)?endstream")
 _PDF_WHITE = b"\x00\t\n\x0c\r "
 _PDF_ESCAPES = {
@@ -1142,8 +1148,12 @@ def _pdf_outside_streams(data: bytes) -> bytes:
     one starts nothing), tracks `<<` and `>>` depth, and takes the `stream`
     keyword only as a delimited token that directly follows the `>>` closing a
     top-level dictionary inside an `obj`, then CRLF or LF. A body ends where the
-    dictionary's direct `/Length` says if `endstream` is there, else at the next
-    `endstream`. Strings stay in what is returned (the `/URI` check reads them).
+    dictionary's direct `/Length` says, and `endstream` must be exactly there. The
+    `/Length` is found by the lexer: a name at dictionary depth 1, outside strings,
+    comments and arrays, followed by a plain integer that is not the start of an
+    indirect reference. A stream whose dictionary has none, more than one, or one
+    that is not so, is refused, and there is no search for another `endstream`.
+    Strings stay in what is returned (the `/URI` check reads them).
     Anything else (a string or stream that does not end, a depth below zero, a
     `stream` anywhere else, a lone `>`) is RenderAnswerInvalid. Linear in
     len(data): each byte is looked at a bounded number of times."""
@@ -1154,6 +1164,8 @@ def _pdf_outside_streams(data: bytes) -> bytes:
     depth = 0
     in_obj = False
     closed_at = -1  # the end of the last top-level `>>`
+    arrays = 0
+    lengths: list[int | None] = []  # the direct `/Length`s of this top-level dictionary
     while True:
         found = _PDF_TOKEN.search(data, pos)
         if found is None:
@@ -1163,6 +1175,26 @@ def _pdf_outside_streams(data: bytes) -> bytes:
         pos = found.end()
         if tok[0] == 0x25:  # "%": a comment to the end of the line
             continue
+        if tok[0] == 0x2F:  # a name
+            if depth == 1 and arrays == 0 and _pdf_unescape(tok[1:]) == b"Length":
+                value = _PDF_LENGTH_VALUE.match(data, pos)
+                if (
+                    value is None
+                    or _PDF_LENGTH_REF.match(data, value.end())
+                    or int(value.group(1)) > PDF_MAX_BYTES
+                ):
+                    lengths.append(None)
+                else:
+                    lengths.append(int(value.group(1)))
+            continue
+        if tok == b"[":
+            arrays += 1
+            continue
+        if tok == b"]":
+            arrays -= 1
+            if arrays < 0:
+                raise RenderAnswerInvalid("pdf has an array that closes twice")
+            continue
         if tok == b"(":
             pos = _pdf_skip_literal(data, pos)
         elif tok == b"<":
@@ -1171,6 +1203,9 @@ def _pdf_outside_streams(data: bytes) -> bytes:
                 raise RenderAnswerInvalid("pdf has a string that does not end")
             pos = end.end()
         elif tok == b"<<":
+            if depth == 0:
+                lengths = []
+                arrays = 0
             depth += 1
         elif tok == b">>":
             depth -= 1
@@ -1195,19 +1230,13 @@ def _pdf_outside_streams(data: bytes) -> bytes:
             ):
                 raise RenderAnswerInvalid("pdf has a stream where none belongs")
             body = line_end.end()
-            end = None
-            lengths = _PDF_LENGTH.findall(data, max(seg, closed_at - 512), closed_at)
-            if lengths:
-                tail = _PDF_ENDSTREAM.match(data, body + int(lengths[-1]))
-                if tail is not None:
-                    end = tail.end()
-            if end is None:
-                tail = _PDF_ENDSTREAM.search(data, body)
-                if tail is None:
-                    raise RenderAnswerInvalid("pdf has a stream that does not end")
-                end = tail.end()
+            if len(lengths) != 1 or lengths[0] is None:
+                raise RenderAnswerInvalid("pdf has a stream without one direct length")
+            tail = _PDF_ENDSTREAM.match(data, body + lengths[0])
+            if tail is None:
+                raise RenderAnswerInvalid("pdf has a stream that does not end")
             out.append(data[seg:at])
-            seg = pos = end
+            seg = pos = tail.end()
             closed_at = -1
     if depth != 0:
         raise RenderAnswerInvalid("pdf has a dictionary that does not close")

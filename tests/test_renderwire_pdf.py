@@ -243,9 +243,8 @@ def with_stream(body: bytes, length=None, dict_extra=b""):
         b"/ObjStm /XRef",
     ],
 )
-@pytest.mark.parametrize("length", [None, b"x"])
-def test_bytes_inside_a_stream_are_not_read(body, length):
-    data = with_stream(body, None if length is None else str(len(body)).encode())
+def test_bytes_inside_a_stream_are_not_read(body):
+    data = with_stream(body, str(len(body)).encode())
     assert renderwire.validate_pdf(data) == 1
 
 
@@ -255,8 +254,70 @@ def test_a_stream_is_ended_by_its_length_when_the_body_holds_endstream():
     assert renderwire.validate_pdf(data) == 1
 
 
-def test_a_stream_with_a_wrong_length_is_ended_by_endstream():
-    data = with_stream(b"/JS", b"9999")
+@pytest.mark.parametrize("length", [b"9999", b"2", b"5", b"0"])
+def test_a_wrong_length_is_refused_with_no_search_for_endstream(length):
+    data = with_stream(b"/JS", length)
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+@pytest.mark.parametrize(
+    "dict_extra",
+    [
+        b"",
+        b"/Length 3 /Length 3 ",
+        b"/Length 12 0 R ",
+        b"/Length -3 ",
+        b"/Length 3.0 ",
+        b"/Length 3x ",
+        b"/Length /Foo ",
+        b"/Length 99999999 ",
+        b"/Length 1000000000 ",
+    ],
+)
+def test_a_missing_duplicate_or_unusable_length_is_refused(dict_extra):
+    data = with_stream(b"abc", dict_extra=dict_extra)
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_length_in_a_string_or_comment_is_not_the_length():
+    body = b"/JavaScript"
+    # the real length is 11; the string and the comment say 3, and would land short
+    for extra in (b"/X (/Length 3) ", b"/X [(/Length 3)] ", b"/Y 1 %/Length 3\n"):
+        data = with_stream(body, b"11", dict_extra=extra)
+        assert renderwire.validate_pdf(data) == 1
+    # with no real length, the fake one is not taken: refused
+    for extra in (b"/X (/Length 3) ", b"/Y 1 %/Length 3\n"):
+        with pytest.raises(RenderAnswerInvalid):
+            renderwire.validate_pdf(with_stream(b"abc", dict_extra=extra))
+
+
+def test_a_fake_length_cannot_hide_a_forbidden_name():
+    # A string says /Length 12, which would land on a fake endstream that hides /JS.
+    hidden = b"x endstream\n/JS 1 0 R"
+    data = with_stream(hidden, b"7", dict_extra=b"/X (/Length 12) ")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_an_indirect_length_is_not_read_as_its_object_number():
+    body = b"/JS endstream /JS more"
+    data = with_stream(body, b"12 0 R")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_nested_length_is_not_the_streams_length():
+    data = with_stream(b"abc", b"3", dict_extra=b"/DecodeParms << /Length 9 >> ")
+    assert renderwire.validate_pdf(data) == 1
+    data = with_stream(b"abc", dict_extra=b"/DecodeParms << /Length 3 >> ")
+    with pytest.raises(RenderAnswerInvalid):
+        renderwire.validate_pdf(data)
+
+
+def test_a_hex_escaped_length_name_is_read():
+    data = with_stream(b"abc", dict_extra=b"/Len#67th 3 ")
     assert renderwire.validate_pdf(data) == 1
 
 
