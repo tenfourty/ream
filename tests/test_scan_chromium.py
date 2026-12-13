@@ -15,7 +15,7 @@ template, svg and math foreign content with style and CDATA, an iframe's srcdoc,
 comment, a stray `</`), and foster parenting (a table moving text, runcove-0cn27.285: `FOSTER`).
 Text that a script or a stylesheet assembles is a named limit of the scan and not in the corpus.
 
-It runs on every change, in the browser step of `.forgejo/workflows/ci.yml` and `sec.yml`, with
+It runs on every change, in the browser step of `.forgejo/workflows/ci.yml`, with
 REAM_REQUIRE_BROWSER=1, so a missing browser fails the run (tests/conftest.py) and never skips it.
 Without a browser the Chromium tests skip, and the second half of this file still runs: the
 same comparison with html5lib's tree standing in for Chromium's, which checks the logic here.

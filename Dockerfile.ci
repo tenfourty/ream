@@ -1,4 +1,4 @@
-# The CI job image (runcove-5t3oj.208): what a test job of .forgejo/workflows/ci.yml and sec.yml
+# The CI job image (runcove-5t3oj.208): what a test job of .forgejo/workflows/ci.yml
 # needs before its first test, built once instead of installed in every job. Pushed by the `ci-image`
 # job of ci.yml (main only) as git.tenfourty.site/ream-ci/ream-ci:<first 16 hex of sha256 of this file>;
 # the test jobs name it by digest. It holds no repo code, no secret and no credential.

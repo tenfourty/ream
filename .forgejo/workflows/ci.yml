@@ -100,7 +100,7 @@ jobs:
     # The slowest part (the ggshield-gate selftest) takes ~5 min on a 2-CPU slot; 30 leaves room for the
     # slow runner of 25 Nov 2026 (about 1/10 of contested CPU).
     timeout-minutes: 30
-    # Public repo only, named: the private copy (runcove-sec/artifacts-sec) never runs this file, and
+    # Public repo only, named: the private staging copy (runcove-sec/artifacts-sec) has no CI and never runs this file, and
     # scripts/guards/workflow-runner-guard.sh refuses a job that does not carry this gate first.
     needs: prior-pass
     if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
@@ -147,14 +147,6 @@ jobs:
       - name: core-lock-pr selftest
         if: matrix.part == 'rest'
         run: .forgejo/scripts/core-lock-pr.sh --selftest
-
-      - name: sec-private-check selftest
-        if: matrix.part == 'rest'
-        run: .forgejo/scripts/sec-private-check.sh --selftest
-
-      - name: sec-public-main-check selftest
-        if: matrix.part == 'rest'
-        run: .forgejo/scripts/sec-public-main-check.sh --selftest
 
       # The browser shards must be a partition of the browser tests: a test in no shard would
       # silently never run. Collecting needs no browser.
@@ -397,8 +389,7 @@ jobs:
 
   # The browser tests, in jobs of their own (runcove-5t3oj.206), cut over seven slots by
   # .forgejo/scripts/browser-shards.sh (runcove-5t3oj.208). Run serially they took 42-68 min, 27 of
-  # them in tests/test_scan_chromium.py alone. sec.yml keeps its browser step inside its own
-  # `test-sqlite` job.
+  # them in tests/test_scan_chromium.py alone.
   browser:
     runs-on: docker-light
     # The prebuilt CI image (Dockerfile.ci, runcove-5t3oj.208; chromium, fonts and uv are in it): built by main run 1664 (job ci-image)
@@ -946,7 +937,7 @@ jobs:
         run: .forgejo/scripts/core-lock-pr.sh "$GITHUB_SHA" "$CORE_REF" "$RENDERER_REF"
 
   # The prebuilt job image of the test jobs (runcove-5t3oj.208; Dockerfile.ci): chromium, fonts and uv
-  # installed once here instead of in every job. Main only, never a ci/ branch and never sec.yml. It builds only
+  # installed once here instead of in every job. Main only, never a ci/ branch. It builds only
   # when the tag, the first 16 hex of the sha256 of Dockerfile.ci, is not in the registry yet, so most pushes do
   # nothing here. Nothing depends on it: the test jobs name an image by digest (a constant in this file), moved by
   # hand after this prints its line.

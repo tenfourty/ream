@@ -13,7 +13,7 @@
 #   --part ggshield       only the ggshield-gate selftest
 #   --part runner-guard   only the workflow-runner-guard selftest
 #   --part rest           every other check (the other selftests, the whole-tree scans, the notes)
-#   --part all            everything (the default, and what sec.yml runs)
+#   --part all            everything (the default)
 # Every check is in exactly one of the first three: `--check-parts` proves it (and CI runs it), so a
 # check added later cannot be left out of every job. `--list` prints the labels a run would run.
 #
@@ -161,7 +161,7 @@ run "secret-on-cmdline-guard --tree"    scripts/guards/secret-on-cmdline-guard.s
 run "no-environ-guard --tree"           scripts/guards/no-environ-guard.sh --tree
 run "workflow-runner-guard (.forgejo + .github workflows)" scripts/guards/workflow-runner-guard.sh
 run "ci-image-pins-check (Dockerfile.ci vs the guard)" scripts/guards/ci-image-pins-check.sh
-run "ci-image-digest-check (ci.yml pins one CI image, sec.yml none)" python3 -I scripts/guards/ci-image-digest-check.py
+run "ci-image-digest-check (ci.yml pins one CI image)" python3 -I scripts/guards/ci-image-digest-check.py
 
 if [ "$LIST" -eq 0 ]; then echo; echo "== lefthook dispatch =="; fi
 if [ "$SKIP_LEFTHOOK" -eq 1 ]; then
