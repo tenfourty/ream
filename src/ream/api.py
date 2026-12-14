@@ -849,8 +849,17 @@ def open_questions(
         )
         pages_params: list[object] = [agent, every]
         if person is not None:
-            pages_sql += f" or (deleted_at is null and {agents.owner_sql('artifact.agent')} = %s)"
-            pages_params.append(person)
+            # Every live page the person can read that holds a question the listing may
+            # return (`decisions.list_for_agent`): one addressed to them, or, with no
+            # address, on a page they own.
+            reads, reads_params = access.and_reads(person)
+            pages_sql += (
+                f" or (deleted_at is null{reads}"  # noqa: S608 -- `reads` is access.reads_sql's fixed text
+                f" and ({agents.owner_sql('artifact.agent')} = %s"
+                " or exists (select 1 from decision where"
+                " decision.artifact_id = artifact.id and decision.addressed_to = %s)))"
+            )
+            pages_params.extend([*reads_params, person, person])
         with db.connect() as conn:
             pages = {
                 r[0]: (r[1], r[2])

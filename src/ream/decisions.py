@@ -1231,12 +1231,14 @@ def list_for_agent(
     if person is not None:
         # A signed-in app of a person who is not the owner also lists what waits on that
         # person (`addressed_sql`: addressed to them, else on a page they own), on a live
-        # page. Added only when a person is given, so no other caller's query changes.
+        # page they can read (`access.and_reads`, as `across_seats` pairs them). Added only
+        # when a person is given, so no other caller's query changes.
+        reads, reads_params = access.and_reads(person)
         sql += (
             f" or ({addressed_sql('decision.addressed_to')}"
-            " and artifact.deleted_at is null)"
+            f" and artifact.deleted_at is null{reads})"
         )
-        params.append(person)
+        params.extend([person, *reads_params])
     sql += ")"
     if include_set_aside:
         # Except its OPEN questions, which `artifacts-decide list` shows in its SET

@@ -467,3 +467,48 @@ def test_owner_app_list_and_ask_unchanged(db, world):
     for page in ("office_closed", "ann_closed", "office_open"):
         assert _ask_via(call, world[page])["isError"] is False
     assert _decision_count(db) == 5
+
+
+def _address(db, decision_id, person):
+    with db.connect() as conn:
+        conn.execute(
+            "update decision set addressed_to = %s where id = %s", (person, decision_id)
+        )
+
+
+def test_questions_never_lists_one_addressed_to_its_person_on_an_unreadable_page(
+    db, world
+):
+    from ream import decisions
+
+    call = _as(db, world["ann"])
+    hidden = decisions.ask(
+        db,
+        agent="office",
+        artifact_id=world["office_closed"],
+        question="addressed to ann",
+        options=OPTIONS,
+    )
+    _address(db, hidden.id, "ann")
+    assert hidden.id not in _listed(call)
+
+
+def test_questions_lists_one_addressed_to_its_person_on_a_page_she_reads_but_does_not_own(
+    db, world
+):
+    from ream import api, decisions
+
+    ann = world["ann"]
+    shown = decisions.ask(
+        db,
+        agent="office",
+        artifact_id=world["office_open"],
+        question="addressed to ann",
+        options=OPTIONS,
+    )
+    _address(db, shown.id, "ann")
+    with reach.acting(mcp_apps.reach_of(db, ann)):
+        views = {v["id"]: v for v in api.open_questions(db, ann.agent, "mine")}
+    assert views[shown.id]["agent"] == "office"
+    assert views[shown.id]["artifact_title"] == "Open"
+    assert shown.id in _listed(_as(db, ann))

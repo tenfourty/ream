@@ -1025,7 +1025,7 @@ def _comment_image(call: Call, arguments: dict[str, Any]) -> ToolOutput:
         "Open questions waiting on the person, in inbox order: the ones you asked (scope "
         "mine), or every office's (scope all, needs decisions:read-all); the owner's "
         "signed-in app gets those on every page the owner can read, another person's "
-        "app those it asked and those waiting on that person (on pages it owns). Not "
+        "app those it asked and those addressed to that person, on pages they can read. Not "
         "for answers: an answered "
         "question leaves this list; its answer is in whats_new."
     ),
