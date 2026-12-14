@@ -80,6 +80,17 @@ def require_owner(person: Person = CURRENT) -> Person:
 REQUIRE_OWNER = Depends(require_owner)
 
 
+def can_sign_in(person_id: str) -> bool:
+    """Whether this person can sign in to the gallery and answer there: the owner always; anyone
+    else only once `OPEN_SIGN_IN` is True and `REAM_SIGN_IN_WHO` is `anyone`. The Machines page
+    uses it to warn before a machine is marked for someone whose questions would find no reader
+    (runcove-5t3oj.160.13)."""
+    s = settings.current()
+    if person_id == s.owner_id:
+        return True
+    return OPEN_SIGN_IN and s.sign_in_who == "anyone"
+
+
 # --- Who a login is (decision D: slice 4) -------------------------------------------------
 
 _ID_ROOM = 60  # the id pattern allows 63 characters; a `-99` suffix needs three

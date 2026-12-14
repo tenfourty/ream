@@ -2174,7 +2174,8 @@ def _belongs_form(ident: str, agent: str, people_rows, mine) -> str:
         f'<option value=""{" selected" if not current else ""}>Shared (the house’s)</option>'
     ] + [
         f'<option value="{escape(pid)}"{" selected" if pid == current else ""}>'
-        f"{escape(label)}</option>"
+        f"{escape(label)}"
+        f"{'' if people.can_sign_in(pid) else ' (cannot sign in yet)'}</option>"
         for pid, label in people_rows
     ]
     return (
@@ -9143,6 +9144,11 @@ def gallery_router(db: Database) -> APIRouter:
                 note = (
                     f"{row[0]} now belongs to {belongs_to}." if done else "No change."
                 )
+                if not people.can_sign_in(belongs_to):
+                    note += (
+                        f" {belongs_to} cannot sign in yet: this machine's pages and"
+                        " questions are theirs, and wait for an answer until they can."
+                    )
             else:
                 agents.clear_person(db, row[0])
                 note = f"{row[0]} is shared."

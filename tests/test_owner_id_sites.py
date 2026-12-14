@@ -87,6 +87,8 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("people.py", "_person"): (SEED, 1),
     ("people.py", "fill_owner_identity"): (SEED, 1),
     ("people.py", "find_or_make"): (SEED, 1),
+    # "is this the deployment's owner, who can always sign in" (runcove-5t3oj.160.13).
+    ("people.py", "can_sign_in"): (SEED, 1),
     ("serve.py", "app_from_env"): (SEED, 1),
 }
 

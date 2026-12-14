@@ -9,6 +9,9 @@ Mark: the Machines page (`/machines`, the owner only): "Belongs to", then Save. 
 `artifacts-admin clear-agent-person <agent>`. Both take effect on the key's next request; the key
 need not be rotated. The agent must hold a LIVE key (a revoked-only agent is refused; the Machines page answers a revoked key id with the same 404 as an unknown one) and the person must exist (`person` table); an app
 agent (connected through `/mcp` sign-in) already belongs to its person and is refused.
+A person who cannot sign in yet (anyone but the owner while `people.OPEN_SIGN_IN` is False;
+`people.can_sign_in`) is listed as "(cannot sign in yet)", and saving a machine for them says so:
+the mark is allowed, but its questions wait for an answer until they can sign in.
 
 What follows: the agent's questions go to its person; `GET /api/v1/me` and MCP `whoami` add
 `belongs_to` and `shown_as`; a rename will not merge it with an agent of another person

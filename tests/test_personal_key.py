@@ -334,6 +334,36 @@ def test_the_owner_marks_a_machine_personal_on_the_machines_page(db, world):
     )
 
 
+def test_the_machines_page_warns_of_a_person_who_cannot_sign_in(db, world, monkeypatch):
+    """runcove-5t3oj.160.13: while only the owner can sign in, the Belongs to list says which
+    people cannot, and marking a machine for one says its questions wait; the owner gets neither.
+    Once sign-in is open to anyone, the warning goes."""
+    page = TestClient(create_gallery_app(db))
+    same = {"sec-fetch-site": "same-origin"}
+    _t, key_id = keys.mint(db, agent="laptop")
+    owner = settings.current().owner_id
+    listing = page.get("/machines").text
+    assert re.search(
+        r'<option value="ann"[^>]*>[^<]*\(cannot sign in yet\)</option>', listing
+    )
+    assert not re.search(rf'<option value="{owner}"[^>]*>[^<]*cannot sign in', listing)
+    to_ann = page.post(
+        f"/machines/{key_id}/belongs", data={"belongs_to": "ann"}, headers=same
+    ).text
+    assert "now belongs to ann" in to_ann and "ann cannot sign in yet" in to_ann
+    to_owner = page.post(
+        f"/machines/{key_id}/belongs", data={"belongs_to": owner}, headers=same
+    ).text
+    note = re.search(r'class="mx-note" role="status">([^<]*)<', to_owner).group(1)
+    assert f"now belongs to {owner}" in note and "cannot sign in" not in note
+
+    monkeypatch.setattr(people, "OPEN_SIGN_IN", True)
+    with settings.override(sign_in_who="anyone"):
+        assert people.can_sign_in("ann")
+        assert "cannot sign in" not in page.get("/machines").text
+    assert not people.can_sign_in("ann")
+
+
 def _writes(pid, ids):
     """Every change a key can aim at one page, as (name, method, url, json body)."""
     return [
