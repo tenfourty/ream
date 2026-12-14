@@ -631,3 +631,36 @@ def test_an_expired_key_with_no_other_live_key_keeps_the_mark_on_purpose(db, wor
     with db.connect() as conn:
         assert agents.person_of(conn, "laptop") == "ann"
         assert agents.key_reach(conn, "laptop").reads_person()
+
+
+def test_personal_key_ask_and_list_stay_a_keys(db, api, world):
+    """Reading as a person does not make a key an app: it still cannot ask on its person's other
+    agent's page (the answer a missing page gets), and its listing is its own asks only."""
+    from ream import decisions
+
+    agents.set_person(db, "ann-box", "ann", "admin")
+    agents.set_person(db, "ann-box2", "ann", "admin")
+    h = world["heads"]["ann-box"]
+    body = {
+        "question": "q?",
+        "options": [{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+    }
+    other = api.post(
+        f"/api/v1/pages/{world['ann_closed']}/decisions", headers=h, json=body
+    )
+    gone = api.post(f"/api/v1/pages/{MISSING}/decisions", headers=h, json=body)
+    assert other.status_code == gone.status_code == 404
+    assert other.json() == gone.json()
+    theirs = decisions.ask(
+        db,
+        agent="ann-box2",
+        artifact_id=world["ann_closed"],
+        question="box2 asks",
+        options=body["options"],
+    )
+    own = api.post(
+        f"/api/v1/pages/{world['own_closed']}/decisions", headers=h, json=body
+    )
+    assert own.status_code == 201, own.text
+    listed = [q["id"] for q in api.get("/api/v1/questions", headers=h).json()]
+    assert listed == [own.json()["id"]] and theirs.id not in listed

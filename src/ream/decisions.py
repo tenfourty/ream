@@ -814,13 +814,23 @@ def ask(
         owned = store._owned(conn, artifact_id, agent, widen=False)
         asked_by = None
         if owned is None:
-            # A signed-in app asks on any page the person can read (MCP design 11.4). Only
+            # A signed-in app asks on any page the owner can read (MCP design 11.4); another
+            # person's app on a page that person reads and owns (`agents.page_owners`). Only
             # an app's reach says so (`reach.widened` is None for a key, and for any other
-            # agent than the caller), so a key still gets the answer it always got.
+            # agent than the caller; a personal key's reach has `app` False), so a key still
+            # gets the answer it always got, and a page the app may not ask on is a missing
+            # page.
             wide = caller_reach.widened(agent)
             if wide is not None and wide.reads_all():
                 owned = store._owned(conn, artifact_id, agent, True)
                 asked_by = agent
+            elif wide is not None and wide.app and wide.reads_person():
+                found = store._owned(conn, artifact_id, agent, True)
+                if found is not None and wide.person in agents.page_owners(
+                    conn, found[2]
+                ):
+                    owned = found
+                    asked_by = agent
         if owned is None:
             raise store.NotFound()
         version_n = owned[4]
@@ -1175,6 +1185,7 @@ def list_for_agent(
     after: str | None = None,
     include_set_aside: bool = False,
     any_agent: bool = False,
+    person: str | None = None,
 ) -> list[DecisionRow]:
     """Newest first -- this is the polling surface an agent uses to learn Jeremy's
     answer, so newest matters more than oldest, exactly as `comments.list_for_agent`
@@ -1198,6 +1209,10 @@ def list_for_agent(
     ASIDE question (open, its page archived) is left out the same way unless
     `include_set_aside`: a poll for "what is waiting on him" must not count it.
 
+    `person` is set only for a signed-in app of a person who is not the owner
+    (`api.open_questions`): the list then also holds what waits on that person on a
+    live page.
+
     `after` is a decision id from the previous page: the rows that come after it
     in this order (older than it, here). The route asks for `limit + 1` to learn
     whether it cut the list, and pages with the last id it returned."""
@@ -1210,8 +1225,19 @@ def list_for_agent(
         # `any_agent`: a signed-in MCP app lists the questions on every page it may
         # read (MCP design 11.2), which is every live page.
         f" where (({_ASKER} = %s and artifact.deleted_at is null)"
-        " or (%s and artifact.deleted_at is null))"
+        " or (%s and artifact.deleted_at is null)"
     )
+    params: list[object] = [agent, any_agent]
+    if person is not None:
+        # A signed-in app of a person who is not the owner also lists what waits on that
+        # person (`addressed_sql`: addressed to them, else on a page they own), on a live
+        # page. Added only when a person is given, so no other caller's query changes.
+        sql += (
+            f" or ({addressed_sql('decision.addressed_to')}"
+            " and artifact.deleted_at is null)"
+        )
+        params.append(person)
+    sql += ")"
     if include_set_aside:
         # Except its OPEN questions, which `artifacts-decide list` shows in its SET
         # ASIDE section as "page binned" (2 Nov 2026); answered or closed rows on a
@@ -1237,7 +1263,6 @@ def list_for_agent(
         sql += " and decision.answer is null and decision.answer_record is null"
     if not include_set_aside:
         sql += _NOT_SET_ASIDE
-    params: list[object] = [agent, any_agent]
     if kind is not None:
         # In the query, so `limit` counts only this kind.
         sql += " and decision.kind = %s"

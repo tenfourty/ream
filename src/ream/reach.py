@@ -46,6 +46,10 @@ class Reach:
     permissions: frozenset[str] = frozenset(PERMISSIONS)
     # Whose app this is (None for a key).
     person: str | None = None
+    # True only for a signed-in app (`mcp_apps.reach_of`): a personal key also READS as its
+    # person, but asking on its person's pages and listing what waits on its person are an
+    # app's, never a key's.
+    app: bool = False
 
     def writes(self) -> tuple[str, ...]:
         return self.writable_agents or (self.agent,)

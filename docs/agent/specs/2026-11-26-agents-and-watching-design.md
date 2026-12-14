@@ -277,16 +277,19 @@ Sites classified (every reader of the reach or of readability):
 - `store._scoped`, `store.move_many`: unchanged code; they read `writes()`, which `reach_of` already scopes to the person.
   They never read a page's contents. `widen=False` callers (purge, transfer, who-can-read, ask) still never widen.
 - `reach.widened()`: matches on the agent, so a nudge for another agent inside the app's request sees key reach (tested).
-- Narrower on purpose for another person's app, because the slice names no change there (the owner's app is
-  unchanged): `decisions.ask` on a page the app reads but does not own (`reads_all()` only) and the questions
-  listing in `api.py` (`reads_all()` only). A second person's app can read an open page but cannot yet ask on it.
+- Another person's app asks and lists on the pages that person owns (runcove-5t3oj.160.10; `Reach.app`, True only from
+  `mcp_apps.reach_of`, so a personal key never takes these arms): `decisions.ask` allows a page the app reads whose
+  owners (`agents.page_owners`) include its person, any other page being `store.NotFound` as a missing one is, and the
+  questions listing (`api.open_questions`, `decisions.list_for_agent(person=)`) adds what waits on that person
+  (`addressed_sql`) on a live page to the app's own asks. It still cannot ask on a page it merely reads (an office's
+  open page), and the owner's app is unchanged (`reads_all()`).
 - Relaying is REFUSED for a second person's app (review fix): `by_app` checks compare with the owner, so a relay
   would have stored `answered_by` = the owner. `api.record_relay` answers it as a missing decision (the 404 and
   tool error a question out of reach gets), and `decisions.record_elsewhere` and `formanswer.relay` raise
   `NotFound` for it as a second wall. It returns with the slice that gives an app its own person to answer as.
 - `mcp whoami` says what a second person's app reads (its person's agents' pages and pages open to agents); the
   owner's text is unchanged. `docs/mcp.md` and the `questions` tool text say ask and the questions list are the
-  owner's app's on any page, another person's on its own pages.
+  owner's app's on any page the owner can read, another person's on the pages that person owns.
 - `people.owner_person()` calls (`access.reads_sql`, `mcp_apps.reach_of`, `people.current`) are now walked by
   `tests/test_owner_id_sites.py` and classified SEED.
 - Unchanged and key-only: `api.py` decision outcome routes (`agent = %s or agents_can_read`), `comments.add`'s

@@ -836,14 +836,25 @@ def open_questions(
         # key's reads widen to its person's (slice 4).
         wide = reach.widened(agent)
         every = wide is not None and wide.reads_all()
+        # Another person's APP (never a personal key) also lists what waits on its person:
+        # the questions on the pages that person owns, so those pages resolve below.
+        person = (
+            wide.person
+            if wide is not None and wide.app and wide.reads_person()
+            else None
+        )
+        pages_sql = (
+            "select id, title, agent from artifact where agent = %s"
+            " or (%s and deleted_at is null)"
+        )
+        pages_params: list[object] = [agent, every]
+        if person is not None:
+            pages_sql += f" or (deleted_at is null and {agents.owner_sql('artifact.agent')} = %s)"
+            pages_params.append(person)
         with db.connect() as conn:
             pages = {
                 r[0]: (r[1], r[2])
-                for r in conn.execute(
-                    "select id, title, agent from artifact where agent = %s"
-                    " or (%s and deleted_at is null)",
-                    (agent, every),
-                ).fetchall()
+                for r in conn.execute(pages_sql, tuple(pages_params)).fetchall()
             }
         found = [
             (
@@ -858,6 +869,7 @@ def open_questions(
                 kind="question",
                 include_set_aside=include_set_aside,
                 any_agent=every,
+                person=person,
             )
         ]
     now = datetime.now(UTC)

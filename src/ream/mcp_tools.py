@@ -1025,7 +1025,8 @@ def _comment_image(call: Call, arguments: dict[str, Any]) -> ToolOutput:
         "Open questions waiting on the person, in inbox order: the ones you asked (scope "
         "mine), or every office's (scope all, needs decisions:read-all); the owner's "
         "signed-in app gets those on every page the owner can read, another person's "
-        "app those on its own pages. Not for answers: an answered "
+        "app those it asked and those waiting on that person (on pages it owns). Not "
+        "for answers: an answered "
         "question leaves this list; its answer is in whats_new."
     ),
     read_only=True,
@@ -2124,7 +2125,7 @@ _ASK_FIELDS = {
         "to stand alone: they may see only the question (inbox or notification), so name "
         "what it is about and make each option clear without the page or this chat. The "
         "answer reaches you in whats_new (wait_for_answer waits). Key: your own pages. "
-        "Connected app: any page the person can read; the card says it came from you and "
+        "App: the owner's, any page they read; another's, pages that person owns; "
         "only you can withdraw it. Not for a remark or a reply: use comment. Not when they "
         "already answered in this chat: use record_answer."
     ),

@@ -347,3 +347,123 @@ def test_a_second_persons_app_cannot_relay_for_the_owner(db, world):
         words="he said a",
     )
     assert own["isError"] is False, own
+
+
+# --- asking and listing for another person's app (runcove-5t3oj.160.10) -------------------------
+
+
+def _ask_via(call, page_id, question="which?"):
+    return _tool(call, "ask", page_id=page_id, question=question, options=OPTIONS)
+
+
+def _listed(call, **more) -> list[str]:
+    out = _tool(call, "questions", **more)
+    assert out["isError"] is False, out
+    return [q["id"] for q in out["structuredContent"]["questions"]]
+
+
+def _decision_count(db) -> int:
+    with db.connect() as conn:
+        return conn.execute("select count(*) from decision").fetchone()[0]
+
+
+@pytest.mark.parametrize("page", ["ann_open", "ann_closed"])
+def test_app_asks_on_its_persons_other_agents_page(db, world, page):
+    from ream import decisions
+
+    ann, ann2 = world["ann"], world["ann2"]
+    out = _ask_via(_as(db, ann), world[page])
+    assert out["isError"] is False, out
+    got = out["structuredContent"]
+    with db.connect() as conn:
+        asked_by, addressed = conn.execute(
+            "select asked_by, addressed_to from decision where id = %s", (got["id"],)
+        ).fetchone()
+    assert asked_by == ann.agent and ann.agent != ann2.agent
+    # Addressed to no one, so it waits on the page's owner: ann, not the owner or anyone else.
+    assert addressed is None
+    with db.connect() as conn:
+        assert decisions.addressed_ok_id(conn, "ann", addressed, ann2.agent)
+        assert not decisions.addressed_ok_id(
+            conn, settings.owner_id(), addressed, ann2.agent
+        )
+
+
+def test_app_cannot_ask_on_pages_it_does_not_own(db, world):
+    call = _as(db, world["ann"])
+    before = _decision_count(db)
+    for page in ("office_open", "owner_closed", "office_closed"):
+        _same_as_missing(call, "ask", world[page], question="which?", options=OPTIONS)
+    assert _decision_count(db) == before
+
+
+def test_questions_lists_what_waits_on_its_person(db, world):
+    from ream import decisions
+
+    ann = world["ann"]
+    call = _as(db, ann)
+    theirs = decisions.ask(
+        db,
+        agent=world["ann2"].agent,
+        artifact_id=world["ann_open"],
+        question="ann2 asks",
+        options=OPTIONS,
+    )
+    office = decisions.ask(
+        db,
+        agent="office",
+        artifact_id=world["office_open"],
+        question="office asks",
+        options=OPTIONS,
+    )
+    owners = decisions.ask(
+        db,
+        agent=world["owner_app"].agent,
+        artifact_id=world["owner_closed"],
+        question="owner asks",
+        options=OPTIONS,
+    )
+    gone = decisions.ask(
+        db,
+        agent=world["ann2"].agent,
+        artifact_id=world["trash"],
+        question="binned",
+        options=OPTIONS,
+    )
+    assert store.set_deleted(db, world["trash"], True, agent=world["ann2"].agent)
+    mine = _ask_via(call, world["ann_closed"])["structuredContent"]["id"]
+    listed = _listed(call)
+    assert theirs.id in listed and mine in listed
+    assert office.id not in listed and owners.id not in listed
+    assert gone.id not in listed
+    # The route-level view carries the page's own agent and title for each.
+    from ream import api
+
+    with reach.acting(mcp_apps.reach_of(db, ann)):
+        views = {v["id"]: v for v in api.open_questions(db, ann.agent, "mine")}
+    assert views[theirs.id]["agent"] == world["ann2"].agent
+    assert views[theirs.id]["artifact_title"] == "Ann open"
+
+
+def test_owner_app_list_and_ask_unchanged(db, world):
+    from ream import decisions
+
+    call = _as(db, world["owner_app"])
+    office = decisions.ask(
+        db,
+        agent="office",
+        artifact_id=world["office_closed"],
+        question="office asks",
+        options=OPTIONS,
+    )
+    anns = decisions.ask(
+        db,
+        agent=world["ann2"].agent,
+        artifact_id=world["ann_closed"],
+        question="ann2 asks",
+        options=OPTIONS,
+    )
+    assert {office.id, anns.id} <= set(_listed(call))
+    for page in ("office_closed", "ann_closed", "office_open"):
+        assert _ask_via(call, world[page])["isError"] is False
+    assert _decision_count(db) == 5

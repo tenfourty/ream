@@ -358,6 +358,7 @@ def reach_of(db: Database, app: App) -> reach.Reach:
             else reach.READS_AS_PERSON
         ),
         person=app.person,
+        app=True,
         writable_agents=writers,
         can_relay="relay" in app.permissions,
         permissions=frozenset(f"ream:{p}" for p in app.permissions),
