@@ -174,6 +174,12 @@ shrinks only on `VACUUM`, which rewrites the whole file and needs free space abo
 the new database; run it once after the backfill, not before a snapshot has been taken. Run the
 backfill first on a copy of a snapshot (`DATABASE_URL=sqlite:////tmp/copy.db`).
 
+**Only a page's newest picture is kept (14 Dec 2026, `docs/decisions.md`).** A version's thumbnail is cleared when a
+newer version of the page gets one. Pictures kept before that rule are cleared once with
+`artifacts-admin drop-old-thumbnails --dry-run` (counts and bytes only), then without `--dry-run`, after a fresh
+snapshot. `--compact` then runs `VACUUM`: it needs free space about the size of the new database and blocks writers
+while it rewrites the file, so run it when the volume has room and a short pause in writes is acceptable.
+
 ## Rollback (for one week after the cutover)
 
 CNPG keeps running through the week, backed up by its pg_dump CronJob, with its egress

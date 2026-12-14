@@ -2256,3 +2256,20 @@ section, and a route of its own fails loudly (404 to "renderer unavailable", 503
 server-side HTML-to-PDF library: a second renderer that would differ from what a reader sees; (c) storing PDFs: they go
 stale and need a place to live. Left out of v1: element or section, scale, margins, page ranges, tagged PDF and
 outline, custom CSS.
+
+## Only a page's newest picture is kept; every version's text stays (runcove-5t3oj.159.6, 14 Dec 2026)
+
+**Decided** (Jeremy, 14 Dec 2026, answer (a)): a version's picture (thumbnail) is dropped once a newer version of the
+same page has one, and the pictures kept before that rule are cleared once, after a fresh snapshot, then the database is
+compacted. Every version's text is kept for good, so "nothing is ever thinned" (delta-versions design, 26 Oct) still
+holds for text. Why: measured read-only on production on 14 Dec, superseded pictures were 0.93 GB of a 1.47 GB database
+and growing about 30 MB a day; only the live version's picture is ever shown (`store.live_thumbnail`), any picture can
+be redrawn from the page, and every backup copies the whole file. Old versions' text was only 86 MB packed.
+
+How: `store.save_thumbnail` does not store a picture when a newer version already has one, and clears the older
+versions' pictures in the transaction that stores one. `artifacts-admin drop-old-thumbnails [--dry-run] [--compact]`
+does the one-time clear (one short transaction per page, counts and bytes only) and sweeps the rare pair of saves that
+raced; `--compact` runs `VACUUM` on SQLite. Tests: `tests/test_old_thumbnails.py`.
+
+**Not chosen:** (b) stop keeping them for new versions only, leaving the 0.93 GB; (c) change nothing; (d) also thin old
+version text by a rule, which would free at most 86 MB and reverse the text ruling.

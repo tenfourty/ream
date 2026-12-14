@@ -2244,15 +2244,79 @@ def save_thumbnail(db: Database, artifact_id: str, version_n: int, png: bytes) -
     after the publish that triggered it has already returned, so the page may
     have moved on or been deleted in between. That is an ordinary race with an
     obvious answer: the picture is of a version nobody will serve, so drop it.
+
+    Only the newest picture of a page is kept (Jeremy, 14 Dec 2026: only the live
+    version's picture is ever shown, any picture can be redrawn, and superseded ones
+    were 63% of the database). So a picture arriving after a newer version already
+    has one is not stored (False), and storing one clears the pictures of the
+    page's older versions in the same transaction. Every version's text is kept.
+    Two renders of one page saving at the same moment can leave one older picture
+    behind; the next save clears it, and so does `drop_superseded_thumbnails`.
     """
     with db.connect() as conn, conn.transaction():
+        newer = conn.execute(
+            "select 1 from version where artifact_id = %s and n > %s"
+            " and thumbnail is not null limit 1",
+            (artifact_id, version_n),
+        ).fetchone()
+        if newer is not None:
+            return False
         done = conn.execute(
             "update version set thumbnail = %s where artifact_id = %s and n = %s",
             (png, artifact_id, version_n),
         )
         if done.rowcount > 0:
             walltile.mark_thumbnail(conn, artifact_id, version_n)
+            conn.execute(
+                "update version set thumbnail = null where artifact_id = %s and n < %s"
+                " and thumbnail is not null",
+                (artifact_id, version_n),
+            )
         return done.rowcount > 0
+
+
+@dataclass(frozen=True)
+class ThumbnailSweep:
+    pages: int
+    pictures: int
+    bytes: int
+
+
+_SUPERSEDED_THUMBNAIL = (
+    " from version v where v.thumbnail is not null and exists ("
+    "select 1 from version newer where newer.artifact_id = v.artifact_id"
+    " and newer.n > v.n and newer.thumbnail is not null)"
+)
+
+
+def drop_superseded_thumbnails(
+    db: Database, *, dry_run: bool = False
+) -> ThumbnailSweep:
+    """Clear every picture of a version when a newer version of its page has one: the
+    one-time clear of pictures kept before `save_thumbnail` dropped them itself, and a
+    sweep for the rare pair of saves that raced. One short transaction per page, so a
+    serving process is never held up for long. Counts only; no page content."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "select v.artifact_id, count(*), coalesce(sum(length(v.thumbnail)), 0)"
+            + _SUPERSEDED_THUMBNAIL
+            + " group by v.artifact_id order by v.artifact_id"
+        ).fetchall()
+    pages = pictures = size = 0
+    for artifact_id, count, nbytes in rows:
+        if not dry_run:
+            with db.connect() as conn, conn.transaction():
+                conn.execute(
+                    "update version set thumbnail = null where artifact_id = %s"
+                    " and thumbnail is not null and n < ("
+                    "select max(n) from version where artifact_id = %s"
+                    " and thumbnail is not null)",
+                    (artifact_id, artifact_id),
+                )
+        pages += 1
+        pictures += int(count)
+        size += int(nbytes)
+    return ThumbnailSweep(pages=pages, pictures=pictures, bytes=size)
 
 
 def live_thumbnail(db: Database, artifact_id: str) -> bytes | None:

@@ -11,7 +11,8 @@ overflow pages), and whether it has a thumbnail. `version_n` says which version 
 
 WRITERS, all inside the transaction that changes the version: `store.publish` and `store.patch`
 call `upsert` (a new live version has no thumbnail yet), `store.save_thumbnail` calls
-`mark_thumbnail`. A thumbnail is never cleared (a version is only ever replaced), and a
+`mark_thumbnail`. The live version's thumbnail is never cleared (only a superseded version's is,
+by `store.save_thumbnail`; a version is only ever replaced), and a
 page's deletion cascades the row away. Nothing else changes a live version's body, session
 or thumbnail, section or notify.
 

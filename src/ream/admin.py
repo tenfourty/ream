@@ -620,6 +620,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pack.set_defaults(func=cmd_pack_versions)
 
+    old_pictures = sub.add_parser(
+        "drop-old-thumbnails",
+        help="clear the pictures of versions a newer version of their page has replaced",
+    )
+    old_pictures.add_argument(
+        "--dry-run", action="store_true", help="count what would go, and clear nothing"
+    )
+    old_pictures.add_argument(
+        "--compact",
+        action="store_true",
+        help="then VACUUM the SQLite file so the space comes back (take a snapshot first)",
+    )
+    old_pictures.set_defaults(func=cmd_drop_old_thumbnails)
+
     agents = sub.add_parser(
         "closed-to-agents",
         help="list pages closed to other agents; optionally open all but some",
@@ -870,6 +884,31 @@ def cmd_pack_versions(_args) -> None:
     )
     if report.failed:
         raise SystemExit(1)
+
+
+def cmd_drop_old_thumbnails(args) -> None:
+    """Clear superseded versions' pictures (only the live version's is ever shown, and
+    any can be redrawn; Jeremy, 14 Dec 2026). Every version's text stays. Prints counts
+    and bytes only. `--compact` then rewrites the SQLite file, which needs free space
+    about the size of the new database and blocks writers while it runs."""
+    from ream import store
+
+    if args.compact and args.dry_run:
+        raise SystemExit("refused: --compact with --dry-run would compact nothing")
+    db = _open_db()
+    if args.compact and not db.sqlite:
+        raise SystemExit(
+            "refused: --compact is for SQLite; on Postgres run VACUUM FULL version yourself"
+        )
+    sweep = store.drop_superseded_thumbnails(db, dry_run=args.dry_run)
+    verb = "would clear" if args.dry_run else "cleared"
+    print(
+        f"{verb} {sweep.pictures} pictures on {sweep.pages} pages, {sweep.bytes} bytes"
+    )
+    if args.compact:
+        with db.connect() as conn:
+            conn.execute("vacuum")
+        print("compacted")
 
 
 def main(argv: list[str] | None = None) -> None:
