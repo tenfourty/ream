@@ -63,6 +63,7 @@ from ream import (
     listening,
     markdown,
     onboarding,
+    packing,
     pagediff,
     pageviews,
     partchanges,
@@ -334,6 +335,14 @@ class TouchBody(BaseModel):
     if_revision: str | None = None
     # Omitted keeps the declared interval; a number declares it; null or 0 clears it.
     refresh_every: int | None = None
+
+
+class RestoreBody(BaseModel):
+    """Restore an older version of one of the caller's pages as a NEW version (18 Dec 2026)."""
+
+    version: int = Field(ge=1)
+    # The page revision the caller read; refused 409 if the page has moved on since.
+    if_revision: str
 
 
 class SectionBody(BaseModel):
@@ -1250,6 +1259,81 @@ def update_page(
         ) from exc
     except store.NotFound as exc:
         raise HTTPException(404, "no such page") from exc
+
+
+def restore_version_page(
+    db: Database,
+    agent: str,
+    seat_session: str | None,
+    artifact_id: str,
+    payload: RestoreBody,
+) -> dict:
+    """POST /pages/{id}/restore-version, for the route and the MCP `restore_version` tool: version N's
+    body written as a new version (`store.restore`), answered as an update is."""
+    try:
+        published = store.restore(
+            db,
+            agent,
+            artifact_id,
+            payload.version,
+            payload.if_revision,
+            session=seat_session,
+            by=agent,
+        )
+        body = store.get_body(db, agent, artifact_id).body
+        if not published.unchanged:
+            thumbs.render_in_background(db, published.id, published.version, body)
+            partchanges.in_background(db, published.id, published.version)
+        return _saying_who_reads(
+            {
+                **published.__dict__,
+                "warnings": page_warnings(db, published.id, body),
+            }
+        )
+    except store.RestoreLive as exc:
+        raise HTTPException(
+            422,
+            f"version {payload.version} is the live version: there is nothing to restore",
+        ) from exc
+    except store.NotAPage as exc:
+        raise HTTPException(
+            422,
+            {
+                "field": exc.field,
+                "detail": "that version does not look like an HTML page",
+            },
+        ) from exc
+    except store.BodyTooLarge as exc:
+        raise HTTPException(
+            413,
+            {
+                "field": exc.field,
+                "size": exc.size,
+                "detail": f"{exc.field} exceeds the size limit",
+            },
+        ) from exc
+    except store.InvalidText as exc:
+        raise HTTPException(
+            422, {"field": exc.field, "detail": f"{exc.field} is not valid UTF-8"}
+        ) from exc
+    except store.SecretFound as found:
+        raise HTTPException(
+            422, _refused_detail(found.field, found.findings, converted=False)
+        ) from found
+    except store.ScanFailed as exc:
+        raise HTTPException(
+            503, {"field": exc.field, "detail": _SCAN_FAILED_DETAIL}
+        ) from exc
+    except store.RevisionMismatch as exc:
+        raise HTTPException(
+            409, "the page moved on; read it and restore again"
+        ) from exc
+    except store.NotFound as exc:
+        raise HTTPException(404, "no such page or version") from exc
+    except packing.PackError as exc:
+        raise HTTPException(
+            500, f"version {payload.version} cannot be rebuilt from storage"
+        ) from exc
 
 
 def update_page_edits(
@@ -2612,6 +2696,19 @@ def agent_router(
     ):
         return update_page(db, agent, seat_session, artifact_id, payload)
 
+    @router.post("/artifacts/{artifact_id}/restore-version")
+    def restore_version(
+        artifact_id: str,
+        payload: RestoreBody,
+        agent: str = Depends(caller),
+        seat_session: str | None = Depends(session),
+    ):
+        """Write an older version of one of your pages as a NEW version, noted "Restored from
+        version N" (the old versions stay as they were). `{"version": N, "if_revision": ...}`;
+        answers as an update does. The live version is refused (422), a stale revision is a 409,
+        and a page that is not yours answers exactly as one that is not there."""
+        return restore_version_page(db, agent, seat_session, artifact_id, payload)
+
     @router.get("/artifacts/{artifact_id}/sections/{element_id}")
     def read_section(artifact_id: str, element_id: str, agent: str = Depends(caller)):
         """One element of the live page, to edit what is live rather than a
@@ -2956,10 +3053,11 @@ def agent_router(
     ):
         """One version's stored body (homelab-50ze).
 
-        Rolling back is this plus an ordinary update: fetch the old bytes,
-        publish them. No new verb, and the roll-back lands as a NEW version
-        rather than rewriting history -- the only honest shape for a service
-        whose argument is that the record is not edited.
+        Rolling back is `POST /pages/{id}/restore-version` with the version number: the
+        service writes that version's body as a NEW version, noted "Restored from
+        version N", rather than rewriting history -- the only honest shape for a
+        service whose argument is that the record is not edited. (Fetching the old
+        bytes and publishing them as an ordinary update still works.)
         """
         try:
             stored = store.get_version_body(db, agent, artifact_id, n, as_reader=True)

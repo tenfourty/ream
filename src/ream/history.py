@@ -68,7 +68,19 @@ def parts_html(n: int, found: dict | None) -> str:
     return ". ".join(out) + "."
 
 
-def _row(artifact_id: str, row: VersionRow) -> str:
+def _restore_form(artifact_id: str, n: int, revision: str) -> str:
+    """The owner's button for one older version: a plain POST form (no script, so the gallery's
+    same-origin check is its guard), carrying the page's CURRENT revision so a page that moved
+    on since this view was drawn is refused rather than overwritten."""
+    return (
+        f'<form class="hrestore" method="post" action="/a/{escape(artifact_id)}/restore-version">'
+        f'<input type="hidden" name="version" value="{int(n)}">'
+        f'<input type="hidden" name="if_revision" value="{escape(revision)}">'
+        '<button class="btn" type="submit">Restore this version</button></form>'
+    )
+
+
+def _row(artifact_id: str, row: VersionRow, live_revision: str | None = None) -> str:
     who = escape(row.created_by)
     if row.session:
         who += f' <span class="muted">via session {escape(row.session)}</span>'
@@ -84,7 +96,13 @@ def _row(artifact_id: str, row: VersionRow) -> str:
         f'<div class="hwho">By {who}</div>'
         f"{note}"
         f'<p class="hparts">{parts_html(row.n, row.part_changes)}</p>'
-        f'<a class="hsee" href="{link(artifact_id, row.n)}">{label}</a></li>'
+        f'<a class="hsee" href="{link(artifact_id, row.n)}">{label}</a>'
+        + (
+            _restore_form(artifact_id, row.n, live_revision)
+            if live_revision is not None and not row.live
+            else ""
+        )
+        + "</li>"
     )
 
 
@@ -96,14 +114,21 @@ _CSS = (
     ".cx .hlive{font:600 .7rem var(--mono);text-transform:uppercase;letter-spacing:.06em;"
     "color:var(--accent);margin:0 var(--space-3)}"
     ".cx .hnote{font-style:italic}"
+    ".cx .hrestore{margin:var(--space-3) 0 0}"
     ".cx .hsee{color:var(--accent);text-decoration:underline}"
     ".cx .muted{color:var(--muted)}</style>"
 )
 
 
-def page_html(artifact_id: str, title: str, rows: list[VersionRow]) -> str:
-    """The History body: a heading and one row for each version, newest first."""
-    items = "".join(_row(artifact_id, row) for row in rows)
+def page_html(
+    artifact_id: str, title: str, rows: list[VersionRow], *, can_restore: bool = False
+) -> str:
+    """The History body: a heading and one row for each version, newest first. For the owner
+    (`can_restore`) each row but the live one has a "Restore this version" button."""
+    live_revision = next((r.revision for r in rows if r.live), None)
+    if not can_restore:
+        live_revision = None
+    items = "".join(_row(artifact_id, row, live_revision) for row in rows)
     return (
         f'{_CSS}<div class="cx"><section><h2>History of {escape(title)}</h2>'
         "<p>Each version the page has had, newest first, with what the agent said about it and "

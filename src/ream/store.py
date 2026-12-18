@@ -930,8 +930,13 @@ def patch(
     folder_title: str | None = None,
     refresh_every: int | None | _Keep = KEEP,
     comments: str | None | _Keep = KEEP,
+    on_version=None,
 ) -> Published:
     """`comments` omitted keeps the page's setting; "on" or "off" sets it.
+
+    `on_version(conn, n)`, when given, runs inside the transaction that writes version `n`
+    (not for an identical body, which writes none) and returns the emissions to fire after the
+    commit (`restore` uses it for `page_restored`).
 
     Every call is also a check: it records that the publisher vouched for the page just now
     (`_record_check`), including an identical body and a section update. `refresh_every` omitted
@@ -1156,6 +1161,8 @@ def patch(
                     ref_id=str(n),
                     data={"version": n},
                 )
+                if on_version is not None:
+                    watch_emissions = [*watch_emissions, *on_version(conn, n)]
         except DUPLICATE_KEY as exc:
             # Two patches raced the same `expected_revision`: both passed the
             # check above (nothing here takes a lock), but only one of them
@@ -1191,6 +1198,90 @@ def patch(
         bytes=len(body.encode()),
         folder=filed,
         agents_can_read=bool(row[8]),
+    )
+
+
+class RestoreLive(Exception):
+    """The version to restore is the live one: there is nothing to restore."""
+
+
+def restore(
+    db: Database,
+    agent: str | None,
+    artifact_id: str,
+    version_n: int,
+    expected_revision: str,
+    *,
+    session: str | None = None,
+    by: str,
+    scanned: set[str] | None = None,
+) -> Published:
+    """Write the body of version `version_n` as a NEW version of the page, through `patch` (the
+    same size checks, secret scan, packing, wall tile, forms and part-diff bookkeeping, the same
+    `watched_page_changed` for watchers). Old versions are never touched. The new version's
+    note is "Restored from version N". `agent` is the caller's key's agent, scoped as `patch` is
+    (not yours reads as not there); None is the gallery, the owner's wall, any page. The page
+    keeps its owner agent. `by` is who restored: when it is not the page's own agent, that agent
+    gets `page_restored` (in the same transaction); an agent restoring its own page hears nothing
+    of it. NotFound for a missing page or version, `RestoreLive` for the live version,
+    `RevisionMismatch` for a stale `expected_revision`, `packing.PackError` for a version that
+    cannot be rebuilt."""
+    with db.connect() as conn:
+        if agent is None:
+            row = conn.execute(
+                "select id, title, agent, visibility, current_version from artifact"
+                " where id = %s and deleted_at is null",
+                (artifact_id,),
+            ).fetchone()
+        else:
+            row = _owned(conn, artifact_id, agent)
+        if row is None:
+            raise NotFound()
+        title, owner, current = row[1], row[2], row[4]
+        if not conn.execute(
+            "select 1 from version where artifact_id = %s and n = %s",
+            (artifact_id, version_n),
+        ).fetchone():
+            raise NotFound()
+        if version_n == current:
+            raise RestoreLive()
+        live = conn.execute(
+            "select revision from version where artifact_id = %s and n = %s",
+            (artifact_id, current),
+        ).fetchone()
+        if live is None or live[0] != expected_revision:
+            raise RevisionMismatch()
+        body = version_bodies(conn, artifact_id, [version_n])[version_n]
+
+    def tell(conn, n: int) -> list:
+        if by == owner:
+            return []
+        return [
+            events.emit(
+                conn,
+                events.Event(
+                    kind="page_restored",
+                    artifact_id=artifact_id,
+                    agent=owner,
+                    actor=by,
+                    ref_id=str(n),
+                    summary=f"{title}: version {version_n} restored as version {n}",
+                    session=session,
+                    data={"version_from": version_n, "version_new": n},
+                ),
+            )
+        ]
+
+    return patch(
+        db,
+        owner if agent is None else agent,
+        artifact_id,
+        body,
+        expected_revision,
+        session=session,
+        note=f"Restored from version {version_n}",
+        scanned=scanned,
+        on_version=tell,
     )
 
 
@@ -1934,9 +2025,11 @@ def get_version_body(
 
     Strictly less exposure than `get_body` already grants: the same page, to
     the same agent, at a version it wrote itself. Rolling back is then this
-    plus an ordinary update -- no new verb, and the roll-back lands as a NEW
-    version rather than rewriting history, which is the only honest way for a
-    service whose whole argument is that the record is not edited.
+    plus an ordinary update, and the roll-back lands as a NEW version rather than
+    rewriting history, which is the only honest way for a service whose whole argument
+    is that the record is not edited. `restore` is that whole step in one call (the
+    body is read and written inside the service, `POST /api/v1/pages/{id}/restore-version`,
+    `ream publish --restore`, the MCP `restore_version`, and the gallery's History).
     """
     with db.connect() as conn:
         row = _owned(conn, artifact_id, agent, as_reader)

@@ -110,6 +110,12 @@ KINDS = (
     # waiter unless the caller asks (`include_watched`). Stored names: never renamed.
     "page_shared",
     "page_readers_changed",
+    # The owner restored an older version of this agent's page in the gallery (18 Dec 2026;
+    # `store.restore`): written for the page's own agent, ref_id the NEW version, the summary
+    # naming both numbers. Not written when an agent restores its own page. Like the readers
+    # kinds, left out of a feed unless the caller asks (`include_watched`). Stored name:
+    # never renamed.
+    "page_restored",
     # The background render of this agent's page stored the verdict `broken` (13 Dec 2026;
     # `store.save_render_errors`). ref_id is the version number; the summary names the finding
     # kinds and their counts, never a finding's detail. Written once for a broken version, and
@@ -119,13 +125,14 @@ KINDS = (
     "page_render_broken",
 )
 
-# The kinds a caller sees only by asking (`include_watched`): the two watching kinds and the two
-# that name readers.
+# The kinds a caller sees only by asking (`include_watched`): the two watching kinds, the two
+# that name readers and the restore.
 WATCHED_KINDS = (
     "watched_page_changed",
     "watched_comment_added",
     "page_shared",
     "page_readers_changed",
+    "page_restored",
 )
 
 # The other namespace (core-and-plugins design, 4.1): what the partner bridge carries.

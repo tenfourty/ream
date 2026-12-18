@@ -109,6 +109,7 @@ ROUTES = [
     ("POST", "/pin", {"pinned": True}),
     ("POST", "/archive", {"archived": True}),
     ("POST", "/restore", None),
+    ("POST", "/restore-version", {"version": 1, "if_revision": "0123456789abcdef"}),
     ("POST", "/duplicate", None),
     ("PATCH", "/sections/s1", {"op": "remove"}),
     (
@@ -261,6 +262,7 @@ MCP_TOOLS = [
     ("page_stats", {}),
     ("watch_page", {}),
     ("update_page", {"body": PAGE.format("x"), "expected_revision": "0" * 16}),
+    ("restore_version", {"version": 1, "expected_revision": "0" * 16}),
     ("organise_page", {"action": "open_to_agents"}),
     ("organise_page", {"action": "rename", "title": "x"}),
     ("delete_page", {}),

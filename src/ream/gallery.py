@@ -58,9 +58,11 @@ from ream import (
     mail,
     mcp_apps,
     oauth,
+    packing,
     pagediff,
     pagetheme,
     pageviews,
+    partchanges,
     partner,
     pdfs,
     people,
@@ -8751,10 +8753,69 @@ def gallery_router(db: Database) -> APIRouter:
                 row[0],
                 "History",
                 "History",
-                history.page_html(artifact_id, row[0], rows),
+                history.page_html(
+                    artifact_id, row[0], rows, can_restore=person.is_owner
+                ),
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
+
+    @router.post("/a/{artifact_id}/restore-version")
+    def history_restore(
+        artifact_id: str,
+        request: Request,
+        version: int = Form(..., ge=1),
+        if_revision: str = Form(..., max_length=200),
+        person: people.Person = people.REQUIRE_OWNER,
+    ):
+        """Bring an older version back as a NEW version of the page (the owner's, any page): the
+        twin of `POST /api/v1/pages/{id}/restore-version`, over the same `store.restore`. The page keeps
+        its agent, who is told with a `page_restored` event. The revision is the one the History
+        view was drawn with: a page that moved on since is refused, not overwritten."""
+        _same_origin_write(request)
+        access.require_page_read(db, person, artifact_id)
+        try:
+            published = store.restore(
+                db,
+                None,
+                artifact_id,
+                version,
+                if_revision,
+                session=f"{person.id}/gallery",
+                by=person.id,
+            )
+        except store.NotFound as exc:
+            raise HTTPException(404, "no such page or version") from exc
+        except store.RestoreLive as exc:
+            raise HTTPException(
+                422, f"version {version} is the live version: nothing to restore"
+            ) from exc
+        except store.RevisionMismatch as exc:
+            raise HTTPException(
+                409, "the page moved on since this list was drawn; reload it"
+            ) from exc
+        except (
+            store.SecretFound,
+            store.ScanFailed,
+            store.BodyTooLarge,
+            store.NotAPage,
+            store.InvalidText,
+        ) as exc:
+            raise HTTPException(
+                422, "that version can no longer be stored as a new version"
+            ) from exc
+        except packing.PackError as exc:
+            raise HTTPException(
+                500, f"version {version} cannot be rebuilt from storage"
+            ) from exc
+        if not published.unchanged:
+            with db.connect() as conn:
+                body = store.version_bodies(conn, artifact_id, [published.version])[
+                    published.version
+                ]
+            thumbs.render_in_background(db, published.id, published.version, body)
+            partchanges.in_background(db, published.id, published.version)
+        return RedirectResponse(f"/a/{artifact_id}", status_code=303)
 
     @router.get("/a/{artifact_id}/pdf")
     def pdf_download(

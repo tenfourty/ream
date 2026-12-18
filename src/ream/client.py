@@ -1326,6 +1326,27 @@ def _print_changes(artifact_id: str, key: str, frm: int | None, to: int | None) 
     return 0
 
 
+def _restore_version(page_id: str, n: int, key: str) -> int:
+    """`--restore ID --at-version N`: write version N of one of your pages as a NEW version. It
+    reads the page's current revision first and sends it, so a page that moves on between the
+    two calls is refused (409), never overwritten."""
+    live = _request("GET", f"{_api_base()}/pages/{page_id}", key, None)
+    done = _request(
+        "POST",
+        f"{_api_base()}/pages/{page_id}/restore-version",
+        key,
+        {"version": n, "if_revision": live["revision"]},
+    )
+    _print_published(done)
+    print(
+        f"restored version {n} as version {_printable(done.get('version'))}",
+        file=sys.stderr,
+    )
+    _say_who_reads(done)
+    _print_warnings(done)
+    return 0
+
+
 def _print_versions(rows: list[dict]) -> None:
     """One line per version, newest first, and never a body.
 
@@ -2301,7 +2322,15 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ID",
         help="bin a page: recoverable for thirty days with --restore",
     )
-    shelf.add_argument("--restore", metavar="ID", help="bring a binned page back")
+    shelf.add_argument(
+        "--restore",
+        metavar="ID",
+        help=(
+            "bring a binned page back; with --at-version N, instead write version N of the"
+            ' page as a NEW version (noted "Restored from version N", the old versions'
+            " stay): ream publish --restore ID --at-version N"
+        ),
+    )
     shelf.add_argument(
         "--deleted",
         action="store_true",
@@ -2386,7 +2415,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--at-version",
         type=int,
         metavar="N",
-        help="with --fetch, read THAT version instead of the live one",
+        help=(
+            "with --fetch, read THAT version instead of the live one; with --restore ID,"
+            " the version to bring back as a new version"
+        ),
     )
     shelf.add_argument(
         "--matches",
@@ -2779,6 +2811,9 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 0
+        if args.restore and args.at_version is not None:
+            warn_if_unlabelled("update")
+            return _restore_version(args.restore, args.at_version, key)
         if args.restore:
             _print_shelf(
                 _request("POST", f"{_api_base()}/pages/{args.restore}/restore", key, {})

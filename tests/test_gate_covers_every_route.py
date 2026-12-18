@@ -58,6 +58,7 @@ GATED = {
     "/a/{artifact_id}/readers",
     "/a/{artifact_id}/rename",
     "/a/{artifact_id}/restore",
+    "/a/{artifact_id}/restore-version",
     "/a/{artifact_id}/share",
     "/a/{artifact_id}/share/email",
     "/a/{artifact_id}/share/email/{share_id}/withdraw",

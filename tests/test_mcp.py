@@ -1196,6 +1196,7 @@ SPEC_TOOLS = {
     "watches": mcp.READ,
     "publish_page": mcp.WRITE,
     "update_page": mcp.WRITE,
+    "restore_version": mcp.WRITE,
     "organise_page": mcp.WRITE,
     "set_page_readers": mcp.WRITE,
     "organise_folder": mcp.WRITE,

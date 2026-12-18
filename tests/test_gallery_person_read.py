@@ -69,6 +69,7 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("POST", "/a/{artifact_id}/duplicate"): "owner",
     ("POST", "/a/{artifact_id}/delete"): "owner",
     ("POST", "/a/{artifact_id}/restore"): "owner",
+    ("POST", "/a/{artifact_id}/restore-version"): "owner",
     ("POST", "/a/{artifact_id}/destroy"): "owner",
     ("POST", "/a/{artifact_id}/rename"): "owner",
     ("POST", "/a/{artifact_id}/folder"): "owner",

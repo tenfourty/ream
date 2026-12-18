@@ -1721,6 +1721,48 @@ def _update_page(call: Call, arguments: dict[str, Any]) -> dict:
     return jsonable_encoder(out)
 
 
+@tool(
+    "restore_version",
+    title="Restore an older version",
+    description=(
+        'Write an older version of one of your pages as a NEW version, noted "Restored from '
+        'version N": version (the number to bring back; read_page with history lists them) '
+        "and expected_revision (the revision you read). The old versions stay as they were. "
+        "The live version cannot be restored, and a page that moved on since you read it is "
+        "refused. Not for bringing back a deleted page: that is organise_page with action "
+        "restore."
+    ),
+    read_only=False,
+    destructive=False,
+    idempotent=False,
+    permission=WRITE,
+    next_step=_NEXT_UPDATE,
+    fences=_OWN,
+    input_schema=_schema(
+        {
+            "page_id": PAGE_ID,
+            "version": {"type": "integer", "minimum": 1},
+            "expected_revision": {"type": "string"},
+            "session": SESSION,
+        },
+        ("page_id", "version", "expected_revision"),
+    ),
+)
+def _restore_version(call: Call, arguments: dict[str, Any]) -> dict:
+    page_id = _str(arguments, "page_id", required=True)
+    rest = {k: v for k, v in arguments.items() if k != "page_id"}
+    _only(rest, {"version", "expected_revision", "session"})
+    session = _session(call, rest)
+    payload = _body(
+        api.RestoreBody,
+        rest,
+        {"version": "version", "expected_revision": "if_revision"},
+    )
+    return jsonable_encoder(
+        api.restore_version_page(call.db, call.agent, session, page_id, payload)
+    )
+
+
 _ORGANISE = (
     "rename",
     "pin",
