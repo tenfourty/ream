@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from ream import (
+    bodycap,
     clientlevel,
     decisions,
     forms,
@@ -496,4 +497,5 @@ def create_app(db: Database, partner_inbound: partner_in.Inbound | None = None):
             return
         await chosen(scope, receive, send)
 
-    return router
+    # Every body is capped before any route reads it (bodycap.py).
+    return bodycap.cap(router)

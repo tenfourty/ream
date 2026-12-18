@@ -42,6 +42,7 @@ from starlette.concurrency import run_in_threadpool
 from ream import (
     agents,
     api,
+    bodycap,
     fence,
     forms,
     hosts,
@@ -76,7 +77,9 @@ META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
 
 # A page as JSON, as the ingress allows (section 6).
-MAX_BODY = 12 * 1024 * 1024
+MAX_BODY = (
+    bodycap.MAX_REQUEST_BYTES
+)  # the service-wide cap (bodycap.py) also stops it earlier
 # How long a 2026 client may keep a list or discovery answer. Private: the tool list
 # depends on the caller's permissions.
 TTL_MS = 300_000

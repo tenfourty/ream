@@ -37,7 +37,7 @@ import uvicorn
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
-from ream import hosts, partner_in, settings
+from ream import bodycap, hosts, partner_in, settings
 from ream.app import create_partner_dispatch
 from ream.db import Database
 
@@ -88,7 +88,7 @@ def create_internal_app(db: Database, partner_inbound=None):
                 return
         await not_found(scope, receive, send)
 
-    return app
+    return bodycap.cap(app)
 
 
 class _Server(uvicorn.Server):
