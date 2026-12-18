@@ -668,7 +668,7 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 13 Dec 2026 for `ream pdf` (runcove-5t3oj.159.3 slice 8: a paragraph in agents.txt's PDF section and a line in skill.md naming the command); agent.json and the help digests did not move.
 # agents.txt, skill.md and the artifacts-publish help re-taken on 18 Dec 2026 for restoring an older version (`ream publish --restore ID --at-version N`, `POST /pages/<id>/restore-version`, MCP `restore_version`, the `page_restored` event: a section in agents.txt, a paragraph in skill.md, the help of `--restore` and `--at-version`); agent.json, the artifacts-decide help and the news tail did not move (the entry 2026-12-18a is added in front).
 GOLDEN = {
-    "agents.txt": "1a14859703a65b9eeac52dcdf2f35dd086dfb46d264160ba087312f4f78f1025",
+    "agents.txt": "c02a95ed3f952b7aa5b7ec3ceb33d8fce709d3f9d3052ee4b3e0ffb496fe5924",
     "skill.md": "3a1d8a9a21a9f0982986554515d0e003929ebfe34fcbff7e29a2e97c09cd60fe",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }

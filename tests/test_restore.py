@@ -320,8 +320,10 @@ def test_the_mcp_tool_restores_and_is_a_write_tool(db, three):
 # --- events ---------------------------------------------------------------------------------
 
 
-def test_page_restored_is_a_watched_kind():
-    assert "page_restored" in events.KINDS and "page_restored" in events.WATCHED_KINDS
+def test_page_restored_is_in_the_default_feed():
+    assert (
+        "page_restored" in events.KINDS and "page_restored" not in events.WATCHED_KINDS
+    )
 
 
 def test_a_gallery_restore_tells_the_page_agent(db, gallery, three):
@@ -330,8 +332,7 @@ def test_a_gallery_restore_tells_the_page_agent(db, gallery, three):
         data={"version": "1", "if_revision": _revision(db, three.id)},
         headers=SAME_ORIGIN,
     )
-    assert _kinds(db, "seat") == []  # not in a plain feed
-    got = events.list_for_agent(db, "seat", include_watched=True)
+    got = events.list_for_agent(db, "seat")  # in the plain feed, no include needed
     assert [e.kind for e in got] == ["page_restored"]
     assert got[0].actor == settings.owner_id() and got[0].ref_id == "4"
     assert "version 1" in got[0].summary and "version 4" in got[0].summary
@@ -396,3 +397,12 @@ def test_restore_with_at_version_is_the_versions_and_without_it_the_bins(
     assert client.main([*base, "--restore", "pg", "--at-version", "2"]) == 0
     assert client.main([*base, "--restore", "pg"]) == 0
     assert seen[0] == "version" and seen[1].endswith("/pages/pg/restore")
+
+
+def test_a_version_that_reads_exactly_as_the_live_one_is_refused(db):
+    page = "<!doctype html><html><head><title>T</title></head><body><p>{}</p></body></html>"
+    art = store.publish(db, "seat", "T", page.format("a"))
+    two = store.patch(db, "seat", art.id, page.format("b"), art.revision)
+    store.patch(db, "seat", art.id, page.format("a"), two.revision)
+    with pytest.raises(store.RestoreLive):
+        store.restore(db, "seat", art.id, 1, _revision(db, art.id), by="seat")

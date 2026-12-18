@@ -125,14 +125,14 @@ KINDS = (
     "page_render_broken",
 )
 
-# The kinds a caller sees only by asking (`include_watched`): the two watching kinds, the two
-# that name readers and the restore.
+# The kinds a caller sees only by asking (`include_watched`): the two watching kinds and the two
+# that name readers. Not `page_restored`: it is about the agent's own page, so it is in the feed
+# and wakes a waiter by default, as `page_render_broken` does.
 WATCHED_KINDS = (
     "watched_page_changed",
     "watched_comment_added",
     "page_shared",
     "page_readers_changed",
-    "page_restored",
 )
 
 # The other namespace (core-and-plugins design, 4.1): what the partner bridge carries.

@@ -8788,7 +8788,8 @@ def gallery_router(db: Database) -> APIRouter:
             raise HTTPException(404, "no such page or version") from exc
         except store.RestoreLive as exc:
             raise HTTPException(
-                422, f"version {version} is the live version: nothing to restore"
+                422,
+                f"version {version} is the live version, or reads exactly as it: nothing to restore",
             ) from exc
         except store.RevisionMismatch as exc:
             raise HTTPException(

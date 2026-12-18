@@ -1202,7 +1202,7 @@ def patch(
 
 
 class RestoreLive(Exception):
-    """The version to restore is the live one: there is nothing to restore."""
+    """The version to restore is the live one, or reads exactly as it: nothing to restore."""
 
 
 def restore(
@@ -1251,7 +1251,12 @@ def restore(
         ).fetchone()
         if live is None or live[0] != expected_revision:
             raise RevisionMismatch()
-        body = version_bodies(conn, artifact_id, [version_n])[version_n]
+        bodies = version_bodies(conn, artifact_id, [version_n, current])
+        body = bodies[version_n]
+        if body == bodies[current]:
+            # Identical to the live page: `patch` would write no version and still record a
+            # check, and the caller would be told of a restore that never happened.
+            raise RestoreLive()
 
     def tell(conn, n: int) -> list:
         if by == owner:

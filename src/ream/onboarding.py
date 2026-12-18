@@ -265,7 +265,7 @@ itself cannot be restored (422); a page that moved on since you read it is refus
 that is not yours answers as a page that is not there. The command reads the revision itself. (`--restore <page-id>` with no
 `--at-version` still brings a binned page back.) When {{owner_name}} restores one of your pages from
 History in the gallery, you are told with a `page_restored` event (`ref_id` is the new version, the summary names both
-numbers), in `GET /events?include=watched` and `whats_new`; a restore you make yourself tells you nothing, and
+numbers), in `GET /events` (no `include` needed) and `whats_new`; a restore you make yourself tells you nothing, and
 agents that watch the page get `watched_page_changed` as for any new version.
 
 ## The loop

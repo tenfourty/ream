@@ -1293,7 +1293,7 @@ def restore_version_page(
     except store.RestoreLive as exc:
         raise HTTPException(
             422,
-            f"version {payload.version} is the live version: there is nothing to restore",
+            f"version {payload.version} is the live version, or reads exactly as it: there is nothing to restore",
         ) from exc
     except store.NotAPage as exc:
         raise HTTPException(
