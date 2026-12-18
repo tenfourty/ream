@@ -14,14 +14,17 @@ second listener:
 - a `Content-Length` over `MAX_REQUEST_BYTES` is answered 413 before a byte of the body
   is read; one that is not a plain decimal number, or that appears twice with different
   values, is answered 400;
-- a body with no `Content-Length` (chunked) is read here, counting, and answered 413 as
+- every body (chunked, or with any length it declares) is read here, counting, and answered 413 as
   soon as it passes the cap; under the cap it is handed to the app exactly as it arrived.
   That holds at most `MAX_REQUEST_BYTES` in memory, which the app would hold anyway: every
   route that takes a body reads it whole.
 
-A body that declares its length is never longer than declared: the HTTP server (h11 or
-httptools under uvicorn) frames the request by that header, so a declared length under the
-cap bounds the body.
+Every body is counted as it is read, whatever it declares: a declared length is only an early
+refusal, never trusted to bound the body. h11 (what uvicorn runs here) frames a request that
+carries both `Transfer-Encoding: chunked` and a `Content-Length` by its chunks, so a small
+declared length can sit in front of a body of any size (found in review, 18 Dec 2026). A
+request with any `Transfer-Encoding` is therefore never refused or passed on its
+`Content-Length` alone.
 
 12 MiB, not the 8 MiB page limit: a page travels as JSON, and an 8 MiB page with its escaping
 must still arrive whole (`client._exchange` sends UTF-8 for that reason); the page limit
@@ -80,13 +83,13 @@ def cap(app, limit: int = MAX_REQUEST_BYTES):
         if declared == "bad":
             await _answer(send, 400, "bad Content-Length")
             return
-        if declared is not None:
-            if declared > limit:
-                await _answer(send, 413, TOO_LARGE)
-                return
-            await app(scope, receive, send)
+        chunked = any(
+            k.lower() == b"transfer-encoding" for k, _ in scope.get("headers") or ()
+        )
+        if declared is not None and not chunked and declared > limit:
+            await _answer(send, 413, TOO_LARGE)  # refused before a byte is read
             return
-        # No declared length: read it here, counting, before the app sees any of it.
+        # Every body is read here, counting, before the app sees any of it.
         messages, size = [], 0
         while True:
             message = await receive()

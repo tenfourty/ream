@@ -74,6 +74,18 @@ def test_a_bad_declared_length_is_refused(value):
     assert (status, called, taken) == (400, False, 0)
 
 
+def test_a_small_declared_length_beside_chunked_framing_is_still_counted():
+    """h11 frames such a request by its chunks: the declared length bounds nothing."""
+    headers = [(b"content-length", b"1"), (b"transfer-encoding", b"chunked")]
+    status, called, _, taken = run(headers, [b"x" * 6, b"x" * 6])
+    assert (status, called, taken) == (413, False, 2)
+
+
+def test_a_body_longer_than_it_declared_is_still_counted():
+    status, called, _, _ = run([(b"content-length", b"3")], [b"x" * 6, b"x" * 6])
+    assert (status, called) == (413, False)
+
+
 def test_two_different_declared_lengths_are_refused():
     headers = [(b"content-length", b"1"), (b"Content-Length", b"2")]
     assert run(headers, [b"x"])[:2] == (400, False)
