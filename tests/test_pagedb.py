@@ -595,15 +595,28 @@ def test_a_secret_in_data_names_the_op_path_and_field_never_the_value(db, pg):
     with pytest.raises(pagedb.SecretInData) as exc:
         pagedb.scan_writes(prepared, agent="seat", artifact_id=pg.id)
     e = exc.value
-    assert (e.op, e.path, e.field) == (1, "notes/bad", "x.deep.1")
+    assert (e.op, e.where, e.index) == (1, "data", 1)
     assert e.shapes and TOKEN not in str(e) and TOKEN not in repr(e.__dict__)
     assert count(db, "page_doc", pg) == 0
 
 
 def test_a_secret_in_a_key_is_found(db, pg):
     prepared = pagedb.prepare(db, "seat", pg.id, _ops(S("notes/a", {TOKEN: 1})), None)
-    with pytest.raises(pagedb.SecretInData):
+    with pytest.raises(pagedb.SecretInData) as exc:
         pagedb.scan_writes(prepared, agent="seat", artifact_id=pg.id)
+    assert (exc.value.where, exc.value.index) == ("data", 0)
+    assert TOKEN not in str(exc.value) and TOKEN not in repr(exc.value.__dict__)
+
+
+def test_a_secret_in_a_path_segment_names_the_segment_never_the_text(db, pg, caplog):
+    ops = _ops(S(f"notes/{TOKEN}", {"a": 1}))
+    prepared = pagedb.prepare(db, "seat", pg.id, ops, None)
+    with caplog.at_level("DEBUG"), pytest.raises(pagedb.SecretInData) as exc:
+        pagedb.scan_writes(prepared, agent="seat", artifact_id=pg.id)
+    e = exc.value
+    assert (e.where, e.index) == ("path", 1)
+    assert TOKEN not in str(e) and TOKEN not in repr(e.__dict__)
+    assert TOKEN not in caplog.text
 
 
 def test_merge_data_is_scanned_too(db, pg):
@@ -651,7 +664,7 @@ def test_a_token_in_the_middle_of_a_long_string_is_found_in_a_window(db, pg):
     pad = "word " * (pagedb.SCAN_WINDOW // 5)
     with pytest.raises(pagedb.SecretInData) as exc:
         _scan_one(db, pg, {"long": pad + TOKEN + pad})
-    assert exc.value.field == "long"
+    assert (exc.value.where, exc.value.index) == ("data", 0)
 
 
 def test_a_token_across_a_window_seam_is_found(db, pg):
@@ -731,9 +744,7 @@ def test_every_scan_unit_is_at_most_the_cap_once_escaped(db, pg, fill):
 def test_a_secret_across_a_window_edge_of_escaped_text_is_found(db, pg):
     probe = "<" * 100_000
     first = next(
-        line
-        for f, line in pagedb._lines(_ops(S("notes/a", {"k": probe}))[0])
-        if f == "k"
+        line for f, line in pagedb._lines(_ops(S("notes/a", {"k": probe}))[0]) if f == 0
     )
     n1 = len(json.loads("{" + first + "}")["k"])
     assert n1 < len(probe)
@@ -854,3 +865,49 @@ def test_an_identical_write_to_an_unreadable_path_still_writes(db):
     out = write(db, pg, S("drop/a", {"a": 1}, if_version=v), as_="view")
     assert out["results"][0]["changed"] is True and out["seq"] is not None
     assert V(db, pg, "drop/a") > v
+
+
+# --- the scan reads what a person reads ---
+
+FULLWIDTH = [
+    {"note": "password＝Hunter2Secret99!x"},
+    {"note": 'private_key＝"9f8e7d6c5b4a39281706"'},
+    {"note": "password\u3000=\u3000Hunter2Secret99!x"},
+    {"note": f"key {TOKEN}"},
+    {"list": ["ok", {"deep": "password = Hunter2Secret99!x"}]},
+    {"fine": "nothing to see ＝ here"},
+]
+
+
+@pytest.mark.parametrize("data", FULLWIDTH)
+def test_whatever_the_page_scan_refuses_the_data_scan_refuses_too(db, pg, data):
+    refused = bool(scan.scan(pagedb._canon(data)))
+    if (
+        "password" in json.dumps(data)
+        or "private_key" in json.dumps(data)
+        or TOKEN in str(data)
+    ):
+        assert refused, "the probe is meant to be a secret"
+    prepared = pagedb.prepare(db, "seat", pg.id, _ops(S("notes/a", data)), None)
+    if refused:
+        with pytest.raises(pagedb.SecretInData):
+            pagedb.scan_writes(prepared, agent="seat", artifact_id=pg.id)
+    else:
+        pagedb.scan_writes(prepared, agent="seat", artifact_id=pg.id)
+
+
+def test_one_huge_key_repeated_on_every_line_is_refused_without_building_it(db, pg):
+    data = {"k" * 100_000: {str(i): 0 for i in range(15_000)}}
+    assert len(pagedb._canon(data)) < pagedb.MAX_DOC_BYTES + 100_000
+    with pytest.raises(pagedb.BadOps):
+        _ops(S("a/b", data))
+
+
+def test_apply_in_a_callers_transaction_is_a_savepoint(db, pg):
+    with db.connect() as conn, conn.transaction():
+        pagedb.apply(db, conn, "seat", pg.id, _ops(S("notes/a", {"v": 1})), None)
+        with pytest.raises(pagedb.Conflict):
+            pagedb.apply(db, conn, "seat", pg.id, _ops(S("notes/a", {"v": 2})), None)
+        # the refused batch undid only itself
+        pagedb.apply(db, conn, "seat", pg.id, _ops(S("notes/b", {"v": 1})), None)
+    assert count(db, "page_doc", pg) == 2

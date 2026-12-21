@@ -23,7 +23,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from ream import dbquery, dbrules, scanslots, store
+from ream import dbquery, dbrules, scan, scanslots, store
 from ream.db import Database, in_list
 
 MAX_DOC_BYTES = 256 * 1024
@@ -108,11 +108,23 @@ class Missing(PageDbError):
 
 
 class SecretInData(PageDbError):
-    """A document to be written holds a secret. Names the op, path and field, never the value."""
+    """A document to be written holds a secret. Names the op and the segment or leaf index, never
+    any text (a key or a path segment can be the secret)."""
 
-    def __init__(self, op: int, path: str, field: str, shapes: list[str]) -> None:
-        self.op, self.path, self.field, self.shapes = op, path, field, shapes
-        super().__init__(f"op {op}: a secret in {path} at {field}")
+    def __init__(
+        self,
+        op: int,
+        where: str,
+        index: int | None,
+        shapes: list[str],
+    ) -> None:
+        """`where` is "path" (`index` the segment, None if it spans segments) or "data" (`index`
+        the leaf, in document order). Never a path, a key or a value: either may be the secret."""
+        self.op, self.where, self.index, self.shapes = op, where, index, shapes
+        at = "the path" if where == "path" else "the data"
+        super().__init__(
+            f"op {op}: a secret in {at}" + ("" if index is None else f" (item {index})")
+        )
 
 
 # --- ops (pure) -------------------------------------------------------------------------------
@@ -395,48 +407,51 @@ def _esc(line: str) -> str:
     return html.escape(line, quote=False)
 
 
-def _lines(op: Op) -> Iterator[tuple[str, str]]:
-    """(field, line) for an op: its path, then each leaf as `json.dumps({field: value})` without
-    its braces. A string whose line is longer than `SCAN_WINDOW`, or whose HTML-escaped line would
+def _lines(op: Op) -> Iterator[tuple[int | None, str]]:
+    """(leaf index or None for the path, line) for an op: its path, then each leaf as
+    `json.dumps({field: value}, ensure_ascii=False)` without its braces (never `\\uXXXX`
+    escapes: the scan must read the characters a reader sees). A string whose line is longer than `SCAN_WINDOW`, or whose HTML-escaped line would
     pass `SCAN_UNIT_MAX`, is cut into overlapping windows, each narrowed until its escaped line
     fits."""
-    yield "path", f'"__path__": {json.dumps(op.path)}'
-    for field, value in _leaves(op.data):
-        line = json.dumps({field: value})[1:-1]
+    yield None, f'"__path__": {json.dumps(op.path, ensure_ascii=False)}'
+    for leaf, (field, value) in enumerate(_leaves(op.data)):
+        line = json.dumps({field: value}, ensure_ascii=False)[1:-1]
         if (
             not isinstance(value, str)
             or len(value) <= SCAN_WINDOW
             and len(_esc(line)) < SCAN_UNIT_MAX
         ):
-            yield field, line
+            yield leaf, line
             continue
         start = 0
         while True:
             n = SCAN_WINDOW
             while True:
-                line = json.dumps({field: value[start : start + n]})[1:-1]
+                line = json.dumps(
+                    {field: value[start : start + n]}, ensure_ascii=False
+                )[1:-1]
                 if len(_esc(line)) < SCAN_UNIT_MAX or n <= 1:
                     break
                 n = max(1, n * 3 // 4)
-            yield field, line
+            yield leaf, line
             if start + n >= len(value):
                 break
             start += max(1, n - min(SCAN_OVERLAP, n // 4))
 
 
-def _units(prepared: Prepared) -> Iterator[list[tuple[Op, str, str]]]:
+def _units(prepared: Prepared) -> Iterator[list[tuple[Op, int | None, str]]]:
     """Groups of lines whose escaped text, joined by newlines, is at most `SCAN_UNIT_MAX`."""
-    unit: list[tuple[Op, str, str]] = []
+    unit: list[tuple[Op, int | None, str]] = []
     size = 0
     for op in prepared.ops:
         if op.data is None:
             continue
-        for field, line in _lines(op):
+        for leaf, line in _lines(op):
             cost = len(_esc(line)) + 1
             if unit and size + cost > SCAN_UNIT_MAX + 1:
                 yield unit
                 unit, size = [], 0
-            unit.append((op, field, line))
+            unit.append((op, leaf, line))
             size += cost
     if unit:
         yield unit
@@ -461,11 +476,23 @@ def _scan_text(prepared: Prepared) -> int:
     return total
 
 
+def _segment_with_secret(op: Op) -> int | None:
+    """The index of the one path segment the scan flags on its own, else None."""
+    hits = []
+    for i, seg in enumerate(op.segments):
+        try:
+            if scan.scan(seg):
+                hits.append(i)
+        except Exception:  # noqa: BLE001 -- only narrows the message; the refusal stands
+            return None
+    return hits[0] if len(hits) == 1 else None
+
+
 def scan_writes(prepared: Prepared, *, agent: str, artifact_id: str) -> None:
     """Scan everything the batch would store, from any writer. Each unit is HTML-escaped before
     `store._check_secrets` so that markup in data never sends the scan down its exact-reading
     path (the text view unescapes: `tests/test_pagedb.py`). One scan slot for the batch.
-    Raises `SecretInData` (op, path, field, shapes; never a value), `store.ScanBusy`-family
+    Raises `SecretInData` (op, where, index, shapes; never any text), `store.ScanBusy`-family
     errors as `store._check_secrets` does."""
     total = _scan_text(prepared)
     with scanslots.slot(size=total):
@@ -480,7 +507,7 @@ def scan_writes(prepared: Prepared, *, agent: str, artifact_id: str) -> None:
                     max(min((f.line for f in found.findings), default=1) - 1, 0),
                     len(unit) - 1,
                 )
-                op, field, _ = unit[at]
+                op, leaf, _ = unit[at]
                 shapes = sorted({f.shape for f in found.findings})
                 _log.warning(
                     "db write refused: agent=%s artifact=%s op=%d shapes=%s",
@@ -489,7 +516,11 @@ def scan_writes(prepared: Prepared, *, agent: str, artifact_id: str) -> None:
                     op.index,
                     shapes,
                 )
-                raise SecretInData(op.index, op.path, field, shapes) from None
+                if leaf is None:
+                    raise SecretInData(
+                        op.index, "path", _segment_with_secret(op), shapes
+                    ) from None
+                raise SecretInData(op.index, "data", leaf, shapes) from None
 
 
 # --- writing ----------------------------------------------------------------------------------
@@ -525,9 +556,10 @@ def apply(
     documents and journal rows written, the journal pruned to `JOURNAL_KEEP`. All or nothing.
     Never touches `version`, `wall_tile` or `events`."""
     if conn is None:
-        with db.connect() as own, own.transaction():
-            return _apply(own, agent, artifact_id, ops, as_)
-    return _apply(conn, agent, artifact_id, ops, as_)
+        with db.connect() as own:
+            return apply(db, own, agent, artifact_id, ops, as_)
+    with conn.transaction():  # inside the caller's transaction this is a savepoint
+        return _apply(conn, agent, artifact_id, ops, as_)
 
 
 def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -> dict:
