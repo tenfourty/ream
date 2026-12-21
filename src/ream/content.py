@@ -1418,7 +1418,9 @@ def create_content_app(db: Database) -> FastAPI:
     # `asyncio.sleep`. The answer NEVER carries `scanned_to` or any journal position but the
     # cursor of the last change the viewer may read, so a write the viewer may not read changes
     # nothing they can see, the deadline answer included (the same cursor, no changes).
-    def _live_poll(viewer, cursor: int, scanned_from: int | None):
+    def _live_poll(
+        viewer, cursor: int, scanned_from: int | None, gap_from: int | None = None
+    ):
         caller = dbrules.Caller(level=viewer.level)
         with db.connect() as conn:
             version = pagedb.rules_version(conn, viewer.artifact_id)
@@ -1429,6 +1431,7 @@ def create_content_app(db: Database) -> FastAPI:
                 caller,
                 cursor,
                 scanned_from=scanned_from,
+                gap_from=gap_from,
             )
         return version, changes
 
@@ -1473,9 +1476,10 @@ def create_content_app(db: Database) -> FastAPI:
         try:
             deadline = time.monotonic() + (seconds if holding else 0.0)
             scanned: int | None = None
+            gap: int | None = None
             while True:
                 version, changes = await run_in_threadpool(
-                    _live_poll, viewer, start, scanned
+                    _live_poll, viewer, start, scanned, gap
                 )
                 if changes.reset or version != baseline or changes.items:
                     # Something to say: the token is checked again first, and what is said is
@@ -1490,7 +1494,7 @@ def create_content_app(db: Database) -> FastAPI:
                     if fresh.rules_version != baseline:
                         return _db_reset(fresh.rules_version)
                     version, changes = await run_in_threadpool(
-                        _live_poll, viewer, start, None
+                        _live_poll, viewer, start, scanned, gap
                     )
                     if changes.reset or version != baseline:
                         return _db_reset(viewer.rules_version)
@@ -1499,6 +1503,7 @@ def create_content_app(db: Database) -> FastAPI:
                             200, {"changes": changes.items, "cursor": changes.cursor}
                         )
                 scanned = changes.scanned_to
+                gap = changes.gap_to
                 if (
                     time.monotonic() >= deadline
                     or events.shutting_down()
@@ -1510,7 +1515,7 @@ def create_content_app(db: Database) -> FastAPI:
                     return _db_json(200, {"changes": [], "cursor": start})
         finally:
             if holding:
-                viewlimits.release(pkey)
+                viewlimits.release(pkey, viewer.person)
 
     @app.get("/")
     def bare(request: Request) -> Response:

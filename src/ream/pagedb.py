@@ -921,6 +921,9 @@ class Changes:
     cursor: int
     scanned_to: int
     reset: bool
+    gap_to: int = (
+        0  # versions below this were already checked for a pruned visible change
+    )
 
 
 def _journal_bounds(conn, artifact_id: str) -> tuple[int, int]:
@@ -994,26 +997,33 @@ def changes_since(
     cursor: int,
     *,
     scanned_from: int | None = None,
-    max_rows: int = CHANGES_MAX_ROWS,
-    max_bytes: int = CHANGES_MAX_BYTES,
+    gap_from: int | None = None,
+    max_rows: int | None = None,
+    max_bytes: int | None = None,
 ) -> Changes:
     """What the caller may read that changed after `cursor`. The answer's `cursor` is the seq of
     the last visible row included, so it never moves for a write the caller may not read;
     `scanned_to` is how far the journal was looked at (a caller holding a read may pass it back
-    as `scanned_from` to skip rows already judged invisible).
+    as `scanned_from` to skip rows already judged invisible, and `gap_to` as `gap_from` to skip
+    the pruned-gap check already made below it; a rules change ends a hold before either could
+    be stale). `max_rows` and `max_bytes` default to the module's limits read at call time.
 
-    `reset` is decided from what the caller may READ only, so nothing about a hidden write shows:
-    when journal rows past the cursor were pruned (`min(seq) > cursor + 1`) AND a document the
+    `reset` is decided from what the caller may READ and the journal's oldest retained seq (which
+    hidden writes move: one bit per visible change at the `JOURNAL_KEEP` horizon, the same class
+    as the page-wide version count): when journal rows past the cursor were pruned (`min(seq) > cursor + 1`) AND a document the
     caller may read still stands with a version in that pruned span (its change is gone from the
     journal). Pruning that took only hidden or since-overwritten rows is no reset, and a cursor
     above the newest visible change answers as any quiet cursor. Known limit: a delete pruned from
     the journal leaves no trace, so a viewer away for more than `JOURNAL_KEEP` writes is not told
     of it unless some other visible change in the span forces the reset."""
+    max_rows = CHANGES_MAX_ROWS if max_rows is None else max_rows
+    max_bytes = CHANGES_MAX_BYTES if max_bytes is None else max_bytes
     lo, head = _journal_bounds(conn, artifact_id)
+    checked = max(cursor, gap_from or 0)
     if (
         head > 0
-        and lo > cursor + 1
-        and _newest_visible_below(conn, artifact_id, rules, caller, cursor, lo)
+        and lo > checked + 1
+        and _newest_visible_below(conn, artifact_id, rules, caller, checked, lo)
     ):
         return Changes([], cursor, cursor, True)
     start = max(cursor, scanned_from or 0)
@@ -1049,7 +1059,7 @@ def changes_since(
             break
         items.append(item)
         last_seq = seq
-    return Changes(items, last_seq, max(scanned_to, last_seq), False)
+    return Changes(items, last_seq, max(scanned_to, last_seq), False, max(lo, checked))
 
 
 def info(db: Database, agent: str, artifact_id: str) -> dict | None:

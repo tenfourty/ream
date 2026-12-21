@@ -272,3 +272,35 @@ def test_the_rules_object_is_the_one_in_force(db, pg):
     with db.connect() as conn:
         rules = pagedb.rules_in_force(conn, pg.id)
     assert isinstance(rules[0], dbrules.Rule)
+
+
+def test_max_rows_is_read_at_call_time(db, pg, monkeypatch):
+    cur = snap(db, pg)
+    for n in range(4):
+        write(db, pg, S(f"private/h{n}", {"n": n}))
+    write(db, pg, S("c/a", {"n": 1}))
+    monkeypatch.setattr(pagedb, "CHANGES_MAX_ROWS", 2)
+    got = since(db, pg, cur)
+    assert got.items == [] and got.scanned_to == cur + 2  # the patched bound applied
+    got = since(db, pg, cur, scanned_from=got.scanned_to)
+    got = since(db, pg, cur, scanned_from=got.scanned_to)
+    assert [i["path"] for i in got.items] == ["c/a"]
+
+
+def test_the_gap_check_is_not_repeated_below_what_was_checked(db, pg, monkeypatch):
+    monkeypatch.setattr(pagedb, "JOURNAL_KEEP", 3)
+    write(db, pg, S("c/a", {"n": 1}))
+    cur = snap(db, pg)
+    for n in range(8):
+        write(db, pg, S(f"private/h{n}", {"n": n}))
+    first = since(db, pg, cur)
+    assert not first.reset and first.gap_to > cur + 1
+    calls = []
+    real = pagedb._newest_visible_below
+    monkeypatch.setattr(
+        pagedb, "_newest_visible_below", lambda *a: calls.append(a) or real(*a)
+    )
+    since(db, pg, cur, gap_from=first.gap_to)
+    assert calls == []
+    since(db, pg, cur)
+    assert len(calls) == 1
