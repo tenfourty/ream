@@ -40,6 +40,7 @@ from ream import (
     changestrip,
     comments,
     connect,
+    dbrules,
     decisions,
     design,
     email_share,
@@ -49,6 +50,7 @@ from ream import (
     frame_pass,
     history,
     holds,
+    idempotency,
     image_store,
     images,
     inbox,
@@ -108,6 +110,8 @@ _SCAN_FAILED_DETAIL = (
 _MAX_WATCH_SECONDS = 25.0
 _MAX_WATCHERS = 16
 _watchers = threading.BoundedSemaphore(_MAX_WATCHERS)
+# A reader's write batch: the body is read only up to this (live pages slice 3).
+DB_WRITE_BODY_MAX = 128 * 1024
 
 
 def gallery_headers() -> dict[str, str]:
@@ -9585,6 +9589,161 @@ def gallery_router(db: Database) -> APIRouter:
             media_type="application/json",
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
+
+    def _db_write_refusal(exc: Exception) -> Response:
+        """A reader's write refusal: JSON codes and positions, never a word of the batch's text
+        (the route's answer reaches page script)."""
+        if isinstance(exc, pagedb.NotFound):
+            raise HTTPException(404, "no such page")
+        body: dict
+        if isinstance(exc, pagedb.Forbidden):
+            status, body = 403, {"code": "forbidden", "op": exc.op, "path": exc.path}
+        elif isinstance(exc, pagedb.Conflict):
+            status, body = (
+                409,
+                {
+                    "code": "conflict",
+                    "op": exc.op,
+                    "path": exc.path,
+                    "current_version": exc.current_version,
+                },
+            )
+        elif isinstance(exc, pagedb.Missing):
+            status, body = 404, {"code": "missing", "op": exc.op, "path": exc.path}
+        elif isinstance(exc, pagedb.Refused):
+            status, body = (
+                413,
+                {"code": exc.code, "op": exc.op, "path": exc.path},
+            )
+        elif isinstance(exc, pagedb.SecretInData):
+            status, body = (
+                422,
+                {
+                    "code": "secret_in_data",
+                    "op": exc.op,
+                    "in": exc.where,
+                    ("segment" if exc.where == "path" else "leaf"): exc.index,
+                    "shapes": exc.shapes,
+                },
+            )
+        elif isinstance(exc, pagedb.BadOps):
+            status, body = 422, {"code": "bad_ops", "op": exc.op, "path": exc.path}
+        else:
+            raise exc
+        return JSONResponse(
+            body,
+            status_code=status,
+            headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.post("/a/{artifact_id}/db/batch")
+    async def db_batch(
+        artifact_id: str,
+        request: Request,
+        _guard: None = Depends(_same_origin_write),
+        person: people.Person = people.CURRENT,
+    ) -> Response:
+        """A signed-in reader's batch of writes into a live page's database, relayed by the
+        gallery page for the runtime in its frame (live pages slice 3, section 2). Authenticated
+        by the gallery session (or the proxy) alone: `Authorization` is never read, so a view
+        token can never write. The owner writes at `admin`, anyone else at `interact`; the
+        rules in force and the person's read are met again under the page's lock."""
+        declared_length = request.headers.get("content-length")
+        if declared_length is not None and not declared_length.isdigit():
+            raise HTTPException(400, "bad content-length")
+        if declared_length is not None and int(declared_length) > DB_WRITE_BODY_MAX:
+            raise HTTPException(413, "too large")
+        is_json = (
+            request.headers.get("content-type", "")
+            .lower()
+            .startswith("application/json")
+        )
+        raw = await request.body()
+        if len(raw) > DB_WRITE_BODY_MAX:
+            raise HTTPException(413, "too large")
+        idempotency_key = request.headers.get("idempotency-key")
+
+        def run() -> Response:
+            access.require_page_read(db, person, artifact_id)
+            with db.connect() as conn:
+                declared = (
+                    conn.execute(
+                        "select 1 from artifact where id = %s and deleted_at is null",
+                        (artifact_id,),
+                    ).fetchone()
+                    is not None
+                    and pagedb.rules_in_force(conn, artifact_id) is not None
+                )
+            if not declared:
+                raise HTTPException(404, "no such page")
+            if not is_json:
+                raise HTTPException(415, "send application/json")
+            level = "admin" if person.is_owner else "interact"
+            caller = dbrules.Caller(level, self_id=person.id)
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                payload = None
+            if not isinstance(payload, dict) or set(payload) - {"ops"}:
+                return _db_write_refusal(pagedb.BadOps(None, "a body is {ops}"))
+            try:
+                ops = pagedb.check_ops(payload.get("ops"), limits=pagedb.READER)
+                wait = viewlimits.take_write(person.id, artifact_id, len(raw))
+                if wait:
+                    return JSONResponse(
+                        {"code": "resource_exhausted"},
+                        status_code=429,
+                        headers={
+                            **gallery_headers(),
+                            "cache-control": "no-store",
+                            "Retry-After": str(int(wait) + 1),
+                        },
+                    )
+                with db.connect() as conn:
+                    rules, _ = pagedb.gate_level(conn, artifact_id, level, None)
+                prepared = pagedb.prepare_at(rules, caller, ops, limits=pagedb.READER)
+                writer = f"person:{person.id}"
+                pagedb.scan_writes(prepared, agent=writer, artifact_id=artifact_id)
+
+                def gate(conn):
+                    # Under the page lock: the page's current rules, and the person's read.
+                    if not person.is_owner and not access.person_may_read(
+                        conn, person.id, artifact_id
+                    ):
+                        raise pagedb.NotFound()
+                    return pagedb.gate_level(conn, artifact_id, level, None)[0], caller
+
+                emissions: list = []
+                answer = idempotency.run(
+                    db,
+                    writer,
+                    f"gallery-db-batch:{artifact_id}",
+                    idempotency_key,
+                    {"ops": payload.get("ops")},
+                    lambda conn: (
+                        200,
+                        pagedb.apply_at(
+                            db,
+                            conn,
+                            artifact_id,
+                            ops,
+                            gate=gate,
+                            writer=writer,
+                            limits=pagedb.READER,
+                            emissions=emissions,
+                        ),
+                    ),
+                )
+            except pagedb.PageDbError as exc:
+                return _db_write_refusal(exc)
+            for emission in emissions:
+                emission.fire()
+            answer.headers["cache-control"] = "no-store"
+            for name, value in gallery_headers().items():
+                answer.headers.setdefault(name, value)
+            return answer
+
+        return await run_in_threadpool(run)
 
     def _already_decided_page(exc: decisions.AlreadyDecided) -> HTMLResponse:
         row, named, current = exc.row, exc.round, exc.current

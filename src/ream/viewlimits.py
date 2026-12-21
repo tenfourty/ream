@@ -17,6 +17,11 @@ from collections.abc import Callable
 CALLS_PER_MINUTE = 240
 # Renewal passes the gallery mints for one (person, page): a page script can ask for one per message.
 PASSES_PER_MINUTE = 6
+# A reader's writes through the gallery relay (slice 3): batches and bytes per (person, page), and
+# batches per person across pages.
+WRITES_PER_MINUTE = 30
+WRITE_BYTES_PER_MINUTE = 256 * 1024
+WRITES_PER_PERSON_MINUTE = 120
 MAX_HOLDS_PER_PAGE = 4
 MAX_HOLDS_PER_PERSON = 16
 WINDOW_SECONDS = 60.0
@@ -34,6 +39,9 @@ _lock = threading.Lock()
 _calls: dict[str, list[float]] = {}
 _holds: dict[str, int] = {}  # (person, page) key -> holds open
 _person: dict[str, int] = {}  # person -> holds open across pages
+_writes: dict[
+    str, list[tuple[float, int]]
+] = {}  # key -> (time, bytes) of recent batches
 _clock: Callable[[], float] = time.monotonic
 
 
@@ -47,6 +55,7 @@ def reset() -> None:
         _calls.clear()
         _holds.clear()
         _person.clear()
+        _writes.clear()
 
 
 def hit(token_key: str, limit: int | None = None) -> float:
@@ -72,6 +81,37 @@ def hit(token_key: str, limit: int | None = None) -> float:
 def hit_pass(person: str, artifact_id: str) -> float:
     """Count one renewal pass for this (person, page); 0.0 when allowed, else seconds to wait."""
     return hit("pass:" + key(person, artifact_id), PASSES_PER_MINUTE)
+
+
+def take_write(person: str, artifact_id: str, nbytes: int) -> float:
+    """Count one write batch of `nbytes` by `person` on the page: 0.0 when allowed, else the
+    seconds until it would be (a refused batch is counted nowhere). Per (person, page):
+    `WRITES_PER_MINUTE` batches and `WRITE_BYTES_PER_MINUTE` bytes; per person across pages
+    `WRITES_PER_PERSON_MINUTE` batches. The limits are read here, at call time."""
+    page_key = "w:" + key(person, artifact_id)
+    person_key = "wp:" + hashlib.sha256(person.encode()).hexdigest()
+    now = _clock()
+    with _lock:
+        mine = [e for e in _writes.pop(page_key, []) if now - e[0] < WINDOW_SECONDS]
+        every = [e for e in _writes.pop(person_key, []) if now - e[0] < WINDOW_SECONDS]
+        over = len(mine) >= WRITES_PER_MINUTE or (
+            sum(e[1] for e in mine) + nbytes > WRITE_BYTES_PER_MINUTE
+        )
+        wait = 0.0
+        if over and mine:
+            wait = WINDOW_SECONDS - (now - mine[0][0])
+        if len(every) >= WRITES_PER_PERSON_MINUTE:
+            over = True
+            wait = max(wait, WINDOW_SECONDS - (now - every[0][0]))
+        if not over:
+            mine.append((now, nbytes))
+            every.append((now, 1))
+        for k, v in ((page_key, mine), (person_key, every)):
+            if v:
+                _writes[k] = v  # re-inserted last: eviction drops the quietest first
+        while len(_writes) > MAX_TRACKED:
+            _writes.pop(next(iter(_writes)))
+        return max(wait, 1.0) if over else 0.0
 
 
 def try_hold(page_key: str, person: str) -> str:

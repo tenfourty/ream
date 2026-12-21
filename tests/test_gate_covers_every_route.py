@@ -43,6 +43,7 @@ GATED = {
     "/a/{artifact_id}/changes-strip",
     "/a/{artifact_id}/comments-live",
     "/a/{artifact_id}/current",
+    "/a/{artifact_id}/db/batch",
     "/a/{artifact_id}/delete",
     "/a/{artifact_id}/destroy",
     "/a/{artifact_id}/duplicate",
