@@ -106,7 +106,8 @@ const code = async (p) => { try { await p; return null; } catch (e) { return e; 
 {
   const cases = [[409, { code: "conflict", current_version: 9 }, "aborted"], [404, { code: "missing", op: 0 }, "not_found"],
     [404, { detail: "no such page" }, "revoked"], [401, {}, "revoked"], [429, { code: "resource_exhausted" }, "resource_exhausted"],
-    [413, { code: "doc_too_large" }, "invalid_argument", "too_large"], [422, { code: "secret_in_data" }, "invalid_argument", "secret"],
+    [413, { code: "doc_too_large" }, "invalid_argument", "too_large"], [413, { code: "batch_too_large" }, "invalid_argument", "too_large"],
+    [413, { code: "page_full" }, "resource_exhausted"], [413, { code: "too_many_docs" }, "resource_exhausted"], [422, { code: "secret_in_data" }, "invalid_argument", "secret"],
     [422, { code: "bad_ops" }, "invalid_argument", "ops"], [503, {}, "unavailable"]];
   for (const [status, body, c, reason] of cases) {
     const t = await build();
@@ -138,6 +139,41 @@ const code = async (p) => { try { await p; return null; } catch (e) { return e; 
   ok(ws.length === 2 && ws[0].m.key === ws[1].m.key && ws[0].m.id !== ws[1].m.id, "retried once with the same key");
   const e = await p;
   ok(e && e.code === "unavailable", "then rejects unavailable");
+}
+// 6b. a relay that failed (status 0) is retried once with the same key
+{
+  const t = await build();
+  const p = code(t.db.doc("n/f").set({ a: 1 }));
+  await tick();
+  await t.reply(t.writes()[0].m.id, 0, null);
+  await tick();
+  const ws = t.writes();
+  ok(ws.length === 2 && ws[0].m.key === ws[1].m.key, "status 0 is retried once with the same key");
+  await t.reply(ws[1].m.id, 200, { results: [{ path: "n/f", version: 1 }] });
+  ok((await p) === null, "and the retry's answer settles it");
+  const t2 = await build();
+  const p2 = code(t2.db.doc("n/g").set({ a: 1 }));
+  await tick();
+  await t2.reply(t2.writes()[0].m.id, 0, null);
+  await tick();
+  await t2.reply(t2.writes()[1].m.id, 0, null);
+  const e2 = await p2;
+  ok(e2 && e2.code === "unavailable" && t2.writes().length === 2, "status 0 twice is unavailable");
+}
+// 6c. a result for a lower version never rolls the cache back
+{
+  const t = await build({ docs: { "n/v": { data: { t: "v4" }, version: 4 } } });
+  const seen = [];
+  t.db.doc("n/v").onSnapshot((s) => seen.push(s.data().t));
+  await tick();
+  const p = t.db.doc("n/v").set({ t: "mine" });
+  await tick();
+  t.live.shift()({ ok: true, status: 200, headers: { get: () => null }, json: () => Promise.resolve({ cursor: 3, changes: [{ path: "n/v", version: 6, exists: true, data: { t: "theirs" } }] }) });
+  await tick();
+  await t.reply(t.writes()[0].m.id, 200, { results: [{ path: "n/v", version: 5 }] });
+  await p;
+  await tick();
+  ok(seen.at(-1) === "theirs", "a newer version cached before the answer is kept: the final snapshot is v6");
 }
 // 7. results are believed only from the parent at the gallery origin, by id
 {

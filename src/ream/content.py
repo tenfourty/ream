@@ -238,7 +238,7 @@ if(s===401||(s===404&&c!=="missing"))e=E("revoked");
 else if(s===404)e=E("not_found");
 else if(s===403)e=IE("level");
 else if(s===409){e=E("aborted");if(typeof y.current_version==="number")e.currentVersion=y.current_version}
-else if(s===413)e=IE("too_large");
+else if(s===413)e=c==="page_full"||c==="too_many_docs"?E("resource_exhausted"):IE("too_large");
 else if(s===422)e=IE(c==="secret_in_data"?"secret":"ops");
 else if(s===429)e=E("resource_exhausted");
 else e=E("unavailable");
@@ -252,8 +252,8 @@ if(!o.n){
 if(!K[o.p]){j=await api("/_db/doc?path="+enc(o.p));kf(o.p,j)}
 if(K[o.p].x)w.if_version=K[o.p].v}
 os.push(w)}
-r=await rq(os,b.key);if(!r)r=await rq(os,b.key);
-if(!r)throw E("unavailable");
+r=await rq(os,b.key);if(!r||!r.status)r=await rq(os,b.key);
+if(!r||!r.status)throw E("unavailable");
 if(r.status!==200||!r.body||!Array.isArray(r.body.results))throw we(r,b);
 return r.body.results}
 async function pump(){
@@ -264,7 +264,7 @@ if(!er){rs.forEach(function(r){var o=b.o.filter(function(x){return x.p===r.path}
 var k=K[r.path];
 if(typeof r.version!=="number"&&!r.deleted)delete K[r.path];
 else if(r.deleted||o.k==="delete")K[r.path]={x:0,v:0};
-else K[r.path]={x:1,v:r.version,d:ap(k||{x:0},o).d}})}
+else if(!k||!k.x||k.v<r.version)K[r.path]={x:1,v:r.version,d:ap(k||{x:0},o).d}})}
 else ps.forEach(function(p){delete K[p]});
 Q.shift();bz=0;
 if(er){b.no(er);fire(ps);subs.slice().forEach(function(L){if(!L.x&&(ps.indexOf(L.p)>=0||(L.c!==undefined&&ps.some(function(p){return pr(p)===L.c}))))refetch(L)})}

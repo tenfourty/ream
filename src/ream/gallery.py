@@ -9709,7 +9709,7 @@ def gallery_router(db: Database) -> APIRouter:
                 raise HTTPException(404, "no such page")
             if not is_json:
                 raise HTTPException(415, "send application/json")
-            level = "admin" if person.is_owner else "interact"
+            level = dbrules.person_level(person.is_owner)
             caller = dbrules.Caller(level, self_id=person.id)
             try:
                 payload = json.loads(raw)

@@ -67,9 +67,9 @@ def test_the_owner_gets_owner_a_reader_view_anyone_else_nothing(db, pg):
     assert viewtoken.mint_from_pass(db, _spend(db, pg, "ana")) is None
     _reader(db)
     reader = _mint(db, pg, "ana")
-    assert reader.level == "view"
+    assert reader.level == "interact"
     seen = viewtoken.check(db, reader.token, pg.id)
-    assert (seen.person, seen.level) == ("ana", "view")
+    assert (seen.person, seen.level) == ("ana", "interact")
     assert seen.rules
 
 
@@ -152,3 +152,21 @@ def test_revoke_person_revokes_only_that_person(db, pg):
     assert viewtoken.revoke_person(db, "ana") == 0
     assert viewtoken.check(db, ana.token, pg.id) is None
     assert viewtoken.check(db, jeremy.token, pg.id) is not None
+
+
+def test_a_non_owner_reads_a_read_interact_document_the_owner_level_is_unchanged(db):
+    from ream import dbrules
+
+    rules = {"rules": [{"path": "", "read": "interact", "write": "admin"}]}
+    pg = store.publish(db, "seat", "t", PAGE, db_rules=rules, agents_can_read=False)
+    _reader(db)
+    reader = _mint(db, pg, "ana")
+    assert reader.level == "interact"
+    assert _mint(db, pg).level == "owner"
+    seen = viewtoken.check(db, reader.token, pg.id)
+    caller = dbrules.Caller(level=seen.level, self_id=seen.person)
+    segs = ["data", "x"]
+    assert dbrules.allows(seen.rules, segs, "read", caller) is True
+    assert (
+        dbrules.allows(seen.rules, segs, "read", dbrules.Caller(level="view")) is False
+    )

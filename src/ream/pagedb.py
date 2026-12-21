@@ -209,7 +209,7 @@ def _segments(path: object, op: int | None, *, want_even: bool) -> tuple[str, ..
 
 
 def _is_marker(value: object) -> bool:
-    return isinstance(value, dict) and value == {DELETE_KEY: True}
+    return isinstance(value, dict) and value.get(DELETE_KEY) is True and len(value) == 1
 
 
 def _check_field(length: int, op: int | None) -> None:

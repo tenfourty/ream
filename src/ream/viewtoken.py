@@ -62,17 +62,18 @@ def _level(
     rules = pagedb.rules_in_force(conn, artifact_id)
     if rules is None:
         return None
-    if person == settings.owner_id():
-        return "owner", rules, version
+    is_owner = person == settings.owner_id()
+    if is_owner:
+        return dbrules.person_level(True, read=True), rules, version
     if access.person_may_read(conn, person, artifact_id):
-        return "view", rules, version
+        return dbrules.person_level(False, read=True), rules, version
     return None
 
 
 def write_possible(person: str, rules: tuple[dbrules.Rule, ...]) -> bool:
     """Whether the person's write from the page (the gallery relay's level: `admin` for the
     owner, `interact` for another reader, `self_id` the person) meets any rule's write."""
-    level = "admin" if person == settings.owner_id() else "interact"
+    level = dbrules.person_level(person == settings.owner_id())
     return dbrules.may_write_somewhere(rules, dbrules.Caller(level, self_id=person))
 
 

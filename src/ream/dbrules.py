@@ -206,6 +206,15 @@ def effective(held: str, as_: str | None) -> str:
     return as_ if _rank(as_) < _rank(held) else held
 
 
+def person_level(is_owner: bool, *, read: bool = False) -> str:
+    """The level a signed-in person holds on a live page, for the view token's reads (`read`) and
+    the gallery relay's writes: the owner `owner` to read and `admin` to write (capped), anyone
+    else `interact` for both (slice 3, decision H). The one place, so the two cannot drift."""
+    if is_owner:
+        return "owner" if read else "admin"
+    return "interact"
+
+
 def may_write_somewhere(rules: Sequence[Rule], caller: Caller) -> bool:
     """Whether any rule's write is met by `caller` (the runtime's `canEdit`): a `self` write
     counts when the caller has a `self_id`, any other level when the caller holds it."""
