@@ -742,3 +742,27 @@ def test_a_secret_across_a_window_edge_of_escaped_text_is_found(db, pg):
         value[edge : edge + len(TOKEN)] = TOKEN
         with pytest.raises(pagedb.SecretInData):
             _scan_one(db, pg, {"k": "".join(value)})
+
+
+@pytest.mark.parametrize("order", [None, "n"])
+@pytest.mark.parametrize("budget", [1, 400])
+def test_a_list_stops_at_the_byte_budget_and_pages_on(
+    db, pg, monkeypatch, order, budget
+):
+    write(db, pg, *[S(f"notes/d{i}", {"n": i, "pad": "x" * 100}) for i in range(8)])
+    monkeypatch.setattr(pagedb, "MAX_LIST_BYTES", budget)
+    seen, cursor, pages = [], None, 0
+    while True:
+        out = pagedb.list_or_query(
+            db, "seat", pg.id, "notes", None, order=order, limit=100, cursor=cursor
+        )
+        assert out["items"], "at least one document a call"
+        if budget > 1:
+            assert len(out["items"]) < 8
+        seen += [d["path"] for d in out["items"]]
+        pages += 1
+        cursor = out["next"]
+        if cursor is None:
+            break
+    assert pages > 1 and sorted(seen) == [f"notes/d{i}" for i in range(8)]
+    assert len(seen) == len(set(seen))

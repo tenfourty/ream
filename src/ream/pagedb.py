@@ -39,6 +39,7 @@ MAX_DEPTH = 32
 MAX_INT = 2**53 - 1
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
+MAX_LIST_BYTES = 4 * 1024 * 1024
 _CHUNK = 200
 DELETE_KEY = "__delete__"
 KINDS = ("set", "merge", "update", "delete")
@@ -732,7 +733,22 @@ def list_or_query(
                     return
 
         items, next_after = dbquery.select(rows(), query, limit, after)
-        out = [_doc(meta[path]) for path, _ in items]
+        # Stop adding documents once the body would pass MAX_LIST_BYTES; always keep one, and
+        # the cursor then points after the last kept one.
+        out: list[dict] = []
+        size = 0
+        for path, _ in items:
+            doc = _doc(meta[path])
+            size += len(json.dumps(doc, separators=(",", ":"))) + 1
+            if out and size > MAX_LIST_BYTES:
+                kept = items[len(out) - 1]
+                next_after = (
+                    kept[0]
+                    if query.order is None
+                    else [dbquery._lookup(kept[1], query.order.field), kept[0]]
+                )
+                break
+            out.append(doc)
     return {
         "collection": name,
         "items": out,
