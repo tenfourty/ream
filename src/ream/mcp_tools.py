@@ -769,6 +769,81 @@ def _page_stats(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     return ToolOutput(pageviews.report(call.db, page_id, days), written_by=call.agent)
 
 
+# --- page_links, withdraw_link --------------------------------------------------------
+#
+# The links the owner made for a live page (`links.py`). Agents read them and can withdraw
+# one; they do not make them (the owner does, on the page's Share sheet).
+
+_LINKS_FENCES = Fences(
+    ream={
+        **_REAM,
+        # The page's id (26) and a link's id (12), both Ream's own base32.
+        "id": matches(r"[a-z2-7]{12}|[a-z2-7]{26}"),
+        "level": one_of("view", "interact"),
+    },
+    # A label is text the owner typed on the Share sheet; it is fenced and labelled as his
+    # all the same, never passed back bare.
+    writer=lambda _obj, key: "the owner" if key == "label" else None,
+    what={"label": "a contributor link's label"},
+)
+
+
+@tool(
+    "page_links",
+    title="Links to one of your live pages",
+    description=(
+        "The links the owner made for one of YOUR OWN live pages: whether its share link is "
+        "live, and each contributor link's label, level, whether it is live or withdrawn (and "
+        "when), writes, documents written, last write and who made it. Never an address or a "
+        "token. You cannot make a link: ask the owner on the page. Not for another agent's "
+        "page (no such page)."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    fences=_LINKS_FENCES,
+    input_schema=_schema({"page_id": PAGE_ID}, ("page_id",)),
+)
+def _page_links(call: Call, arguments: dict[str, Any]) -> dict:
+    _only(arguments, {"page_id"})
+    page_id = _str(arguments, "page_id", required=True)
+    return jsonable_encoder(api.links_of_page(call.db, call.agent, page_id))
+
+
+@tool(
+    "withdraw_link",
+    title="Withdraw a contributor link",
+    description=(
+        "Withdraw one contributor link of one of YOUR OWN live pages, by the id page_links "
+        "gave: it stops working at once for whoever holds it. Repeating it is fine. It cannot "
+        "be undone: the owner makes a new link on the page. Not for the share link."
+    ),
+    read_only=False,
+    destructive=False,
+    idempotent=True,
+    permission=WRITE,
+    fences=_LINKS_FENCES,
+    input_schema=_schema(
+        {
+            "page_id": PAGE_ID,
+            "link_id": {
+                "type": "string",
+                "pattern": "^[a-z2-7]{12}$",
+                "description": "A link's id, from page_links.",
+            },
+        },
+        ("page_id", "link_id"),
+    ),
+)
+def _withdraw_link(call: Call, arguments: dict[str, Any]) -> dict:
+    _only(arguments, {"page_id", "link_id"})
+    page_id = _str(arguments, "page_id", required=True)
+    link_id = _str(arguments, "link_id", required=True)
+    return jsonable_encoder(
+        api.withdraw_page_link(call.db, call.agent, page_id, link_id)
+    )
+
+
 # --- watch_page, unwatch_page, watches ------------------------------------------------
 #
 # Following a page (`watches.py`). They hold the caller's own list and change nothing on a

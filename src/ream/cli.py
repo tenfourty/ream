@@ -32,6 +32,7 @@ _OTHER = {
     "unwatch": ("ream.client", "unwatch_run"),
     "watches": ("ream.client", "watches_run"),
     "readers": ("ream.client", "readers_run"),
+    "links": ("ream.client", "links_run"),
     "db": ("ream.client", "db_run"),
     "data": ("ream.client", "data_run"),
 }
@@ -75,6 +76,7 @@ the command line on unchanged, so `ream VERB --help` shows that program's own he
   unwatch        stop following a page
   watches        the pages you follow
   readers        the agents that may read one of your closed pages (--set, --clear)
+  links          the owner's links to a live page; withdraw one (--withdraw ID)
   db             read and write the database behind a page (get, list, query, batch, set)
   data           replace or read a named data set behind a page (set, get)
   ask            put a question on a page             (artifacts-decide ask)

@@ -50,11 +50,13 @@ from ream import (
     frame_pass,
     history,
     holds,
+    hosts,
     idempotency,
     image_store,
     images,
     inbox,
     keys,
+    links,
     listening,
     logo,
     mail,
@@ -2826,6 +2828,78 @@ def _people_section(
     )
 
 
+def _links_section(
+    artifact_id: str,
+    share_live: bool,
+    links_list: list[dict],
+    origin: str | None,
+    has_db: bool,
+    minted: tuple[str, str] | None = None,
+) -> str:
+    """The Share sheet's part for a live page's links (live pages slice 4): the share link's row
+    and the contributor links, owner only. Hidden, with one line saying why, when no link host is
+    set or the page declares no database. `minted` is `(label, address)` of a link just made: shown
+    here once, on the answer to the POST, and never stored."""
+    ident = escape(artifact_id)
+    if origin is None or not has_db:
+        why = (
+            "no link host is set on this service"
+            if origin is None
+            else "this page declares no database"
+        )
+        return (
+            f"<section><h2>Contributor links</h2><p>Not available: {why}.</p></section>"
+        )
+    state_now = "live" if share_live else "not live"
+    out = [
+        f"<section><h2>Links to a live page</h2><p>Share link: <b>view</b>, {state_now}.</p>"
+    ]
+    if minted is not None:
+        label, address = minted
+        out.append(
+            f'<p class="ok">Contributor link {escape(label) or "(no label)"} made. '
+            "This address is shown once: copy it now, it cannot be shown again.</p>"
+            f'<pre class="prompt">{escape(address)}</pre>'
+        )
+    rows = []
+    for ln in links_list:
+        live = ln["withdrawn_at"] is None
+        state = (
+            "live"
+            if live
+            else f"withdrawn {escape(_ago(ln['withdrawn_at']) or 'just now')}"
+        )
+        last = (
+            escape(_ago(ln["last_write_at"]) or "just now")
+            if ln["last_write_at"]
+            else "never"
+        )
+        form = (
+            f'<form method="post" action="/a/{ident}/share/links/{escape(ln["id"])}/withdraw"'
+            ' style="display:inline"> <button class="btn" type="submit">Withdraw</button></form>'
+            if live
+            else ""
+        )
+        rows.append(
+            f"<li><b>{escape(ln['label']) or '(no label)'}</b> &middot; {escape(ln['level'])}"
+            f" &middot; {state} &middot; {int(ln['writes'])} writes"
+            f" &middot; {int(ln['docs_written'])} documents written"
+            f" &middot; last write {last} &middot; made by {escape(ln['created_by'])}{form}</li>"
+        )
+    out.append(
+        f"<ul>{''.join(rows)}</ul>" if rows else "<p>No contributor links yet.</p>"
+    )
+    out.append(
+        f'<form method="post" action="/a/{ident}/share/links" class="row">'
+        '<input name="label" maxlength="60" placeholder="Label, for example Tuesday group" '
+        'aria-label="Label">'
+        '<button class="btn primary" type="submit">New contributor link</button></form>'
+        "<p>A contributor link lets whoever holds it read the page and write to its "
+        "database. At most 4 can be live at once.</p></section>"
+    )
+    return "".join(out)
+
+
 def _share_page(
     artifact_id: str,
     title: str,
@@ -2834,6 +2908,7 @@ def _share_page(
     people: list | None = None,
     mail_on: bool = False,
     opens: dict[str, int] | None = None,
+    links_html: str = "",
 ) -> str:
     """Sharing one page with people outside his space (homelab-ij8.101). The
     link shows the latest version, just the page; he can stop it at any time.
@@ -2866,6 +2941,7 @@ def _share_page(
             f'<a class="btn" href="/a/{ident}">Cancel</a></form></section>'
         )
     parts.append(_people_section(artifact_id, people or [], mail_on, opens))
+    parts.append(links_html)
     parts.append("</div>")
     return "".join(parts)
 
@@ -8760,15 +8836,22 @@ def gallery_router(db: Database) -> APIRouter:
         )
 
     def _share_response(
-        artifact_id: str, person: people.Person, note: str = ""
+        artifact_id: str,
+        person: people.Person,
+        note: str = "",
+        minted: tuple[str, str] | None = None,
     ) -> HTMLResponse:
         with db.connect() as conn:
             row = conn.execute(
                 "select title from artifact where id = %s and deleted_at is null",
                 (artifact_id,),
             ).fetchone()
+            has_db = row is not None and (
+                pagedb.rules_in_force(conn, artifact_id) is not None
+            )
         if row is None:
             raise HTTPException(404, "no such page")
+        share = store.share_token(db, artifact_id)
         return HTMLResponse(
             _subpage_shell(
                 artifact_id,
@@ -8787,6 +8870,14 @@ def gallery_router(db: Database) -> APIRouter:
                         s["email"]: s["opens"]
                         for s in pageviews.report(db, artifact_id, 1)["shares"]
                     },
+                    links_html=_links_section(
+                        artifact_id,
+                        share is not None,
+                        links.listing(db, artifact_id) if has_db else [],
+                        hosts.link_origin(),
+                        has_db,
+                        minted,
+                    ),
                 ),
                 scripts='<script src="/connect.js" defer></script>',
             ),
@@ -9047,6 +9138,46 @@ def gallery_router(db: Database) -> APIRouter:
                 else "They no longer had access."
             ),
         )
+
+    @router.post("/a/{artifact_id}/share/links", response_class=HTMLResponse)
+    def share_link_new(
+        artifact_id: str,
+        request: Request,
+        label: str = Form("", max_length=200),
+        person: people.Person = people.REQUIRE_OWNER,
+    ) -> HTMLResponse:
+        """A new contributor link (owner only). The address is on THIS answer and nowhere else:
+        only the token's hash is stored, so a reload of the sheet cannot show it again."""
+        _same_origin_write(request)
+        origin = hosts.link_origin()
+        if origin is None:
+            return _share_response(
+                artifact_id, person, note="No link host is set on this service."
+            )
+        try:
+            _link_id, token = links.mint(db, artifact_id, label, person.id)
+        except links.Refused as exc:
+            if exc.status == 404:
+                raise HTTPException(404, "no such page") from exc
+            return _share_response(artifact_id, person, note=str(exc))
+        return _share_response(
+            artifact_id,
+            person,
+            minted=(label.strip(), f"{origin}/l/{artifact_id}#{token}"),
+        )
+
+    @router.post(
+        "/a/{artifact_id}/share/links/{link_id}/withdraw", response_class=HTMLResponse
+    )
+    def share_link_withdraw(
+        artifact_id: str,
+        link_id: str,
+        request: Request,
+        person: people.Person = people.REQUIRE_OWNER,
+    ):
+        _same_origin_write(request)
+        links.withdraw(db, artifact_id, link_id, person.id)
+        return RedirectResponse(f"/a/{artifact_id}/share", status_code=303)
 
     @router.post("/a/{artifact_id}/share/stop", response_class=HTMLResponse)
     def share_stop(

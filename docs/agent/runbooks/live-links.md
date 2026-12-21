@@ -43,6 +43,22 @@ the page declares a database; otherwise the inert copy, as before.
 Both take effect at the next check: a pass or a token mint at once, a live read at its next poll (about a
 second), a write under the page's lock. Every refused call is the same 404 with `{"code": "not_found"}`.
 
+## Making and withdrawing links (the owner), and what an agent sees
+
+On the page's Share sheet (`/a/<id>/share`, owner only) a live page with a database shows, under "Links to a
+live page", the share link (`view`, live or not) and the contributor links: label, `interact`, live or
+withdrawn (and when), writes, documents written, last write and who made it. "New contributor link" takes a
+label (60 printable characters) and answers with `https://<REAM_LINK_HOST>/l/<page id>#<token>` **once**, on
+that answer page; only the token's hash is stored, so a lost address means a new link. At most 4 links are
+live at once (the sheet says so when a fifth is refused). "Withdraw" on a live link stops it at once and
+revokes its view tokens. The part is replaced by one line saying why when no link host is set or the page
+declares no database. Stopping the share link (`Stop sharing`) also revokes the share link's view tokens.
+
+An agent sees its own pages' links and can withdraw one, never make one: `ream links PAGE` (labels fenced,
+`--raw` for JSON), `ream links PAGE --withdraw ID`, `GET /api/v1/pages/<id>/links`,
+`POST /api/v1/pages/<id>/links/<link id>/withdraw`, MCP `page_links` and `withdraw_link`. No answer carries an
+address, token or hash. To get a link an agent asks the owner on the page.
+
 ## Reloads, limits and popups
 
 - A reload of the open screen keeps working: after a pass succeeds the token is held in the tab's

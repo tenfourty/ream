@@ -65,6 +65,8 @@ GATED = {
     "/a/{artifact_id}/share/email",
     "/a/{artifact_id}/share/email/{share_id}/withdraw",
     "/a/{artifact_id}/share/stop",
+    "/a/{artifact_id}/share/links",
+    "/a/{artifact_id}/share/links/{link_id}/withdraw",
     "/a/{artifact_id}/stats",
     "/c/{artifact_id}",
     "/c/{artifact_id}/image",

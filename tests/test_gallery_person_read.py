@@ -79,6 +79,8 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("POST", "/a/{artifact_id}/share/email"): "owner",
     ("POST", "/a/{artifact_id}/share/email/{share_id}/withdraw"): "owner",
     ("POST", "/a/{artifact_id}/share/stop"): "owner",
+    ("POST", "/a/{artifact_id}/share/links"): "owner",
+    ("POST", "/a/{artifact_id}/share/links/{link_id}/withdraw"): "owner",
     ("GET", "/a/{artifact_id}/readers"): "owner",
     ("POST", "/a/{artifact_id}/readers"): "owner",
     ("POST", "/a/{artifact_id}/move"): "owner",

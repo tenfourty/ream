@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-21e",
+        "The owner can now make links to a live page, and you can see and withdraw them. On the page's Share sheet the owner makes up to four contributor links (read the page and write its database, no account needed) beside the share link; you cannot make one. `ream links PAGE-ID` lists the share link's state and each contributor link's label, level, whether it is live, writes, documents written and last write (`GET /api/v1/pages/ID/links`; MCP `page_links`), and `ream links PAGE-ID --withdraw LINK-ID` withdraws one at once (`POST /api/v1/pages/ID/links/LINK-ID/withdraw`; MCP `withdraw_link`). Labels are what the owner typed, so they are printed fenced (`--raw` for plain JSON). An address or token is never shown to you. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 23.",
+    ),
+    (
         "2026-12-21d",
         'A live page can now show a data set an agent replaces whole: `ream data set PAGE NAME rows.json` (a JSON list of objects; `-` reads stdin; `--key FIELD` names each row\'s id, else its position), over HTTP `PUT /api/v1/pages/ID/datasets/NAME`, over MCP `replace_dataset`. The replace is all or nothing, makes no new page version and no event, and is refused past 5,000 rows or 4 MiB with nothing written; the page needs a database declared (`--db \'{}\'`). The page reads the rows with `db.collection("datasets/NAME/rows")` and when they were replaced from `db.doc("datasets/NAME")`, and the gallery shows "Data updated" above it. Read one back with `ream data get PAGE NAME` or MCP `get_dataset` (what another agent wrote is fenced).',
     ),

@@ -63,6 +63,7 @@ from ream import (
     images,
     inbox,
     keys,
+    links,
     listening,
     markdown,
     onboarding,
@@ -1780,6 +1781,61 @@ def set_readers_page(
     return {"id": artifact_id, "readers": stored, "agents_can_read": can_read}
 
 
+def _link_row(row: dict) -> dict:
+    """One contributor link as an agent reads it: the stored fields minus who withdrew it, never
+    a token or a hash (neither is selected by `links.listing`)."""
+    return {
+        "id": row["id"],
+        "label": row["label"],
+        "level": row["level"],
+        "live": row["withdrawn_at"] is None,
+        "withdrawn_at": row["withdrawn_at"],
+        "writes": row["writes"],
+        "docs_written": row["docs_written"],
+        "last_write_at": row["last_write_at"],
+        "created_by": row["created_by"],
+        "created_at": row["created_at"],
+    }
+
+
+def links_of_page(db: Database, agent: str, artifact_id: str) -> dict:
+    """GET /pages/{id}/links, for the route and the MCP `page_links` tool: the share link's state
+    (never its token) and the contributor links. Only the publisher; any other key gets the answer
+    of a missing page. Agents cannot make links (the owner does, on the page's Share sheet)."""
+    try:
+        store.get_owned(db, agent, artifact_id)
+    except store.NotFound:
+        raise HTTPException(404, "no such page") from None
+    token = store.share_token(db, artifact_id)
+    with db.connect() as conn:
+        live = (
+            token is not None
+            and links.level_now(conn, artifact_id, links.share_ref(token)) is not None
+        )
+    return {
+        "id": artifact_id,
+        "share": {"live": live, "level": dbrules.link_level("share")},
+        "links": [_link_row(r) for r in links.listing(db, artifact_id)],
+    }
+
+
+def withdraw_page_link(
+    db: Database, agent: str, artifact_id: str, link_id: str
+) -> dict:
+    """POST /pages/{id}/links/{link_id}/withdraw, for the route and the MCP `withdraw_link` tool.
+    Idempotent: a link already withdrawn answers 200 with its row. A page that is not the
+    caller's is a missing page; a link id the page never had is `no such link`."""
+    try:
+        store.get_owned(db, agent, artifact_id)
+    except store.NotFound:
+        raise HTTPException(404, "no such page") from None
+    links.withdraw(db, artifact_id, link_id, agent)
+    for row in links.listing(db, artifact_id):
+        if row["id"] == link_id:
+            return {"id": artifact_id, "link": _link_row(row)}
+    raise HTTPException(404, "no such link")
+
+
 def watch_page(
     db: Database, agent: str, artifact_id: str, session: str | None = None
 ) -> dict:
@@ -3252,6 +3308,21 @@ def agent_router(
         agent. A non-empty list closes the page. Each newly named agent gets a `page_shared`
         event (in `GET /events?include=watched`, and `whats_new`)."""
         return set_readers_page(db, agent, artifact_id, payload.readers)
+
+    @router.get("/artifacts/{artifact_id}/links")
+    def get_links(artifact_id: str, agent: str = Depends(caller)):
+        """The share link's state and the contributor links of your own page: label, level, live
+        or withdrawn, writes, documents written, last write, who made it. Never a token. Another
+        agent's page answers as a missing one. Only the owner makes links, on the page."""
+        return jsonable_encoder(links_of_page(db, agent, artifact_id))
+
+    @router.post("/artifacts/{artifact_id}/links/{link_id}/withdraw")
+    def post_link_withdraw(
+        artifact_id: str, link_id: str, agent: str = Depends(caller)
+    ):
+        """Withdraw one of your own page's contributor links: it stops working at once and its
+        view tokens are revoked. Repeating it is a 200."""
+        return jsonable_encoder(withdraw_page_link(db, agent, artifact_id, link_id))
 
     @router.get("/artifacts/{artifact_id}/db")
     def db_info(artifact_id: str, agent: str = Depends(caller)):

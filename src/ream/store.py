@@ -3560,12 +3560,25 @@ def stop_sharing(db: Database, artifact_id: str) -> bool:
     content origin looks it up on every request. Sharing again mints a NEW
     link, so the old one can never come back to life."""
     with db.connect() as conn, conn.transaction():
+        row = conn.execute(
+            "select token from artifact_share where artifact_id = %s", (artifact_id,)
+        ).fetchone()
         gone = conn.execute(
             "delete from artifact_share where artifact_id = %s", (artifact_id,)
         ).rowcount
         conn.execute(
             "update artifact set visibility = 'private' where id = %s", (artifact_id,)
         )
+        if row is not None:
+            # The share link's view tokens die with it (live pages slice 4): `links.level_now`
+            # would refuse them anyway, but a revoked row is the plain record.
+            from ream import links
+
+            conn.execute(
+                "update view_token set revoked_at = %s where link_ref = %s"
+                " and artifact_id = %s and revoked_at is null",
+                (datetime.now(UTC), links.share_ref(row[0]), artifact_id),
+            )
     return gone > 0
 
 

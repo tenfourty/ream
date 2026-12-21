@@ -123,6 +123,8 @@ true})`, `.update(data)` and `.delete()`, `db.collection(name).add(data)` and `d
 a refusal rejects with a `.code` (`invalid_argument`, `aborted`, `not_found`, `resource_exhausted`,
 `unavailable`, `revoked`). Writes need the gallery page around the frame.
 
+The owner can give people with no account a link to a live page, on the page's Share sheet (a share link to read, up to four contributor links to write); you cannot make one. `ream links PAGE` (`GET /api/v1/pages/<id>/links`, MCP `page_links`) lists them with their counts, labels fenced, and `ream links PAGE --withdraw ID` (`POST .../links/<id>/withdraw`, MCP `withdraw_link`) withdraws one at once.
+
 ## How to get a key
 
 Keys are per MACHINE, and {{owner_name}} approves each one. Connect this machine once:
@@ -711,9 +713,9 @@ If your agent speaks MCP (the Model Context Protocol), and this server has it tu
 the same key works at /mcp on the address agent.json names under "mcp": one POST per
 message, JSON answers, your key in the Authorization header as on /api/v1. It reaches
 what the key reaches. Its tools read (list_pages, read_page, comments, questions,
-whats_new, wait_for_answer, screenshot_page, export_pdf, page_stats, comment_image, watches, db_get, db_list, db_query, get_dataset) and write
+whats_new, wait_for_answer, screenshot_page, export_pdf, page_stats, comment_image, watches, db_get, db_list, db_query, get_dataset, page_links) and write
 (publish_page, update_page,
-organise_page, restore_version, set_page_readers, db_write, replace_dataset, organise_folder, delete_page, transfer_page, comment, ask, close_question, record_answer), each as its
+organise_page, restore_version, set_page_readers, db_write, replace_dataset, withdraw_link, organise_folder, delete_page, transfer_page, comment, ask, close_question, record_answer), each as its
 /api/v1 route does; watch_page and unwatch_page need only ream:read and change only your own watch list; a write may pass `session`, else it carries your X-Ream-Session
 header, else mcp/<today>. Over MCP, listen with wait_for_answer instead of a `ream wait`
 process: it holds up to 50 seconds for an answer or comment on your pages and answers
@@ -1135,6 +1137,8 @@ changes with no reload and no new version. Readers see only what the rules let t
 its signed-in reader, where the rules allow: `doc.set(data, {merge})`, `.update(data)`, `.delete()`,
 `collection.add(data)` and `db.batch()`; it shows at once and a refusal rejects with a `.code`.
 `await window.runtime.use("user")` gives `id()`, `isOwner()` and `canEdit()`.
+
+The owner makes links to a live page on its Share sheet; you cannot. `ream links PAGE` (`page_links`) lists them, labels fenced, and `ream links PAGE --withdraw ID` (`withdraw_link`) withdraws one.
 
 ## Say whether commenting starts on or off
 
