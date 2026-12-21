@@ -7,15 +7,15 @@ its person can read, `access.reads_sql`), and a page it cannot read answers `sto
 the same as one that does not exist. `fan_out` is the write side: called inside the transaction
 of a change (a version minted, a comment added), it writes each reading watcher an event of
 its own kind through `events.emit`, so the journal, the outbox and the after-commit sinks see it
-as they see any event. The two kinds are `watched_page_changed` and `watched_comment_added`
+as they see any event. The two kinds are `watched_page_changed`, `watched_comment_added` and `watched_data_changed`
 (`events.WATCHED_KINDS`): a feed shows them, and a waiter wakes on them, only for a caller that
 asks (`include_watched`).
 
 Who is skipped: the actor, the page's own agent (it hears through its own events), anyone who
 can no longer read the page (the watch stays and goes silent), and for a comment the agents that
-already receive it as `comment_added` (`skip`). `watched_page_changed` is coalesced: one per
+already receive it as `comment_added` (`skip`). `watched_page_changed` and `watched_data_changed` are coalesced: one per
 watcher and page every `WINDOW`, claimed with one conditional update of
-`page_watch.changed_notified_at`, so two changes racing each other announce once.
+`page_watch.changed_notified_at` or `data_notified_at`, so two changes racing each other announce once.
 
 A watch on a page the agent lost access to stays but drops out of `listing` and out of the cap,
 as if it were never there; deleting the page cascades the rows away. A rename merges them
@@ -209,13 +209,18 @@ def fan_out(
     skip: tuple[str, ...] = (),
     note: str = "",
     data: dict | None = None,
+    may_hear=None,
 ) -> list[events.Emission]:
     """Write one event of `kind` to each watcher of `page` who may hear it, on `conn` (the
     change's own transaction), and return the emissions for the caller to `fire()` after the
     commit. The watchers it walks are bounded by `PAGE_CAP`, so the transaction stays small.
     `page` is a row whose first three columns are id, title and agent (what
     `store._owned` returns). Never raises for a watcher it cannot place."""
-    if kind not in ("watched_page_changed", "watched_comment_added"):
+    if kind not in (
+        "watched_page_changed",
+        "watched_comment_added",
+        "watched_data_changed",
+    ):
         raise ValueError(f"not a watching kind: {kind!r}")
     artifact_id, title, owner = page[0], page[1], page[2]
     watchers = conn.execute(
@@ -231,12 +236,18 @@ def fan_out(
         # Read at the moment of the change, by the same rule `watch` used.
         if not _can_read(conn, watcher, artifact_id):
             continue
-        if kind == "watched_page_changed":
+        if may_hear is not None and not may_hear(watcher):
+            continue
+        column = {
+            "watched_page_changed": "changed_notified_at",
+            "watched_data_changed": "data_notified_at",
+        }.get(kind)
+        if column is not None:
             # One claim, atomic: the window opens for the one change that wins the update.
             claimed = conn.execute(
-                "update page_watch set changed_notified_at = %s"
+                f"update page_watch set {column} = %s"  # noqa: S608 -- `column` is one of two fixed names
                 " where agent = %s and artifact_id = %s"
-                " and (changed_notified_at is null or changed_notified_at <= %s)",
+                f" and ({column} is null or {column} <= %s)",
                 (now, watcher, artifact_id, now - WINDOW),
             ).rowcount
             if not claimed:

@@ -866,6 +866,7 @@ def test_the_new_kinds_are_registered_by_their_stored_names():
         "watched_comment_added",
         "page_shared",
         "page_readers_changed",
+        "watched_data_changed",
     )
     assert set(events.WATCHED_KINDS) <= set(events.KINDS)
 

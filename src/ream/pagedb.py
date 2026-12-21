@@ -644,18 +644,92 @@ def apply_at(
     gate,
     writer: str,
     limits: Limits | None = None,
+    emissions: list | None = None,
 ) -> dict:
     """`apply` for a writer that is not an agent key. `gate(conn)` returns `(rules, caller)` and is
     called under the page lock, so the person's level is the one in force when the write lands
     (it raises `NotFound`/`Forbidden` itself when that level is gone). `writer` is stored as
-    `page_doc.updated_by` and `page_doc_change.by`. The caps are `limits`'."""
+    `page_doc.updated_by` and `page_doc_change.by`. The caps are `limits`'.
+
+    A `person:` or `link:` writer also appends `page_data_changed` for the page's agent and
+    fans `watched_data_changed` out to its watchers, in this transaction (section 4 of the slice
+    3 design). The emissions go on `emissions` when the caller passes a list, for it to `fire()`
+    after its own commit; with none given, this call fires them once its own transaction ends."""
     if conn is None:
         with db.connect() as own:
             return apply_at(
-                db, own, artifact_id, ops, gate=gate, writer=writer, limits=limits
+                db,
+                own,
+                artifact_id,
+                ops,
+                gate=gate,
+                writer=writer,
+                limits=limits,
+                emissions=emissions,
             )
+    mine = emissions if emissions is not None else []
     with conn.transaction():
-        return _apply(conn, gate, writer, artifact_id, ops, limits)
+        out = _apply(conn, gate, writer, artifact_id, ops, limits, mine)
+    if emissions is None:
+        for emission in mine:
+            emission.fire()
+    return out
+
+
+NOTIFIED_WRITERS = ("person:", "link:")
+
+
+def _notify(
+    conn,
+    rules,
+    page: tuple,
+    writer: str,
+    seq: int,
+    paths: list[tuple[str, ...]],
+) -> list:
+    """`page_data_changed` for the page's agent and `watched_data_changed` for its watchers, for a
+    batch a reader wrote. `page` is (agent, title). Only paths the agent may read at its own level
+    count (rules met as the agent, who holds no `self`), none left means no event; a watcher hears
+    only when it may read one of them at `view`. No path and no body is in any field."""
+    from ream import events, watches
+
+    agent_caller = dbrules.Caller(level="admin")
+    count = sum(
+        1 for segs in paths if dbrules.allows(rules, segs, "read", agent_caller)
+    )
+    if not count:
+        return []
+    artifact_id = page[0]
+    noun = "document" if count == 1 else "documents"
+    data = {"seq": seq, "count": count, "by": writer}
+    out = [
+        events.emit(
+            conn,
+            events.Event(
+                kind="page_data_changed",
+                artifact_id=artifact_id,
+                agent=page[1],
+                actor=writer,
+                ref_id=str(seq),
+                summary=f"{writer} changed {count} {noun}: {page[2]}",
+                data=data,
+            ),
+        )
+    ]
+    view = dbrules.Caller(level="view")
+    out += watches.fan_out(
+        conn,
+        (artifact_id, page[2], page[1]),
+        "watched_data_changed",
+        actor=writer,
+        summary=f"{writer} changed {count} {noun}: {page[2]}",
+        ref_id=str(seq),
+        data=data,
+        may_hear=lambda _watcher: any(
+            dbrules.allows(rules, segs, "read", view) for segs in paths
+        ),
+    )
+    return out
 
 
 def _apply(
@@ -665,10 +739,11 @@ def _apply(
     artifact_id: str,
     ops: list[Op],
     limits: Limits | None = None,
+    emissions: list | None = None,
 ) -> dict:
     limits = _limits(limits)
     lock = (
-        "select 1 from artifact where id = %s and deleted_at is null"  # noqa: S608 -- clause from the db layer
+        "select agent, title from artifact where id = %s and deleted_at is null"  # noqa: S608 -- clause from the db layer
         + conn.for_update()
     )
     locked = conn.execute(
@@ -816,6 +891,15 @@ def _apply(
             "delete from page_doc_change where artifact_id = %s and seq <= %s",
             (artifact_id, seq - JOURNAL_KEEP),
         )
+        if emissions is not None and agent.startswith(NOTIFIED_WRITERS):
+            emissions += _notify(
+                conn,
+                rules,
+                (artifact_id, locked[0], locked[1]),
+                agent,
+                seq,
+                [op.segments for op, _new, _size in plan],
+            )
     results = []
     for op in ops:
         got = done.get(op.index)

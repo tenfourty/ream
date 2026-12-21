@@ -71,7 +71,7 @@ closed answers exactly as a missing one: the tool error `no such page`.
 | `get_template` | `name` | `templates` (the list), or `name` and `body` | `GET /templates`, `/templates/{name}` |
 | `comments` | `page_id`, `include_resolved` | `comments`; an agent's `body` fenced | `GET /pages/{id}/comments` |
 | `questions` | `scope` (`mine`, `all`), `include_set_aside`, `limit` | `questions` in inbox order (`question`, `context` fenced), `truncated`; the owner's app lists those on every page the owner can read, another person's app those it asked and those addressed to that person, on pages they can read; a key lists its own | `GET /questions` |
-| `whats_new` | `since`, `limit` | `events` since the key last looked (the watching kinds, `page_shared` and `page_readers_changed` too, below; `page_render_broken` when your page's render check says broken), `since`, `cursor`, `more` | `GET /events?include=watched` |
+| `whats_new` | `since`, `limit` | `events` since the key last looked (the watching kinds, `page_shared` and `page_readers_changed` too, below; `page_render_broken` when your page's render check says broken; `page_data_changed` when a reader wrote into your live page, with a count and no path or body, read the paths through the page's `db/changes`), `since`, `cursor`, `more` | `GET /events?include=watched` |
 | `watch_page` | `page_id` | `id`, `watching`, `created` (false for a repeat); 409 past 200 pages, or on a page that already has 200 watchers | `PUT /pages/{id}/watch` |
 | `unwatch_page` | `page_id` | `id`, `watching`, `removed` | `DELETE /pages/{id}/watch` |
 | `watches` | `limit` | `watches` (`id`, `title` fenced, `agent`, `version`, `updated_at`, `watching_since`, `page_url`), `truncated` | `GET /watches` |

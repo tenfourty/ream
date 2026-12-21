@@ -102,6 +102,10 @@ KINDS = (
     # them (`include_watched`). Stored names: never renamed.
     "watched_page_changed",
     "watched_comment_added",
+    # `watched_data_changed` (21 Dec 2026): a reader wrote documents into a live page the agent
+    # watches; same fields as `page_data_changed`, at most one per watcher and page every 10
+    # minutes, and only for a watcher that may read a written path at `view`. Opt-in like the rest.
+    "watched_data_changed",
     # Named readers (30 Nov 2026; `store.set_readers`). `page_shared`: written for an agent newly
     # named a reader of a page it does not own (ref_id none; the summary names the title and the
     # publisher, never the body); a name already granted hears nothing again, a removal tells
@@ -123,6 +127,13 @@ KINDS = (
     # resets). In a feed and waking a waiter by default: it is about the agent's own page.
     # Stored name: never renamed.
     "page_render_broken",
+    # A reader (`person:<id>`, later `link:<id>`) wrote documents into this agent's live page from
+    # the gallery (21 Dec 2026; `pagedb.apply_at`). One per batch, ref_id the batch's journal seq,
+    # the summary names the writer, a count and the title, never a path or a body (the agent reads
+    # those fenced through `GET /db/changes`); only paths the agent may read at its own level count,
+    # none left means no event. Never written for an agent's own writes. In a feed and waking a
+    # waiter by default, as `comment_added` does. Stored name: never renamed.
+    "page_data_changed",
 )
 
 # The kinds a caller sees only by asking (`include_watched`): the two watching kinds and the two
@@ -133,6 +144,7 @@ WATCHED_KINDS = (
     "watched_comment_added",
     "page_shared",
     "page_readers_changed",
+    "watched_data_changed",
 )
 
 # The other namespace (core-and-plugins design, 4.1): what the partner bridge carries.
