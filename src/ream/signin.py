@@ -19,6 +19,7 @@ new session token is minted at every callback and the one the request carried is
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import hmac
 import logging
@@ -121,7 +122,7 @@ def session_person(
     hashed = _hash(token)
     with db.connect() as conn:
         row = conn.execute(
-            "select p.id, p.name from person_session s join person p on p.id = s.person"
+            "select p.id, p.name, s.token_sha256 from person_session s join person p on p.id = s.person"
             " where s.token_sha256 = %s and s.expires_at > %s and p.disabled_at is null",
             (hashed, now),
         ).fetchone()
@@ -132,7 +133,19 @@ def session_person(
             " and (last_seen_at is null or last_seen_at < %s)",
             (now, hashed, now - TOUCH_EVERY),
         )
-    return people.person_from_row(row)
+    return dataclasses.replace(people.person_from_row(row), session=row[2])
+
+
+def session_owner(db: Database, token: str | None) -> str | None:
+    """The person id a session row belongs to, whatever its expiry (and whether or not the person
+    is disabled): sign-out must still revoke what an expired session's person holds."""
+    if not token:
+        return None
+    with db.connect() as conn:
+        row = conn.execute(
+            "select person from person_session where token_sha256 = %s", (_hash(token),)
+        ).fetchone()
+    return row[0] if row else None
 
 
 def end_session(db: Database, token: str | None) -> None:
@@ -286,13 +299,21 @@ def sign_out(db: Database, request: Request) -> Response:
     """End the request's session and say so (200, not a redirect: the CSP's `form-action 'self'`
     blocks a redirect out of a form post, and a redirect to sign in would leave for the provider)."""
     token = request.cookies.get(SESSION_COOKIE)
-    who = session_person(db, token, datetime.now(UTC))
+    who = session_owner(db, token)
     # The order closes a window: with the session gone nothing mints a new pass, with the passes
     # spent nothing mints a new view token, and only then are the tokens revoked (live pages slice 2).
+    # The sign-out time goes first: a pass spent or a token minted from a pass older than it is refused
+    # inside its own statement or transaction (`frame_pass.spend`, `viewtoken.mint_from_pass`).
+    if who is not None:
+        with db.connect() as conn:
+            conn.execute(
+                "update person set signed_out_at = %s where id = %s",
+                (datetime.now(UTC), who),
+            )
     end_session(db, token)
     if who is not None:
-        frame_pass.expire_person(db, who.id)
-        viewtoken.revoke_person(db, who.id)
+        frame_pass.expire_person(db, who)
+        viewtoken.revoke_person(db, who)
     out = _page(
         "Signed out",
         '<p>You are signed out.</p><p><a href="/signin">Sign in again</a></p>',

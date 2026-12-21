@@ -31,6 +31,9 @@ class Person:
     id: str
     name: str
     is_owner: bool
+    # The hash of the session the request came in on (sign-in on), so a mint can refuse when it
+    # ended meanwhile (`frame_pass.mint(session=)`); None with sign-in off.
+    session: str | None = None
 
 
 def _person(row) -> Person:

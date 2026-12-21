@@ -78,7 +78,13 @@ def mint_from_pass(db: Database, spent: frame_pass.Spent | None) -> Minted | Non
     ):
         return None
     now = datetime.now(UTC)
-    with db.connect() as conn:
+    with db.connect() as conn, conn.transaction():
+        # a person who signed out after the pass was minted gets no token (the check holds the
+        # person's row lock until this insert commits, so a sign-out's revoke then finds it)
+        if spent.created_at is not None and frame_pass.signed_out_since(
+            conn, spent.person, spent.created_at
+        ):
+            return None
         found = _level(conn, spent.person, spent.artifact_id)
         if found is None:
             return None

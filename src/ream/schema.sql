@@ -1650,4 +1650,7 @@ create table if not exists view_token (
     revoked_at   timestamptz
 );
 create index if not exists view_token_person on view_token (person);
+-- When the person last signed out: a pass minted, or a view token minted from a pass, before it is
+-- refused (`frame_pass.spend`, `viewtoken.mint_from_pass`), whatever was in flight at the sign-out.
+alter table person add column if not exists signed_out_at timestamptz;
 create index if not exists page_doc_version on page_doc (artifact_id, version);

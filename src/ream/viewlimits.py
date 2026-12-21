@@ -15,6 +15,8 @@ import time
 from collections.abc import Callable
 
 CALLS_PER_MINUTE = 240
+# Renewal passes the gallery mints for one (person, page): a page script can ask for one per message.
+PASSES_PER_MINUTE = 6
 MAX_HOLDS_PER_PAGE = 4
 MAX_HOLDS_PER_PERSON = 16
 WINDOW_SECONDS = 60.0
@@ -47,13 +49,13 @@ def reset() -> None:
         _person.clear()
 
 
-def hit(token_key: str) -> float:
+def hit(token_key: str, limit: int = CALLS_PER_MINUTE) -> float:
     """Count one call. 0.0 when it is allowed, else the seconds until a call would be (the
     refused call is not counted)."""
     now = _clock()
     with _lock:
         recent = [t for t in _calls.pop(token_key, []) if now - t < WINDOW_SECONDS]
-        if len(recent) >= CALLS_PER_MINUTE:
+        if len(recent) >= limit:
             wait = WINDOW_SECONDS - (now - recent[0])
             _calls[token_key] = recent
             return max(wait, 1.0)
@@ -64,6 +66,11 @@ def hit(token_key: str) -> float:
         while len(_calls) > MAX_TRACKED:
             _calls.pop(next(iter(_calls)))
         return 0.0
+
+
+def hit_pass(person: str, artifact_id: str) -> float:
+    """Count one renewal pass for this (person, page); 0.0 when allowed, else seconds to wait."""
+    return hit("pass:" + key(person, artifact_id), PASSES_PER_MINUTE)
 
 
 def try_hold(page_key: str, person: str) -> str:

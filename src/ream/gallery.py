@@ -59,6 +59,7 @@ from ream import (
     mcp_apps,
     oauth,
     packing,
+    pagedb,
     pagediff,
     pagetheme,
     pageviews,
@@ -76,6 +77,7 @@ from ream import (
     textvars,
     theme,
     thumbs,
+    viewlimits,
     walltile,
 )
 from ream import text as text_module
@@ -1512,11 +1514,20 @@ function renew(){
 // The frame's runtime asks for a fresh LIVE pass to renew its view token (live pages slice 2):
 // a bare pass, posted back to the content origin the frame already has, never to the frame's
 // own say-so (only `iframe.contentWindow` from `contentOrigin` is believed, above).
+// A page script can send the message as often as it likes, so: only a frame the server marked as
+// showing the live page (data-runtime), one request at a time, and at most 3 a minute.
+var passBusy=false,passTimes=[];
 function viewPass(){
+  if(passBusy||iframe.getAttribute("data-runtime")!=="1")return;
+  var now=Date.now();
+  passTimes=passTimes.filter(function(t){return now-t<60000});
+  if(passTimes.length>=3)return;
+  passTimes.push(now);passBusy=true;
   window.fetch(location.pathname+"/view-pass",{method:"POST",credentials:"same-origin"})
     .then(function(r){return r.ok?r.json():null})
     .then(function(d){if(d&&typeof d.pass==="string"&&iframe.contentWindow)iframe.contentWindow.postMessage({type:"artifact-view-pass",pass:d.pass},contentOrigin)})
-    .catch(function(){});
+    .catch(function(){})
+    .then(function(){passBusy=false});
 }
 window.addEventListener("message",function(event){
   try{
@@ -8584,6 +8595,15 @@ def gallery_router(db: Database) -> APIRouter:
         # the CONTENT app's Referrer-Policy: no-referrer keeps it out of a Referer; spent on
         # first load, it is worthless afterwards anyway. The response is no-store (below):
         # an HTML page carrying a single-use pass must never be replayed from a cache.
+        # The frame shows the LIVE page (no version, no changes view) only then does it carry the
+        # runtime marker gallery.js needs before it answers a renewal: a page script cannot get a
+        # live pass out of a frame that is showing a round, `?marks=` or an older version.
+        runtime_marker = (
+            ' data-runtime="1"'
+            if (seen_version[0] if seen_version else None) is None
+            and changes_from is None
+            else ""
+        )
         src = escape(
             content_url(
                 artifact_id,
@@ -8593,6 +8613,7 @@ def gallery_router(db: Database) -> APIRouter:
                     version=seen_version[0] if seen_version else None,
                     changes_from=changes_from,
                     person=person.id,
+                    session=person.session,
                 ),
             )
         )
@@ -8652,6 +8673,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # with what the server says is current and offers the new one
                 # rather than swapping it (homelab-ij8.74, his own ruling).
                 f' data-version="{int(row[5])}" data-csig="{csig}"><iframe id="artifact-frame"'
+                f"{runtime_marker}"
                 f' src="{src}" sandbox="{sandbox}" title="{escape(row[0])}"></iframe></div>'
                 f"{f'''<div class="col">{settled_below}</div>''' if settled_below else ''}"
                 # No Submit bar on a page that is archived or binned: nothing there can
@@ -9517,6 +9539,7 @@ def gallery_router(db: Database) -> APIRouter:
                             version=pinned,
                             changes_from=changes_from,
                             person=person.id,
+                            session=person.session,
                         ),
                     )
                 }
@@ -9543,8 +9566,22 @@ def gallery_router(db: Database) -> APIRouter:
         if row is None:
             raise HTTPException(404, "no such page")
         access.require_page_read(db, person, artifact_id)
+        # Only a page that declares a database has a runtime to renew for; anything else is a
+        # script asking for passes it can never use.
+        with db.connect() as conn:
+            declared = pagedb.rules_in_force(conn, artifact_id) is not None
+        if not declared:
+            raise HTTPException(404, "no such page")
+        wait = viewlimits.hit_pass(person.id, artifact_id)
+        if wait:
+            raise HTTPException(
+                429, "too many renewals", headers={"Retry-After": str(int(wait) + 1)}
+            )
+        minted = frame_pass.mint(
+            db, artifact_id, person=person.id, session=person.session
+        )
         return Response(
-            json.dumps({"pass": frame_pass.mint(db, artifact_id, person=person.id)}),
+            json.dumps({"pass": minted}),
             media_type="application/json",
             headers={**gallery_headers(), "cache-control": "no-store"},
         )

@@ -731,6 +731,13 @@ def _people_slice_3(conn) -> None:
 
 # Step 1 is `schema_sqlite.sql`, run whole on a fresh file. Every later change is
 # a numbered step here, run statement by statement, never an edit to that file.
+def _add_column_once(conn, table: str, column: str, kind: str) -> None:
+    """`alter table add column` for a step that may run twice over a finished schema."""
+    have = {row[1] for row in conn.execute(f"pragma table_info({table})").fetchall()}
+    if column not in have:
+        conn.execute(f"alter table {table} add column {column} {kind}")
+
+
 _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
     # 21 Oct 2026: the session label an agent's comment was written under.
     2: ("alter table comment add column session text",),
@@ -1392,6 +1399,8 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " revoked_at timestamptz)"
         ),
         "create index if not exists view_token_person on view_token (person)",
+        # when the person last signed out (frame_pass.spend, viewtoken.mint_from_pass)
+        lambda conn: _add_column_once(conn, "person", "signed_out_at", "timestamptz"),
         # the pruned-gap check and the snapshot cursor's fallback read page_doc by version
         "create index if not exists page_doc_version on page_doc (artifact_id, version)",
     ),

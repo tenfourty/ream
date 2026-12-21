@@ -119,6 +119,8 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   if (media !== null) {
     win.matchMedia = (q) => { queried.push(q); return { matches: typeof media === "function" ? media(q) : media }; };
   }
+  const fetches = [];
+  win.fetch = (u, o) => { fetches.push([u, o]); return Promise.resolve({ ok: true, json: () => ({ pass: "p" }) }); };
   const history = {
     replaceState() { dlg.replaced++; },
     pushState() { dlg.pushed++; },
@@ -135,7 +137,7 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   const send = (e) => listeners.forEach((fn) => fn(e));
   const fire = (t, e) => (docListeners[t] || []).forEach((fn) => fn(e));
   const resize = (h) => { win.innerHeight = h; resizers.forEach((fn) => fn({})); };
-  return { iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, doc };
+  return { fetches, iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, doc };
 }
 
 const good = (over = {}) => ({
@@ -591,6 +593,25 @@ navigatorStub = {};
   // No frame window yet (or none at all): nothing is thrown and nothing is sent.
   const g = build(1280, { noWindow: true });
   ok(g.hellos.length === 0, "no contentWindow: no hello, no throw");
+}
+
+// view-pass renewal (live pages slice 2): only a frame the server marked as showing the live
+// page, one in flight, at most 3 a minute -- a page script can send the message as often as it likes
+{
+  const renew = (g) => g.send(good({ source: g.iframe.contentWindow, data: { type: "artifact-view-renew" } }));
+  const g = build();
+  renew(g);
+  ok(g.fetches.length === 0, "no renewal for a frame without the runtime marker (round, marks, older version)");
+  const m = build();
+  m.iframe.setAttribute("data-runtime", "1");
+  renew(m); renew(m);
+  ok(m.fetches.length === 1, "one renewal in flight at a time");
+  await new Promise((r) => setTimeout(r, 0));
+  ok(m.posted.length === 1 && m.posted[0][0].type === "artifact-view-pass", "the pass goes back to the frame");
+  renew(m); await new Promise((r) => setTimeout(r, 0));
+  renew(m); await new Promise((r) => setTimeout(r, 0));
+  renew(m); await new Promise((r) => setTimeout(r, 0));
+  ok(m.fetches.length === 3, "at most 3 renewals in a minute");
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);
