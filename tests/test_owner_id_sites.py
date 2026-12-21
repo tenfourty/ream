@@ -92,6 +92,8 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("serve.py", "app_from_env"): (SEED, 1),
     # The token's level: the owner's person gets `owner`, any other reader `view`.
     ("viewtoken.py", "_level"): (REQUEST, 1),
+    # The runtime's `use("user").isOwner()`: the person the live pass was minted for.
+    ("content.py", "_runtime_config"): (REQUEST, 1),
 }
 
 

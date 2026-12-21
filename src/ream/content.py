@@ -31,6 +31,7 @@ from ream import (
     pageframe,
     pagetheme,
     pageviews,
+    settings,
     stamp,
     store,
     templates,
@@ -74,7 +75,125 @@ SHIM = "<script>window.claude={use:async(n)=>null};</script>"  # replaced in Tas
 # contract does `const db = await window.claude.use("db")` and branches on null,
 # so removing window.claude entirely makes that page throw a TypeError instead
 # of degrading. Serve the null shim there and let the page render read-only.
-INERT_SHIM = "<script>window.claude={use:async(n)=>null};window.storage=null;</script>"
+INERT_SHIM = (
+    "<script>window.claude={use:async(n)=>null};window.storage=null;"
+    "window.runtime={use:async()=>null};</script>"
+)
+
+# The changes view is served with the live headers but is not live for the runtime: no token.
+NULL_RUNTIME = "<script>window.runtime={use:async()=>null};</script>"
+
+# THE LIVE PAGE'S RUNTIME (live pages slice 2; spec `2026-12-21-live-pages-slice2-design.md`,
+# "The runtime shim"). A constant: the per-view values (token, gallery origin, person) arrive as
+# the one argument `C`, spliced by `runtime_shim` through `_script_json`. `window.claude` is
+# the separate null stub and is not touched. Kept under `RUNTIME_MAX_BYTES`
+# (`tests/test_runtime_shim.py`). The token lives only in this closure and travels only in an
+# `Authorization` header, never in a URL.
+RUNTIME_MAX_BYTES = 6500
+RUNTIME_JS = r"""var D=document,tok=C.t,rv=null,rs=0,rc=null,cur=null,gen=0,on=0,ctl=null,rn=null,lr=0,subs=[],M={fromCache:false,hasPendingWrites:false};
+function E(c,m){var e=new Error(m||c);e.code=c;return e}
+function nap(ms){return new Promise(function(f){setTimeout(f,ms)})}
+function cp(v){return v===undefined?v:JSON.parse(JSON.stringify(v))}
+function enc(s){return encodeURIComponent(s)}
+function stop(){gen++;on=0;if(ctl)try{ctl.abort()}catch(e){}}
+function fail(c){var l=subs;subs=[];stop();l.forEach(function(L){L.x=1;clearTimeout(L.t);if(L.eb)try{L.eb(E(c))}catch(e){}})}
+function renew(){
+if(rn)return rn;
+if(Date.now()-lr<5000){fail("revoked");return Promise.reject(E("revoked"))}
+lr=Date.now();
+rn=new Promise(function(ok,no){
+var t=setTimeout(function(){end(0)},10000);
+function on_(e){var d=e.data;if(e.source===parent&&e.origin===C.g&&d&&d.type==="artifact-view-pass"&&typeof d.pass==="string")end(d.pass)}
+function bad(){rn=null;fail("revoked");no(E("revoked"))}
+function end(p){clearTimeout(t);removeEventListener("message",on_);
+if(!p)return bad();
+fetch("/_db/token",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pass:p})})
+.then(function(r){return r.ok?r.json():Promise.reject()})
+.then(function(j){tok=j.token;rn=null;ok()},bad)}
+addEventListener("message",on_);
+try{parent.postMessage({type:"artifact-view-renew"},C.g)}catch(e){end(0)}
+});
+return rn}
+async function api(u,again){
+var r,j={};
+try{r=await fetch(u,{headers:{authorization:"Bearer "+tok}})}catch(e){throw E("unavailable")}
+if(r.status===401&&!again){await renew();return api(u,1)}
+try{j=await r.json()}catch(e){}
+if(!r.ok){var e=E(r.status===429?"resource_exhausted":r.status===401?"revoked":j.code||"unavailable");e.wait=+r.headers.get("retry-after")||1;throw e}
+if(rv===null||rs)rv=j.rv;
+return j}
+function got(j){if(rs)rc=rc===null?j.cursor:Math.min(rc,j.cursor);else if(cur===null)cur=j.cursor}
+function ds(id,ex,d){return{id:id,exists:ex,data:function(){return ex?cp(d):undefined},metadata:M}}
+function qs(items){var docs=items.map(function(i){return ds(i.path.split("/").pop(),true,i.data)});
+return{docs:docs,size:docs.length,empty:!docs.length,metadata:M,forEach:function(f){docs.forEach(f)}}}
+async function refetch(L,first){
+try{
+var j=await api(L.u());
+if(L.x)return;
+got(j);L.fill(j)
+}catch(e){
+if(L.x)return;
+if(e.code==="resource_exhausted"){await nap(e.wait*1000);return refetch(L,first)}
+L.x=1;subs=subs.filter(function(s){return s!==L});
+if(L.eb)try{L.eb(e)}catch(z){}
+return}
+if(first)kick()}
+function kick(){if(on||!subs.length||cur===null||D.hidden)return;on=1;loop(++gen)}
+async function all(){
+rs=1;rc=null;
+await Promise.all(subs.slice().map(function(L){return refetch(L)}));
+rs=0;if(rc!==null)cur=rc}
+async function loop(g){
+while(g===gen){
+var r,j;
+try{
+ctl=new AbortController();
+r=await fetch("/_db/live?wait=25&cursor="+cur+(rv===null?"":"&rv="+rv),{headers:{authorization:"Bearer "+tok},signal:ctl.signal});
+if(g!==gen)return;
+if(r.status===401){await renew();continue}
+if(r.status===429){await nap((+r.headers.get("retry-after")||1)*1000);continue}
+if(!r.ok)throw 0;
+j=await r.json()
+}catch(e){if(g!==gen)return;await nap(3000);continue}
+if(g!==gen)return;
+if(j.reset){await all();continue}
+(j.changes||[]).forEach(function(c){
+var par=c.path.split("/").slice(0,-1).join("/");
+subs.slice().forEach(function(L){
+if(L.x)return;
+if(L.p===c.path){if(c.version>L.ver){L.ver=c.version;L.cb(ds(c.path.split("/").pop(),c.exists,c.data))}}
+else if(L.c!==undefined&&L.c===par){clearTimeout(L.t);L.t=setTimeout(function(){refetch(L)},300)}
+})});
+cur=j.cursor}}
+function sub(L,cb,eb){
+if(subs.length>=64){var e=E("resource_exhausted","too many listeners");setTimeout(function(){if(eb)eb(e)});return function(){}}
+L.cb=cb;L.eb=eb;L.ver=0;subs.push(L);refetch(L,1);
+return function(){L.x=1;clearTimeout(L.t);var i=subs.indexOf(L);if(i>=0)subs.splice(i,1);if(!subs.length)stop()}}
+function doc(p){
+return{get:function(){return api("/_db/doc?path="+enc(p)).then(function(j){return ds(p.split("/").pop(),j.exists,j.data)})},
+onSnapshot:function(cb,eb){return sub({p:p,u:function(){return"/_db/doc?path="+enc(p)},
+fill:function(j){this.ver=j.exists?j.version:j.cursor;this.cb(ds(p.split("/").pop(),j.exists,j.data))}},cb,eb)}}}
+function query(c,w,o,l){
+var q={
+where:function(f,op,v){return query(c,w.concat([[f,op,v]]),o,l)},
+orderBy:function(f,d){return query(c,w,(d==="desc"?"-":"")+f,l)},
+limit:function(n){return query(c,w,o,n)},
+doc:function(id){return doc(c+"/"+id)}};
+function u(){return"/_db/query?c="+enc(c)+(w.length?"&where="+enc(JSON.stringify(w)):"")+(o?"&order="+enc(o):"")+(l?"&limit="+l:"")}
+q.get=function(){return api(u()).then(function(j){return qs(j.items)})};
+q.onSnapshot=function(cb,eb){return sub({c:c,u:u,fill:function(j){this.cb(qs(j.items))}},cb,eb)};
+return q}
+var db={doc:doc,collection:function(c){return query(c,[],"",0)}};
+var U=C.user,user=U&&{id:function(){return U.id},isOwner:function(){return !!U.owner},canEdit:function(){return false},can:function(){return false}};
+D.addEventListener("visibilitychange",function(){if(D.hidden)stop();else kick()});
+window.runtime={use:async function(n){return n==="db"&&tok?db:n==="user"&&user?user:null}}"""
+
+
+def runtime_shim(cfg: dict) -> str:
+    """The runtime script for a live page: `cfg` is `{t?, g, user?: {id, owner}}`, `t` only when
+    a view token was minted. Not for an inert page, which gets `INERT_SHIM`'s null runtime."""
+    return f"<script>(function(C){{{RUNTIME_JS}}})({_script_json(cfg)});</script>"
+
 
 # THE CHANGES VIEW'S STYLES (page review step 4). Beside the mark styles
 # (`ar-mark-style`, added by the viewer script once marks arrive), but a plain
@@ -900,6 +1019,17 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
     )
 
 
+def _runtime_config(spent: frame_pass.Spent, minted: viewtoken.Minted | None) -> dict:
+    """What the runtime is told: the gallery's origin (where it asks for a fresh pass), the view
+    token when one was minted, and the person the pass was minted for."""
+    cfg: dict = {"g": gallery_origin()}
+    if minted is not None:
+        cfg["t"] = minted.token
+    if spent.person:
+        cfg["user"] = {"id": spent.person, "owner": spent.person == settings.owner_id()}
+    return cfg
+
+
 def _script_json(value: object) -> str:
     """JSON that is safe to splice into an inline `<script>`.
 
@@ -1151,7 +1281,21 @@ def create_content_app(db: Database) -> FastAPI:
                 slot
                 for slot, _line in decisions.unresolved_slots(db, artifact_id, body)
             ]
-            shim = SHIM + _viewer_report(missing) + diff_style
+            # THE RUNTIME (live pages slice 2): a view token only for a live pass with a person,
+            # on a page with a database that person may read (`viewtoken.mint_from_pass` says
+            # which); `window.runtime.use("db")` is null without one.
+            shim = (
+                SHIM
+                + (
+                    NULL_RUNTIME
+                    if spent.changes_from is not None
+                    else runtime_shim(
+                        _runtime_config(spent, viewtoken.mint_from_pass(db, spent))
+                    )
+                )
+                + _viewer_report(missing)
+                + diff_style
+            )
         else:
             shim = INERT_SHIM + diff_style
         # THE READER'S CHOICE OF LIGHT OR DARK (`pagetheme.py`): the pass names the person, the
