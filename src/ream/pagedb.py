@@ -379,14 +379,19 @@ def _caller(level: str, as_: str | None, op: int | None = None) -> dbrules.Calle
         raise BadOps(op, "as is one of view, interact, admin") from None
 
 
-def _gate(conn, agent: str, artifact_id: str, as_: str | None):
-    """(rules, caller) for a call, or `NotFound`: a page the agent cannot see, one with no
-    declaration and a missing one are the same answer."""
-    held = held_level(conn, artifact_id, agent)
+def gate_level(conn, artifact_id: str, held: str | None, as_: str | None):
+    """(rules, caller) for a level already worked out, or `NotFound`: no level, no declaration
+    and a missing page are the same answer. The gallery's viewers come in here with their own
+    level; an agent goes through `_gate`."""
     rules = None if held is None else rules_in_force(conn, artifact_id)
     if held is None or rules is None:
         raise NotFound()
     return rules, _caller(held, as_)
+
+
+def _gate(conn, agent: str, artifact_id: str, as_: str | None):
+    """(rules, caller) for an agent's call, or `NotFound`."""
+    return gate_level(conn, artifact_id, held_level(conn, artifact_id, agent), as_)
 
 
 # --- the scan ---------------------------------------------------------------------------------
@@ -766,6 +771,22 @@ def _doc(row: tuple) -> dict:
     }
 
 
+def get_at(
+    conn, rules, caller: dbrules.Caller, artifact_id: str, path: str
+) -> dict | None:
+    """One document, or None: a document that does not exist and one the caller may not read
+    are one answer. `BadOps` for a malformed path."""
+    segs = _segments(path, None, want_even=True)
+    if not dbrules.allows(rules, segs, "read", caller):
+        return None
+    row = conn.execute(
+        "select path, body, version, updated_at, updated_by from page_doc"
+        " where artifact_id = %s and path = %s",
+        (artifact_id, "/".join(segs)),
+    ).fetchone()
+    return None if row is None else _doc(row)
+
+
 def get(
     db: Database, agent: str, artifact_id: str, path: str, as_: str | None
 ) -> dict | None:
@@ -777,15 +798,81 @@ def get(
             rules, caller = _gate(conn, agent, artifact_id, as_)
         except NotFound:
             return None
-        segs = _segments(path, None, want_even=True)
-        if not dbrules.allows(rules, segs, "read", caller):
-            return None
-        row = conn.execute(
-            "select path, body, version, updated_at, updated_by from page_doc"
-            " where artifact_id = %s and path = %s",
-            (artifact_id, "/".join(segs)),
-        ).fetchone()
-    return None if row is None else _doc(row)
+        return get_at(conn, rules, caller, artifact_id, path)
+
+
+def query_at(
+    conn,
+    rules,
+    caller: dbrules.Caller,
+    artifact_id: str,
+    collection: str,
+    where: object = None,
+    order: object = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+) -> dict:
+    """One page of a collection's documents the caller may read, in path order or by `order`,
+    filtered by `where` (`dbquery`). `dbquery.QueryError` for a bad filter, order or cursor,
+    `BadOps` for a bad path or limit."""
+    segs = _segments(collection, None, want_even=False)
+    name = "/".join(segs)
+    if limit is None:
+        limit = DEFAULT_LIMIT
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not (1 <= limit <= MAX_LIMIT)
+    ):
+        raise BadOps(None, f"limit is a whole number from 1 to {MAX_LIMIT}")
+    query = dbquery.Query(
+        filters=dbquery.parse_filters(where or []),
+        order=dbquery.parse_order(order) if order else None,
+    )
+    after = None if cursor is None else dbquery.decode_cursor(cursor, query, name)
+    meta: dict[str, tuple] = {}
+
+    def rows() -> Iterator[tuple[str, dict]]:
+        last = ""
+        while True:
+            chunk = conn.execute(
+                "select path, body, version, updated_at, updated_by from page_doc"
+                " where artifact_id = %s and collection = %s and path > %s"
+                " order by path limit %s",
+                (artifact_id, name, last, _CHUNK),
+            ).fetchall()
+            for row in chunk:
+                last = row[0]
+                if dbrules.allows(rules, tuple(row[0].split("/")), "read", caller):
+                    meta[row[0]] = row
+                    yield row[0], json.loads(row[1])
+            if len(chunk) < _CHUNK:
+                return
+
+    items, next_after = dbquery.select(rows(), query, limit, after)
+    # Stop adding documents once the body would pass MAX_LIST_BYTES; always keep one, and
+    # the cursor then points after the last kept one.
+    out: list[dict] = []
+    size = 0
+    for path, _ in items:
+        doc = _doc(meta[path])
+        size += len(json.dumps(doc, separators=(",", ":"))) + 1
+        if out and size > MAX_LIST_BYTES:
+            kept = items[len(out) - 1]
+            next_after = (
+                kept[0]
+                if query.order is None
+                else [dbquery._lookup(kept[1], query.order.field), kept[0]]
+            )
+            break
+        out.append(doc)
+    return {
+        "collection": name,
+        "items": out,
+        "next": None
+        if next_after is None
+        else dbquery.encode_cursor(next_after, query, name),
+    }
 
 
 def list_or_query(
@@ -799,72 +886,123 @@ def list_or_query(
     limit: int | None = None,
     cursor: str | None = None,
 ) -> dict | None:
-    """One page of a collection's documents the caller may read, in path order or by `order`,
-    filtered by `where` (`dbquery`). None when the page is not there for the caller.
-    `dbquery.QueryError` for a bad filter, order or cursor, `BadOps` for a bad path, `as` or limit."""
+    """`query_at` for an agent. None when the page is not there for the caller."""
     with db.connect() as conn:
         try:
             rules, caller = _gate(conn, agent, artifact_id, as_)
         except NotFound:
             return None
-        segs = _segments(collection, None, want_even=False)
-        name = "/".join(segs)
-        if limit is None:
-            limit = DEFAULT_LIMIT
-        if (
-            isinstance(limit, bool)
-            or not isinstance(limit, int)
-            or not (1 <= limit <= MAX_LIMIT)
-        ):
-            raise BadOps(None, f"limit is a whole number from 1 to {MAX_LIMIT}")
-        query = dbquery.Query(
-            filters=dbquery.parse_filters(where or []),
-            order=dbquery.parse_order(order) if order else None,
+        return query_at(
+            conn, rules, caller, artifact_id, collection, where, order, limit, cursor
         )
-        after = None if cursor is None else dbquery.decode_cursor(cursor, query, name)
-        meta: dict[str, tuple] = {}
 
-        def rows() -> Iterator[tuple[str, dict]]:
-            last = ""
-            while True:
-                chunk = conn.execute(
-                    "select path, body, version, updated_at, updated_by from page_doc"
-                    " where artifact_id = %s and collection = %s and path > %s"
-                    " order by path limit %s",
-                    (artifact_id, name, last, _CHUNK),
-                ).fetchall()
-                for row in chunk:
-                    last = row[0]
-                    if dbrules.allows(rules, tuple(row[0].split("/")), "read", caller):
-                        meta[row[0]] = row
-                        yield row[0], json.loads(row[1])
-                if len(chunk) < _CHUNK:
-                    return
 
-        items, next_after = dbquery.select(rows(), query, limit, after)
-        # Stop adding documents once the body would pass MAX_LIST_BYTES; always keep one, and
-        # the cursor then points after the last kept one.
-        out: list[dict] = []
-        size = 0
-        for path, _ in items:
-            doc = _doc(meta[path])
-            size += len(json.dumps(doc, separators=(",", ":"))) + 1
-            if out and size > MAX_LIST_BYTES:
-                kept = items[len(out) - 1]
-                next_after = (
-                    kept[0]
-                    if query.order is None
-                    else [dbquery._lookup(kept[1], query.order.field), kept[0]]
-                )
-                break
-            out.append(doc)
-    return {
-        "collection": name,
-        "items": out,
-        "next": None
-        if next_after is None
-        else dbquery.encode_cursor(next_after, query, name),
-    }
+# --- the journal, read for a viewer -------------------------------------------------------------
+
+CHANGES_MAX_ROWS = 5000
+CHANGES_MAX_BYTES = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Changes:
+    items: list[dict]
+    cursor: int
+    scanned_to: int
+    reset: bool
+
+
+def _journal_bounds(conn, artifact_id: str) -> tuple[int, int]:
+    """(min seq, max seq) of the page's journal, (0, 0) when empty."""
+    row = conn.execute(
+        "select coalesce(min(seq), 0), coalesce(max(seq), 0) from page_doc_change"
+        " where artifact_id = %s",
+        (artifact_id,),
+    ).fetchone()
+    return int(row[0]), int(row[1])
+
+
+def _visible(rules, caller: dbrules.Caller, path: str) -> bool:
+    return dbrules.allows(rules, tuple(path.split("/")), "read", caller)
+
+
+def snapshot_cursor(conn, artifact_id: str, rules, caller: dbrules.Caller) -> int:
+    """The cursor to pair with documents read AFTER this call: the newest journal seq the caller
+    may read at or below the head read here (none: `min(seq) - 1`, or 0). Reading the head first
+    means a write that lands between this and the document reads has a higher seq than the
+    cursor, so `changes_since` delivers it (a repeat is harmless: versions only go up)."""
+    lo, head = _journal_bounds(conn, artifact_id)
+    if head == 0:
+        return 0
+    last = lo - 1
+    lower = 0
+    while lower < head:
+        rows = conn.execute(
+            "select seq, path from page_doc_change where artifact_id = %s"
+            " and seq > %s and seq <= %s order by seq limit %s",
+            (artifact_id, lower, head, _CHUNK),
+        ).fetchall()
+        if not rows:
+            break
+        for seq, path in rows:
+            if _visible(rules, caller, path):
+                last = seq
+        lower = rows[-1][0]
+    return max(last, 0)
+
+
+def changes_since(
+    conn,
+    artifact_id: str,
+    rules,
+    caller: dbrules.Caller,
+    cursor: int,
+    *,
+    scanned_from: int | None = None,
+    max_rows: int = CHANGES_MAX_ROWS,
+    max_bytes: int = CHANGES_MAX_BYTES,
+) -> Changes:
+    """What the caller may read that changed after `cursor`. `reset` when the journal was
+    pruned past the cursor or the cursor is past the head. The answer's `cursor` is the seq of
+    the last visible row included, so it never moves for a write the caller may not read;
+    `scanned_to` is how far the journal was looked at (a caller holding a read may pass it back
+    as `scanned_from` to skip rows already judged invisible)."""
+    lo, head = _journal_bounds(conn, artifact_id)
+    if cursor > head or (lo > cursor + 1 and head > 0):
+        return Changes([], cursor, cursor, True)
+    start = max(cursor, scanned_from or 0)
+    rows = conn.execute(
+        "select seq, path, deleted from page_doc_change where artifact_id = %s"
+        " and seq > %s order by seq limit %s",
+        (artifact_id, start, max_rows),
+    ).fetchall()
+    scanned_to = rows[-1][0] if rows else start
+    newest: dict[str, tuple[int, bool]] = {}
+    for seq, path, deleted in rows:
+        if _visible(rules, caller, path):
+            newest.pop(path, None)
+            newest[path] = (seq, bool(deleted))
+    ordered = sorted(newest.items(), key=lambda kv: kv[1][0])
+    items: list[dict] = []
+    size = 0
+    last_seq = cursor
+    for path, (seq, deleted) in ordered:
+        item: dict = {"path": path, "exists": False, "version": seq}
+        if not deleted:
+            row = conn.execute(
+                "select path, body, version, updated_at, updated_by from page_doc"
+                " where artifact_id = %s and path = %s",
+                (artifact_id, path),
+            ).fetchone()
+            if row is not None:
+                item = {"exists": True, **_doc(row)}
+        size += len(json.dumps(item, separators=(",", ":"))) + 1
+        if items and size > max_bytes:
+            # stopped early: the cursor stays at the last item kept, and the rest is next call's
+            scanned_to = min(scanned_to, last_seq)
+            break
+        items.append(item)
+        last_seq = seq
+    return Changes(items, last_seq, max(scanned_to, last_seq), False)
 
 
 def info(db: Database, agent: str, artifact_id: str) -> dict | None:
