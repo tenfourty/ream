@@ -36,6 +36,9 @@ SCAN_WINDOW = 56 * 1024
 SCAN_OVERLAP = 8 * 1024
 JOURNAL_KEEP = 50_000
 MAX_DEPTH = 32
+MAX_KEY_CHARS = 256
+MAX_FIELD_CHARS = 1024
+MAX_SCAN_TEXT = 4 * MAX_BATCH_BYTES
 MAX_INT = 2**53 - 1
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
@@ -77,7 +80,8 @@ class BadOps(PageDbError):
 
 
 class Refused(PageDbError):
-    """A cap (413): `code` is one of doc_too_large, batch_too_large, too_many_docs, page_full."""
+    """A cap (413): `code` is one of doc_too_large, batch_too_large (also a batch whose scan text passes
+    `MAX_SCAN_TEXT`), too_many_docs, page_full."""
 
     def __init__(
         self, code: str, detail: str, op: int | None = None, path: str | None = None
@@ -170,10 +174,19 @@ def _is_marker(value: object) -> bool:
     return isinstance(value, dict) and value == {DELETE_KEY: True}
 
 
-def _validate(value: object, op: int | None, *, markers: bool, depth: int = 0) -> None:
+def _check_field(length: int, op: int | None) -> None:
+    if length > MAX_FIELD_CHARS:
+        raise BadOps(op, f"a dotted field path is at most {MAX_FIELD_CHARS} characters")
+
+
+def _validate(
+    value: object, op: int | None, *, markers: bool, depth: int = 0, plen: int = -1
+) -> None:
     """The stored shape of data: JSON types only, finite numbers, whole numbers within +-(2^53-1),
     nesting of at most `MAX_DEPTH`, strings that encode as UTF-8, no `__delete__` key but as the
-    marker `{"__delete__": true}` as an object field's value (merge and update only)."""
+    marker `{"__delete__": true}` as an object field's value (merge and update only); a key of at
+    most `MAX_KEY_CHARS` and a dotted field path of at most `MAX_FIELD_CHARS` (`plen` is the
+    length of the path so far, -1 at the top), so the scan's text stays near the stored bytes."""
     if isinstance(value, bool) or value is None:
         return
     if isinstance(value, int):
@@ -193,8 +206,11 @@ def _validate(value: object, op: int | None, *, markers: bool, depth: int = 0) -
     if depth >= MAX_DEPTH:
         raise BadOps(op, f"data nests deeper than {MAX_DEPTH}")
     if isinstance(value, list):
-        for item in value:
-            _validate(item, op, markers=False, depth=depth + 1)
+        for i, item in enumerate(value):
+            _check_field(plen + 1 + len(str(i)), op)
+            _validate(
+                item, op, markers=False, depth=depth + 1, plen=plen + 1 + len(str(i))
+            )
         return
     if isinstance(value, dict):
         for key, item in value.items():
@@ -204,15 +220,20 @@ def _validate(value: object, op: int | None, *, markers: bool, depth: int = 0) -
                 key.encode("utf-8")
             except UnicodeEncodeError:
                 raise BadOps(op, "text must be valid UTF-8") from None
+            if len(key) > MAX_KEY_CHARS:
+                raise BadOps(op, f"an object key is at most {MAX_KEY_CHARS} characters")
             if key == DELETE_KEY:
                 raise BadOps(op, f"the key {DELETE_KEY} is not stored data")
+            here = plen + 1 + len(key)
+            _check_field(here, op)
             if _is_marker(item):
                 if not markers:
                     raise BadOps(
                         op, f"{DELETE_KEY} removes a field in merge and update only"
                     )
+                _check_field(here + 1 + len(DELETE_KEY), op)
                 continue
-            _validate(item, op, markers=markers, depth=depth + 1)
+            _validate(item, op, markers=markers, depth=depth + 1, plen=here)
         return
     raise BadOps(op, "data must be JSON")
 
@@ -421,16 +442,34 @@ def _units(prepared: Prepared) -> Iterator[list[tuple[Op, str, str]]]:
         yield unit
 
 
+def _scan_text(prepared: Prepared) -> int:
+    """The characters the scan would read (escaped, newlines included), counted lazily; past
+    `MAX_SCAN_TEXT` the batch is refused (413) before a slot is taken."""
+    total = 0
+    for op in prepared.ops:
+        if op.data is None:
+            continue
+        for _, line in _lines(op):
+            total += len(_esc(line)) + 1
+            if total > MAX_SCAN_TEXT:
+                raise Refused(
+                    "batch_too_large",
+                    "the batch's data is too fragmented to scan: fewer, larger values",
+                    op.index,
+                    op.path,
+                )
+    return total
+
+
 def scan_writes(prepared: Prepared, *, agent: str, artifact_id: str) -> None:
     """Scan everything the batch would store, from any writer. Each unit is HTML-escaped before
     `store._check_secrets` so that markup in data never sends the scan down its exact-reading
     path (the text view unescapes: `tests/test_pagedb.py`). One scan slot for the batch.
     Raises `SecretInData` (op, path, field, shapes; never a value), `store.ScanBusy`-family
     errors as `store._check_secrets` does."""
-    units = list(_units(prepared))
-    total = sum(len(line) + 1 for unit in units for _, _, line in unit)
+    total = _scan_text(prepared)
     with scanslots.slot(size=total):
-        for unit in units:
+        for unit in _units(prepared):
             escaped = _esc("\n".join(line for _, _, line in unit))
             try:
                 store._check_secrets(

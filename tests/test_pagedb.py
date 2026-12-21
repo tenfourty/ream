@@ -766,3 +766,45 @@ def test_a_list_stops_at_the_byte_budget_and_pages_on(
             break
     assert pages > 1 and sorted(seen) == [f"notes/d{i}" for i in range(8)]
     assert len(seen) == len(set(seen))
+
+
+# --- scan amplification ---
+
+
+def test_a_key_and_a_dotted_field_path_are_capped():
+    assert _ops(S("a/b", {"k" * pagedb.MAX_KEY_CHARS: 1}))
+    with pytest.raises(pagedb.BadOps) as exc:
+        _ops(S("a/b", {"k" * (pagedb.MAX_KEY_CHARS + 1): 1}))
+    assert exc.value.op == 0 and "k" * 10 not in str(exc.value)
+    deep = cur = {}
+    for _ in range(6):
+        cur["k" * 200] = {}
+        cur = cur["k" * 200]
+    with pytest.raises(pagedb.BadOps):
+        _ops(S("a/b", deep))
+    # Up to the cap passes: 1024 = 4 keys of 255 plus three dots.
+    ok = cur = {}
+    for _ in range(3):
+        cur["k" * 255] = {}
+        cur = cur["k" * 255]
+    cur["k" * 255] = 1
+    assert 4 * 255 + 3 <= pagedb.MAX_FIELD_CHARS
+    assert _ops(S("a/b", ok))
+
+
+def test_many_tiny_leaves_are_refused_before_the_scan(db, pg):
+    doc = {"a": [1] * 125_000}
+    ops = _ops(*[S(f"a/d{i}", doc) for i in range(16)])
+    prepared = pagedb.prepare(db, "seat", pg.id, ops, None)
+    with pytest.raises(pagedb.Refused) as exc:
+        pagedb.scan_writes(prepared, agent="seat", artifact_id=pg.id)
+    assert exc.value.code == "batch_too_large" and exc.value.op is not None
+
+
+def test_an_ordinary_256_kib_document_scans_and_writes(db, pg):
+    data = {f"k{i}": "word " * 50 for i in range(1000)}
+    assert (
+        250_000 < len(json.dumps(data, separators=(",", ":"))) <= pagedb.MAX_DOC_BYTES
+    )
+    write(db, pg, S("notes/big", data))
+    assert pagedb.get(db, "seat", pg.id, "notes/big", None)["data"] == data
