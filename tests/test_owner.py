@@ -683,8 +683,8 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 5 (writes from the page: a sentence or two in each naming set, update, delete and add); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for data sets (live pages: a paragraph in each on `ream data`, `PUT /pages/<id>/datasets/<name>`, MCP `replace_dataset` and `get_dataset`, and the tool lists); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "6639124e77fe1766aedb4854fc1b284e0620fb2f1cbef3b8331e880c20eba99f",
-    "skill.md": "4634587344deb4d6dfaba4d590f9e070fa8b59b987d8bb59492c01e466c9c519",
+    "agents.txt": "1f7e1f5c9230cb180354a39252928202f12a8f677c3636432a8aba34a9008356",
+    "skill.md": "0e962bb02849f1c0e8f11c347191850d040798ae392fdbc34ef7cabddacd7529",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
