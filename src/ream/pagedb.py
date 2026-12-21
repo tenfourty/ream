@@ -369,36 +369,53 @@ def _leaves(value: object, prefix: str = "") -> Iterator[tuple[str, object]]:
         yield prefix, value
 
 
+def _esc(line: str) -> str:
+    return html.escape(line, quote=False)
+
+
 def _lines(op: Op) -> Iterator[tuple[str, str]]:
     """(field, line) for an op: its path, then each leaf as `json.dumps({field: value})` without
-    its braces; a string longer than `SCAN_WINDOW` is cut into overlapping windows."""
+    its braces. A string whose line is longer than `SCAN_WINDOW`, or whose HTML-escaped line would
+    pass `SCAN_UNIT_MAX`, is cut into overlapping windows, each narrowed until its escaped line
+    fits."""
     yield "path", f'"__path__": {json.dumps(op.path)}'
     for field, value in _leaves(op.data):
-        if isinstance(value, str) and len(value) > SCAN_WINDOW:
-            step = SCAN_WINDOW - SCAN_OVERLAP
-            for start in range(0, len(value), step):
-                yield (
-                    field,
-                    json.dumps({field: value[start : start + SCAN_WINDOW]})[1:-1],
-                )
-                if start + SCAN_WINDOW >= len(value):
+        line = json.dumps({field: value})[1:-1]
+        if (
+            not isinstance(value, str)
+            or len(value) <= SCAN_WINDOW
+            and len(_esc(line)) < SCAN_UNIT_MAX
+        ):
+            yield field, line
+            continue
+        start = 0
+        while True:
+            n = SCAN_WINDOW
+            while True:
+                line = json.dumps({field: value[start : start + n]})[1:-1]
+                if len(_esc(line)) < SCAN_UNIT_MAX or n <= 1:
                     break
-        else:
-            yield field, json.dumps({field: value})[1:-1]
+                n = max(1, n * 3 // 4)
+            yield field, line
+            if start + n >= len(value):
+                break
+            start += max(1, n - min(SCAN_OVERLAP, n // 4))
 
 
 def _units(prepared: Prepared) -> Iterator[list[tuple[Op, str, str]]]:
+    """Groups of lines whose escaped text, joined by newlines, is at most `SCAN_UNIT_MAX`."""
     unit: list[tuple[Op, str, str]] = []
     size = 0
     for op in prepared.ops:
         if op.data is None:
             continue
         for field, line in _lines(op):
-            if unit and size + len(line) + 1 > SCAN_UNIT_MAX:
+            cost = len(_esc(line)) + 1
+            if unit and size + cost > SCAN_UNIT_MAX + 1:
                 yield unit
                 unit, size = [], 0
             unit.append((op, field, line))
-            size += len(line) + 1
+            size += cost
     if unit:
         yield unit
 
@@ -413,7 +430,7 @@ def scan_writes(prepared: Prepared, *, agent: str, artifact_id: str) -> None:
     total = sum(len(line) + 1 for unit in units for _, _, line in unit)
     with scanslots.slot(size=total):
         for unit in units:
-            escaped = html.escape("\n".join(line for _, _, line in unit), quote=False)
+            escaped = _esc("\n".join(line for _, _, line in unit))
             try:
                 store._check_secrets(
                     escaped, "db", agent=agent, artifact_id=artifact_id

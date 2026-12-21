@@ -711,3 +711,34 @@ def test_stored_text_is_canonical_json(db, pg):
         ensure_ascii=False,
     )
     assert body[1] == len(body[0].encode())
+
+
+def _unit_sizes(db, pg, data):
+    prepared = pagedb.prepare(db, "seat", pg.id, _ops(S("notes/a", data)), None)
+    units = list(pagedb._units(prepared))
+    return prepared, [
+        len(pagedb._esc("\n".join(line for _, _, line in unit))) for unit in units
+    ]
+
+
+@pytest.mark.parametrize("fill", ["<", "&", "\x00", '"<&'])
+def test_every_scan_unit_is_at_most_the_cap_once_escaped(db, pg, fill):
+    value = (fill * pagedb.MAX_DOC_BYTES)[: pagedb.MAX_DOC_BYTES // 8]
+    _, sizes = _unit_sizes(db, pg, {"k": value})
+    assert len(sizes) > 1 and max(sizes) <= pagedb.SCAN_UNIT_MAX
+
+
+def test_a_secret_across_a_window_edge_of_escaped_text_is_found(db, pg):
+    probe = "<" * 100_000
+    first = next(
+        line
+        for f, line in pagedb._lines(_ops(S("notes/a", {"k": probe}))[0])
+        if f == "k"
+    )
+    n1 = len(json.loads("{" + first + "}")["k"])
+    assert n1 < len(probe)
+    for edge in (n1 - len(TOKEN) // 2, n1 - 100, n1 - pagedb.SCAN_OVERLAP + 5):
+        value = list(probe)
+        value[edge : edge + len(TOKEN)] = TOKEN
+        with pytest.raises(pagedb.SecretInData):
+            _scan_one(db, pg, {"k": "".join(value)})
