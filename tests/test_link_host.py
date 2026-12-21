@@ -62,6 +62,10 @@ def _post_pass(app, page_id, token, host=LINK):
             "REAM_FORMER_HOST",
         ),
         ({"link_host": "tenfourty.com"}, "content host"),
+        (
+            {"partner_inbound_host": "Hook.x.example", "link_host": "hook.x.example."},
+            "REAM_PARTNER_INBOUND_HOST",
+        ),
         ({"link_host": "abcdefghijklmnopqrstuvwxyz.tenfourty.com"}, "page origin"),
         ({"link_host": "abcdefghijklmnopqrstuvwxy7.tenfourty.com"}, "page origin"),
         # 27 characters, or one outside the id alphabet, is not a page origin
@@ -160,7 +164,7 @@ def test_the_script_reads_clears_and_creates(app):
     assert got.headers["content-type"].startswith("text/javascript")
     js = got.text
     assert js.index("location.hash") < js.index("history.replaceState")
-    assert 'headers:{"X-Ream-Link":token}' in js
+    assert 'var h={"X-Ream-Link":token}' in js and "localStorage" not in js
     assert 'createElement("iframe")' in js
     assert 'referrerpolicy","no-referrer"' in js
     sandbox = re.search(r'"sandbox","([^"]*)"', js).group(1).split()
@@ -314,3 +318,78 @@ def test_with_no_link_host_or_no_declaration_the_inert_copy_is_served(db, pg):
             f"/s/{plain_token}/", headers={"host": f"{plain.id}.tenfourty.com"}
         )
     assert got.status_code == 200 and "x</body>" in got.text
+
+
+# REVIEW FIXES
+
+
+def test_the_link_page_severs_the_opener_of_a_popup(app, pg):
+    got = app.get(f"/l/{pg.id}", headers={"host": LINK})
+    assert got.headers["cross-origin-opener-policy"] == "same-origin"
+
+
+def test_one_link_origin_function_normalises_the_host():
+    from ream import content, linkview
+
+    with settings.override(link_host="Live.Example."):
+        assert content.link_origin() == linkview.link_origin() == "https://live.example"
+    with settings.override(link_host=""):
+        assert content.link_origin() is None
+
+
+def test_the_link_app_answers_404_for_any_other_path(app, pg):
+    ok = {f"/l/{pg.id}", "/l.js", f"/l/{pg.id}/pass", f"/l/{pg.id}/db/batch"}
+    for path in (
+        "/",
+        "/healthz",
+        "/signin",
+        "/api/v1/pages",
+        "/mcp",
+        "/favicon.svg",
+        "/l",
+        "/l/",
+        f"/l/{pg.id}/x",
+        f"/l/{pg.id}/db",
+        f"/l/{pg.id}/db/batch/x",
+        "/l.js/x",
+        "/static/l.js",
+    ):
+        assert path not in ok
+        for method in ("get", "post"):
+            got = getattr(app, method)(path, headers={"host": LINK})
+            assert got.status_code == 404, (method, path, got.status_code)
+
+
+def test_a_renewal_pass_counts_no_view(app, pg, db):
+    token = store.start_sharing(db, pg.id)
+    headers = {"host": LINK, "x-ream-link": token, "x-ream-renew": "1"}
+    assert app.post(f"/l/{pg.id}/pass", headers=headers).status_code == 200
+    assert _rows(db, "select kind, views from page_view_day") == []
+    _post_pass(app, pg.id, token)
+    assert _rows(db, "select kind, views from page_view_day") == [("external", 1)]
+
+
+def test_failed_credential_checks_are_limited_per_client_address(app, pg, db):
+    token = store.start_sharing(db, pg.id)
+    for _ in range(viewlimits.FAILED_PASSES_PER_MINUTE):
+        assert _post_pass(app, pg.id, "x" * 24).status_code == 404
+    over = _post_pass(app, pg.id, "x" * 24)
+    assert over.status_code == 429 and "retry-after" in over.headers
+    assert (
+        _post_pass(app, pg.id, token).status_code == 429
+    )  # even a good one, from here
+    # another address is unaffected, through the trusted header
+    with settings.override(trusted_ip_header="X-Real-IP"):
+        good = app.post(
+            f"/l/{pg.id}/pass",
+            headers={"host": LINK, "x-ream-link": token, "x-real-ip": "203.0.113.9"},
+        )
+        assert good.status_code == 200
+
+
+def test_successes_are_not_counted_as_failures(app, pg, db):
+    token = store.start_sharing(db, pg.id)
+    for _ in range(viewlimits.FAILED_PASSES_PER_MINUTE + 5):
+        got = _post_pass(app, pg.id, token)
+        assert got.status_code in (200, 429)
+    assert viewlimits.failed_wait("testclient") == 0.0

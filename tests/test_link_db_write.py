@@ -9,7 +9,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import events, links, pagedb, settings, store, viewlimits
+from ream import events, links, linkview, pagedb, settings, store, viewlimits
 from ream.app import create_app
 
 LINK = "live.tenfourty.com"
@@ -264,3 +264,16 @@ def test_the_event_actor_is_the_link_and_no_label_is_in_it(app, db, pg, link):
     assert ev.actor == f"link:{link_id}"
     assert ev.summary == f"contributor link {link_id} changed 2 documents: The board"
     assert LABEL not in json.dumps(ev.__dict__, default=str)
+
+
+def test_failed_batch_credentials_are_limited_and_a_bad_token_reads_no_body(app, pg):
+    for _ in range(viewlimits.FAILED_PASSES_PER_MINUTE):
+        assert post(app, pg, "x" * 24, S("pub/a")).status_code == 404
+    assert post(app, pg, "x" * 24, S("pub/a")).status_code == 429
+
+
+def test_the_token_is_checked_before_the_body_is_read(app, pg, link):
+    big = b"x" * (linkview.BODY_MAX + 1)
+    bad = post(app, pg, "x" * 24, raw=big)
+    assert bad.status_code == 404  # not 413: the body was never looked at
+    assert post(app, pg, link[1], raw=big).status_code == 413

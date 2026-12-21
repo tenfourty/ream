@@ -229,6 +229,16 @@ scan code.
 
 ## Known limits
 
+- **A reload keeps the link for the tab's life.** The token is kept in the link origin's
+  `sessionStorage` under `ream-link:<page id>` after a pass worked, so a reload (or a restored tab)
+  needs no fragment. It dies with the tab, is deleted on any 404 from `/pass` or the batch, is
+  never put back in the address and never goes to `localStorage`. A script on the link origin
+  could read it, which is why that origin serves no HTML or script but its own (`script-src
+  'self'`; any other path is a 404). A link opened in a new tab needs its address again.
+- **A popup a page opens has no opener.** The link page sends `cross-origin-opener-policy:
+  same-origin`, as the gallery does, so a link the page opens still opens but cannot navigate the
+  room screen.
+- **Failed credential checks are limited per client address**, 30 a minute, in process.
 - **No identity behind a link.** Writes are attributed per link, not per person.
 - **Page code writes silently.** In a contributor tab, page code writes as the link while the tab is
   open, as in slice 3.

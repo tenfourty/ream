@@ -104,6 +104,15 @@ def is_link(host: str | None) -> bool:
     return configured is not None and host == configured
 
 
+def link_origin() -> str | None:
+    """Where link views are served (live pages slice 4): `https://<REAM_LINK_HOST>` with the host
+    normalised as the router reads it (lower case, no trailing dot), or None while the setting is
+    unset. The ONE function: `content` (the frame's `frame-ancestors`) and `linkview` (the write's
+    `Origin` check) both use it, so they never disagree about the origin. Read at call time."""
+    host = normalise(settings.current().link_host.strip())
+    return f"https://{host}" if host else None
+
+
 def first_host_header(scope: dict) -> str | None:
     """The FIRST `host` header from a raw ASGI scope, decoded latin-1 (HTTP header
     bytes are not guaranteed UTF-8). `app.py`'s router and `content.py`'s app both read

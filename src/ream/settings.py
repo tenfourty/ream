@@ -390,6 +390,10 @@ class Settings:
             (self.api_host.strip().lower().removesuffix("."), "REAM_API_HOST"),
             (self.former_host.strip().lower().removesuffix("."), "REAM_FORMER_HOST"),
             (content, "the content host (REAM_CONTENT_DOMAIN)"),
+            (
+                self.partner_inbound_host.strip().lower().removesuffix("."),
+                "REAM_PARTNER_INBOUND_HOST",
+            ),
         )
         for other, name in clash:
             if other and link == other:

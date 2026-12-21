@@ -43,8 +43,22 @@ the page declares a database; otherwise the inert copy, as before.
 Both take effect at the next check: a pass or a token mint at once, a live read at its next poll (about a
 second), a write under the page's lock. Every refused call is the same 404 with `{"code": "not_found"}`.
 
+## Reloads, limits and popups
+
+- A reload of the open screen keeps working: after a pass succeeds the token is held in the tab's
+  `sessionStorage` (key `ream-link:<page id>`, link origin only), so no fragment is needed again. A
+  withdrawn link deletes it on the next 404. Closing the tab, or opening the address in another tab, needs
+  the full link again.
+- A client address that fails 30 credential checks in a minute (`/pass` or `/db/batch`) gets 429 until the
+  window clears, a good token included; the address is the one `REAM_TRUSTED_IP_HEADER` names. A renewing
+  screen sends `X-Ream-Renew: 1` and adds no view to the page's count.
+- The link page sends `cross-origin-opener-policy: same-origin`: a link the page opens still opens, in a new
+  tab with no opener, so it cannot move the room screen.
+- `REAM_LINK_HOST` must not equal `REAM_PARTNER_INBOUND_HOST` (start-up refuses).
+
 ## Checking it works
 
 1. Open a share link: the address bar ends at `/l/<id>` with no fragment, and the board draws.
 2. Change a document as the page's agent: the open screen follows without a reload.
 3. Withdraw: the screen stops following within a few seconds, and a reload says the link is not valid.
+4. Reload the screen: it draws again with no fragment in the address.

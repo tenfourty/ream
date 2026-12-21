@@ -30,11 +30,12 @@ from starlette.concurrency import run_in_threadpool
 from ream import (
     dbrules,
     frame_pass,
+    hosts,
     idempotency,
     links,
     pagedb,
     pageviews,
-    settings,
+    ratelimit,
     viewlimits,
 )
 from ream.db import Database
@@ -64,17 +65,28 @@ _PAGE = (
 LINK_JS = r"""(function(){
 "use strict";
 var m=/^\/l\/([a-z2-7]{26})\/?$/.exec(location.pathname);
+var TOKEN_RE=/^[A-Za-z0-9_-]{16,128}$/;
 var token=location.hash.slice(1);
 try{history.replaceState(null,"",location.pathname)}catch(e){}
+// The token survives a reload in this origin's sessionStorage, keyed by page id: stored only after
+// a pass succeeded, dropped on any 404, never written back to the address, never a persistent store.
+var skey=m?"ream-link:"+m[1]:"";
+function stored(){try{var v=window.sessionStorage.getItem(skey);return TOKEN_RE.test(v||"")?v:""}catch(e){return ""}}
+function keep(){try{window.sessionStorage.setItem(skey,token)}catch(e){}}
+function forget(){try{window.sessionStorage.removeItem(skey)}catch(e){}}
+if(m&&!TOKEN_RE.test(token))token=stored();
 var b=document.body;b.style.margin="0";b.style.font="16px/1.5 system-ui,sans-serif";
 function say(t){var p=document.createElement("p");p.textContent=t;p.style.margin="3rem auto";
   p.style.maxWidth="32rem";p.style.padding="0 1rem";b.textContent="";b.appendChild(p)}
-if(!m||!/^[A-Za-z0-9_-]{16,128}$/.test(token)){say("This link isn't valid, or it has been withdrawn.");return}
+if(!m||!TOKEN_RE.test(token)){say("This link isn't valid, or it has been withdrawn.");return}
 var id=m[1],iframe=null,origin="",level="view",busy=false,times=[],relays=0,reframes=0;
-function ask(){
+// `renewing` tells the server this is not a new page load, so it counts no view.
+function ask(renewing){
+  var h={"X-Ream-Link":token};if(renewing)h["X-Ream-Renew"]="1";
   return window.fetch("/l/"+id+"/pass",{method:"POST",credentials:"omit",cache:"no-store",
-    referrerPolicy:"no-referrer",headers:{"X-Ream-Link":token}})
-    .then(function(r){return r.ok?r.json():null}).catch(function(){return null});
+    referrerPolicy:"no-referrer",headers:h})
+    .then(function(r){if(r.status===404)forget();else if(r.ok)keep();return r.ok?r.json():null})
+    .catch(function(){return null});
 }
 function frame(d){
   if(!d||typeof d.frame!=="string")return false;
@@ -95,15 +107,19 @@ function renew(){
   if(busy)return;var now=Date.now();
   times=times.filter(function(t){return now-t<60000});if(times.length>=3)return;
   times.push(now);busy=true;
-  ask().then(function(d){
-    if(d&&typeof d.pass==="string"&&iframe&&iframe.contentWindow)
+  ask(true).then(function(d){
+    if(d&&typeof d.pass==="string"&&iframe&&iframe.contentWindow){
+      reframes=0;
       iframe.contentWindow.postMessage({type:"artifact-view-pass",pass:d.pass},origin);
+    }
   }).then(function(){busy=false});
 }
-// A pass the frame could not spend (it ran out, or the link is gone): ask once more, three times.
+// A pass the frame could not spend (it ran out, or the link is gone): ask again. The count only
+// stops a tight loop, as the gallery's `renewals` does: a frame that loads (`artifact-state`) or a
+// renewal that works resets it.
 function reframe(){
   if(++reframes>3)return;
-  ask().then(function(d){if(!frame(d)&&iframe)say("This link isn't valid, or it has been withdrawn.")});
+  ask(true).then(function(d){if(!frame(d)&&iframe)say("This link isn't valid, or it has been withdrawn.")});
 }
 // A contributor link's write: the same checks as the gallery's relay, and only this page's own
 // `/db/batch` is ever fetched. A share link answers 403 here and never reaches the network.
@@ -118,7 +134,7 @@ function write(data){
   relays++;
   window.fetch("/l/"+id+"/db/batch",{method:"POST",credentials:"omit",referrerPolicy:"no-referrer",
     headers:{"Content-Type":"application/json","Idempotency-Key":data.key,"X-Ream-Link":token},body:body})
-    .then(function(r){return r.json().catch(function(){return null}).then(function(v){back(r.status,v)})})
+    .then(function(r){if(r.status===404)forget();return r.json().catch(function(){return null}).then(function(v){back(r.status,v)})})
     .catch(function(){back(0,null)})
     .then(function(){relays--});
 }
@@ -126,7 +142,8 @@ window.addEventListener("message",function(e){
   try{
     if(!iframe||e.source!==iframe.contentWindow||e.origin!==origin)return;
     var d=e.data;if(!d||typeof d!=="object")return;
-    if(d.type==="artifact-view-renew")renew();
+    if(d.type==="artifact-state")reframes=0;
+    else if(d.type==="artifact-view-renew")renew();
     else if(d.type==="artifact-expired")reframe();
     else if(d.type==="artifact-db-write")write(d);
   }catch(x){}
@@ -140,6 +157,11 @@ def _page_headers(artifact_id: str) -> dict[str, str]:
     frame_src = f"{content_scheme()}://{artifact_id}.{content_domain()}"
     return {
         **_COMMON,
+        # The frame's sandbox allows popups that escape it; without this a popup keeps
+        # `window.opener` and could run `opener.top.location = ...`, navigating this screen away
+        # (the gallery's `cross-origin-opener-policy`, gallery.py). A link the page opens still
+        # opens; it just has no opener.
+        "cross-origin-opener-policy": "same-origin",
         "content-security-policy": (
             "default-src 'none'; script-src 'self'; connect-src 'self'; "
             f"frame-src {frame_src}; base-uri 'none'; form-action 'none'; "
@@ -149,7 +171,24 @@ def _page_headers(artifact_id: str) -> dict[str, str]:
 
 
 def link_origin() -> str:
-    return f"https://{settings.current().link_host.strip().lower().removesuffix('.')}"
+    return hosts.link_origin() or ""
+
+
+def _client(request: Request) -> str:
+    peer = request.client.host if request.client else None
+    return ratelimit.client_address(request.headers, peer)
+
+
+def _too_many_failures(client: str) -> JSONResponse | None:
+    """429 for a client address that has failed too many credential checks this minute."""
+    wait = viewlimits.failed_wait(client)
+    if not wait:
+        return None
+    return JSONResponse(
+        {"code": "resource_exhausted"},
+        status_code=429,
+        headers={**_COMMON, "retry-after": str(int(wait) + 1)},
+    )
 
 
 def _gone() -> JSONResponse:
@@ -210,10 +249,15 @@ def create_link_app(db: Database) -> FastAPI:
     @app.post("/l/{artifact_id}/pass")
     def pass_(artifact_id: str, request: Request) -> Response:
         token = request.headers.get("x-ream-link")
+        client = _client(request)
+        blocked = _too_many_failures(client)
+        if blocked is not None:
+            return blocked
         with db.connect() as conn:
             ref = link_ref_for(conn, artifact_id, token)
             level = links.level_now(conn, artifact_id, ref)
         if ref is None or level is None:
+            viewlimits.note_failed(client)
             return _gone()
         principal = links.principal(ref)
         wait = viewlimits.hit_pass(principal, artifact_id)
@@ -224,7 +268,9 @@ def create_link_app(db: Database) -> FastAPI:
                 headers={**_COMMON, "retry-after": str(int(wait) + 1)},
             )
         minted = frame_pass.mint(db, artifact_id, link_ref=ref)
-        pageviews.record(db, artifact_id, pageviews.EXTERNAL, "")
+        # a renewal or a re-pointed frame is the same page load: only the first pass is a view
+        if request.headers.get("x-ream-renew") != "1":
+            pageviews.record(db, artifact_id, pageviews.EXTERNAL, "")
         return JSONResponse(
             {
                 "frame": f"{content_base(artifact_id)}/p/{minted}/",
@@ -241,6 +287,27 @@ def create_link_app(db: Database) -> FastAPI:
         `Origin` must be the link origin as well. No cookie is read, and `Authorization` never."""
         if request.headers.get("origin") != link_origin():
             return _gone()
+        client = _client(request)
+        blocked = _too_many_failures(client)
+        if blocked is not None:
+            return blocked
+        # the credential first (header), then the body: a bad token reads nothing
+        credential = await run_in_threadpool(
+            _credential, artifact_id, request.headers.get("x-ream-link")
+        )
+        if credential is None:
+            viewlimits.note_failed(client)
+            return _gone()
+        ref, level = credential
+        is_json = (
+            request.headers.get("content-type", "")
+            .lower()
+            .startswith("application/json")
+        )
+        if not is_json:
+            return JSONResponse(
+                {"code": "unsupported_media_type"}, 415, headers=_COMMON
+            )
         declared = request.headers.get("content-length")
         if declared is not None and not declared.isdigit():
             return JSONResponse({"code": "bad_request"}, 400, headers=_COMMON)
@@ -255,38 +322,33 @@ def create_link_app(db: Database) -> FastAPI:
                 return JSONResponse({"code": "too_large"}, 413, headers=_COMMON)
             chunks.append(chunk)
         raw = b"".join(chunks)
-        is_json = (
-            request.headers.get("content-type", "")
-            .lower()
-            .startswith("application/json")
-        )
         return await run_in_threadpool(
             _write,
             artifact_id,
-            request.headers.get("x-ream-link"),
+            ref,
+            level,
             raw,
-            is_json,
             request.headers.get("idempotency-key"),
         )
 
-    def _write(
-        artifact_id: str, token: str | None, raw: bytes, is_json: bool, key: str | None
-    ) -> Response:
+    def _credential(artifact_id: str, token: str | None) -> tuple[str, str] | None:
+        """(ref, level) of a live CONTRIBUTOR link's token, else None. A share token is `share:`,
+        which never writes: the same answer as an unknown one."""
         with db.connect() as conn:
             ref = link_ref_for(conn, artifact_id, token)
-            # a share token is `share:`, which never writes: the same 404 as an unknown one
             level = (
                 links.level_now(conn, artifact_id, ref)
                 if ref and ref.startswith("link:")
                 else None
             )
         if ref is None or level != dbrules.link_level("contributor"):
-            return _gone()
+            return None
+        return ref, level
+
+    def _write(
+        artifact_id: str, ref: str, level: str, raw: bytes, key: str | None
+    ) -> Response:
         link_id = ref.removeprefix("link:")
-        if not is_json:
-            return JSONResponse(
-                {"code": "unsupported_media_type"}, 415, headers=_COMMON
-            )
         caller = dbrules.Caller("interact", self_id=None)
         try:
             payload = json.loads(raw)

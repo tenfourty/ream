@@ -53,11 +53,9 @@ _BASE_CSP = (
 )
 
 
-def link_origin() -> str | None:
-    """Where link views are served (live pages slice 4): `https://<REAM_LINK_HOST>`, or None
-    while the setting is unset. Read at call time."""
-    host = settings.current().link_host.strip()
-    return f"https://{host}" if host else None
+link_origin = (
+    hosts.link_origin
+)  # one function, with the link host app (`hosts.link_origin`)
 
 
 def headers_for(live: bool, parent: str | None = None) -> dict[str, str]:

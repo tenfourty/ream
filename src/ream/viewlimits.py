@@ -112,6 +112,35 @@ def hit_pass(person: str, artifact_id: str) -> float:
     return hit("pass:" + key(person, artifact_id), limit)
 
 
+FAILED_PASSES_PER_MINUTE = (
+    30  # failed link credential checks a minute per client address
+)
+
+
+def failed_wait(client: str) -> float:
+    """Seconds this client address must wait before another link credential check, or 0.0.
+    Counts nothing: `note_failed` does. Read at call time."""
+    now = _clock()
+    k = "fail:" + hashlib.sha256(client.encode()).hexdigest()
+    with _lock:
+        recent = [t for t in _calls.get(k, []) if now - t < WINDOW_SECONDS]
+        if len(recent) >= FAILED_PASSES_PER_MINUTE:
+            return max(WINDOW_SECONDS - (now - recent[0]), 1.0)
+    return 0.0
+
+
+def note_failed(client: str) -> None:
+    """One failed link credential check by this client address."""
+    now = _clock()
+    k = "fail:" + hashlib.sha256(client.encode()).hexdigest()
+    with _lock:
+        recent = [t for t in _calls.pop(k, []) if now - t < WINDOW_SECONDS]
+        recent.append(now)
+        _calls[k] = recent
+        while len(_calls) > MAX_TRACKED:
+            _calls.pop(next(iter(_calls)))
+
+
 def take_write(person: str, artifact_id: str, nbytes: int) -> float:
     """Count one write batch of `nbytes` by `person` on the page: 0.0 when allowed, else the
     seconds until it would be (a refused batch is counted nowhere). Per (person, page):
