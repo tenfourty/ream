@@ -164,3 +164,26 @@ def test_the_person_id_goes_only_to_a_page_with_a_database(db, page, monkeypatch
         ).text
     assert '"user":{"id":"jeremy"' in out["db"].replace(" ", "")
     assert '"user":' not in out["plain"].replace(" ", "")
+
+
+def test_a_pass_minted_just_before_the_session_ends_is_refused(db, page, monkeypatch):
+    """The deep review's interleaving: a mint that finds the session still live, then the sign-out.
+    The sign-out time is written after the session's delete, so it is never earlier than that pass."""
+    session = signin.open_session(db, "jeremy", datetime.now(UTC))
+    minted = []
+    real_end = signin.end_session
+
+    def mint_then_end(db_, token):
+        minted.append(
+            frame_pass.mint(
+                db_, page.id, person="jeremy", session=signin._hash(session)
+            )
+        )
+        real_end(db_, token)
+
+    monkeypatch.setattr(signin, "end_session", mint_then_end)
+    signin.sign_out(db, _Req(session))
+    assert minted and minted[0]
+    spent = frame_pass.spend(db, minted[0], page.id)
+    assert spent is None or viewtoken.mint_from_pass(db, spent) is None
+    assert count(db, "view_token") == 0

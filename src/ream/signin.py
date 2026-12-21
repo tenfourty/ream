@@ -300,18 +300,19 @@ def sign_out(db: Database, request: Request) -> Response:
     blocks a redirect out of a form post, and a redirect to sign in would leave for the provider)."""
     token = request.cookies.get(SESSION_COOKIE)
     who = session_owner(db, token)
-    # The order closes a window: with the session gone nothing mints a new pass, with the passes
-    # spent nothing mints a new view token, and only then are the tokens revoked (live pages slice 2).
-    # The sign-out time goes first: a pass spent or a token minted from a pass older than it is refused
-    # inside its own statement or transaction (`frame_pass.spend`, `viewtoken.mint_from_pass`).
+    # The order closes every window (live pages slice 2). The session ends first, so nothing mints a
+    # new pass after this point: a mint locks the session row and refuses an ended session, and any
+    # mint that got in first took its `created_at` before this delete. Then the sign-out time, later
+    # than every such pass on the same clock, so a pass spent or a token minted from one is refused
+    # inside its own statement or transaction (`frame_pass.spend`, `viewtoken.mint_from_pass`). Then
+    # the passes are spent and the tokens revoked.
+    end_session(db, token)
     if who is not None:
         with db.connect() as conn:
             conn.execute(
                 "update person set signed_out_at = %s where id = %s",
                 (datetime.now(UTC), who),
             )
-    end_session(db, token)
-    if who is not None:
         frame_pass.expire_person(db, who)
         viewtoken.revoke_person(db, who)
     out = _page(

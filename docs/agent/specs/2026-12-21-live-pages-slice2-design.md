@@ -43,8 +43,9 @@ index view_token_person on view_token (person)
   (origin-checked both ways), the gallery answers `{type: "artifact-view-pass", pass}` with a fresh
   live pass, and the shim spends it at `POST /_db/token`. Spending a pass on the content origin stays
   the only way a token is made.
-- Sign-out records `person.signed_out_at` first, then ends the session (found by its row whatever its
-  expiry), spends the person's passes and revokes their tokens. `frame_pass.mint` (given the request's
+- Sign-out ends the session first (found by its row whatever its expiry), then records
+  `person.signed_out_at`, later on the same clock than any pass minted before the session's delete,
+  then spends the person's passes and revokes their tokens. The checks are inclusive (`>=`). `frame_pass.mint` (given the request's
   session) refuses inside its own transaction when that session has ended; `frame_pass.spend` refuses in
   its own statement a pass minted before the sign-out; `viewtoken.mint_from_pass` refuses likewise
   under the person's row lock. So no pass or token survives a sign-out that lands mid-request.

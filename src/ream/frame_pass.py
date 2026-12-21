@@ -75,7 +75,7 @@ def signed_out_since(conn, person: str, since: datetime) -> bool:
     after the caller's insert has committed, and its later sweeps find the row."""
     row = conn.execute(
         "update person set signed_out_at = signed_out_at where id = %s"
-        " returning (signed_out_at > %s)",
+        " returning (signed_out_at >= %s)",
         (person, since),
     ).fetchone()
     return bool(row and row[0])
@@ -151,7 +151,7 @@ def spend(db: Database, token: str, artifact_id: str) -> Spent | None:
             " and used_at is null and expires_at > %s"
             # a person who signed out after the pass was minted cannot use it, in this statement
             " and not exists (select 1 from person p where p.id = frame_pass.person"
-            " and p.signed_out_at > frame_pass.created_at)"
+            " and p.signed_out_at >= frame_pass.created_at)"
             " returning artifact_id, version, changes_from, person, created_at",
             (now, _hash(token), artifact_id, now),
         ).fetchone()
