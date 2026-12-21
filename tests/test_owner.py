@@ -329,6 +329,8 @@ COLUMNS = [
     ("mcp_app", "person", ""),
     ("mcp_signin", "person", ""),
     ("page_reader", "granted_by", ""),
+    ("page_link", "created_by", ""),
+    ("page_link", "withdrawn_by", ""),
 ]
 
 
@@ -402,6 +404,13 @@ def _populate(db):
             "insert into receipt (id, subject_kind, subject_id, state, agent, created_at,"
             " person) values ('rc1', 'decision', %s, 'working', 'bosun', %s, 'jeremy')",
             (asked.id, datetime.now(UTC)),
+        )
+        # live pages slice 4: a contributor link he made and withdrew
+        conn.execute(
+            "insert into page_link (id, artifact_id, token_sha256, level, created_by,"
+            " created_at, withdrawn_at, withdrawn_by) values"
+            " ('abcdefghijkl', %s, 'ee', 'interact', 'jeremy', %s, %s, 'jeremy')",
+            (page.id, datetime.now(UTC), datetime.now(UTC)),
         )
         # slice 4: his signed-in browser
         conn.execute(

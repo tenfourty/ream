@@ -482,6 +482,27 @@ def _seed(database: Database) -> None:
             ["a1", 4, "notes/é2", 4, True],
         ),
         (
+            "page_link",
+            (
+                "id, artifact_id, token_sha256, level, label, created_by, created_at,"
+                " withdrawn_at, withdrawn_by, writes, docs_written, last_write_at"
+            ),
+            [
+                "abcdefghijkl",
+                "a1",
+                "f" * 64,
+                "interact",
+                "é ☃",
+                "owner",
+                T0,
+                T1,
+                "owner",
+                2,
+                3,
+                T1,
+            ],
+        ),
+        (
             "agent_person",
             "agent, person, set_at, set_by",
             ["beta é", "ana-é", T0, "owner/ü"],

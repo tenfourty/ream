@@ -1415,6 +1415,28 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             conn, "page_watch", "data_notified_at", "timestamptz"
         ),
     ),
+    # 21 Dec 2026 (live pages slice 4): contributor links, and the link a view token or a frame
+    # pass was made for (`links.py`, `viewtoken.mint_from_link_pass`).
+    50: (
+        (
+            "create table if not exists page_link ("
+            " id text primary key,"
+            " artifact_id text not null references artifact(id) on delete cascade,"
+            " token_sha256 text not null unique,"
+            " level text not null check (level = 'interact'),"
+            " label text not null default '',"
+            " created_by text not null,"
+            " created_at timestamptz not null,"
+            " withdrawn_at timestamptz,"
+            " withdrawn_by text,"
+            " writes integer not null default 0,"
+            " docs_written integer not null default 0,"
+            " last_write_at timestamptz)"
+        ),
+        "create index if not exists page_link_artifact on page_link (artifact_id)",
+        lambda conn: _add_column_once(conn, "view_token", "link_ref", "text"),
+        lambda conn: _add_column_once(conn, "frame_pass", "link_ref", "text"),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

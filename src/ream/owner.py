@@ -50,6 +50,9 @@ _COLUMNS: tuple[tuple[str, str], ...] = (
     ("human_pref.person", ""),
     ("page_pin.person", ""),
     ("frame_pass.person", ""),
+    # Contributor links (live pages slice 4): who made and who withdrew one.
+    ("page_link.created_by", ""),
+    ("page_link.withdrawn_by", ""),
     # Per-person answers and receipts (slice 3): whom a question is addressed to, each person's
     # own record of a form, and whose answer a receipt is about.
     ("decision.addressed_to", ""),

@@ -1657,3 +1657,24 @@ create index if not exists page_doc_version on page_doc (artifact_id, version);
 -- SQLite: step 49. Who wrote a journal row (null on older rows); when a watcher was last told of data changes.
 alter table page_doc_change add column if not exists by text;
 alter table page_watch add column if not exists data_notified_at timestamptz;
+
+-- Live pages slice 4 (`links.py`): contributor links, and the link a view token or frame pass was
+-- made for (`share:<sha256 of the share token>` or `link:<id>`). SQLite: step 50. An older image
+-- ignores the table and the columns.
+create table if not exists page_link (
+    id            text primary key,
+    artifact_id   text not null references artifact(id) on delete cascade,
+    token_sha256  text not null unique,
+    level         text not null check (level = 'interact'),
+    label         text not null default '',
+    created_by    text not null,
+    created_at    timestamptz not null,
+    withdrawn_at  timestamptz,
+    withdrawn_by  text,
+    writes        integer not null default 0,
+    docs_written  integer not null default 0,
+    last_write_at timestamptz
+);
+create index if not exists page_link_artifact on page_link (artifact_id);
+alter table view_token add column if not exists link_ref text;
+alter table frame_pass add column if not exists link_ref text;

@@ -215,6 +215,16 @@ def person_level(is_owner: bool, *, read: bool = False) -> str:
     return "interact"
 
 
+def link_level(kind: str) -> str:
+    """The level a link holds on a live page (slice 4): a share link `view`, a contributor link
+    `interact`. Beside `person_level`, so the two cannot drift."""
+    if kind == "share":
+        return "view"
+    if kind == "contributor":
+        return "interact"
+    raise ValueError(kind)
+
+
 def may_write_somewhere(rules: Sequence[Rule], caller: Caller) -> bool:
     """Whether any rule's write is met by `caller` (the runtime's `canEdit`): a `self` write
     counts when the caller has a `self_id`, any other level when the caller holds it."""
