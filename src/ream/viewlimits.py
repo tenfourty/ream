@@ -49,9 +49,10 @@ def reset() -> None:
         _person.clear()
 
 
-def hit(token_key: str, limit: int = CALLS_PER_MINUTE) -> float:
+def hit(token_key: str, limit: int | None = None) -> float:
     """Count one call. 0.0 when it is allowed, else the seconds until a call would be (the
     refused call is not counted)."""
+    limit = CALLS_PER_MINUTE if limit is None else limit  # read at call time
     now = _clock()
     with _lock:
         recent = [t for t in _calls.pop(token_key, []) if now - t < WINDOW_SECONDS]
