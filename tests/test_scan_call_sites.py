@@ -62,6 +62,13 @@ SITES: dict[tuple[str, str, str, str], str] = {
         "store._check_secrets",
         "escaped",
     ): "pagedb.SCAN_UNIT_MAX",
+    # The one path segment a refused path names: a segment is within the path's cap.
+    (
+        "pagedb.py",
+        "_segment_with_secret",
+        "store._check_secrets",
+        "seg",
+    ): "dbrules.MAX_PATH_CHARS",
     # A database declaration, capped at RULES_JSON_MAX before parse and scan.
     (
         "store.py",

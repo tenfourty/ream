@@ -23,7 +23,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from ream import dbquery, dbrules, scan, scanslots, store
+from ream import dbquery, dbrules, scanslots, store
 from ream.db import Database, in_list
 
 MAX_DOC_BYTES = 256 * 1024
@@ -476,13 +476,17 @@ def _scan_text(prepared: Prepared) -> int:
     return total
 
 
-def _segment_with_secret(op: Op) -> int | None:
-    """The index of the one path segment the scan flags on its own, else None."""
+def _segment_with_secret(op: Op, agent: str, artifact_id: str) -> int | None:
+    """The index of the one path segment the scan flags on its own, else None (each segment is
+    at most `dbrules.MAX_PATH_CHARS`)."""
     hits = []
     for i, seg in enumerate(op.segments):
+        if len(seg) > dbrules.MAX_PATH_CHARS:
+            return None
         try:
-            if scan.scan(seg):
-                hits.append(i)
+            store._check_secrets(seg, "db", agent=agent, artifact_id=artifact_id)
+        except store.SecretFound:
+            hits.append(i)
         except Exception:  # noqa: BLE001 -- only narrows the message; the refusal stands
             return None
     return hits[0] if len(hits) == 1 else None
@@ -518,7 +522,10 @@ def scan_writes(prepared: Prepared, *, agent: str, artifact_id: str) -> None:
                 )
                 if leaf is None:
                     raise SecretInData(
-                        op.index, "path", _segment_with_secret(op), shapes
+                        op.index,
+                        "path",
+                        _segment_with_secret(op, agent, artifact_id),
+                        shapes,
                     ) from None
                 raise SecretInData(op.index, "data", leaf, shapes) from None
 
