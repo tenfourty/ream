@@ -1392,6 +1392,8 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " revoked_at timestamptz)"
         ),
         "create index if not exists view_token_person on view_token (person)",
+        # the pruned-gap check and the snapshot cursor's fallback read page_doc by version
+        "create index if not exists page_doc_version on page_doc (artifact_id, version)",
     ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)

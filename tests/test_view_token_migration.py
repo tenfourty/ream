@@ -69,3 +69,21 @@ def test_change_owner_deletes_every_token(db):
     counts = owner.change_owner(db, "newowner", dry_run=False)
     assert counts["view_token"] == 1
     assert _all(db, "select 1 from view_token") == []
+
+
+@pytest.mark.usefixtures("fresh_schema")
+def test_the_page_doc_version_index_exists_and_the_gap_read_uses_it(db):
+    _sqlite_only(db)
+    with db.connect() as conn:
+        conn.execute("drop index page_doc_version")
+        conn.execute("pragma user_version = 46")
+    db.migrate()
+    names = [r[0] for r in _all(db, "select name from pragma_index_list('page_doc')")]
+    assert "page_doc_version" in names
+    plan = _all(
+        db,
+        "explain query plan select path, version from page_doc where artifact_id = 'x'"
+        " and version > 1 and version < 9 order by version desc limit 5",
+    )
+    text = " ".join(str(r) for r in plan)
+    assert "page_doc_version" in text and "TEMP B-TREE" not in text

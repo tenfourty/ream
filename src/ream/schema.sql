@@ -1650,3 +1650,4 @@ create table if not exists view_token (
     revoked_at   timestamptz
 );
 create index if not exists view_token_person on view_token (person);
+create index if not exists page_doc_version on page_doc (artifact_id, version);
