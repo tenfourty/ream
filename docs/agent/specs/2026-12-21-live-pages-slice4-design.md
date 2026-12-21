@@ -246,7 +246,7 @@ scan code.
 | G | Summaries name the link id, never the label. | Add the label, fenced. |
 | H | Link principals go in `view_token.person`, with a `.`. | Make the column nullable. |
 | J | Contributor link tokens are stored hashed and shown once. | Store them readable; this helps only links made after the change. |
-| K | Only the owner makes links. This follows the owner's 23 Sep ruling that only he shares a page, and `docs/mcp.md`, which never offers share links over MCP. Agents list and withdraw links on their own pages, and see the counts. | Add `POST /links`, MCP `make_link` and `ream links --new`. |
+| K | Only the owner makes links, as today only he makes a share link: no agent route mints one, and `docs/mcp.md` says share links are never offered over MCP. Agents list and withdraw links on their own pages, and see the counts. | Add `POST /links`, MCP `make_link` and `ream links --new`. |
 
 ## Open: the link host's address
 
