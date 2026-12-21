@@ -182,3 +182,25 @@ def test_the_frame_handshake_is_written_on_both_sides(monkeypatch):
     )
     assert origin_check < answer
     assert shim.index('addEventListener("message"') < origin_check
+
+
+_RELAY = Path(__file__).parent / "js" / "relay.test.mjs"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="no node runtime here")
+def test_the_write_relay_checks_its_frame_and_forwards_only_to_its_page(tmp_path):
+    """Live pages slice 3: `artifact-db-write` is relayed to this page's own `/db/batch` for its
+    own live frame alone, 32 at a time, and the answer goes back to that frame's origin."""
+    script = tmp_path / "gallery.js"
+    script.write_text(_GALLERY_JS)
+    result = subprocess.run(  # noqa: S603
+        [shutil.which("node"), str(_RELAY), str(script)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "0 failed" in result.stdout
+    passed = int(result.stdout.rsplit("\n", 2)[-2].split(" passed")[0].strip())
+    assert passed >= 13, result.stdout

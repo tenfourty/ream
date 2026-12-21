@@ -1533,12 +1533,36 @@ function viewPass(){
     .catch(function(){})
     .then(function(){passBusy=false});
 }
+// THE WRITE RELAY (live pages slice 3, step 5). The runtime in a live frame holds nothing that can
+// write: it posts `artifact-db-write` here, and this page, which holds the session, forwards the
+// batch to this page's own `/db/batch` (the page id is the address of THIS page, never a field of
+// the message; no other URL is ever fetched) and posts the answer back to that one frame. The
+// source and origin checks above are the first gate, then: a frame the server marked live
+// (data-runtime), a short request id, an ops array and an idempotency key of a safe pattern; at
+// most 32 relays at once per view, the rest answered 429 `resource_exhausted` at once.
+var dbBusy=0;
+function dbWrite(data){
+  if(iframe.getAttribute("data-runtime")!=="1")return;
+  if(typeof data.id!=="string"||data.id.length>32||!Array.isArray(data.ops))return;
+  if(typeof data.key!=="string"||!/^[A-Za-z0-9_-]{8,64}$/.test(data.key))return;
+  var win=iframe.contentWindow,id=data.id,body;
+  function back(status,b){try{win.postMessage({type:"artifact-db-result",id:id,status:status,body:b},contentOrigin)}catch(e){}}
+  if(dbBusy>=32){back(429,{code:"resource_exhausted"});return}
+  try{body=JSON.stringify({ops:data.ops})}catch(e){return}
+  dbBusy++;
+  window.fetch(location.pathname+"/db/batch",{method:"POST",credentials:"same-origin",
+    headers:{"Content-Type":"application/json","Idempotency-Key":data.key},body:body})
+    .then(function(r){return r.json().catch(function(){return null}).then(function(b){back(r.status,b)})})
+    .catch(function(){back(0,null)})
+    .then(function(){dbBusy--});
+}
 window.addEventListener("message",function(event){
   try{
     if(event.source!==iframe.contentWindow||event.origin!==contentOrigin)return;
     var data=event.data;
     if(data&&data.type==="artifact-expired"){renew();return}
     if(data&&data.type==="artifact-view-renew"){viewPass();return}
+    if(data&&data.type==="artifact-db-write"){dbWrite(data);return}
     if(!data||typeof data!=="object"||data.type!=="artifact-state")return;
     renewals=0;
     if((data.frame==="viewport")!==vp){vp=!vp;

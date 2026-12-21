@@ -204,3 +204,15 @@ def effective(held: str, as_: str | None) -> str:
     if as_ not in LEVELS:
         raise ValueError(f"unknown level {as_!r}")
     return as_ if _rank(as_) < _rank(held) else held
+
+
+def may_write_somewhere(rules: Sequence[Rule], caller: Caller) -> bool:
+    """Whether any rule's write is met by `caller` (the runtime's `canEdit`): a `self` write
+    counts when the caller has a `self_id`, any other level when the caller holds it."""
+    for rule in rules:
+        if rule.write == "self":
+            if caller.self_id is not None:
+                return True
+        elif _rank(caller.level) >= _rank(rule.write):
+            return True
+    return False

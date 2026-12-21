@@ -91,12 +91,32 @@ NULL_RUNTIME = "<script>window.runtime={use:async()=>null};</script>"
 # script can read it (or wrap `fetch`) and use it, off the page too: it is the page's own read
 # access, at the viewer's level, for at most 12 hours (spec, Known limits). It travels only in an
 # `Authorization` header, never in a URL.
-RUNTIME_MAX_BYTES = 6500
-RUNTIME_JS = r"""var D=document,tok=C.t,rv=null,rs=0,rc=null,cur=null,gen=0,on=0,ctl=null,rn=null,lr=0,subs=[],M={fromCache:false,hasPendingWrites:false};
+RUNTIME_MAX_BYTES = 12000
+RUNTIME_JS = r"""var D=document,tok=C.t,rv=null,rs=0,rc=null,cur=null,gen=0,on=0,ctl=null,rn=null,lr=0,subs=[],K={},Q=[],bz=0,wn=0,W=Object.create(null),U=C.user,A="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 function E(c,m){var e=new Error(m||c);e.code=c;return e}
 function nap(ms){return new Promise(function(f){setTimeout(f,ms)})}
 function cp(v){return v===undefined?v:JSON.parse(JSON.stringify(v))}
 function enc(s){return encodeURIComponent(s)}
+function IE(r){var e=E("invalid_argument");e.reason=r;return e}
+function iso(v){return v!==null&&typeof v==="object"&&!Array.isArray(v)}
+function pr(p){return p.split("/").slice(0,-1).join("/")}
+function mt(w){return{fromCache:false,hasPendingWrites:!!w}}
+function mk(n){var a=new Uint8Array(32),s="",i;while(s.length<n){crypto.getRandomValues(a);for(i=0;i<32&&s.length<n;i++)if(a[i]<248)s+=A[a[i]%62]}return s}
+function mg(a,b){var r=Object.assign({},a),k,v;for(k in b){v=b[k];if(iso(v)&&v.__delete__===true&&Object.keys(v).length===1)delete r[k];else r[k]=iso(v)?mg(iso(r[k])?r[k]:{},v):cp(v)}return r}
+function ap(s,o){return o.k==="delete"?{x:0}:o.k==="set"?{x:1,d:cp(o.d)}:o.k==="update"&&!s.x?s:{x:1,d:mg(s.x?s.d:{},o.d)}}
+function kf(p,j){var k=K[p];if(!j.exists)K[p]={x:0,v:0};else if(!k||!k.x||k.v<=j.version)K[p]={x:1,v:j.version,d:j.data}}
+function vw(p,fb){var k=K[p],s=k?{x:k.x,d:k.d}:fb||{x:0},w=0;Q.forEach(function(b){b.o.forEach(function(o){if(o.p===p){s=ap(s,o);w=1}})});return{x:s.x,d:s.d,w:w}}
+function ty(v){return v===null?0:typeof v==="boolean"?1:typeof v==="number"?2:typeof v==="string"?3:Array.isArray(v)?4:5}
+function gf(d,f){var v=d;f.split(".").forEach(function(k){v=iso(v)&&Object.prototype.hasOwnProperty.call(v,k)?v[k]:undefined});return v}
+function eq(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+function cm(a,b){return a<b?-1:a>b?1:0}
+function ft(d,F){var v=gf(d,F[0]),o=F[1],x=F[2];if(v===undefined)return false;
+if(o==="in")return Array.isArray(x)&&x.some(function(y){return ty(y)===ty(v)&&eq(y,v)});
+if(o==="contains")return typeof v==="string"?typeof x==="string"&&v.indexOf(x)>=0:Array.isArray(v)&&v.some(function(y){return eq(y,x)});
+if(ty(v)!==ty(x))return false;
+if(o==="==")return eq(v,x);if(o==="!=")return !eq(v,x);
+if(ty(v)>3)return false;
+return o==="<"?v<x:o==="<="?v<=x:o===">"?v>x:v>=x}
 function stop(){gen++;on=0;if(ctl)try{ctl.abort()}catch(e){}}
 function fail(c){var l=subs;subs=[];stop();l.forEach(function(L){L.x=1;clearTimeout(L.t);if(L.eb)try{L.eb(E(c))}catch(e){}})}
 function renew(){
@@ -111,7 +131,7 @@ function end(p){clearTimeout(t);removeEventListener("message",on_);
 if(!p)return bad();
 fetch("/_db/token",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pass:p})})
 .then(function(r){return r.ok?r.json():Promise.reject()})
-.then(function(j){tok=j.token;rn=null;ok()},bad)}
+.then(function(j){tok=j.token;if(U)U.write=!!j.write;rn=null;ok()},bad)}
 addEventListener("message",on_);
 try{parent.postMessage({type:"artifact-view-renew"},C.g)}catch(e){end(0)}
 });
@@ -125,9 +145,9 @@ if(!r.ok){var e=E(r.status===429?"resource_exhausted":r.status===401?"revoked":j
 if(rv===null||rs)rv=j.rv;
 return j}
 function got(j){if(rs)rc=rc===null?j.cursor:Math.min(rc,j.cursor);else if(cur===null)cur=j.cursor}
-function ds(id,ex,d){return{id:id,exists:ex,data:function(){return ex?cp(d):undefined},metadata:M}}
-function qs(items){var docs=items.map(function(i){return ds(i.path.split("/").pop(),true,i.data)});
-return{docs:docs,size:docs.length,empty:!docs.length,metadata:M,forEach:function(f){docs.forEach(f)}}}
+function ds(id,ex,d,w){return{id:id,exists:!!ex,data:function(){return ex?cp(d):undefined},metadata:mt(w)}}
+function qs(items,w){var docs=items.map(function(i){return ds(i.path.split("/").pop(),true,i.data)});
+return{docs:docs,size:docs.length,empty:!docs.length,metadata:mt(w),forEach:function(f){docs.forEach(f)}}}
 async function refetch(L,first){
 try{
 var j=await api(L.u());
@@ -140,6 +160,19 @@ L.x=1;subs=subs.filter(function(s){return s!==L});
 if(L.eb)try{L.eb(e)}catch(z){}
 return}
 if(first)kick()}
+function pq(L){
+var B={},ps={},p,it=[],w=0,o=L.o||"",d=o[0]==="-",f=d?o.slice(1):o;
+L.b.forEach(function(i){B[i.path]=i.data;ps[i.path]=1});
+for(p in K)if(pr(p)===L.c)ps[p]=1;
+Q.forEach(function(b){b.o.forEach(function(x){if(pr(x.p)===L.c)ps[x.p]=1})});
+for(p in ps){var v=vw(p,B[p]!==undefined?{x:1,d:B[p]}:0);if(v.w)w=1;
+if(v.x&&L.w.every(function(F){return ft(v.d,F)})){var y=f?gf(v.d,f):0;if(!f||(y!==undefined&&ty(y)<4))it.push({path:p,data:v.d,v:y})}}
+it.sort(function(a,b){var x=f?ty(a.v)-ty(b.v)||cm(a.v,b.v):0;return x?(d?-x:x):cm(a.path,b.path)});
+if(L.l)it=it.slice(0,L.l);
+return qs(it,w)}
+function fire(ps){subs.slice().forEach(function(L){if(L.x||!L.ok)return;
+try{if(L.p!==undefined){if(ps.indexOf(L.p)>=0){var v=vw(L.p);L.cb(ds(L.p.split("/").pop(),v.x,v.d,v.w))}}
+else if(ps.some(function(p){return pr(p)===L.c}))L.cb(pq(L))}catch(e){}})}
 function kick(){if(on||!subs.length||cur===null||D.hidden)return;on=1;loop(++gen)}
 async function all(){
 rs=1;rc=null;
@@ -158,35 +191,91 @@ if(!r.ok)throw 0;
 j=await r.json()
 }catch(e){if(g!==gen)return;await nap(3000);continue}
 if(g!==gen)return;
-if(j.reset){await all();continue}
+if(j.reset){K={};await all();continue}
+var tc=[];
 (j.changes||[]).forEach(function(c){
-var par=c.path.split("/").slice(0,-1).join("/");
+var k=K[c.path],par=pr(c.path);
+if(k&&(c.exists?k.x&&k.v>=c.version:!k.x))return;
+K[c.path]=c.exists?{x:1,v:c.version,d:c.data}:{x:0,v:0};tc.push(c.path);
 subs.slice().forEach(function(L){
-if(L.x)return;
-if(L.p===c.path){if(c.version>L.ver){L.ver=c.version;L.cb(ds(c.path.split("/").pop(),c.exists,c.data))}}
-else if(L.c!==undefined&&L.c===par){clearTimeout(L.t);L.t=setTimeout(function(){refetch(L)},300)}
+if(!L.x&&L.c!==undefined&&L.c===par){clearTimeout(L.t);L.t=setTimeout(function(){refetch(L)},300)}
 })});
+if(tc.length)fire(tc);
 cur=j.cursor}}
 function sub(L,cb,eb){
 if(subs.length>=64){var e=E("resource_exhausted","too many listeners");setTimeout(function(){if(eb)eb(e)});return function(){}}
-L.cb=cb;L.eb=eb;L.ver=0;subs.push(L);refetch(L,1);
+L.cb=cb;L.eb=eb;subs.push(L);refetch(L,1);
 return function(){L.x=1;clearTimeout(L.t);var i=subs.indexOf(L);if(i>=0)subs.splice(i,1);if(!subs.length)stop()}}
-function doc(p){
-return{get:function(){return api("/_db/doc?path="+enc(p)).then(function(j){return ds(p.split("/").pop(),j.exists,j.data)})},
+function doc(p){var id=p.split("/").pop();
+return{id:id,path:p,get:function(){return api("/_db/doc?path="+enc(p)).then(function(j){kf(p,j);var v=vw(p);return ds(id,v.x,v.d,v.w)})},
+set:function(d,o){return wr([{k:o&&o.merge?"merge":"set",p:p,d:d}])},
+update:function(d){return wr([{k:"update",p:p,d:d}])},
+delete:function(){return wr([{k:"delete",p:p}])},
 onSnapshot:function(cb,eb){return sub({p:p,u:function(){return"/_db/doc?path="+enc(p)},
-fill:function(j){this.ver=j.exists?j.version:j.cursor;this.cb(ds(p.split("/").pop(),j.exists,j.data))}},cb,eb)}}}
+fill:function(j){kf(p,j);this.ok=1;var v=vw(p);this.cb(ds(id,v.x,v.d,v.w))}},cb,eb)}}}
 function query(c,w,o,l){
 var q={
 where:function(f,op,v){return query(c,w.concat([[f,op,v]]),o,l)},
 orderBy:function(f,d){return query(c,w,(d==="desc"?"-":"")+f,l)},
 limit:function(n){return query(c,w,o,n)},
-doc:function(id){return doc(c+"/"+id)}};
+doc:function(id){return doc(c+"/"+(id||mk(20)))},
+add:function(d){var p=c+"/"+mk(20);return wr([{k:"set",p:p,d:d,n:1}]).then(function(){return doc(p)})}};
 function u(){return"/_db/query?c="+enc(c)+(w.length?"&where="+enc(JSON.stringify(w)):"")+(o?"&order="+enc(o):"")+(l?"&limit="+l:"")}
 q.get=function(){return api(u()).then(function(j){return qs(j.items)})};
-q.onSnapshot=function(cb,eb){return sub({c:c,u:u,fill:function(j){this.cb(qs(j.items))}},cb,eb)};
+q.onSnapshot=function(cb,eb){return sub({c:c,w:w,o:o,l:l,u:u,fill:function(j){this.b=j.items;j.items.forEach(function(i){kf(i.path,{exists:true,version:i.version,data:i.data})});this.ok=1;this.cb(pq(this))}},cb,eb)};
 return q}
-var db={doc:doc,collection:function(c){return query(c,[],"",0)}};
-var U=C.user,user=U&&{id:function(){return U.id},isOwner:function(){return !!U.owner},canEdit:function(){return false},can:function(){return false}};
+function wr(os){return new Promise(function(ok,no){
+var o;try{o=os.map(function(x){if(x.k!=="delete"&&!iso(x.d))throw 0;return{k:x.k,p:x.p,d:x.d===undefined?x.d:cp(x.d),n:x.n}})}catch(e){return no(IE("ops"))}
+if(!o.length||o.length>20)return no(IE("ops"));
+if(Q.length>=32)return no(E("resource_exhausted"));
+Q.push({o:o,ok:ok,no:no,key:mk(24)});
+fire(o.map(function(x){return x.p}));pump()})}
+function rq(os,key){return new Promise(function(f){var id=""+ ++wn,t=setTimeout(function(){delete W[id];f(0)},15000);
+W[id]=function(d){clearTimeout(t);f(d)};
+try{parent.postMessage({type:"artifact-db-write",id:id,ops:os,key:key},C.g)}catch(e){clearTimeout(t);delete W[id];f(0)}})}
+function we(r,b){var s=r.status,y=r.body||{},c=typeof y.code==="string"?y.code:"",e;
+if(s===401||(s===404&&c!=="missing"))e=E("revoked");
+else if(s===404)e=E("not_found");
+else if(s===403)e=IE("level");
+else if(s===409){e=E("aborted");if(typeof y.current_version==="number")e.currentVersion=y.current_version}
+else if(s===413)e=IE("too_large");
+else if(s===422)e=IE(c==="secret_in_data"?"secret":"ops");
+else if(s===429)e=E("resource_exhausted");
+else e=E("unavailable");
+if(typeof y.op==="number"&&b.o[y.op]){e.op=y.op;e.path=b.o[y.op].p}
+return e}
+async function snd(b){
+var os=[],i,o,w,j,r;
+for(i=0;i<b.o.length;i++){o=b.o[i];w={op:o.k,path:o.p};
+if(o.k!=="delete")w.data=o.d;
+if(!o.n){
+if(!K[o.p]){j=await api("/_db/doc?path="+enc(o.p));kf(o.p,j)}
+if(K[o.p].x)w.if_version=K[o.p].v}
+os.push(w)}
+r=await rq(os,b.key);if(!r)r=await rq(os,b.key);
+if(!r)throw E("unavailable");
+if(r.status!==200||!r.body||!Array.isArray(r.body.results))throw we(r,b);
+return r.body.results}
+async function pump(){
+if(bz||!Q.length)return;bz=1;
+var b=Q[0],ps=b.o.map(function(x){return x.p}),rs=null,er=null;
+try{rs=await snd(b)}catch(e){er=e.code?e:E("unavailable")}
+if(!er){rs.forEach(function(r){var o=b.o.filter(function(x){return x.p===r.path})[0];if(!o)return;
+var k=K[r.path];
+if(typeof r.version!=="number"&&!r.deleted)delete K[r.path];
+else if(r.deleted||o.k==="delete")K[r.path]={x:0,v:0};
+else K[r.path]={x:1,v:r.version,d:ap(k||{x:0},o).d}})}
+else ps.forEach(function(p){delete K[p]});
+Q.shift();bz=0;
+if(er){b.no(er);fire(ps);subs.slice().forEach(function(L){if(!L.x&&(ps.indexOf(L.p)>=0||(L.c!==undefined&&ps.some(function(p){return pr(p)===L.c}))))refetch(L)})}
+else{b.ok();fire(ps)}
+pump()}
+addEventListener("message",function(e){var d=e.data,f;
+if(e.source===parent&&e.origin===C.g&&d&&d.type==="artifact-db-result"&&typeof d.id==="string"&&typeof d.status==="number"&&W[d.id]){f=W[d.id];delete W[d.id];f(d)}});
+var db={doc:doc,collection:function(c){return query(c,[],"",0)},deleteField:function(){return{__delete__:true}},
+batch:function(){var os=[],b={commit:function(){return wr(os)}};
+["set","update","delete"].forEach(function(n){b[n]=function(r,d,o){os.push({k:n==="set"&&o&&o.merge?"merge":n,p:r.path,d:d});return b}});return b}};
+var user=U&&{id:function(){return U.id},isOwner:function(){return !!U.owner},canEdit:function(){return !!U.write},can:function(a){return a==="data.write"&&!!U.write}};
 D.addEventListener("visibilitychange",function(){if(D.hidden)stop();else kick()});
 window.runtime={use:async function(n){return n==="db"&&tok?db:n==="user"&&user?user:null}}"""
 
@@ -1030,7 +1119,11 @@ def _runtime_config(spent: frame_pass.Spent, minted: viewtoken.Minted | None) ->
     # The person id goes only to a page that declares a database (Decision 6): `minted` is set only
     # for one the person may read, elsewhere `use("user")` resolves null.
     if spent.person and minted is not None:
-        cfg["user"] = {"id": spent.person, "owner": spent.person == settings.owner_id()}
+        cfg["user"] = {
+            "id": spent.person,
+            "owner": spent.person == settings.owner_id(),
+            "write": minted.write,
+        }
     return cfg
 
 
@@ -1450,7 +1543,7 @@ def create_content_app(db: Database) -> FastAPI:
         wait = viewlimits.hit(viewlimits.key(viewer.person, viewer.artifact_id))
         if wait:
             return _db_limited(wait)
-        caller = dbrules.Caller(level=viewer.level)
+        caller = dbrules.Caller(level=viewer.level, self_id=viewer.person)
         try:
             with db.connect() as conn:
                 cursor = pagedb.snapshot_cursor(
@@ -1503,7 +1596,7 @@ def create_content_app(db: Database) -> FastAPI:
             n = int(limit) if limit else None
         except ValueError:
             return _db_bad()
-        caller = dbrules.Caller(level=viewer.level)
+        caller = dbrules.Caller(level=viewer.level, self_id=viewer.person)
         try:
             with db.connect() as conn:
                 cursor = pagedb.snapshot_cursor(
@@ -1558,6 +1651,7 @@ def create_content_app(db: Database) -> FastAPI:
                 "token": minted.token,
                 "expires_in": minted.expires_in,
                 "level": minted.level,
+                "write": minted.write,
             },
         )
 
@@ -1569,7 +1663,7 @@ def create_content_app(db: Database) -> FastAPI:
     def _live_poll(
         viewer, cursor: int, scanned_from: int | None, gap_from: int | None = None
     ):
-        caller = dbrules.Caller(level=viewer.level)
+        caller = dbrules.Caller(level=viewer.level, self_id=viewer.person)
         with db.connect() as conn:
             version = pagedb.rules_version(conn, viewer.artifact_id)
             changes = pagedb.changes_since(

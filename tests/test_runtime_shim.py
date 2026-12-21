@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -52,7 +53,10 @@ def config_of(html):
 
 def test_the_runtime_is_within_its_size_budget():
     assert len(content_mod.RUNTIME_JS.encode()) <= content_mod.RUNTIME_MAX_BYTES
-    assert len(content_mod.runtime_shim({"g": "https://g.example"}).encode()) <= 6700
+    assert (
+        len(content_mod.runtime_shim({"g": "https://g.example"}).encode())
+        <= content_mod.RUNTIME_MAX_BYTES + 300
+    )
 
 
 def test_window_claude_is_still_the_null_stub():
@@ -89,7 +93,8 @@ def test_a_live_page_with_a_database_gets_a_token_for_its_reader(db, monkeypatch
         f"/p/{frame_pass.mint(db, page.id, person='jeremy')}/", headers=FRAMED
     ).text
     cfg = config_of(html)
-    assert cfg["t"] and cfg["user"] == {"id": "jeremy", "owner": True}
+    assert cfg["t"]
+    assert cfg["user"] == {"id": "jeremy", "owner": True, "write": True}
     assert cfg["g"] == content_mod.gallery_origin()
     assert tokens(db) == 1
     # the token is in the script only: not in any URL, link or attribute
@@ -119,3 +124,95 @@ def test_no_token_for_an_older_version_or_a_changes_view(db, monkeypatch):
     ).text
     assert tokens(db) == 0
     assert "authorization" not in older + marked
+
+
+def test_the_size_cap_is_the_slice_3_one():
+    assert content_mod.RUNTIME_MAX_BYTES == 12000
+    assert len(content_mod.RUNTIME_JS.encode()) <= 12000
+
+
+def _reader_of(db, person="ana"):
+    with db.connect() as conn:
+        conn.execute(
+            "insert into agent_person (agent, person, set_at, set_by)"
+            " values ('seat', %s, %s, 'jeremy')",
+            (person, datetime(2026, 12, 21, tzinfo=UTC)),
+        )
+
+
+def _config_for(db, rules, person, monkeypatch):
+    page = make(db, rules)
+    if person != "jeremy":
+        _reader_of(db, person)
+    c = client_for(db, page, monkeypatch)
+    html = c.get(
+        f"/p/{frame_pass.mint(db, page.id, person=person)}/", headers=FRAMED
+    ).text
+    return config_of(html)
+
+
+def test_write_is_in_the_config_only_for_a_person_a_rule_lets_write(db, monkeypatch):
+    # the owner writes at admin: a rule needing admin is met; another person at interact is not
+    assert _config_for(db, RULES, "jeremy", monkeypatch)["user"]["write"] is True
+    assert _config_for(db, RULES, "ana", monkeypatch)["user"]["write"] is False
+
+
+def test_write_follows_the_rules_level_for_another_person(db, monkeypatch):
+    rules = {"rules": [{"path": "", "read": "view", "write": "interact"}]}
+    assert _config_for(db, rules, "ana", monkeypatch)["user"]["write"] is True
+
+
+def test_write_for_a_self_rule_needs_only_a_person(db, monkeypatch):
+    rules = {
+        "rules": [
+            {"path": "", "read": "view", "write": "owner"},
+            {"path": "users/{self}", "read": "self", "write": "self"},
+        ]
+    }
+    assert _config_for(db, rules, "ana", monkeypatch)["user"]["write"] is True
+
+
+def test_no_write_when_every_rule_needs_the_owner(db, monkeypatch):
+    rules = {"rules": [{"path": "", "read": "view", "write": "owner"}]}
+    assert _config_for(db, rules, "jeremy", monkeypatch)["user"]["write"] is False
+
+
+def test_the_token_answer_carries_write(db, monkeypatch):
+    page = make(db, RULES)
+    c = client_for(db, page, monkeypatch)
+    c.headers.update({"origin": "https://x"})
+    got = c.post(
+        "/_db/token", json={"pass": frame_pass.mint(db, page.id, person="jeremy")}
+    )
+    assert got.status_code == 200
+    assert got.json()["write"] is True
+
+
+def test_a_self_read_rule_is_met_by_the_persons_token(db, monkeypatch):
+    """`self_id` is the person on the view token's reads too: `/_db/doc`, `/_db/query`."""
+    from ream import pagedb, viewtoken
+
+    rules = {
+        "rules": [
+            {"path": "users/{self}", "read": "self", "write": "admin"},
+        ]
+    }
+    page = make(db, rules)
+    ops = pagedb.check_ops(
+        [
+            {"op": "set", "path": "users/ana", "data": {"n": 1}},
+            {"op": "set", "path": "users/bob", "data": {"n": 2}},
+        ]
+    )
+    pagedb.apply(db, None, "seat", page.id, ops, None)
+    _reader_of(db, "ana")
+    c = client_for(db, page, monkeypatch)
+    spent = frame_pass.spend(db, frame_pass.mint(db, page.id, person="ana"), page.id)
+    token = viewtoken.mint_from_pass(db, spent).token
+    auth = {"authorization": f"Bearer {token}"}
+    mine = c.get("/_db/doc?path=users/ana", headers=auth).json()
+    theirs = c.get("/_db/doc?path=users/bob", headers=auth).json()
+    assert mine["exists"] is True and mine["data"] == {"n": 1}
+    assert theirs["exists"] is False
+    listed = c.get("/_db/query?c=users", headers=auth).json()
+    assert [i["path"] for i in listed["items"]] == ["users/ana"]

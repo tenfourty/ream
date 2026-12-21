@@ -33,6 +33,7 @@ class Minted:
     token: str
     level: str
     expires_in: int
+    write: bool = False  # whether any rule's write is met by this person (`canEdit`)
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,13 @@ def _level(
     if access.person_may_read(conn, person, artifact_id):
         return "view", rules, version
     return None
+
+
+def write_possible(person: str, rules: tuple[dbrules.Rule, ...]) -> bool:
+    """Whether the person's write from the page (the gallery relay's level: `admin` for the
+    owner, `interact` for another reader, `self_id` the person) meets any rule's write."""
+    level = "admin" if person == settings.owner_id() else "interact"
+    return dbrules.may_write_somewhere(rules, dbrules.Caller(level, self_id=person))
 
 
 def mint_from_pass(db: Database, spent: frame_pass.Spent | None) -> Minted | None:
@@ -106,7 +114,9 @@ def mint_from_pass(db: Database, spent: frame_pass.Spent | None) -> Minted | Non
                 now,
             ),
         )
-    return Minted(token, found[0], LIFETIME_SECONDS)
+    return Minted(
+        token, found[0], LIFETIME_SECONDS, write_possible(spent.person, found[1])
+    )
 
 
 def check(db: Database, token: str, artifact_id: str) -> Viewer | None:
