@@ -92,6 +92,23 @@ def test_data_comes_back_fenced_as_one_string_and_labelled(client, tokens, page)
     assert INJECT not in json.dumps({k: v for k, v in got.items() if k != "data"})
 
 
+def test_a_write_result_labels_the_callers_own_paths_with_the_caller(
+    client, tokens, page
+):
+    error, out = write(
+        client,
+        tokens["mcp-seat"],
+        page,
+        S("notes/n1", {"a": 1}),
+        S("notes/n2", {"a": 2}),
+    )
+    assert not error, out
+    heads = [r["path"].splitlines()[0] for r in out["results"]]
+    assert len(heads) == 2
+    assert all("written by agent 'mcp-seat'" in h for h in heads)
+    assert not any("unnamed" in h for h in heads)
+
+
 def test_a_listing_and_a_query_fence_every_document(client, tokens, page):
     me = tokens["mcp-seat"]
     write(client, me, page, S("notes/a", {"n": 1}), S("notes/b", {"n": 2, INJECT: 3}))

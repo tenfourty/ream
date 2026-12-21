@@ -2098,7 +2098,7 @@ def _db_query(call: Call, arguments: dict[str, Any]) -> dict:
         ("page_id", "ops"),
     ),
 )
-def _db_write(call: Call, arguments: dict[str, Any]) -> dict:
+def _db_write(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     _only(arguments, {"page_id", "ops", "as"})
     page_id = _str(arguments, "page_id", required=True)
     as_ = _str(arguments, "as")
@@ -2110,7 +2110,8 @@ def _db_write(call: Call, arguments: dict[str, Any]) -> dict:
         out = pagedb.apply(call.db, None, call.agent, page_id, ops, as_)
     except pagedb.PageDbError as exc:
         raise _db_error(exc) from None
-    return jsonable_encoder(out)
+    # The result's paths are the caller's own text, and carry no `updated_by` to say so.
+    return ToolOutput(jsonable_encoder(out), written_by=call.agent)
 
 
 _ORGANISE_FOLDER = ("rename", "archive", "unarchive")
