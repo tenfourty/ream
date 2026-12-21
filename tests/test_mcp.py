@@ -1199,6 +1199,8 @@ SPEC_TOOLS = {
     "db_query": mcp.READ,
     "db_changes": mcp.READ,
     "db_write": mcp.WRITE,
+    "get_dataset": mcp.READ,
+    "replace_dataset": mcp.WRITE,
     "publish_page": mcp.WRITE,
     "update_page": mcp.WRITE,
     "restore_version": mcp.WRITE,
@@ -1263,6 +1265,7 @@ def test_the_tools_are_spec_11_3s_table_and_no_more(client, on, token):
             "close_question",
             "transfer_page",
             "set_page_readers",
+            "replace_dataset",
         )
         assert hints["idempotentHint"] is idempotent, name
 

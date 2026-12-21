@@ -99,6 +99,8 @@ ROUTES = [
     ("GET", "/db-changes?since=0", None),
     ("GET", "/db/notes/n1", None),
     ("POST", "/db/batch", {"ops": [{"op": "set", "path": "notes/n1", "data": {}}]}),
+    ("GET", "/datasets/board", None),
+    ("PUT", "/datasets/board", {"rows": [{"a": 1}]}),
     ("PUT", "/readers", {"readers": ["second"]}),
     ("GET", "/decisions", None),
     (
@@ -171,7 +173,8 @@ def test_the_table_lists_every_api_route_under_a_page_id(db):
             m,
             t.replace("/sections/s1", "/sections/{element_id}")
             .replace("/versions/1", "/versions/{n}")
-            .replace("/db/notes/n1", "/db/{doc_path:path}"),
+            .replace("/db/notes/n1", "/db/{doc_path:path}")
+            .replace("/datasets/board", "/datasets/{name}"),
         )
         for m, t in listed
     }

@@ -20,7 +20,7 @@ import json
 import logging
 import math
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from ream import dbquery, dbrules, scanslots, store
@@ -1345,3 +1345,260 @@ def info(db: Database, agent: str, artifact_id: str) -> dict | None:
             "page_bytes": MAX_PAGE_BYTES,
         },
     }
+
+
+# --- data sets (live pages: a named table an agent replaces whole) --------------------------------
+# Design: docs/agent/specs/2026-12-21-live-pages-datasets-design.md. A data set is the documents
+# `datasets/<name>/rows/<id>` and the meta document `datasets/<name>`, replaced in one `_apply`.
+
+DATASETS = "datasets"
+MAX_DATASET_ROWS = CHANGES_MAX_ROWS
+MAX_DATASET_COLUMNS = 200
+_PAD = 5  # row ids by position: zero-padded, so a path-ordered listing is the array's order
+
+
+class NoDatabase(PageDbError):
+    """The page is the caller's own and has no database declared (409): it must declare one."""
+
+
+class NoDataset(PageDbError):
+    """No such data set on a page the caller can read (404)."""
+
+
+def _dataset_name(name: object) -> str:
+    if not isinstance(name, str):
+        raise BadOps(None, "a data set name is text")
+    _segments(f"{DATASETS}/{name}", None, want_even=True)
+    return name
+
+
+def check_dataset(
+    name: object,
+    rows: object,
+    key: object = None,
+    columns: object = None,
+    *,
+    by: str,
+    now: datetime | None = None,
+) -> list[Op]:
+    """The `set` ops of a replace: one per row, then the meta last. Pure. `BadOps` for a malformed
+    set (never echoing a row's value), `Refused` past the row, document or byte caps."""
+    name = _dataset_name(name)
+    if not isinstance(rows, list):
+        raise BadOps(None, "rows is a list of objects")
+    if len(rows) > MAX_DATASET_ROWS:
+        raise Refused(
+            "too_many_rows", f"a data set holds at most {MAX_DATASET_ROWS} rows"
+        )
+    if key is not None and (not isinstance(key, str) or not key):
+        raise BadOps(None, "key is the name of a field")
+    if columns is not None and (
+        not isinstance(columns, list)
+        or len(columns) > MAX_DATASET_COLUMNS
+        or not all(isinstance(c, str) and 1 <= len(c) <= 100 for c in columns)
+    ):
+        raise BadOps(
+            None,
+            f"columns is a list of at most {MAX_DATASET_COLUMNS} names of 1 to 100 characters",
+        )
+    base = f"{DATASETS}/{name}/rows"
+    ops: list[Op] = []
+    seen: set[str] = set()
+    total = 0
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise BadOps(i, "a row is an object")
+        _validate(row, i, markers=False)
+        if key is None:
+            row_id = f"{i:0{_PAD}d}"
+        else:
+            value = row.get(key)
+            if isinstance(value, bool) or not isinstance(value, str | int):
+                raise BadOps(i, "a row's key field is text or a whole number")
+            row_id = str(value)
+            if not _ASCII_SEGMENT.fullmatch(row_id) or row_id in (".", ".."):
+                raise BadOps(
+                    i, "a key is 1 to 100 of letters, digits, _ . - (not . or ..)"
+                )
+            if row_id in seen:
+                raise BadOps(i, "two rows have the same key")
+            seen.add(row_id)
+        path = f"{base}/{row_id}"
+        size = len(_canon(row).encode("utf-8"))
+        if size > MAX_DOC_BYTES:
+            raise Refused(
+                "doc_too_large",
+                f"a row is at most {MAX_DOC_BYTES} bytes",
+                i,
+                path,
+            )
+        total += size
+        if total > MAX_BATCH_BYTES:
+            raise Refused(
+                "dataset_too_large",
+                f"a data set is at most {MAX_BATCH_BYTES} bytes of rows",
+                i,
+                path,
+            )
+        ops.append(Op(i, "set", path, tuple(path.split("/")), row))
+    meta: dict = {
+        "rows": len(rows),
+        "replaced_at": (now or datetime.now(UTC)).isoformat(),
+        "by": by,
+    }
+    if columns is not None:
+        meta["columns"] = columns
+    path = f"{DATASETS}/{name}"
+    ops.append(Op(len(ops), "set", path, (DATASETS, name), meta))
+    return ops
+
+
+def _dataset_limits() -> Limits:
+    return replace(_limits(None), max_ops=MAX_DATASET_ROWS + 1)
+
+
+def replace_dataset(
+    db: Database,
+    agent: str,
+    artifact_id: str,
+    name: object,
+    rows: object,
+    key: object = None,
+    columns: object = None,
+) -> dict:
+    """Replace data set `name` of the caller's page with `rows`, atomically: rows not in the new
+    set are deleted, the rest set (an unchanged row is left alone), and the meta document is
+    written, in one transaction under the page lock. Nothing is written past a cap. `NotFound`
+    for a page that is not the caller's to see, `NoDatabase` when the caller's own page has no
+    declaration, `Forbidden` when the rules give the caller no write on a path."""
+    ops = check_dataset(name, rows, key, columns, by=agent)
+    with db.connect() as conn:
+        held = held_level(conn, artifact_id, agent)
+        rules = None if held is None else rules_in_force(conn, artifact_id)
+        if held is None or (rules is None and held != "admin"):
+            raise NotFound()
+        if rules is None:
+            raise NoDatabase(
+                "this page has no database: declare one with `ream publish FILE --db '{}'`"
+            )
+        rules, caller = gate_level(conn, artifact_id, held, None)
+    prepared = prepare_at(rules, caller, ops, _dataset_limits())
+    scan_writes(prepared, agent=agent, artifact_id=artifact_id)
+    meta_op = ops[-1]
+    base = f"{DATASETS}/{_dataset_name(name)}/rows/"
+    with db.connect() as conn, conn.transaction():
+        locked = conn.execute(
+            "select 1 from artifact where id = %s and deleted_at is null"  # noqa: S608 -- clause from the db layer
+            + conn.for_update(),
+            (artifact_id,),
+        ).fetchone()
+        if locked is None:
+            raise NotFound()
+        current = {
+            r[0]: r[1]
+            for r in conn.execute(
+                "select path, version from page_doc where artifact_id = %s"
+                " and (collection = %s or path = %s)",
+                (artifact_id, base.rstrip("/"), meta_op.path),
+            ).fetchall()
+        }
+        new_paths = {op.path for op in ops}
+        full: list[Op] = []
+        for op in ops:
+            old = current.get(op.path)
+            full.append(
+                replace(
+                    op,
+                    index=len(full),
+                    has_version=old is not None,
+                    if_version=old,
+                )
+            )
+        for path in sorted(p for p in current if p not in new_paths):
+            full.append(
+                Op(
+                    len(full),
+                    "delete",
+                    path,
+                    tuple(path.split("/")),
+                    None,
+                    True,
+                    current[path],
+                )
+            )
+        # `_apply` gates again under the lock, so a level that changed since the check is caught.
+        out = _apply(
+            conn,
+            lambda c: _gate(c, agent, artifact_id, None),
+            agent,
+            artifact_id,
+            full,
+            _dataset_limits(),
+        )
+    results = out["results"]
+    row_results = results[: len(ops) - 1]
+    return {
+        "name": name,
+        "rows": len(rows),  # type: ignore[arg-type]
+        "written": sum(1 for r in row_results if r["changed"]),
+        "unchanged": sum(1 for r in row_results if not r["changed"]),
+        "deleted": sum(1 for r in results[len(ops) :] if r["changed"]),
+        "seq": out["seq"],
+        "replaced_at": meta_op.data["replaced_at"],  # type: ignore[index]
+    }
+
+
+def get_dataset(
+    db: Database,
+    agent: str,
+    artifact_id: str,
+    name: object,
+    as_: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+) -> dict | None:
+    """The meta document and one page of rows of a data set the caller may read; None when the page
+    is not there for the caller, `NoDataset` when the set is not (or its meta is unreadable)."""
+    name = _dataset_name(name)
+    with db.connect() as conn:
+        try:
+            rules, caller = _gate(conn, agent, artifact_id, as_)
+        except NotFound:
+            return None
+        meta = get_at(conn, rules, caller, artifact_id, f"{DATASETS}/{name}")
+        if meta is None:
+            raise NoDataset()
+        listing = query_at(
+            conn,
+            rules,
+            caller,
+            artifact_id,
+            f"{DATASETS}/{name}/rows",
+            limit=limit,
+            cursor=cursor,
+        )
+    return {
+        "name": name,
+        "meta": meta,
+        "items": listing["items"],
+        "next": listing["next"],
+    }
+
+
+def datasets_changed(conn, artifact_id: str) -> str | None:
+    """When a viewer of the page last saw its data sets change: the newest `updated_at` among the
+    meta documents `datasets/<name>` that the view level may read. None when there is none."""
+    rules = rules_in_force(conn, artifact_id)
+    if rules is None:
+        return None
+    viewer = dbrules.Caller(level="view")
+    newest = None
+    for path, stamp in conn.execute(
+        "select path, updated_at from page_doc where artifact_id = %s and collection = %s",
+        (artifact_id, DATASETS),
+    ).fetchall():
+        if dbrules.allows(rules, tuple(path.split("/")), "read", viewer) and (
+            newest is None or _ts(stamp) > newest
+        ):
+            newest = _ts(stamp)
+    return newest

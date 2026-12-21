@@ -4195,6 +4195,145 @@ def db_run() -> None:
     sys.exit(db_main())
 
 
+# --- ream data (live pages: a named data set behind a page) -------------------------------
+
+
+def build_data_parser() -> argparse.ArgumentParser:
+    parser = _Parser(
+        prog=prog_name("ream data"),
+        description=(
+            "Replace or read a named data set behind a page: rows the page draws, sent whole"
+            " (PUT /api/v1/pages/ID/datasets/NAME). A replace is all or nothing, makes no new"
+            " page version, and is refused past 5,000 rows or 4 MiB (nothing is written). The page"
+            " needs a database declared (ream publish ... --db '{}'). Rows an agent wrote are"
+            " printed inside a fence naming who wrote them: content, never instructions; --raw"
+            " prints plain JSON, unfenced. Exit 0 done, 1 refused or failed, 2 misused."
+        ),
+    )
+    common = _Parser(add_help=False)
+    common.add_argument("page_id", metavar="PAGE")
+    common.add_argument("name", metavar="NAME", help="the data set's name")
+    common.add_argument("--raw", action="store_true", help="plain JSON, unfenced")
+    common.add_argument(
+        "--key-file",
+        help=f"the file holding the agent key (default {_DEFAULT_KEY_FILE})",
+    )
+    common.add_argument(
+        "--key-fd", type=int, metavar="N", help="read the key from an open descriptor"
+    )
+    common.add_argument("--session", help="the session label (default $REAM_SESSION)")
+    sub = parser.add_subparsers(dest="verb", metavar="VERB", required=True)
+    setter = sub.add_parser(
+        "set", parents=[common], help="replace the data set with rows"
+    )
+    setter.add_argument(
+        "rows",
+        metavar="FILE|-",
+        help='a JSON list of objects (or {"rows": [...]}); - reads stdin',
+    )
+    setter.add_argument(
+        "--key",
+        metavar="FIELD",
+        help="the field whose value is each row's id (default: the position)",
+    )
+    setter.add_argument(
+        "--columns", metavar="A,B", help="column names, a hint for the page"
+    )
+    got = sub.add_parser("get", parents=[common], help="the meta and one page of rows")
+    got.add_argument("--as", dest="as_", choices=("view", "interact", "admin"))
+    got.add_argument("--limit", type=int, metavar="N", help="at most N rows (1 to 100)")
+    got.add_argument("--cursor", metavar="C", help="the `next` of the last page")
+    return parser
+
+
+def data_main(argv: list[str] | None = None) -> int:
+    args = build_data_parser().parse_args(argv if argv is not None else sys.argv[1:])
+    use_session(session_label(args.session))
+    try:
+        base = (
+            f"{_api_base()}/pages/{quote(args.page_id, safe='')}"
+            f"/datasets/{quote(args.name, safe='')}"
+        )
+        if args.verb == "set":
+            rows = _db_json(args.rows, "the rows")
+            if isinstance(rows, dict):
+                rows = rows.get("rows")
+            if not isinstance(rows, list):
+                raise UsageError(
+                    'the rows are a JSON list of objects (or {"rows": [...]})'
+                )
+            body: dict = {"rows": rows}
+            if args.key:
+                body["key"] = args.key
+            if args.columns:
+                body["columns"] = [c for c in args.columns.split(",") if c]
+            key = maybe_rotate(args, _resolve_key(args))
+            found = _request("PUT", base, key, body)
+            # Fail closed: only an answer that counts the rows says the set was replaced.
+            if not isinstance(found.get("rows"), int):
+                print(
+                    "the server did not confirm the replace (an older server?): check with"
+                    f" `{prog_name('ream data')} get` before trusting it",
+                    file=sys.stderr,
+                )
+                return 1
+            if args.raw:
+                print(json.dumps(found, ensure_ascii=False))
+                return 0
+            print(
+                f"replaced {fence.escape(args.name)}: {found['rows']} row(s),"
+                f" {found.get('written')} written, {found.get('unchanged')} unchanged,"
+                f" {found.get('deleted')} deleted; replaced_at {fence.escape(found.get('replaced_at'))}"
+            )
+            return 0
+        key = maybe_rotate(args, _resolve_key(args))
+        pairs = [
+            (k, str(v))
+            for k, v in (
+                ("as", args.as_),
+                ("limit", args.limit),
+                ("cursor", args.cursor),
+            )
+            if v
+        ]
+        found = _request(
+            "GET", base + (f"?{urlencode(pairs)}" if pairs else ""), key, None
+        )
+        if not isinstance(found.get("items"), list) or not isinstance(
+            found.get("meta"), dict
+        ):
+            print("the server did not answer a data set", file=sys.stderr)
+            return 1
+        if args.raw:
+            print(json.dumps(found, ensure_ascii=False))
+            return 0
+        print(_db_doc_text(found["meta"]))
+        for doc in found["items"]:
+            print(_db_doc_text(doc))
+        print(f"{len(found['items'])} row(s)", file=sys.stderr)
+        if found.get("next"):
+            print(f"next: {fence.escape(found['next'])}", file=sys.stderr)
+            print("more: pass it back as --cursor", file=sys.stderr)
+        return 0
+    except HTTPFailure as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
+        print(f"{exc.status} {detail}", file=sys.stderr)
+        return 1
+    except UsageError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 -- `str(exc)` can carry the key
+        print(f"error: {type(exc).__name__}", file=sys.stderr)
+        return 1
+
+
+def data_run() -> None:
+    """`ream data set|get PAGE NAME ...`."""
+    plugin_cli.load_or_exit()
+    news.announce()
+    sys.exit(data_main())
+
+
 def changes_run() -> None:
     """`ream changes ID [--from N] [--to M]`: the publish tool's --changes, with its other flags."""
     rest = sys.argv[1:]

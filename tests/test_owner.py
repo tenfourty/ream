@@ -681,9 +681,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 4 (a paragraph in each on `page_data_changed` and `ream db changes`); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for the journal route moving to `GET /pages/<id>/db-changes` (so `/db/changes` is a collection again); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 5 (writes from the page: a sentence or two in each naming set, update, delete and add); agent.json and the help digests did not move.
+# agents.txt and skill.md re-taken on 21 Dec 2026 for data sets (live pages: a paragraph in each on `ream data`, `PUT /pages/<id>/datasets/<name>`, MCP `replace_dataset` and `get_dataset`, and the tool lists); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "acfb9dee9536496ac8bdb88a6463c804bb316a842db7911bac897b8a7f2bfa3d",
-    "skill.md": "b148a5dad018255f0d74d574769e07252b0fa969382fbd1ec43838d6a46b1030",
+    "agents.txt": "6639124e77fe1766aedb4854fc1b284e0620fb2f1cbef3b8331e880c20eba99f",
+    "skill.md": "4634587344deb4d6dfaba4d590f9e070fa8b59b987d8bb59492c01e466c9c519",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"

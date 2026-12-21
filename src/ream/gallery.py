@@ -8559,6 +8559,15 @@ def gallery_router(db: Database) -> APIRouter:
                 strip_html = changestrip.strip_html(
                     artifact_id, shown_view, marks_on=False
                 )
+        # THE DATA'S AGE (live pages, data sets): when a data set behind this page last changed,
+        # for the viewer's own read of it. Written by an agent through `datasets/<name>`.
+        with db.connect() as data_conn:
+            data_changed = pagedb.datasets_changed(data_conn, artifact_id)
+        if data_changed:
+            strip_html += (
+                '<div class="col top"><p class="data-updated" id="artifact-data-updated">'
+                f"Data updated {escape(_when(data_changed))}</p></div>"
+            )
         presence = {
             r.id: found
             for r in decision_rows

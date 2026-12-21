@@ -33,6 +33,7 @@ _OTHER = {
     "watches": ("ream.client", "watches_run"),
     "readers": ("ream.client", "readers_run"),
     "db": ("ream.client", "db_run"),
+    "data": ("ream.client", "data_run"),
 }
 # The verbs of `artifacts-decide`, kept as the command's own sub-commands.
 DECIDE_VERBS = (
@@ -75,6 +76,7 @@ the command line on unchanged, so `ream VERB --help` shows that program's own he
   watches        the pages you follow
   readers        the agents that may read one of your closed pages (--set, --clear)
   db             read and write the database behind a page (get, list, query, batch, set)
+  data           replace or read a named data set behind a page (set, get)
   ask            put a question on a page             (artifacts-decide ask)
   wait           wait for an answer                   (artifacts-decide wait)
   {decide_rest}

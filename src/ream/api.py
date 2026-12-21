@@ -114,6 +114,14 @@ class DbBatchBody(BaseModel):
     ops: list = Field(default_factory=list)
 
 
+class DatasetBody(BaseModel):
+    """A data set's whole rows (objects), the field that names each row, and the column hint."""
+
+    rows: list = Field(default_factory=list)
+    key: str | None = None
+    columns: list | None = None
+
+
 class ReadersBody(BaseModel):
     """`readers` is the whole list of agents named as readers of one's closed page; empty clears."""
 
@@ -677,6 +685,10 @@ def _db_error(exc: Exception) -> HTTPException:
         return HTTPException(
             404, {"op": exc.op, "path": exc.path, "detail": "no document there"}
         )
+    if isinstance(exc, pagedb.NoDatabase):
+        return HTTPException(409, {"code": "no_database", "detail": str(exc)})
+    if isinstance(exc, pagedb.NoDataset):
+        return HTTPException(404, "no such data set")
     if isinstance(exc, pagedb.Refused):
         return HTTPException(
             413,
@@ -3348,6 +3360,50 @@ def agent_router(
                 ),
             )
         except pagedb.PageDbError as exc:
+            raise _db_error(exc) from None
+
+    @router.put("/artifacts/{artifact_id}/datasets/{name}")
+    def dataset_replace(
+        artifact_id: str,
+        name: str,
+        payload: DatasetBody,
+        agent: str = Depends(caller),
+    ):
+        """Replace a named data set behind your own page with `rows` (a list of objects), all or
+        nothing: rows not in the new set are deleted, the rest written, and the meta document
+        `datasets/<name>` (`rows`, `columns`, `replaced_at`, `by`) set, in one transaction. Row ids
+        are the position, or the field `key` names. Makes no page version and no event. A page with
+        no database declared is a 409 `no_database`; past a cap (5,000 rows, 4 MiB) nothing is
+        written (413 `too_many_rows`, `dataset_too_large`)."""
+        try:
+            return pagedb.replace_dataset(
+                db, agent, artifact_id, name, payload.rows, payload.key, payload.columns
+            )
+        except pagedb.PageDbError as exc:
+            raise _db_error(exc) from None
+
+    @router.get("/artifacts/{artifact_id}/datasets/{name}")
+    def dataset_read(
+        artifact_id: str,
+        name: str,
+        as_: str | None = Query(default=None, alias="as"),
+        limit: int | None = None,
+        cursor: str | None = None,
+        agent: str = Depends(caller),
+    ):
+        """A data set's meta document and one page of its rows (`limit`, `cursor`), the caller's
+        reach only. Pages of one read are not one snapshot: compare `meta.replaced_at`."""
+        try:
+            found = pagedb.get_dataset(db, agent, artifact_id, name, as_, limit, cursor)
+            if found is None:
+                raise pagedb.NotFound()
+            return {
+                "name": found["name"],
+                "meta": pagedb.with_kind(found["meta"]),
+                "items": [pagedb.with_kind(d) for d in found["items"]],
+                "next": found["next"],
+            }
+        except (pagedb.PageDbError, dbquery.QueryError) as exc:
             raise _db_error(exc) from None
 
     @router.post("/artifacts/{artifact_id}/agents")
