@@ -87,7 +87,9 @@ NULL_RUNTIME = "<script>window.runtime={use:async()=>null};</script>"
 # "The runtime shim"). A constant: the per-view values (token, gallery origin, person) arrive as
 # the one argument `C`, spliced by `runtime_shim` through `_script_json`. `window.claude` is
 # the separate null stub and is not touched. Kept under `RUNTIME_MAX_BYTES`
-# (`tests/test_runtime_shim.py`). The token lives only in this closure and travels only in an
+# (`tests/test_runtime_shim.py`). The token is spliced into the inline script text, so a page's own
+# script can read it (or wrap `fetch`) and use it, off the page too: it is the page's own read
+# access, at the viewer's level, for at most 12 hours (spec, Known limits). It travels only in an
 # `Authorization` header, never in a URL.
 RUNTIME_MAX_BYTES = 6500
 RUNTIME_JS = r"""var D=document,tok=C.t,rv=null,rs=0,rc=null,cur=null,gen=0,on=0,ctl=null,rn=null,lr=0,subs=[],M={fromCache:false,hasPendingWrites:false};
@@ -1025,7 +1027,9 @@ def _runtime_config(spent: frame_pass.Spent, minted: viewtoken.Minted | None) ->
     cfg: dict = {"g": gallery_origin()}
     if minted is not None:
         cfg["t"] = minted.token
-    if spent.person:
+    # The person id goes only to a page that declares a database (Decision 6): `minted` is set only
+    # for one the person may read, elsewhere `use("user")` resolves null.
+    if spent.person and minted is not None:
         cfg["user"] = {"id": spent.person, "owner": spent.person == settings.owner_id()}
     return cfg
 
