@@ -286,12 +286,13 @@ def sign_out(db: Database, request: Request) -> Response:
     """End the request's session and say so (200, not a redirect: the CSP's `form-action 'self'`
     blocks a redirect out of a form post, and a redirect to sign in would leave for the provider)."""
     token = request.cookies.get(SESSION_COOKIE)
-    # A live page's view tokens end with the session they were read under (live pages slice 2).
     who = session_person(db, token, datetime.now(UTC))
-    if who is not None:
-        viewtoken.revoke_person(db, who.id)
-        frame_pass.expire_person(db, who.id)  # an unspent pass could mint a new token
+    # The order closes a window: with the session gone nothing mints a new pass, with the passes
+    # spent nothing mints a new view token, and only then are the tokens revoked (live pages slice 2).
     end_session(db, token)
+    if who is not None:
+        frame_pass.expire_person(db, who.id)
+        viewtoken.revoke_person(db, who.id)
     out = _page(
         "Signed out",
         '<p>You are signed out.</p><p><a href="/signin">Sign in again</a></p>',
