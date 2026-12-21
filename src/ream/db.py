@@ -1378,6 +1378,21 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " primary key (artifact_id, seq))"
         ),
     ),
+    # 21 Dec 2026: a live page's read token (see schema.sql and
+    # docs/agent/specs/2026-12-21-live-pages-slice2-design.md). An older image ignores the table.
+    47: (
+        (
+            "create table if not exists view_token ("
+            " token_sha256 text primary key,"
+            " artifact_id text not null references artifact(id) on delete cascade,"
+            " person text not null,"
+            " level text not null,"
+            " expires_at timestamptz not null,"
+            " created_at timestamptz not null,"
+            " revoked_at timestamptz)"
+        ),
+        "create index if not exists view_token_person on view_token (person)",
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

@@ -90,6 +90,8 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     # "is this the deployment's owner, who can always sign in" (runcove-5t3oj.160.13).
     ("people.py", "can_sign_in"): (SEED, 1),
     ("serve.py", "app_from_env"): (SEED, 1),
+    # The token's level: the owner's person gets `owner`, any other reader `view`.
+    ("viewtoken.py", "_level"): (REQUEST, 1),
 }
 
 

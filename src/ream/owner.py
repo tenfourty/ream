@@ -244,6 +244,9 @@ def change_owner(db: Database, new: str, *, dry_run: bool) -> dict[str, int]:
                 f"update {table} set {col} = %s where {col} = %s{extra}",  # noqa: S608 -- fixed identifiers from _COLUMNS
                 (new, old),
             ).rowcount
+        # A live page's read tokens are short-lived and name a person and a level: moving them
+        # could make someone the owner, so every one goes (each viewer is given a new one).
+        counts["view_token"] = conn.execute("delete from view_token").rowcount
         counts["service_meta"] = conn.execute(
             "update service_meta set value = %s, updated_at = %s where key = %s",
             (new, datetime.now(UTC), META_KEY),

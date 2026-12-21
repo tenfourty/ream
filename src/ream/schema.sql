@@ -1635,3 +1635,18 @@ create table if not exists page_doc_change (
     deleted     boolean not null,
     primary key (artifact_id, seq)
 );
+
+-- A live page's read token (live pages slice 2, `viewtoken.py`): minted when the content origin
+-- spends a live frame pass, stored as its sha256 only, re-checked on every `/_db/*` call. Swept by
+-- `viewtoken.mint_from_pass`. `change-owner` deletes every row. An older image ignores the table.
+-- SQLite: step 47.
+create table if not exists view_token (
+    token_sha256 text        primary key,
+    artifact_id  text        not null references artifact(id) on delete cascade,
+    person       text        not null,
+    level        text        not null,
+    expires_at   timestamptz not null,
+    created_at   timestamptz not null,
+    revoked_at   timestamptz
+);
+create index if not exists view_token_person on view_token (person);

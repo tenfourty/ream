@@ -387,6 +387,14 @@ def _seed(database: Database) -> None:
             ["c" * 64, "a1", 1, T1, None, T0, None, "jeremy"],
         ),
         (
+            "view_token",
+            (
+                "token_sha256, artifact_id, person, level, expires_at, created_at,"
+                " revoked_at"
+            ),
+            ["v" * 64, "a1", "jeremy", "owner", T1, T0, None],
+        ),
+        (
             "connect_request",
             (
                 "id, code, poll_sha256, suggested_name, from_address, created_at,"
