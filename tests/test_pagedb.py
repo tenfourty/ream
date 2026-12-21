@@ -808,3 +808,49 @@ def test_an_ordinary_256_kib_document_scans_and_writes(db, pg):
     )
     write(db, pg, S("notes/big", data))
     assert pagedb.get(db, "seat", pg.id, "notes/big", None)["data"] == data
+
+
+# --- results never tell a caller about a document it may not read ---
+
+DROP = {
+    "rules": [
+        {"path": "", "read": "view", "write": "admin"},
+        {"path": "drop", "read": "admin", "write": "view"},
+    ]
+}
+
+
+def test_results_for_an_unreadable_path_are_the_same_whether_or_not_it_exists(db):
+    pg = store.publish(db, "seat", "t", PAGE.format("<p>1</p>"), db_rules=DROP)
+    write(db, pg, S("drop/there", {"a": 1}))
+    v = V(db, pg, "drop/there")
+    for kind in ("set", "merge", "delete"):
+        data = {} if kind == "delete" else {"data": {"a": 1}}
+        there = write(
+            db,
+            pg,
+            {"op": kind, "path": "drop/there", "if_version": v, **data},
+            as_="view",
+        )["results"][0]
+        v = None  # a viewer never sees the version; the writer re-reads it below
+        gone = write(
+            db, pg, {"op": kind, "path": f"drop/none-{kind}", **data}, as_="view"
+        )["results"][0]
+        assert {k: x for k, x in there.items() if k not in ("op", "path")} == {
+            k: x for k, x in gone.items() if k not in ("op", "path")
+        }
+        assert there["version"] is None
+        if kind != "delete":
+            v = V(db, pg, "drop/there")
+        else:
+            write(db, pg, S("drop/there", {"a": 1}))
+            v = V(db, pg, "drop/there")
+
+
+def test_an_identical_write_to_an_unreadable_path_still_writes(db):
+    pg = store.publish(db, "seat", "t", PAGE.format("<p>1</p>"), db_rules=DROP)
+    write(db, pg, S("drop/a", {"a": 1}))
+    v = V(db, pg, "drop/a")
+    out = write(db, pg, S("drop/a", {"a": 1}, if_version=v), as_="view")
+    assert out["results"][0]["changed"] is True and out["seq"] is not None
+    assert V(db, pg, "drop/a") > v

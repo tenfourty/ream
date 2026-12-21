@@ -574,6 +574,13 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
         tuple[Op, str | None, int]
     ] = []  # (op, new body or None to delete, bytes)
     delta_docs = delta_bytes = written = 0
+    # A path the caller may not read reports nothing about the document (as `Conflict` does):
+    # no identical-write shortcut, no version, and the same result whether or not it existed.
+    seen = {op.index: dbrules.allows(rules, op.segments, "read", caller) for op in ops}
+
+    def readable(op: Op) -> bool:
+        return seen[op.index]
+
     for op in ops:
         found = have.get(op.path)
         if op.kind == "delete":
@@ -597,7 +604,7 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
                 op.index,
                 op.path,
             )
-        if found is not None and found[0] == new:
+        if found is not None and found[0] == new and readable(op):
             continue
         written += size
         if written > MAX_BATCH_BYTES:
@@ -669,6 +676,17 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
     for op in ops:
         got = done.get(op.index)
         found = have.get(op.path)
+        if not readable(op):
+            results.append(
+                {
+                    "op": op.index,
+                    "path": op.path,
+                    "changed": True,
+                    "deleted": op.kind == "delete",
+                    "version": None,
+                }
+            )
+            continue
         results.append(
             {
                 "op": op.index,
