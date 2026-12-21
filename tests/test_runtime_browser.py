@@ -147,6 +147,20 @@ def _route(live, seen):
     return handle
 
 
+def _wait_text(pg, frame, text, timeout_ms):
+    """Poll the frame's #out by `frame.evaluate` (a DevTools call the page's CSP does not govern).
+    `wait_for_function` re-evaluates its predicate inside the page with eval, which the frame's CSP
+    (no 'unsafe-eval') refuses once the first check is false."""
+    deadline = time.time() + timeout_ms / 1000
+    got = None
+    while time.time() < deadline:
+        got = frame.evaluate("document.getElementById('out').textContent")
+        if got == text:
+            return
+        pg.wait_for_timeout(100)
+    raise AssertionError(f"#out never became {text!r} (last {got!r})")
+
+
 def _open(browser, live, page):
     ctx = browser.new_context(viewport={"width": 1000, "height": 800})
     seen: list[tuple[str, str]] = []
@@ -161,9 +175,7 @@ def _open(browser, live, page):
         )
         time.sleep(0.1)
     assert frame is not None, "the page's frame never appeared"
-    frame.wait_for_function(
-        "document.getElementById('out').textContent === 'first'", timeout=15000
-    )
+    _wait_text(pg, frame, "first", 15000)
     return pg, frame, seen
 
 
@@ -180,12 +192,10 @@ def versions(db, page):
 
 def test_a_snapshot_listener_redraws_after_an_agent_write(db, served, browser):
     live, page = served
-    _pg, frame, _seen = _open(browser, live, page)
+    pg_, frame, _seen = _open(browser, live, page)
     before = versions(db, page)
     write(db, page, "second")
-    frame.wait_for_function(
-        "document.getElementById('out').textContent === 'second'", timeout=15000
-    )
+    _wait_text(pg_, frame, "second", 15000)
     assert frame.evaluate("window.__loaded") == 1, "the frame was reloaded"
     assert versions(db, page) == before, "a data write made a page version"
 
@@ -221,12 +231,10 @@ def test_a_revoked_token_is_renewed_through_the_gallery_without_a_reload(
     db, served, browser
 ):
     live, page = served
-    _pg, frame, seen = _open(browser, live, page)
+    pg_, frame, seen = _open(browser, live, page)
     assert viewtoken.revoke_person(db, "jeremy") >= 1
     write(db, page, "after revoke")
-    frame.wait_for_function(
-        "document.getElementById('out').textContent === 'after revoke'", timeout=20000
-    )
+    _wait_text(pg_, frame, "after revoke", 20000)
     assert frame.evaluate("window.__loaded") == 1, "the frame was reloaded"
     assert ("POST", f"/a/{page.id}/view-pass") in seen
     assert ("POST", "/_db/token") in seen
