@@ -3,6 +3,7 @@ what changed since the version he sent back, the card shows the round, a
 Hide/Show changes link and his earlier marks with their state, and the
 verdict message says the round and tags each earlier mark."""
 
+import dataclasses
 import re
 
 import pytest
@@ -150,7 +151,12 @@ def test_spend_carries_changes_from(db):
     page = store.publish(db, "seat", "Plan", PAGE)
     token = frame_pass.mint(db, page.id, changes_from=3)
     spent = frame_pass.spend(db, token, page.id)
-    assert spent == frame_pass.Spent(page.id, None, 3)
+    assert (
+        spent.created_at is not None
+    )  # when it was minted; not part of what is compared
+    assert dataclasses.replace(spent, created_at=None) == frame_pass.Spent(
+        page.id, None, 3
+    )
     plain = frame_pass.spend(db, frame_pass.mint(db, page.id), page.id)
     assert plain.changes_from is None
 

@@ -363,4 +363,5 @@ def test_the_verb_is_registered_and_the_level_is_20():
     assert cli._OTHER["db"] == ("ream.client", "db_run")
     assert "db  " in cli._help()
     assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 20
-    assert news.NEWS[0][0] == "2026-12-21a" and "ream db" in news.NEWS[0][1]
+    entry = next(e for e in news.NEWS if e[0] == "2026-12-21a")
+    assert "ream db" in entry[1]

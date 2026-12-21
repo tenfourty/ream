@@ -54,7 +54,12 @@ window.runtime.use("db").then(function (db) {
 
 
 def write(db, page, text):
-    ops = pagedb.check_ops([{"op": "set", "path": "notes/a", "data": {"text": text}}])
+    # An op on an existing document needs the version read; omitted means "must not exist".
+    have = pagedb.get(db, "seat", page.id, "notes/a", None)
+    op = {"op": "set", "path": "notes/a", "data": {"text": text}}
+    if have is not None:
+        op["if_version"] = have["version"]
+    ops = pagedb.check_ops([op])
     pagedb.apply(db, None, "seat", page.id, ops, None)
 
 
@@ -187,24 +192,28 @@ def test_a_snapshot_listener_redraws_after_an_agent_write(db, served, browser):
 
 def test_a_hidden_tab_holds_no_read_and_a_visible_one_resumes_it(db, served, browser):
     live, page = served
-    _pg, frame, seen = _open(browser, live, page)
+    pg, frame, seen = _open(browser, live, page)
+    # Playwright's sync route handlers (which fill `seen`) run only while the test calls into it:
+    # time.sleep would starve them, so every wait here is pg.wait_for_timeout.
     deadline = time.time() + 10
     while not _lives(seen) and time.time() < deadline:
-        time.sleep(0.1)
+        pg.wait_for_timeout(100)
     assert _lives(seen), "no held read while visible"
     hide = (
         "Object.defineProperty(document,'hidden',{configurable:true,get:()=>HIDDEN});"
         "document.dispatchEvent(new Event('visibilitychange'))"
     )
     frame.evaluate(hide.replace("HIDDEN", "true"))
-    time.sleep(2.5)  # a read already on the wire finishes within its one-second wait
+    pg.wait_for_timeout(
+        2500
+    )  # a read already on the wire finishes within its one-second wait
     quiet = len(_lives(seen))
-    time.sleep(3)
+    pg.wait_for_timeout(3000)
     assert len(_lives(seen)) == quiet, "a hidden tab opened a held read"
     frame.evaluate(hide.replace("HIDDEN", "false"))
     deadline = time.time() + 10
     while len(_lives(seen)) == quiet and time.time() < deadline:
-        time.sleep(0.1)
+        pg.wait_for_timeout(100)
     assert len(_lives(seen)) > quiet, "the held read did not resume"
 
 
