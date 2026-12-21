@@ -2284,7 +2284,7 @@ version text by a rule, which would free at most 86 MB and reverse the text ruli
   change live and reads only what the page's rules let viewers read. Withdrawing the link stops it at once.
 - **A separate contributor link writes at interact level, where the page's rules allow.** Each write is stored under
   the link's id, capped at 16 KiB a document and secret-scanned, and withdrawing the link stops its writes.
-- **Data sets are `datasets/<name>` documents in the same live store, with no new version**, as decided on 24 Nov 2026.
+- **Data sets are `datasets/<name>` documents in the same live store, with no new version**, as decided for the company design on 24 Nov 2026 (data behind a page: new rows replace old ones, with no new version; quarterdeck decision d_01M872MTXFFT1KZJ4K9P3DW795, not recorded in this repo before).
 
 **Decided** (artifacts maintainer office, reversible, slice 1; the design is
 `docs/agent/specs/2026-12-21-live-pages-design.md`): A, a page's documents are capped at 64 MiB in total and a batch at
