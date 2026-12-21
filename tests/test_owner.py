@@ -667,9 +667,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 13 Dec 2026 for the MCP `export_pdf` tool (runcove-5t3oj.159.3 slice 7: a sentence in agents.txt's PDF section, the tool in its MCP tool list, and a clause in skill.md's PDF paragraph); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 13 Dec 2026 for `ream pdf` (runcove-5t3oj.159.3 slice 8: a paragraph in agents.txt's PDF section and a line in skill.md naming the command); agent.json and the help digests did not move.
 # agents.txt, skill.md and the artifacts-publish help re-taken on 18 Dec 2026 for restoring an older version (`ream publish --restore ID --at-version N`, `POST /pages/<id>/restore-version`, MCP `restore_version`, the `page_restored` event: a section in agents.txt, a paragraph in skill.md, the help of `--restore` and `--at-version`); agent.json, the artifacts-decide help and the news tail did not move (the entry 2026-12-18a is added in front).
+# agents.txt, skill.md and the artifacts-publish help re-taken on 21 Dec 2026 for the page database (live pages slice 1, step 7: a paragraph in agents.txt and in skill.md on `--db`, `ream db` and the db_* MCP tools, the tool lists, the help of `--db`); agent.json, the artifacts-decide help and the news tail did not move (the entry 2026-12-21a is added in front).
 GOLDEN = {
-    "agents.txt": "c02a95ed3f952b7aa5b7ec3ceb33d8fce709d3f9d3052ee4b3e0ffb496fe5924",
-    "skill.md": "3a1d8a9a21a9f0982986554515d0e003929ebfe34fcbff7e29a2e97c09cd60fe",
+    "agents.txt": "19bed517fafb0d1385453a7a0356650e79ce1b50e68e88d16d3cf608f3a868da",
+    "skill.md": "4f18042298c9e749f6c2057530153016c6dc1a7c0cbb5c37bd707e2806ee5ae7",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -713,7 +714,7 @@ FOOTER = "<footer>Published from BABA through the homelab artifacts service.</fo
 NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these never move
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
-    "artifacts-publish": "3745f43b12b9a0ed562fecf2c42ad2954694acfe32d0a456f26636eace9e81c5",
+    "artifacts-publish": "4aef49c41175d054a7ed3ee0d4f983c62c0a5ab03b07d81036058b2fdbdc2b2e",
     "artifacts-decide": "6844d9b65c953d5cbbfff3514ceb86cfb795d733510c17561de40ac2f436b471",
 }
 
