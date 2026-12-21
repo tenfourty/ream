@@ -120,10 +120,13 @@ def info(db, agent, artifact_id) -> dict | None            # rules, docs, bytes,
 - Ops: `set` replaces; `merge` deep-merges, creating if absent; `update` deep-merges and needs the
   document; `delete` removes. In merge and update `{"__delete__": true}` removes a field (in `set` it
   is a 422). Arrays replace whole. No two ops in a batch on one path.
-- `if_version` is a compare-and-swap: absent means "must not exist", present "must exist at this
-  version". A mismatch refuses the whole call: 409 `{op, path, current_version}`, `current_version`
-  null when the caller may not read that path. Deleting a missing document without `if_version` is a
-  no-op.
+- `if_version` is a compare-and-swap, and every op on an existing document needs it:
+  - omitted or null: the document must not exist; an op on an existing one is a 409;
+  - a number: the document must exist at exactly that version;
+  - a `delete` of a missing document with no `if_version` is a no-op.
+
+  A refusal refuses the whole call: 409 `{op, path, current_version}`, `current_version` null when
+  the caller may not read that path.
 - `apply` locks the page row, re-resolves level and rules, checks versions, the 25,000-document cap
   and the page byte cap, writes documents and journal rows, prunes the journal, all in one
   transaction. It never touches `version`, `wall_tile` or `events`.

@@ -40,6 +40,11 @@ def S(path, data, **kw):
     return {"op": "set", "path": path, "data": data, **kw}
 
 
+def V(db, pg, path):
+    """The document's current version, for an `if_version`."""
+    return pagedb.get(db, "seat", pg.id, path, None)["version"]
+
+
 def count(db, table, pg):
     with db.connect() as conn:
         return conn.execute(
@@ -161,13 +166,14 @@ def test_set_replaces_merge_deep_merges_arrays_replace_whole(db, pg):
             "op": "merge",
             "path": "notes/n1",
             "data": {"a": {"y": 9, "z": 3}, "l": [7], "k": {"__delete__": True}},
+            "if_version": V(db, pg, "notes/n1"),
         },
     )
     assert pagedb.get(db, "seat", pg.id, "notes/n1", None)["data"] == {
         "a": {"x": 1, "y": 9, "z": 3},
         "l": [7],
     }
-    write(db, pg, S("notes/n1", {"only": 1}))
+    write(db, pg, S("notes/n1", {"only": 1}, if_version=V(db, pg, "notes/n1")))
     assert pagedb.get(db, "seat", pg.id, "notes/n1", None)["data"] == {"only": 1}
 
 
@@ -176,7 +182,16 @@ def test_merge_creates_and_update_needs_the_document(db, pg):
     assert pagedb.get(db, "seat", pg.id, "notes/m", None)["data"] == {"a": 1}
     with pytest.raises(pagedb.Missing):
         write(db, pg, {"op": "update", "path": "notes/none", "data": {"a": 1}})
-    write(db, pg, {"op": "update", "path": "notes/m", "data": {"b": 2}})
+    write(
+        db,
+        pg,
+        {
+            "op": "update",
+            "path": "notes/m",
+            "data": {"b": 2},
+            "if_version": V(db, pg, "notes/m"),
+        },
+    )
     assert pagedb.get(db, "seat", pg.id, "notes/m", None)["data"] == {"a": 1, "b": 2}
 
 
@@ -198,7 +213,11 @@ def test_a_marker_over_a_missing_field_is_a_noop_and_nested_markers_strip(db, pg
 
 def test_delete_and_deleting_a_missing_document(db, pg):
     write(db, pg, S("notes/n1", {"a": 1}))
-    out = write(db, pg, {"op": "delete", "path": "notes/n1"})
+    out = write(
+        db,
+        pg,
+        {"op": "delete", "path": "notes/n1", "if_version": V(db, pg, "notes/n1")},
+    )
     assert out["results"][0]["deleted"] and out["results"][0]["changed"]
     assert pagedb.get(db, "seat", pg.id, "notes/n1", None) is None
     before = count(db, "page_doc_change", pg)
@@ -209,8 +228,8 @@ def test_delete_and_deleting_a_missing_document(db, pg):
 
 def test_a_recreated_document_gets_a_new_version(db, pg):
     write(db, pg, S("notes/n1", {"a": 1}))
-    v1 = pagedb.get(db, "seat", pg.id, "notes/n1", None)["version"]
-    write(db, pg, {"op": "delete", "path": "notes/n1"})
+    v1 = V(db, pg, "notes/n1")
+    write(db, pg, {"op": "delete", "path": "notes/n1", "if_version": v1})
     write(db, pg, S("notes/n1", {"a": 1}))
     v2 = pagedb.get(db, "seat", pg.id, "notes/n1", None)["version"]
     assert v2 > v1
@@ -220,7 +239,7 @@ def test_a_recreated_document_gets_a_new_version(db, pg):
 
 def test_an_identical_write_changes_nothing(db, pg):
     write(db, pg, S("notes/n1", {"a": 1}))
-    out = write(db, pg, S("notes/n1", {"a": 1}))
+    out = write(db, pg, S("notes/n1", {"a": 1}, if_version=1))
     assert out["results"][0]["changed"] is False and out["results"][0]["version"] == 1
     assert count(db, "page_doc_change", pg) == 1
 
@@ -250,6 +269,29 @@ def test_if_version_all_or_none_and_the_journal_too(db, pg):
     )
 
 
+def test_an_existing_document_needs_if_version_and_a_refusal_writes_nothing(db, pg):
+    write(db, pg, S("notes/a", {"v": 1}))
+    docs, journal = count(db, "page_doc", pg), count(db, "page_doc_change", pg)
+    for raw in (
+        S("notes/a", {"v": 2}),
+        {"op": "merge", "path": "notes/a", "data": {"v": 2}},
+        {"op": "update", "path": "notes/a", "data": {"v": 2}},
+        {"op": "delete", "path": "notes/a"},
+    ):
+        with pytest.raises(pagedb.Conflict) as exc:
+            write(db, pg, raw)
+        assert exc.value.path == "notes/a" and exc.value.current_version == 1
+        assert pagedb.get(db, "seat", pg.id, "notes/a", None)["data"] == {"v": 1}
+        assert (count(db, "page_doc", pg), count(db, "page_doc_change", pg)) == (
+            docs,
+            journal,
+        )
+    # A number must match exactly; the right one writes.
+    with pytest.raises(pagedb.Conflict):
+        write(db, pg, S("notes/a", {"v": 2}, if_version=2))
+    write(db, pg, S("notes/a", {"v": 2}, if_version=1))
+
+
 def test_if_version_null_means_must_not_exist(db, pg):
     write(db, pg, S("notes/a", {"v": 1}, if_version=None))
     with pytest.raises(pagedb.Conflict) as exc:
@@ -264,8 +306,13 @@ def test_a_failed_batch_after_a_cap_writes_nothing(db, pg, monkeypatch):
         write(db, pg, S("notes/c", {}))
     assert exc.value.code == "too_many_docs"
     # At the boundary: replacing and deleting still work, and delete+create nets zero.
-    write(db, pg, S("notes/a", {"x": 1}))
-    write(db, pg, {"op": "delete", "path": "notes/a"}, S("notes/c", {}))
+    write(db, pg, S("notes/a", {"x": 1}, if_version=V(db, pg, "notes/a")))
+    write(
+        db,
+        pg,
+        {"op": "delete", "path": "notes/a", "if_version": V(db, pg, "notes/a")},
+        S("notes/c", {}),
+    )
     assert count(db, "page_doc", pg) == 2
 
 
@@ -277,13 +324,22 @@ def test_page_bytes_cap(db, pg, monkeypatch):
     assert exc.value.code == "page_full"
     write(db, pg, S("notes/b", _sized(40)))
     # A shrink is allowed on a full page.
-    write(db, pg, S("notes/a", {}))
+    write(db, pg, S("notes/a", {}, if_version=V(db, pg, "notes/a")))
 
 
 def test_merge_result_over_the_doc_cap_is_refused(db, pg):
     write(db, pg, S("notes/a", _sized(pagedb.MAX_DOC_BYTES - 100)))
     with pytest.raises(pagedb.Refused) as exc:
-        write(db, pg, {"op": "merge", "path": "notes/a", "data": {"b": "y" * 200}})
+        write(
+            db,
+            pg,
+            {
+                "op": "merge",
+                "path": "notes/a",
+                "data": {"b": "y" * 200},
+                "if_version": V(db, pg, "notes/a"),
+            },
+        )
     assert exc.value.code == "doc_too_large"
 
 
@@ -319,7 +375,11 @@ def test_a_data_write_leaves_versions_wall_tile_and_events_alone(db, pg):
 
     before = snapshot()
     write(db, pg, S("notes/a", {"v": 1}), S("notes/b", {"v": 1}))
-    write(db, pg, {"op": "delete", "path": "notes/a"})
+    write(
+        db,
+        pg,
+        {"op": "delete", "path": "notes/a", "if_version": V(db, pg, "notes/a")},
+    )
     assert snapshot() == before
 
 

@@ -219,7 +219,7 @@ def _validate(value: object, op: int | None, *, markers: bool, depth: int = 0) -
 def check_ops(ops: object) -> list[Op]:
     """The batch's ops, checked and typed; pure. Each is `{op, path, data?, if_version?}`:
     `set` replaces, `merge` deep-merges (creating), `update` deep-merges and needs the document,
-    `delete` removes. `if_version` left out: unconditional; null: the document must not exist; a
+    `delete` removes. `if_version` left out or null: the document must not exist; a
     number: it must exist at that version. At most `MAX_OPS`, no path twice."""
     if not isinstance(ops, list) or not ops:
         raise BadOps(None, "ops must be a non-empty list")
@@ -500,17 +500,16 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
     # Every version check before any write.
     for op in ops:
         found = have.get(op.path)
-        if op.has_version:
-            ok = (
-                found is None
-                if op.if_version is None
-                else (found is not None and found[2] == op.if_version)
+        ok = (
+            found is None
+            if op.if_version is None
+            else (found is not None and found[2] == op.if_version)
+        )
+        if not ok:
+            readable = found is not None and dbrules.allows(
+                rules, op.segments, "read", caller
             )
-            if not ok:
-                readable = found is not None and dbrules.allows(
-                    rules, op.segments, "read", caller
-                )
-                raise Conflict(op.index, op.path, found[2] if readable else None)
+            raise Conflict(op.index, op.path, found[2] if readable else None)
         if op.kind == "update" and found is None:
             raise Missing(op.index, op.path)
     # The new state of each document.
