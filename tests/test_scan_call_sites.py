@@ -54,6 +54,13 @@ SITES: dict[tuple[str, str, str, str], str] = {
     ("scan.py", "scan", "scan._scan", "text"): "the helper itself",
     ("store.py", "_check_secrets", "scan.scan", "value"): "the helper itself",
     ("store.py", "check_body", "store._check_secrets", "body"): BODY,
+    # A database declaration, capped at RULES_JSON_MAX before parse and scan.
+    (
+        "store.py",
+        "_db_rules_arg",
+        "store._check_secrets",
+        "json.dumps(normal, separators=(',', ':'), sort_keys=True)",
+    ): "dbrules.RULES_JSON_MAX",
     ("store.py", "_guard", "store._check_secrets", "value"): "see its callers",
     # `_guard`'s callers: the page body, or a title of at most MAX_TITLE_BYTES.
     ("store.py", "publish", "store._guard", "body"): BODY,

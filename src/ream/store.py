@@ -44,6 +44,7 @@ the loser sees 409, not a raw database error.
 """
 
 import hashlib
+import json
 import logging
 import re
 import secrets
@@ -54,6 +55,7 @@ from datetime import UTC, datetime, timedelta
 
 from ream import (
     access,
+    dbrules,
     events,
     folders,
     forms,
@@ -612,6 +614,58 @@ def _guard(
     _check_secrets(value, field, agent=agent, artifact_id=artifact_id)
 
 
+def _db_rules_arg(value, *, agent: str, artifact_id: str | None):
+    """A declared database ready to store: `KEEP` and None pass through (keep what the page has;
+    declare none or remove it). A dict is parsed (`dbrules.RulesError` for a malformed one), capped
+    at `dbrules.RULES_JSON_MAX`, normalised to the stored, expanded form (`{}` is the defaults) and
+    its text secret-scanned as field "db". Refused before anything is stored."""
+    if value is None or isinstance(value, _Keep):
+        return value
+    try:
+        text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    except (TypeError, ValueError) as exc:
+        raise dbrules.RulesError(None, "the declaration must be JSON") from exc
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise _invalid_text("db", agent, artifact_id) from exc
+    if size > dbrules.RULES_JSON_MAX:
+        raise dbrules.RulesError(
+            None, f"the declaration is over {dbrules.RULES_JSON_MAX} bytes"
+        )
+    normal = dbrules.to_json(dbrules.parse(value))
+    _check_secrets(
+        json.dumps(normal, separators=(",", ":"), sort_keys=True),
+        "db",
+        agent=agent,
+        artifact_id=artifact_id,
+    )
+    return normal
+
+
+def rules_json_at(conn, artifact_id: str, version: int) -> dict | None:
+    """The stored declaration in force at `version`: the newest `page_db_rules` row at or below it
+    (None: none declared, or removed). A row exists only in a version that declared or changed the
+    rules, so every other write carries them forward."""
+    row = conn.execute(
+        "select rules from page_db_rules where artifact_id = %s and version_n <= %s"
+        " order by version_n desc limit 1",
+        (artifact_id, version),
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return json.loads(row[0]) if isinstance(row[0], str | bytes) else row[0]
+
+
+def db_rules_in_force(db: Database, artifact_id: str) -> dict | None:
+    """The live page's declaration, or None; unscoped (the caller has checked who may ask)."""
+    with db.connect() as conn:
+        row = conn.execute(
+            "select current_version from artifact where id = %s", (artifact_id,)
+        ).fetchone()
+        return None if row is None else rules_json_at(conn, artifact_id, row[0])
+
+
 def _check_folder(
     folder: str | None, folder_title: str | None, *, agent: str, artifact_id: str | None
 ) -> None:
@@ -642,8 +696,13 @@ def publish(
     comments: str | None = None,
     agents_can_read: bool = True,
     readers: list[str] | None = None,
+    db_rules: dict | None = None,
 ) -> Published:
-    """`comments` ("on" or "off"; None: not stated, stored as null) is whether commenting
+    """`db_rules`, a declaration (`{}` is the defaults), gives the page a database: its rules are
+    stored as version 1's row in the same transaction (`_db_rules_arg`; `dbrules.RulesError`
+    stores nothing). None declares none.
+
+    `comments` ("on" or "off"; None: not stated, stored as null) is whether commenting
     starts on or off for a reader of this page (`BadComments` otherwise).
 
     `agents_can_read` False stores the page closed to other agents from its first version: the
@@ -674,6 +733,7 @@ def publish(
     _check_folder(folder, folder_title, agent=agent, artifact_id=None)
     interval = valid_interval(refresh_every)
     comments = valid_comments(comments)
+    db_rules = _db_rules_arg(db_rules, agent=agent, artifact_id=None)
     # A bad form is refused before anything is stored (FormRefused -> 422).
     parsed_forms = forms.parse(body)
     artifact_id, revision = ids.new_id(), _revision(body, 1)
@@ -745,6 +805,12 @@ def publish(
         )
         walltile.upsert(conn, artifact_id, 1, body, session, None, False)
         forms.sync(conn, artifact_id, 1, parsed_forms, session)
+        if db_rules is not None:
+            conn.execute(
+                "insert into page_db_rules (artifact_id, version_n, rules)"
+                " values (%s, 1, %s)",
+                (artifact_id, jsonb(db_rules)),
+            )
         filed = (
             folders.file_page(conn, artifact_id, agent, folder, folder_title)
             if folder
@@ -931,8 +997,15 @@ def patch(
     refresh_every: int | None | _Keep = KEEP,
     comments: str | None | _Keep = KEEP,
     on_version=None,
+    db_rules: dict | None | _Keep = KEEP,
 ) -> Published:
     """`comments` omitted keeps the page's setting; "on" or "off" sets it.
+
+    `db_rules` omitted keeps the page's declaration; a dict declares (`{}`: the defaults), None
+    removes it (the data stays, unreachable). A declaration that differs from the one in force is
+    part of the page: it mints a version even for an identical body, and its `page_db_rules` row is
+    written in that version's transaction. The same declaration again is nothing. A write that
+    sends none (a section update, an edit, a restore) carries the rules forward by the lookup.
 
     `on_version(conn, n)`, when given, runs inside the transaction that writes version `n`
     (not for an identical body, which writes none) and returns the emissions to fire after the
@@ -974,6 +1047,7 @@ def patch(
     interval = _interval_arg(refresh_every)
     if not isinstance(comments, _Keep):
         comments = valid_comments(comments)
+    db_rules = _db_rules_arg(db_rules, agent=agent, artifact_id=artifact_id)
     # A bad form is refused before anything is stored (FormRefused -> 422).
     parsed_forms = forms.parse(body)
     with db.connect() as conn:
@@ -981,6 +1055,9 @@ def patch(
         if row is None:
             raise NotFound()
         current = row[4]
+        rules_changed = not isinstance(db_rules, _Keep) and db_rules != rules_json_at(
+            conn, artifact_id, current
+        )
         live = conn.execute(
             "select revision, body from version where artifact_id = %s and n = %s",
             (artifact_id, current),
@@ -1003,7 +1080,7 @@ def patch(
         # body, and refusing it would make "correct the title" impossible
         # without editing the page. It bumps `updated_at`, because to a reader
         # the page HAS changed.
-        if _same_page(live[1], body):
+        if not rules_changed and _same_page(live[1], body):
             # Bytes may differ here: only inside text marked volatile (`_same_page`). The old
             # bytes stay live; the new volatile text is never scanned and never stored.
             volatile = live[1] != body
@@ -1136,6 +1213,16 @@ def patch(
                 walltile.upsert(conn, artifact_id, n, body, session, section, notify)
                 decisions._advance_rounds(conn, artifact_id, n)
                 forms.sync(conn, artifact_id, n, parsed_forms, session)
+                if rules_changed:
+                    conn.execute(
+                        "insert into page_db_rules (artifact_id, version_n, rules)"
+                        " values (%s, %s, %s)",
+                        (
+                            artifact_id,
+                            n,
+                            None if db_rules is None else jsonb(db_rules),
+                        ),
+                    )
                 filed = (
                     folders.file_page(conn, artifact_id, agent, folder, folder_title)
                     if folder is not None
@@ -2765,6 +2852,17 @@ def duplicate(
             f" where a.id = %s and a.deleted_at is null{scope}",
             params,
         ).fetchone()
+        rules = (
+            None
+            if row is None
+            else rules_json_at(
+                conn,
+                artifact_id,
+                conn.execute(
+                    "select current_version from artifact where id = %s", (artifact_id,)
+                ).fetchone()[0],
+            )
+        )
     if row is None:
         raise NotFound()
     title, owner, body, agents_can_read = row[0], row[1], row[2], bool(row[3])
@@ -2780,6 +2878,7 @@ def duplicate(
             f"{title}{MAX_COPY_TITLE_SUFFIX}",
             body,
             agents_can_read=agents_can_read,
+            db_rules=rules,
         ),
         body,
     )

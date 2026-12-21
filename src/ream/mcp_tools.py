@@ -1556,6 +1556,18 @@ _READERS = {
 }
 
 
+_DB = {
+    "type": ["object", "null"],
+    "description": (
+        "A database behind the page: {rules: [{path, read, write}]} says who may read and "
+        "write which slash path (levels view, interact, admin, owner; self needs a {self} "
+        "segment, which no key meets yet), the deepest rule wins; {} is the defaults (read "
+        "view, write admin). On an update: omitted keeps it, null removes it (the data stays, "
+        "unreachable). A changed declaration makes a new version. Not with edits."
+    ),
+}
+
+
 @tool(
     "publish_page",
     title="Publish a page",
@@ -1585,6 +1597,7 @@ _READERS = {
             "comments": _COMMENTS,
             "agents_can_read": _AGENTS_CAN_READ,
             "readers": _READERS,
+            "db": _DB,
             "session": SESSION,
         },
         ("body",),
@@ -1603,6 +1616,7 @@ def _publish_page(call: Call, arguments: dict[str, Any]) -> dict:
             "comments",
             "agents_can_read",
             "readers",
+            "db",
         )
     }
     _only(arguments, {*fields, "session"})
@@ -1624,6 +1638,7 @@ _PAGE_FIELDS = {
         "refresh_every",
         "comments",
         "edits",
+        "db",
     )
 }
 _SECTION_FIELDS = {
@@ -1696,6 +1711,7 @@ _SECTION_FIELDS = {
             "folder_title": _FOLDER_TITLE,
             "refresh_every": _REFRESH,
             "comments": _COMMENTS,
+            "db": _DB,
             "session": SESSION,
         },
         ("page_id",),

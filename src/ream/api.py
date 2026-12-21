@@ -46,6 +46,7 @@ from ream import (
     comments,
     connect,
     csp,
+    dbrules,
     decisions,
     embeddedfonts,
     events,
@@ -217,6 +218,10 @@ class PublishBody(BaseModel):
     readers: list[Annotated[str, StringConstraints(max_length=200)]] | None = Field(
         default=None, max_length=50
     )
+    # A database behind the page (live pages, 21 Dec 2026): `{"rules": [...]}`, or `{}` for the
+    # defaults; omitted or null declares none. A malformed one is a 422 naming the rule
+    # (`{field: "db", rule, detail}`). The answer echoes `db` when this was sent.
+    db: dict | None = None
 
 
 _BAD_SLUG = {
@@ -293,6 +298,10 @@ class PatchBody(BaseModel):
     # Quoted-text edits to the live page, in order, all or nothing (`store.patch_edits`):
     # instead of `body`, and with no `format`. `expected_revision` is optional with them.
     edits: list[EditItem] | None = None
+    # The page's database declaration: omitted keeps it, `{}` is the defaults, null removes it
+    # (the data stays, unreachable). Not with `edits`. A changed one makes a version, even for an
+    # identical body. The answer echoes `db` when this was sent.
+    db: dict | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -319,6 +328,8 @@ class PatchBody(BaseModel):
                 raise ValueError("send body or edits, not both")
             if "format" in self.model_fields_set:
                 raise ValueError("format goes with body, not with edits")
+            if "db" in self.model_fields_set:
+                raise ValueError("db goes with body, not with edits")
         return self
 
 
@@ -1047,6 +1058,21 @@ def _saying_who_reads(result: dict) -> dict:
     }
 
 
+def _bad_db_rules(exc: dbrules.RulesError) -> HTTPException:
+    """A malformed database declaration: 422 naming the rule (None: the declaration as a whole)."""
+    return HTTPException(
+        422, {"field": "db", "rule": exc.index, "detail": exc.detail}
+    )
+
+
+def _echo_db(db: Database, artifact_id: str, payload) -> dict:
+    """`db`, the declaration now in force (null: none), when the request sent one: a client can
+    tell a server that stored it from an older one that dropped the field."""
+    if "db" not in payload.model_fields_set:
+        return {}
+    return {"db": store.db_rules_in_force(db, artifact_id)}
+
+
 def publish_page(
     db: Database, agent: str, seat_session: str | None, payload: PublishBody
 ) -> dict:
@@ -1087,6 +1113,7 @@ def publish_page(
             comments=payload.comments,
             agents_can_read=payload.agents_can_read,
             readers=payload.readers,
+            db_rules=payload.db,
         )
         # After the write, never inside it: a publish must not wait on a
         # browser, nor fail because of one. See thumbs.render_in_background.
@@ -1104,8 +1131,11 @@ def publish_page(
                     if payload.readers is not None
                     else {}
                 ),
+                **_echo_db(db, published.id, payload),
             }
         )
+    except dbrules.RulesError as exc:
+        raise _bad_db_rules(exc) from exc
     except store.BadReaders as exc:
         raise HTTPException(422, {"field": "readers", "detail": str(exc)}) from exc
     except store.BadInterval as exc:
@@ -1190,6 +1220,7 @@ def update_page(
                 else store.KEEP
             ),
             comments=(payload.comments if payload.comments is not None else store.KEEP),
+            db_rules=(payload.db if "db" in payload.model_fields_set else store.KEEP),
         )
         # After the write, never inside it: a publish must not wait on a
         # browser, nor fail because of one. See thumbs.render_in_background.
@@ -1204,8 +1235,11 @@ def update_page(
             {
                 **published.__dict__,
                 "warnings": page_warnings(db, published.id, body),
+                **_echo_db(db, published.id, payload),
             }
         )
+    except dbrules.RulesError as exc:
+        raise _bad_db_rules(exc) from exc
     except store.BadInterval as exc:
         raise HTTPException(422, _BAD_INTERVAL) from exc
     except store.NotAPage as exc:
