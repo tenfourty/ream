@@ -43,9 +43,21 @@ index view_token_person on view_token (person)
   (origin-checked both ways), the gallery answers `{type: "artifact-view-pass", pass}` with a fresh
   live pass, and the shim spends it at `POST /_db/token`. Spending a pass on the content origin stays
   the only way a token is made.
+- Sign-out records `person.signed_out_at` first, then ends the session (found by its row whatever its
+  expiry), spends the person's passes and revokes their tokens. `frame_pass.mint` (given the request's
+  session) refuses inside its own transaction when that session has ended; `frame_pass.spend` refuses in
+  its own statement a pass minted before the sign-out; `viewtoken.mint_from_pass` refuses likewise
+  under the person's row lock. So no pass or token survives a sign-out that lands mid-request.
+- Renewal is limited: the gallery answers `artifact-view-renew` only for a frame the server marked
+  `data-runtime="1"` (the live page: no older version, no round or `?marks=`), one at a time and 3 a
+  minute; `POST /a/{id}/view-pass` is 404 for a page with no database and 429 past 6 a minute per
+  (person, page).
 - Sign-out revokes the person's tokens (`viewtoken.revoke_person`). `change-owner` deletes all
   `view_token` rows (short-lived; moving them could make someone the owner).
 - The token travels in `Authorization: Bearer`, never in a URL.
+
+Decision 6 (office, 21 Dec): `use("user").id()` is the person id, and is given only on a page that
+declares a database (and the person may read it); elsewhere `use("user")` resolves null.
 
 Decision 1 (office, 21 Dec): a stored token, not a signed one: one row, revocable by person and later
 by link (slice 4's "withdrawing stops at once" needs a lookup anyway), no key to rotate.
@@ -158,6 +170,10 @@ most about 6.5 KB. `cfg = {t?, exp?, rv?, user: {id, owner}}`; `t` only when a t
   version)` index.
 - On a 429 from `/_db/live` the shim backs off by `Retry-After` and retries; it never surfaces the
   429 as an error to listeners.
+- A page's own script can read its view token (it is in the inline script text; it can also wrap
+  `fetch`) and use it off the page, by `Authorization: Bearer`, for up to 12 hours, at the viewer's
+  level (read only today). Slice 3 must weigh this before any write ships: a token a page can lift
+  must not carry write.
 - Each visible tab costs two indexed `max(seq)` looks a second; hidden tabs cost nothing.
 
 ## Registries
