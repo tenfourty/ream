@@ -54,6 +54,14 @@ SITES: dict[tuple[str, str, str, str], str] = {
     ("scan.py", "scan", "scan._scan", "text"): "the helper itself",
     ("store.py", "_check_secrets", "scan.scan", "value"): "the helper itself",
     ("store.py", "check_body", "store._check_secrets", "body"): BODY,
+    # A page database's writes: units of at most SCAN_UNIT_MAX (a long string is cut into
+    # windows first), under one slot held for the whole batch.
+    (
+        "pagedb.py",
+        "scan_writes",
+        "store._check_secrets",
+        "escaped",
+    ): "pagedb.SCAN_UNIT_MAX",
     # A database declaration, capped at RULES_JSON_MAX before parse and scan.
     (
         "store.py",

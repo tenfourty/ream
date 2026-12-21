@@ -908,6 +908,12 @@ def _owned(
     ).fetchone()
 
 
+def owned(conn, artifact_id: str, agent: str, as_reader: bool = False):
+    """`_owned` for a module that opens its own connection (`pagedb`): the page's row if `agent`
+    may change it, or with `as_reader` may read it. The one scope, never a copy of its condition."""
+    return _owned(conn, artifact_id, agent, as_reader)
+
+
 def exists(db: Database, artifact_id: str) -> bool:
     """Whether this page exists at all, whoever owns it.
 

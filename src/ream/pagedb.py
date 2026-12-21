@@ -1,0 +1,763 @@
+"""A page's database: JSON documents at slash paths, written in all-or-nothing batches.
+
+Design: docs/agent/specs/2026-12-21-live-pages-design.md ("Store and batch", "Secret scan").
+The grammar and levels are `dbrules`, filters and cursors are `dbquery` (both pure); this module
+is the part that touches the database.
+
+A data write never makes a page version, never touches `wall_tile` and writes no event: it writes
+`page_doc` and `page_doc_change` only. A page with no declaration, a page the caller may not
+read and a missing page all answer the same (`NotFound` / None), and so does a document the
+caller may not read.
+
+The order of a batch is `check_ops` -> `prepare` -> `scan_writes` -> `apply`; the scan happens
+outside any transaction, so it never holds SQLite's write lock.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import logging
+import math
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from ream import dbquery, dbrules, scanslots, store
+from ream.db import Database, in_list
+
+MAX_DOC_BYTES = 256 * 1024
+MAX_DOCS = 25_000
+MAX_OPS = 50
+MAX_BATCH_BYTES = 4 * 1024 * 1024
+MAX_PAGE_BYTES = 64 * 1024 * 1024
+SCAN_UNIT_MAX = 64 * 1024
+SCAN_WINDOW = 56 * 1024
+SCAN_OVERLAP = 8 * 1024
+JOURNAL_KEEP = 50_000
+MAX_DEPTH = 32
+MAX_INT = 2**53 - 1
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 100
+_CHUNK = 200
+DELETE_KEY = "__delete__"
+KINDS = ("set", "merge", "update", "delete")
+_OP_KEYS = frozenset({"op", "path", "data", "if_version"})
+_ASCII_SEGMENT = dbrules._SEGMENT
+
+_log = logging.getLogger("ream.refusals")
+
+
+# --- refusals ---------------------------------------------------------------------------------
+
+
+class PageDbError(Exception):
+    """Base of what this module refuses; none carries document text."""
+
+
+class NotFound(PageDbError):
+    """No such page, no database declared on it, or no read of it: all one answer (404)."""
+
+
+class Forbidden(PageDbError):
+    """The caller's level does not allow writing this path (403)."""
+
+    def __init__(self, op: int, path: str) -> None:
+        self.op, self.path = op, path
+        super().__init__(f"op {op}: not allowed to write {path}")
+
+
+class BadOps(PageDbError):
+    """A malformed call (422); `op` is the batch index it is about, None for the call as a whole."""
+
+    def __init__(self, op: int | None, detail: str, path: str | None = None) -> None:
+        self.op, self.detail, self.path = op, detail, path
+        super().__init__(detail if op is None else f"op {op}: {detail}")
+
+
+class Refused(PageDbError):
+    """A cap (413): `code` is one of doc_too_large, batch_too_large, too_many_docs, page_full."""
+
+    def __init__(
+        self, code: str, detail: str, op: int | None = None, path: str | None = None
+    ) -> None:
+        self.code, self.detail, self.op, self.path = code, detail, op, path
+        super().__init__(detail)
+
+
+class Conflict(PageDbError):
+    """A stale `if_version` (409); `current_version` is None when the document is absent or the
+    caller may not read it."""
+
+    def __init__(self, op: int, path: str, current_version: int | None) -> None:
+        self.op, self.path, self.current_version = op, path, current_version
+        super().__init__(f"op {op}: {path} is not at the version you read")
+
+
+class Missing(PageDbError):
+    """An `update` of a document that does not exist (404 naming the op)."""
+
+    def __init__(self, op: int, path: str) -> None:
+        self.op, self.path = op, path
+        super().__init__(f"op {op}: no document at {path}")
+
+
+class SecretInData(PageDbError):
+    """A document to be written holds a secret. Names the op, path and field, never the value."""
+
+    def __init__(self, op: int, path: str, field: str, shapes: list[str]) -> None:
+        self.op, self.path, self.field, self.shapes = op, path, field, shapes
+        super().__init__(f"op {op}: a secret in {path} at {field}")
+
+
+# --- ops (pure) -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Op:
+    index: int
+    kind: str
+    path: str
+    segments: tuple[str, ...]
+    data: dict | None
+    has_version: bool = False
+    if_version: int | None = None
+
+
+@dataclass(frozen=True)
+class Prepared:
+    ops: tuple[Op, ...]
+    level: str
+    total_bytes: int
+
+
+def _canon(value: object) -> str:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+
+
+def _segments(path: object, op: int | None, *, want_even: bool) -> tuple[str, ...]:
+    if not isinstance(path, str) or not path or len(path) > dbrules.MAX_PATH_CHARS:
+        raise BadOps(op, "path must be 1 to 256 characters of slash-separated names")
+    segs = tuple(path.split("/"))
+    if len(segs) > dbrules.MAX_SEGMENTS:
+        raise BadOps(op, f"path has more than {dbrules.MAX_SEGMENTS} segments")
+    for seg in segs:
+        if not _ASCII_SEGMENT.fullmatch(seg) or seg in (".", ".."):
+            raise BadOps(
+                op, "a path segment is 1 to 100 of letters, digits, _ . - (not . or ..)"
+            )
+    if want_even and len(segs) % 2:
+        raise BadOps(
+            op,
+            "a document path has an even number of segments (collection/id, ...)",
+            path,
+        )
+    if not want_even and len(segs) % 2 == 0:
+        raise BadOps(
+            op, "a collection path has an odd number of segments (collection, ...)"
+        )
+    return segs
+
+
+def _is_marker(value: object) -> bool:
+    return isinstance(value, dict) and value == {DELETE_KEY: True}
+
+
+def _validate(value: object, op: int | None, *, markers: bool, depth: int = 0) -> None:
+    """The stored shape of data: JSON types only, finite numbers, whole numbers within +-(2^53-1),
+    nesting of at most `MAX_DEPTH`, strings that encode as UTF-8, no `__delete__` key but as the
+    marker `{"__delete__": true}` as an object field's value (merge and update only)."""
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, int):
+        if abs(value) > MAX_INT:
+            raise BadOps(op, "a whole number is within +-(2^53-1)")
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise BadOps(op, "NaN and Infinity are not JSON")
+        return
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise BadOps(op, "text must be valid UTF-8") from None
+        return
+    if depth >= MAX_DEPTH:
+        raise BadOps(op, f"data nests deeper than {MAX_DEPTH}")
+    if isinstance(value, list):
+        for item in value:
+            _validate(item, op, markers=False, depth=depth + 1)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise BadOps(op, "object keys are text")
+            try:
+                key.encode("utf-8")
+            except UnicodeEncodeError:
+                raise BadOps(op, "text must be valid UTF-8") from None
+            if key == DELETE_KEY:
+                raise BadOps(op, f"the key {DELETE_KEY} is not stored data")
+            if _is_marker(item):
+                if not markers:
+                    raise BadOps(
+                        op, f"{DELETE_KEY} removes a field in merge and update only"
+                    )
+                continue
+            _validate(item, op, markers=markers, depth=depth + 1)
+        return
+    raise BadOps(op, "data must be JSON")
+
+
+def check_ops(ops: object) -> list[Op]:
+    """The batch's ops, checked and typed; pure. Each is `{op, path, data?, if_version?}`:
+    `set` replaces, `merge` deep-merges (creating), `update` deep-merges and needs the document,
+    `delete` removes. `if_version` left out: unconditional; null: the document must not exist; a
+    number: it must exist at that version. At most `MAX_OPS`, no path twice."""
+    if not isinstance(ops, list) or not ops:
+        raise BadOps(None, "ops must be a non-empty list")
+    if len(ops) > MAX_OPS:
+        raise BadOps(None, f"at most {MAX_OPS} ops in a batch")
+    out: list[Op] = []
+    seen: set[str] = set()
+    total = 0
+    for i, raw in enumerate(ops):
+        if not isinstance(raw, dict):
+            raise BadOps(i, "an op is an object")
+        extra = set(raw) - _OP_KEYS
+        if extra:
+            raise BadOps(i, "an op has the keys op, path, data and if_version")
+        kind = raw.get("op")
+        if kind not in KINDS:
+            raise BadOps(i, "op is one of set, merge, update, delete")
+        segs = _segments(raw.get("path"), i, want_even=True)
+        path = "/".join(segs)
+        if path in seen:
+            raise BadOps(i, "two ops on one path", path)
+        seen.add(path)
+        has_version = "if_version" in raw
+        version = raw.get("if_version")
+        if (
+            has_version
+            and version is not None
+            and (
+                isinstance(version, bool) or not isinstance(version, int) or version < 1
+            )
+        ):
+            raise BadOps(i, "if_version is a whole number from 1, or null", path)
+        data = None
+        if kind == "delete":
+            if "data" in raw:
+                raise BadOps(i, "delete takes no data", path)
+        else:
+            data = raw.get("data")
+            if not isinstance(data, dict):
+                raise BadOps(i, "data must be an object", path)
+            if kind == "set" and _contains_marker(data):
+                raise BadOps(i, f"{DELETE_KEY} is not allowed in set", path)
+            if _is_marker(data):
+                raise BadOps(i, f"{DELETE_KEY} is not a document", path)
+            _validate(data, i, markers=kind != "set")
+            size = len(_canon(data).encode("utf-8"))
+            if size > MAX_DOC_BYTES:
+                raise Refused(
+                    "doc_too_large",
+                    f"a document is at most {MAX_DOC_BYTES} bytes",
+                    i,
+                    path,
+                )
+            total += size
+            if total > MAX_BATCH_BYTES:
+                raise Refused(
+                    "batch_too_large",
+                    f"a batch is at most {MAX_BATCH_BYTES} bytes of data",
+                    i,
+                    path,
+                )
+        out.append(Op(i, kind, path, segs, data, has_version, version))
+    return out
+
+
+def _contains_marker(value: object) -> bool:
+    if _is_marker(value):
+        return True
+    if isinstance(value, dict):
+        return any(_contains_marker(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_contains_marker(v) for v in value)
+    return False
+
+
+def _strip_markers(value: object) -> object:
+    if isinstance(value, dict):
+        return {k: _strip_markers(v) for k, v in value.items() if not _is_marker(v)}
+    return value
+
+
+def _merge(old: dict, patch: dict) -> dict:
+    """`patch` deep-merged into `old`: objects merge key by key, anything else (arrays too)
+    replaces, `{"__delete__": true}` removes the field."""
+    out = dict(old)
+    for key, value in patch.items():
+        if _is_marker(value):
+            out.pop(key, None)
+        elif isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = _strip_markers(value)
+    return out
+
+
+# --- levels and rules -------------------------------------------------------------------------
+
+
+def held_level(conn, artifact_id: str, agent: str) -> str | None:
+    """`admin` for the agent that may change the page, `view` for one that may read it, else
+    None (a missing page). Agents named as editors are a later step; this is the seam."""
+    if store.owned(conn, artifact_id, agent) is not None:
+        return "admin"
+    if store.owned(conn, artifact_id, agent, as_reader=True) is not None:
+        return "view"
+    return None
+
+
+def rules_in_force(conn, artifact_id: str) -> tuple[dbrules.Rule, ...] | None:
+    row = conn.execute(
+        "select current_version from artifact where id = %s", (artifact_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    raw = store.rules_json_at(conn, artifact_id, row[0])
+    return None if raw is None else dbrules.parse(raw)
+
+
+def _caller(level: str, as_: str | None, op: int | None = None) -> dbrules.Caller:
+    try:
+        return dbrules.Caller(level=dbrules.effective(level, as_))
+    except ValueError:
+        raise BadOps(op, "as is one of view, interact, admin") from None
+
+
+def _gate(conn, agent: str, artifact_id: str, as_: str | None):
+    """(rules, caller) for a call, or `NotFound`: a page the agent cannot see, one with no
+    declaration and a missing one are the same answer."""
+    held = held_level(conn, artifact_id, agent)
+    rules = None if held is None else rules_in_force(conn, artifact_id)
+    if held is None or rules is None:
+        raise NotFound()
+    return rules, _caller(held, as_)
+
+
+# --- the scan ---------------------------------------------------------------------------------
+
+
+def _leaves(value: object, prefix: str = "") -> Iterator[tuple[str, object]]:
+    if isinstance(value, dict) and value:
+        for key, item in value.items():
+            yield from _leaves(item, f"{prefix}.{key}" if prefix else key)
+    elif isinstance(value, list) and value:
+        for i, item in enumerate(value):
+            yield from _leaves(item, f"{prefix}.{i}" if prefix else str(i))
+    else:
+        yield prefix, value
+
+
+def _lines(op: Op) -> Iterator[tuple[str, str]]:
+    """(field, line) for an op: its path, then each leaf as `json.dumps({field: value})` without
+    its braces; a string longer than `SCAN_WINDOW` is cut into overlapping windows."""
+    yield "path", f'"__path__": {json.dumps(op.path)}'
+    for field, value in _leaves(op.data):
+        if isinstance(value, str) and len(value) > SCAN_WINDOW:
+            step = SCAN_WINDOW - SCAN_OVERLAP
+            for start in range(0, len(value), step):
+                yield (
+                    field,
+                    json.dumps({field: value[start : start + SCAN_WINDOW]})[1:-1],
+                )
+                if start + SCAN_WINDOW >= len(value):
+                    break
+        else:
+            yield field, json.dumps({field: value})[1:-1]
+
+
+def _units(prepared: Prepared) -> Iterator[list[tuple[Op, str, str]]]:
+    unit: list[tuple[Op, str, str]] = []
+    size = 0
+    for op in prepared.ops:
+        if op.data is None:
+            continue
+        for field, line in _lines(op):
+            if unit and size + len(line) + 1 > SCAN_UNIT_MAX:
+                yield unit
+                unit, size = [], 0
+            unit.append((op, field, line))
+            size += len(line) + 1
+    if unit:
+        yield unit
+
+
+def scan_writes(prepared: Prepared, *, agent: str, artifact_id: str) -> None:
+    """Scan everything the batch would store, from any writer. Each unit is HTML-escaped before
+    `store._check_secrets` so that markup in data never sends the scan down its exact-reading
+    path (the text view unescapes: `tests/test_pagedb.py`). One scan slot for the batch.
+    Raises `SecretInData` (op, path, field, shapes; never a value), `store.ScanBusy`-family
+    errors as `store._check_secrets` does."""
+    units = list(_units(prepared))
+    total = sum(len(line) + 1 for unit in units for _, _, line in unit)
+    with scanslots.slot(size=total):
+        for unit in units:
+            escaped = html.escape("\n".join(line for _, _, line in unit), quote=False)
+            try:
+                store._check_secrets(
+                    escaped, "db", agent=agent, artifact_id=artifact_id
+                )
+            except store.SecretFound as found:
+                at = min(
+                    max(min((f.line for f in found.findings), default=1) - 1, 0),
+                    len(unit) - 1,
+                )
+                op, field, _ = unit[at]
+                shapes = sorted({f.shape for f in found.findings})
+                _log.warning(
+                    "db write refused: agent=%s artifact=%s op=%d shapes=%s",
+                    agent,
+                    artifact_id,
+                    op.index,
+                    shapes,
+                )
+                raise SecretInData(op.index, op.path, field, shapes) from None
+
+
+# --- writing ----------------------------------------------------------------------------------
+
+
+def prepare(
+    db: Database, agent: str, artifact_id: str, ops: list[Op], as_: str | None
+) -> Prepared:
+    """Read only: `NotFound` or `Forbidden` before any scan is spent on the batch."""
+    with db.connect() as conn:
+        rules, caller = _gate(conn, agent, artifact_id, as_)
+    for op in ops:
+        if not dbrules.allows(rules, op.segments, "write", caller):
+            raise Forbidden(op.index, op.path)
+    total = sum(len(_canon(op.data).encode()) for op in ops if op.data is not None)
+    return Prepared(tuple(ops), caller.level, total)
+
+
+def _ts(value: object) -> str:
+    return value.isoformat() if isinstance(value, datetime) else str(value)
+
+
+def apply(
+    db: Database,
+    conn,
+    agent: str,
+    artifact_id: str,
+    ops: list[Op],
+    as_: str | None,
+) -> dict:
+    """The batch, in one transaction (the caller's `conn`, or its own): the page row is locked, the
+    level and rules re-resolved, every `if_version` checked before any write, the caps checked,
+    documents and journal rows written, the journal pruned to `JOURNAL_KEEP`. All or nothing.
+    Never touches `version`, `wall_tile` or `events`."""
+    if conn is None:
+        with db.connect() as own, own.transaction():
+            return _apply(own, agent, artifact_id, ops, as_)
+    return _apply(conn, agent, artifact_id, ops, as_)
+
+
+def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -> dict:
+    lock = (
+        "select 1 from artifact where id = %s and deleted_at is null"  # noqa: S608 -- clause from the db layer
+        + conn.for_update()
+    )
+    locked = conn.execute(
+        lock,
+        (artifact_id,),
+    ).fetchone()
+    if locked is None:
+        raise NotFound()
+    rules, caller = _gate(conn, agent, artifact_id, as_)
+    for op in ops:
+        if not dbrules.allows(rules, op.segments, "write", caller):
+            raise Forbidden(op.index, op.path)
+    paths = [op.path for op in ops]
+    have = {
+        r[0]: (r[1], r[2], r[3])
+        for r in conn.execute(
+            "select path, body, bytes, version from page_doc"  # noqa: S608 -- placeholders only
+            f" where artifact_id = %s and path in {in_list(paths)}",
+            (artifact_id, *paths),
+        ).fetchall()
+    }
+    # Every version check before any write.
+    for op in ops:
+        found = have.get(op.path)
+        if op.has_version:
+            ok = (
+                found is None
+                if op.if_version is None
+                else (found is not None and found[2] == op.if_version)
+            )
+            if not ok:
+                readable = found is not None and dbrules.allows(
+                    rules, op.segments, "read", caller
+                )
+                raise Conflict(op.index, op.path, found[2] if readable else None)
+        if op.kind == "update" and found is None:
+            raise Missing(op.index, op.path)
+    # The new state of each document.
+    plan: list[
+        tuple[Op, str | None, int]
+    ] = []  # (op, new body or None to delete, bytes)
+    delta_docs = delta_bytes = written = 0
+    for op in ops:
+        found = have.get(op.path)
+        if op.kind == "delete":
+            if found is not None:
+                plan.append((op, None, 0))
+                delta_docs -= 1
+                delta_bytes -= found[1]
+            continue
+        if op.kind == "set":
+            new = _canon(op.data)
+        else:
+            old = json.loads(found[0]) if found is not None else {}
+            merged = _merge(old, op.data)
+            _validate(merged, op.index, markers=False)
+            new = _canon(merged)
+        size = len(new.encode("utf-8"))
+        if size > MAX_DOC_BYTES:
+            raise Refused(
+                "doc_too_large",
+                f"a document is at most {MAX_DOC_BYTES} bytes",
+                op.index,
+                op.path,
+            )
+        if found is not None and found[0] == new:
+            continue
+        written += size
+        if written > MAX_BATCH_BYTES:
+            raise Refused(
+                "batch_too_large",
+                f"a batch is at most {MAX_BATCH_BYTES} bytes of data",
+                op.index,
+                op.path,
+            )
+        plan.append((op, new, size))
+        delta_docs += 0 if found is not None else 1
+        delta_bytes += size - (found[1] if found is not None else 0)
+    totals = conn.execute(
+        "select count(*), coalesce(sum(bytes), 0) from page_doc where artifact_id = %s",
+        (artifact_id,),
+    ).fetchone()
+    if delta_docs > 0 and totals[0] + delta_docs > MAX_DOCS:
+        raise Refused("too_many_docs", f"a page holds at most {MAX_DOCS} documents")
+    if delta_bytes > 0 and totals[1] + delta_bytes > MAX_PAGE_BYTES:
+        raise Refused(
+            "page_full", f"a page holds at most {MAX_PAGE_BYTES} bytes of data"
+        )
+    seq = conn.execute(
+        "select coalesce(max(seq), 0) from page_doc_change where artifact_id = %s",
+        (artifact_id,),
+    ).fetchone()[0]
+    now = datetime.now(UTC)
+    done: dict[int, dict] = {}
+    for op, new, size in plan:
+        seq += 1
+        if new is None:
+            conn.execute(
+                "delete from page_doc where artifact_id = %s and path = %s",
+                (artifact_id, op.path),
+            )
+        else:
+            conn.execute(
+                "insert into page_doc (artifact_id, path, collection, body, bytes,"
+                " version, updated_at, updated_by) values (%s, %s, %s, %s, %s, %s, %s, %s)"
+                " on conflict (artifact_id, path) do update set body = excluded.body,"
+                " bytes = excluded.bytes, version = excluded.version,"
+                " updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                (
+                    artifact_id,
+                    op.path,
+                    "/".join(op.segments[:-1]),
+                    new,
+                    size,
+                    seq,
+                    now,
+                    agent,
+                ),
+            )
+        conn.execute(
+            "insert into page_doc_change (artifact_id, seq, path, version, deleted)"
+            " values (%s, %s, %s, %s, %s)",
+            (artifact_id, seq, op.path, seq, new is None),
+        )
+        done[op.index] = {
+            "version": None if new is None else seq,
+            "deleted": new is None,
+        }
+    if plan:
+        conn.execute(
+            "delete from page_doc_change where artifact_id = %s and seq <= %s",
+            (artifact_id, seq - JOURNAL_KEEP),
+        )
+    results = []
+    for op in ops:
+        got = done.get(op.index)
+        found = have.get(op.path)
+        results.append(
+            {
+                "op": op.index,
+                "path": op.path,
+                "changed": got is not None,
+                "deleted": got["deleted"]
+                if got
+                else (found is None and op.kind == "delete"),
+                "version": got["version"] if got else (found[2] if found else None),
+            }
+        )
+    return {"results": results, "seq": seq if plan else None}
+
+
+# --- reading ----------------------------------------------------------------------------------
+
+
+def _doc(row: tuple) -> dict:
+    return {
+        "path": row[0],
+        "data": json.loads(row[1]),
+        "version": row[2],
+        "updated_at": _ts(row[3]),
+        "updated_by": row[4],
+    }
+
+
+def get(
+    db: Database, agent: str, artifact_id: str, path: str, as_: str | None
+) -> dict | None:
+    """One document, or None: no such page, no declaration, a document that does not exist and
+    one the caller may not read are one answer. `BadOps` for a malformed path or `as`, after
+    the page's own gate."""
+    with db.connect() as conn:
+        try:
+            rules, caller = _gate(conn, agent, artifact_id, as_)
+        except NotFound:
+            return None
+        segs = _segments(path, None, want_even=True)
+        if not dbrules.allows(rules, segs, "read", caller):
+            return None
+        row = conn.execute(
+            "select path, body, version, updated_at, updated_by from page_doc"
+            " where artifact_id = %s and path = %s",
+            (artifact_id, "/".join(segs)),
+        ).fetchone()
+    return None if row is None else _doc(row)
+
+
+def list_or_query(
+    db: Database,
+    agent: str,
+    artifact_id: str,
+    collection: str,
+    as_: str | None,
+    where: object = None,
+    order: object = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+) -> dict | None:
+    """One page of a collection's documents the caller may read, in path order or by `order`,
+    filtered by `where` (`dbquery`). None when the page is not there for the caller.
+    `dbquery.QueryError` for a bad filter, order or cursor, `BadOps` for a bad path, `as` or limit."""
+    with db.connect() as conn:
+        try:
+            rules, caller = _gate(conn, agent, artifact_id, as_)
+        except NotFound:
+            return None
+        segs = _segments(collection, None, want_even=False)
+        name = "/".join(segs)
+        if limit is None:
+            limit = DEFAULT_LIMIT
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not (1 <= limit <= MAX_LIMIT)
+        ):
+            raise BadOps(None, f"limit is a whole number from 1 to {MAX_LIMIT}")
+        query = dbquery.Query(
+            filters=dbquery.parse_filters(where or []),
+            order=dbquery.parse_order(order) if order else None,
+        )
+        after = None if cursor is None else dbquery.decode_cursor(cursor, query, name)
+        meta: dict[str, tuple] = {}
+
+        def rows() -> Iterator[tuple[str, dict]]:
+            last = ""
+            while True:
+                chunk = conn.execute(
+                    "select path, body, version, updated_at, updated_by from page_doc"
+                    " where artifact_id = %s and collection = %s and path > %s"
+                    " order by path limit %s",
+                    (artifact_id, name, last, _CHUNK),
+                ).fetchall()
+                for row in chunk:
+                    last = row[0]
+                    if dbrules.allows(rules, tuple(row[0].split("/")), "read", caller):
+                        meta[row[0]] = row
+                        yield row[0], json.loads(row[1])
+                if len(chunk) < _CHUNK:
+                    return
+
+        items, next_after = dbquery.select(rows(), query, limit, after)
+        out = [_doc(meta[path]) for path, _ in items]
+    return {
+        "collection": name,
+        "items": out,
+        "next": None
+        if next_after is None
+        else dbquery.encode_cursor(next_after, query, name),
+    }
+
+
+def info(db: Database, agent: str, artifact_id: str) -> dict | None:
+    """The page's declaration, the caller's level and the limits; counts of documents and bytes
+    only for `admin` (a reader is not told how much it cannot read). None as `get`."""
+    with db.connect() as conn:
+        try:
+            _gate(conn, agent, artifact_id, None)
+        except NotFound:
+            return None
+        held = held_level(conn, artifact_id, agent)
+        row = conn.execute(
+            "select current_version from artifact where id = %s", (artifact_id,)
+        ).fetchone()
+        rules = store.rules_json_at(conn, artifact_id, row[0])
+        counts = (
+            conn.execute(
+                "select count(*), coalesce(sum(bytes), 0) from page_doc"
+                " where artifact_id = %s",
+                (artifact_id,),
+            ).fetchone()
+            if held == "admin"
+            else (None, None)
+        )
+    return {
+        "rules": rules,
+        "level": held,
+        "docs": counts[0],
+        "bytes": counts[1],
+        "limits": {
+            "doc_bytes": MAX_DOC_BYTES,
+            "docs": MAX_DOCS,
+            "ops": MAX_OPS,
+            "batch_bytes": MAX_BATCH_BYTES,
+            "page_bytes": MAX_PAGE_BYTES,
+        },
+    }
