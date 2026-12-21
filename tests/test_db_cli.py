@@ -163,6 +163,71 @@ def test_stdin_and_an_idempotency_key_replay_one_write(
     assert pagedb.get(db, "ops-seat", mine, "notes/a", None)["version"] == 1
 
 
+class _Recorder:
+    """Stands in for the opener: 502 on the first `fail` calls, then 200 with one result;
+    keeps the Idempotency-Key header of each attempt."""
+
+    def __init__(self, fail=0):
+        self.fail = fail
+        self.sent = []
+
+    def open(self, request, timeout=None):
+        import io
+        import urllib.error
+
+        self.sent.append(request.get_header("Idempotency-key"))
+        if len(self.sent) <= self.fail:
+            raise urllib.error.HTTPError(
+                request.full_url, 502, "rolling", {}, io.BytesIO(b"bad gateway")
+            )
+
+        class _R:
+            def __enter__(self_inner):
+                return self_inner
+
+            def __exit__(self_inner, *exc):
+                return False
+
+            def read(self_inner):
+                return b'{"results": [{"version": 1}], "seq": 1}'
+
+        return _R()
+
+
+def _write_args(tmp_path):
+    data = tmp_path / "d.json"
+    data.write_text('{"a": 1}')
+    return ["set", "pg", "notes/a", "--data", str(data)]
+
+
+def test_a_write_sends_one_idempotency_key_by_default_and_repeats_it_on_a_retry(
+    live, key_file, tmp_path, monkeypatch, capsys
+):
+    path, _ = key_file
+    monkeypatch.setattr(client.time, "sleep", lambda _s: None)
+    seen = _Recorder(fail=2)
+    monkeypatch.setattr(client, "_opener", seen)
+    assert run(path, *_write_args(tmp_path)) == 0
+    assert len(seen.sent) == 3
+    assert seen.sent[0] and len(set(seen.sent)) == 1
+    # a second invocation mints its own key
+    again = _Recorder()
+    monkeypatch.setattr(client, "_opener", again)
+    assert run(path, *_write_args(tmp_path)) == 0
+    assert again.sent[0] and again.sent[0] != seen.sent[0]
+
+
+def test_an_explicit_idempotency_key_wins_over_the_generated_one(
+    live, key_file, tmp_path, monkeypatch, capsys
+):
+    path, _ = key_file
+    monkeypatch.setattr(client.time, "sleep", lambda _s: None)
+    seen = _Recorder(fail=1)
+    monkeypatch.setattr(client, "_opener", seen)
+    assert run(path, *_write_args(tmp_path), "--idempotency-key", "mine") == 0
+    assert seen.sent == ["mine", "mine"]
+
+
 def test_a_write_the_rules_refuse_and_as_view_are_exit_1(
     live, key_file, theirs, mine, tmp_path, capsys
 ):

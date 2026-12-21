@@ -4015,8 +4015,14 @@ def _db_query_string(args) -> str:
 def _db_write(args, key: str, ops: list) -> int:
     query = f"?{urlencode({'as': args.as_})}" if args.as_ else ""
     url = f"{_api_base()}/pages/{quote(args.page_id, safe='')}/db/batch{query}"
+    # One key per invocation when none is given, set once on the request the retry loop
+    # re-sends: a 502 whose first attempt landed then replays instead of answering 409.
     found = _request(
-        "POST", url, key, {"ops": ops}, idempotency_key=args.idempotency_key
+        "POST",
+        url,
+        key,
+        {"ops": ops},
+        idempotency_key=args.idempotency_key or str(uuid.uuid4()),
     )
     # Fail closed: only an answer that carries the results says the batch was applied.
     if not isinstance(found.get("results"), list):
