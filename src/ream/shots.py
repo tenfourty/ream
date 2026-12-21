@@ -33,11 +33,11 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from ream import (
+    rendercopy,
     rendercore,
     renderwire,
     scanslots,
     settings,
-    sharedinline,
     stamp,
     store,
 )
@@ -174,8 +174,8 @@ def take(
     with one_per_agent(agent):
         # Stamped as a reader would see it, as a render is (`thumbs.render_report`).
         html = stamp.apply(stored.body, datetime.now(UTC))
-        # A linked shared stylesheet is pasted in: a render has no origin to fetch it from.
-        html = sharedinline.inline_shared_for_render(html)
+        # The shared stylesheet and a null page runtime go in: a render has no origin to give them.
+        html = rendercopy.for_render(html)
         if url:
             try:
                 shot = renderwire.call_shot(url, html, request)

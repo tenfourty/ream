@@ -23,12 +23,12 @@ import time
 from datetime import UTC, datetime
 
 from ream import (
+    rendercopy,
     rendercore,
     renderfind,
     renderwire,
     scanslots,
     settings,
-    sharedinline,
     stamp,
     store,
 )
@@ -110,8 +110,8 @@ def render_report(
     # found by the first live preview, 24 Sep 2026, and true of every tile on
     # the wall. A render happens at publish or preview time, so now is the date.
     html = stamp.apply(html, datetime.now(UTC))
-    # A linked shared stylesheet is pasted in: a render has no origin to fetch it from.
-    html = sharedinline.inline_shared_for_render(html)
+    # The shared stylesheet and a null page runtime go in: a render has no origin to give them.
+    html = rendercopy.for_render(html)
     if url:
         try:
             return renderwire.call(url, html, width, height, check=True)

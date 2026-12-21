@@ -33,11 +33,11 @@ from ream import (
     access,
     fence,
     image_store,
+    rendercopy,
     rendercore,
     renderwire,
     scanslots,
     settings,
-    sharedinline,
     shots,
     stamp,
     store,
@@ -311,8 +311,8 @@ def make(
             raise PdfRefused(refused.status, IN_FLIGHT, refused.headers) from None
         # Stamped as a reader would see it: with when this version was published.
         html = stamp.apply(stored.body, stored.published_at)
-        # A linked shared stylesheet is pasted in: a render has no origin to fetch it from.
-        html = sharedinline.inline_shared_for_render(html)
+        # The shared stylesheet and a null page runtime go in: a render has no origin to give them.
+        html = rendercopy.for_render(html)
         if url:
             try:
                 pdf = renderwire.call_pdf(url, html, request)
