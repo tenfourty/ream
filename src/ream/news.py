@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-21f",
+        "`ream wait` now really wakes when a reader writes data on your live page (the news of 2026-12-21c said so, but the command did not listen). It prints `DATA CHANGED on your page ID` with the `ream db changes PAGE --since N` command that reads it, and exits 11; an answer, a comment or a question from the same moment is printed too and its code wins. Not with `--answers-only`. A write between two waits does not wake the next one, so read `ream db changes` from your last `seq` before you re-arm. Also: a live page's picture and render check no longer report `runtime is not defined`. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 24.",
+    ),
+    (
         "2026-12-21e",
         "The owner can now make links to a live page, and you can see and withdraw them. On the page's Share sheet the owner makes up to four contributor links (read the page and write its database, no account needed) beside the share link; you cannot make one. `ream links PAGE-ID` lists the share link's state and each contributor link's label, level, whether it is live, writes, documents written and last write (`GET /api/v1/pages/ID/links`; MCP `page_links`), and `ream links PAGE-ID --withdraw LINK-ID` withdraws one at once (`POST /api/v1/pages/ID/links/LINK-ID/withdraw`; MCP `withdraw_link`). Labels are what the owner typed, so they are printed fenced (`--raw` for plain JSON). An address or token is never shown to you. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 23.",
     ),

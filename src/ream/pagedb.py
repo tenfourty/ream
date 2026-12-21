@@ -726,7 +726,8 @@ def _notify(
     paths: list[tuple[str, ...]],
 ) -> list:
     """`page_data_changed` for the page's agent and `watched_data_changed` for its watchers, for a
-    batch a reader wrote. `page` is (id, agent, title). Only paths the agent may read at its own level
+    batch a reader wrote. `page` is (id, agent, title, session); the session goes on the agent's event, so
+    the office that made the page hears it when offices share a key. Only paths the agent may read at its own level
     count (rules met as the agent, who holds no `self`), none left means no event; a watcher hears
     only when it may read one of them at `view`. No path and no body is in any field."""
     from ream import events, watches
@@ -749,6 +750,7 @@ def _notify(
                 agent=page[1],
                 actor=writer,
                 ref_id=str(seq),
+                session=page[3],
                 summary=f"{_who(writer)} changed {count} {noun}: {page[2]}",
                 data=data,
             ),
@@ -784,7 +786,7 @@ def _apply(
 ) -> dict:
     limits = _limits(limits)
     lock = (
-        "select agent, title from artifact where id = %s and deleted_at is null"  # noqa: S608 -- clause from the db layer
+        "select agent, title, session from artifact where id = %s and deleted_at is null"  # noqa: S608 -- clause from the db layer
         + conn.for_update()
     )
     locked = conn.execute(
@@ -936,7 +938,7 @@ def _apply(
             emissions += _notify(
                 conn,
                 rules,
-                (artifact_id, locked[0], locked[1]),
+                (artifact_id, *locked),
                 agent,
                 seq,
                 [op.segments for op, _new, _size in plan],

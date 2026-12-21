@@ -608,6 +608,13 @@ _SET_ASIDE_EXIT = 9
 # (timeout), 4-8 (review) and 9 (set aside): the caller branches on it.
 _QUESTION_EXIT = 10
 
+# A reader wrote data on this office's live page (`page_data_changed`): the wait exits with this
+# when it had nothing else to report.
+_DATA_EXIT = 11
+# A reader's batch is at most this many writes (`pagedb.READER`), so every write an event is
+# about lies after `seq - _READER_BATCH`.
+_READER_BATCH = 20
+
 
 def _aside_view(row: dict) -> dict:
     """An event row as the `--json` shape a waiter prints for it."""
@@ -699,6 +706,33 @@ def _print_question_asked(rows: list[dict], base: str, key: str, args) -> None:
             print(json.dumps(view, separators=(",", ":")), flush=True)
         else:
             print(_question_text(view), flush=True)
+
+
+def _print_data_changed(rows: list[dict], args) -> None:
+    """One line per page a reader wrote data on: ids and numbers only, never a path or a value
+    (a wake is read as an instruction). `since` is far enough back that the command it names
+    shows all of these writes; it may show a few earlier ones. The event's own count cannot
+    say how far: it leaves out paths the agent may not read."""
+    pages: dict[str, dict] = {}
+    for row in rows:
+        page = row.get("artifact_id") or ""
+        ref = str(row.get("ref_id") or "")
+        seq = int(ref) if ref.isascii() and ref.isdigit() else 0
+        since = max(0, seq - _READER_BATCH)
+        view = pages.setdefault(
+            page, {"event": "data_changed", "page": page, "since": since, "seq": seq}
+        )
+        view["since"] = min(view["since"], since)
+        view["seq"] = max(view["seq"], seq)
+    for view in pages.values():
+        if args.json:
+            print(json.dumps(view, separators=(",", ":")), flush=True)
+        else:
+            print(
+                f"DATA CHANGED on your page {view['page']}: read it: "
+                f"ream db changes {view['page']} --since {view['since']}",
+                flush=True,
+            )
 
 
 def _print_aside(views: list[tuple[dict, str]], args) -> None:
@@ -1293,6 +1327,14 @@ def _wait(args, key: str, base: str) -> int:
     the printed lines as well as the code, and in particular a `wait --page` that is also set
     aside exits 10, not 9, with the SET ASIDE line printed.
 
+    DATA CHANGED (21 Dec 2026). When a reader writes to the database of this office's live
+    page, the journal gets a `page_data_changed` event and this wakes on it (not with
+    --answers-only), prints `DATA CHANGED on your page <id>` with the `ream db changes` command
+    that reads it, and exits 11. No path or value is printed: what a reader wrote is content.
+    When answers, comments or a question came in the same batch they are printed too and their
+    code (0 or 10) wins. A write that landed between two waits does not wake the next one: run
+    `ream db changes PAGE --since N` with your last `seq` before you re-arm.
+
     SET ASIDE (2 Nov 2026). Archiving or binning a page parks its open questions
     (they are not closed). A waiter with `--page` whose every open question there
     is set aside prints the set-aside lines and exits 9; it does not come back by
@@ -1665,6 +1707,18 @@ def _wait(args, key: str, base: str) -> int:
             and (not page or r.get("artifact_id") == page)
             and _belongs(r.get("session"), office, key_agent)
         ]
+        # A reader's write on a live page of this office (`page_data_changed`). Printed now, as
+        # the cursor has passed it; whatever else came with it decides the exit code.
+        wrote = [
+            r
+            for r in rows
+            if r.get("kind") == "page_data_changed"
+            and not args.answers_only
+            and (not page or r.get("artifact_id") == page)
+            and _belongs(r.get("session"), office, key_agent)
+        ]
+        if wrote:
+            _print_data_changed(wrote, args)
         if woke or time.monotonic() >= next_due[0]:
             found, waiting_threads = look()
             # A reopened thread is reported whether or not it is owed a reply and
@@ -1696,6 +1750,8 @@ def _wait(args, key: str, base: str) -> int:
             _note_asked(asked)
             _print_question_asked(asked, base, key, args)
             return _QUESTION_EXIT
+        if wrote:
+            return _DATA_EXIT
         if (
             page
             and any(r["kind"] == "decision_set_aside" for r in aside)
@@ -2366,6 +2422,8 @@ def build_parser() -> argparse.ArgumentParser:
             " --question ID`, which fences it as content, then re-arm;"
             " answers, a reopened thread or a SET ASIDE line from the same moment are printed too,"
             " and the code is still 10, so read the printed lines as well as the code);"
+            " 11 a reader wrote data on your live page (the line gives the `ream db changes`"
+            " command that reads it; not with --answers-only);"
             " 1 refused (the key); 2 usage."
         ),
     )

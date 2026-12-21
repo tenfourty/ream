@@ -74,6 +74,15 @@ def test_one_event_per_batch_for_the_pages_agent(db, pg):
     assert ev.note == ""
 
 
+def test_the_event_carries_the_pages_session(db):
+    page = store.publish(
+        db, "seat", "Labelled", PAGE.format("x"), session="cove/1", db_rules=RULES
+    )
+    reader_write(db, page, S("pub/a"))
+    (ev,) = of_kind(feed(db, "seat"), "page_data_changed")
+    assert ev.session == "cove/1"
+
+
 def test_the_event_is_in_the_default_feed_and_not_a_watched_kind():
     assert "page_data_changed" in events.KINDS
     assert "page_data_changed" not in events.WATCHED_KINDS

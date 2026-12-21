@@ -683,7 +683,7 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 5 (writes from the page: a sentence or two in each naming set, update, delete and add); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for data sets (live pages: a paragraph in each on `ream data`, `PUT /pages/<id>/datasets/<name>`, MCP `replace_dataset` and `get_dataset`, and the tool lists); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "1f7e1f5c9230cb180354a39252928202f12a8f677c3636432a8aba34a9008356",
+    "agents.txt": "7f8216acfec65b8698844ab161ec0d3e28ad997f287cf6299bfdc4b1a3622f6d",
     "skill.md": "0e962bb02849f1c0e8f11c347191850d040798ae392fdbc34ef7cabddacd7529",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
@@ -729,7 +729,7 @@ NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these ne
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
     "artifacts-publish": "4aef49c41175d054a7ed3ee0d4f983c62c0a5ab03b07d81036058b2fdbdc2b2e",
-    "artifacts-decide": "6844d9b65c953d5cbbfff3514ceb86cfb795d733510c17561de40ac2f436b471",
+    "artifacts-decide": "a7a939eab0034a5c65c5898227b143ee438c3d2a2b8cffe41782a2a53fb9c6ae",
 }
 
 
