@@ -9658,9 +9658,16 @@ def gallery_router(db: Database) -> APIRouter:
             .lower()
             .startswith("application/json")
         )
-        raw = await request.body()
-        if len(raw) > DB_WRITE_BODY_MAX:
-            raise HTTPException(413, "too large")
+        # Counted as it arrives, so a chunked body with no Content-Length stops at the cap
+        # (413) instead of being read whole first (the way `bodycap.cap` counts).
+        chunks: list[bytes] = []
+        received = 0
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > DB_WRITE_BODY_MAX:
+                raise HTTPException(413, "too large")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
         idempotency_key = request.headers.get("idempotency-key")
 
         def run() -> Response:
@@ -9682,7 +9689,7 @@ def gallery_router(db: Database) -> APIRouter:
             caller = dbrules.Caller(level, self_id=person.id)
             try:
                 payload = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):  # a deeply nested body is a bad one
                 payload = None
             if not isinstance(payload, dict) or set(payload) - {"ops"}:
                 return _db_write_refusal(pagedb.BadOps(None, "a body is {ops}"))

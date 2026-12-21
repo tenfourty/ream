@@ -213,3 +213,59 @@ def test_an_oversized_body_is_413_unread_and_a_missing_declaration_is_a_404(db, 
     missing = web.post("/a/nopage/db/batch", json={"ops": [S("pub/a")]}, headers=SAME)
     assert nodb.status_code == missing.status_code == 404
     assert nodb.text == missing.text
+
+
+def test_a_chunked_body_with_no_length_stops_at_the_cap_unread(db, page):
+    """No Content-Length: the route counts the stream and stops reading once it passes 128 KiB
+    (the whole 12 MiB is never pulled in)."""
+    import asyncio
+
+    app = create_gallery_app(db)
+    pulled = []
+    sent = []
+    chunk = b"x" * 65536
+
+    async def receive():
+        pulled.append(1)
+        if len(pulled) > 150:  # 9.4 MiB offered; a read to the end would take them all
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.request", "body": chunk, "more_body": True}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": f"/a/{page.id}/db/batch",
+        "raw_path": f"/a/{page.id}/db/batch".encode(),
+        "query_string": b"",
+        "root_path": "",
+        "server": ("testserver", 443),
+        "client": ("127.0.0.1", 1),
+        "headers": [
+            (b"host", b"testserver"),
+            (b"origin", SAME["origin"].encode()),
+            (b"sec-fetch-site", b"same-origin"),
+            (b"content-type", b"application/json"),
+            (b"transfer-encoding", b"chunked"),
+        ],
+    }
+    asyncio.run(app(scope, receive, send))
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 413
+    assert len(pulled) <= 4
+
+
+def test_a_deeply_nested_body_is_a_422_bad_ops_not_a_500(db, page):
+    web = owner_web(db)
+    got = web.post(
+        f"/a/{page.id}/db/batch",
+        content=b"[" * 60000,
+        headers={**SAME, "content-type": "application/json"},
+    )
+    assert got.status_code == 422, got.text
+    assert got.json()["code"] == "bad_ops"
