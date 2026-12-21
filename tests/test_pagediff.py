@@ -295,6 +295,7 @@ def _fast(old, new, limit=1.0):
     return took
 
 
+@pytest.mark.scaling  # a 1 s wall-clock bound: 1.19 s in a parallel CI shard (runcove-5t3oj.220)
 def test_unclosed_constructs_tokenize_in_linear_time():
     for unit in ("<a ", "<script ", "<!-- ", "<![CDATA[ ", "<title ", '<p title="'):
         blob = unit * 20000
