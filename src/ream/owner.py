@@ -247,10 +247,19 @@ def change_owner(db: Database, new: str, *, dry_run: bool) -> dict[str, int]:
         # A live page's read tokens are short-lived and name a person and a level: moving them
         # could make someone the owner, so every one goes (each viewer is given a new one).
         counts["view_token"] = conn.execute("delete from view_token").rowcount
-        # A reader's data write names `person:<id>` (page_doc.updated_by, page_doc_change.by);
-        # its idempotency rows are per person and short-lived, so they go.
-        for table, col in (("page_doc", "updated_by"), ("page_doc_change", "by")):
-            counts[f"{table}.{col}"] = conn.execute(
+        # A reader's data write names `person:<id>` (page_doc.updated_by, page_doc_change.by,
+        # and the actor of its `page_data_changed` event); its idempotency rows are per person
+        # and short-lived, so they go.
+        for key, table, col in (
+            ("page_doc.updated_by", "page_doc", "updated_by"),
+            ("page_doc_change.by", "page_doc_change", "by"),
+            (
+                "event.actor (person)",
+                "event",
+                "actor",
+            ),  # `event.actor` above is the bare id
+        ):
+            counts[key] = conn.execute(
                 f"update {table} set {col} = %s where {col} = %s",  # noqa: S608 -- fixed identifiers
                 (f"person:{new}", f"person:{old}"),
             ).rowcount

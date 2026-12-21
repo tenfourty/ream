@@ -688,7 +688,7 @@ def _notify(
     paths: list[tuple[str, ...]],
 ) -> list:
     """`page_data_changed` for the page's agent and `watched_data_changed` for its watchers, for a
-    batch a reader wrote. `page` is (agent, title). Only paths the agent may read at its own level
+    batch a reader wrote. `page` is (id, agent, title). Only paths the agent may read at its own level
     count (rules met as the agent, who holds no `self`), none left means no event; a watcher hears
     only when it may read one of them at `view`. No path and no body is in any field."""
     from ream import events, watches

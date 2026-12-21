@@ -296,6 +296,10 @@ def test_change_owner_rewrites_the_person_writer_and_drops_person_idempotency(db
     counts = owner.change_owner(db, "newboss", dry_run=False)
     assert counts["page_doc.updated_by"] == 1
     assert counts["page_doc_change.by"] == 1
+    assert counts["event.actor (person)"] == 1
+    assert rows(
+        db, "select actor from event where kind = 'page_data_changed' order by actor"
+    ) == [("person:ann",), ("person:newboss",)]
     assert counts["idempotency"] == 1
     assert rows(db, "select path, updated_by from page_doc order by path") == [
         ("open/a", "person:newboss"),
