@@ -716,18 +716,21 @@ def _notify(
             ),
         )
     ]
+    # A watcher reads at `view`: its count is over the paths readable there, never the agent's
+    # count, which includes paths a watcher may not read. None readable, no event.
     view = dbrules.Caller(level="view")
+    seen = sum(1 for segs in paths if dbrules.allows(rules, segs, "read", view))
+    if not seen:
+        return out
+    noun = "document" if seen == 1 else "documents"
     out += watches.fan_out(
         conn,
         (artifact_id, page[2], page[1]),
         "watched_data_changed",
         actor=writer,
-        summary=f"{writer} changed {count} {noun}: {page[2]}",
+        summary=f"{writer} changed {seen} {noun}: {page[2]}",
         ref_id=str(seq),
-        data=data,
-        may_hear=lambda _watcher: any(
-            dbrules.allows(rules, segs, "read", view) for segs in paths
-        ),
+        data={"seq": seq, "count": seen, "by": writer},
     )
     return out
 

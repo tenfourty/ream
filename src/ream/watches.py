@@ -209,7 +209,6 @@ def fan_out(
     skip: tuple[str, ...] = (),
     note: str = "",
     data: dict | None = None,
-    may_hear=None,
 ) -> list[events.Emission]:
     """Write one event of `kind` to each watcher of `page` who may hear it, on `conn` (the
     change's own transaction), and return the emissions for the caller to `fire()` after the
@@ -235,8 +234,6 @@ def fan_out(
             continue
         # Read at the moment of the change, by the same rule `watch` used.
         if not _can_read(conn, watcher, artifact_id):
-            continue
-        if may_hear is not None and not may_hear(watcher):
             continue
         column = {
             "watched_page_changed": "changed_notified_at",

@@ -191,3 +191,22 @@ def test_the_actor_is_skipped(db, pg):
     _watch(db, "seat", pg)
     reader_write(db, pg, S("pub/a"))
     assert not of_kind(feed(db, "seat", include_watched=True), "watched_data_changed")
+
+
+def test_a_watcher_counts_only_the_paths_it_may_read(db):
+    rules = {
+        "rules": [
+            {"path": "", "read": "view", "write": "admin"},
+            {"path": "pub", "read": "view", "write": "interact"},
+            {"path": "adm", "read": "admin", "write": "interact"},
+        ]
+    }
+    pg = store.publish(db, "seat", "T", PAGE.format("x"), db_rules=rules)
+    _watch(db, "watcher", pg)
+    reader_write(db, pg, S("pub/a"), S("adm/a"), S("adm/b"))
+    (mine,) = of_kind(feed(db, "seat"), "page_data_changed")
+    assert "changed 3 documents" in mine.summary
+    (theirs,) = of_kind(
+        feed(db, "watcher", include_watched=True), "watched_data_changed"
+    )
+    assert "changed 1 document:" in theirs.summary
