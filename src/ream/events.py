@@ -622,6 +622,11 @@ def begin_shutdown() -> None:
     _shutdown.set()
 
 
+def shutting_down() -> bool:
+    """True once `begin_shutdown` has been called (and not undone)."""
+    return _shutdown.is_set()
+
+
 def clear_shutdown() -> None:
     """Undo `begin_shutdown`. For tests, and for a process that is told to stop
     and then is not."""

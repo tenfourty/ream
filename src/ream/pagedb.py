@@ -372,6 +372,18 @@ def rules_in_force(conn, artifact_id: str) -> tuple[dbrules.Rule, ...] | None:
     return None if raw is None else dbrules.parse(raw)
 
 
+def rules_version(conn, artifact_id: str) -> int:
+    """The version number of the declaration in force (the newest `page_db_rules` row at or below
+    the live version; a removal is a row too), 0 when none was ever declared. It changes exactly
+    when the rules in force do, which is what a held read compares to end itself."""
+    row = conn.execute(
+        "select max(r.version_n) from page_db_rules r join artifact a on a.id = r.artifact_id"
+        " where r.artifact_id = %s and r.version_n <= a.current_version",
+        (artifact_id,),
+    ).fetchone()
+    return int(row[0]) if row and row[0] is not None else 0
+
+
 def _caller(level: str, as_: str | None, op: int | None = None) -> dbrules.Caller:
     try:
         return dbrules.Caller(level=dbrules.effective(level, as_))

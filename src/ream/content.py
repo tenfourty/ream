@@ -1,5 +1,8 @@
+import asyncio
 import html as _html
 import json
+import math
+import time
 from collections.abc import Sequence
 from datetime import datetime
 
@@ -18,6 +21,7 @@ from ream import (
     dbrules,
     decisions,
     email_share,
+    events,
     frame_pass,
     hosts,
     image_store,
@@ -1018,6 +1022,11 @@ def base_headers() -> dict[str, str]:
     }
 
 
+# The held read (`/_db/live`): how often it looks, and the longest it holds.
+LIVE_POLL_SECONDS = 0.5
+LIVE_MAX_WAIT = 25.0
+
+
 def create_content_app(db: Database) -> FastAPI:
     app = FastAPI(
         docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False
@@ -1391,6 +1400,84 @@ def create_content_app(db: Database) -> FastAPI:
                 "level": minted.level,
             },
         )
+
+    # THE HELD READ (live pages slice 2). Async so a held read costs a coroutine, not a pool
+    # thread: the token is checked and every poll runs in the pool, the waiting is
+    # `asyncio.sleep`. The answer NEVER carries `scanned_to` or any journal position but the
+    # cursor of the last change the viewer may read, so a write the viewer may not read changes
+    # nothing they can see, the deadline answer included (the same cursor, no changes).
+    def _live_poll(viewer, cursor: int, scanned_from: int | None):
+        caller = dbrules.Caller(level=viewer.level)
+        with db.connect() as conn:
+            version = pagedb.rules_version(conn, viewer.artifact_id)
+            changes = pagedb.changes_since(
+                conn,
+                viewer.artifact_id,
+                viewer.rules,
+                caller,
+                cursor,
+                scanned_from=scanned_from,
+            )
+        return version, changes
+
+    @app.get("/_db/live")
+    async def db_live(
+        request: Request,
+        cursor: str = "0",
+        wait: str = "25",
+        rv: str = "",
+    ) -> Response:
+        who = await run_in_threadpool(_db_viewer, request)
+        if who is None:
+            return _db_invalid()
+        token, viewer = who
+        try:
+            start = int(cursor)
+            asked = float(wait)
+            seen_rules = int(rv) if rv else None
+            if start < 0 or not math.isfinite(asked):
+                raise ValueError
+            seconds = min(max(asked, 0.0), LIVE_MAX_WAIT)
+        except ValueError:
+            return _db_bad()
+        tkey = viewlimits.key(token)
+        retry = viewlimits.hit(tkey)
+        if retry:
+            return _db_limited(retry)
+        held = viewlimits.try_hold(tkey)
+        if held == viewlimits.HOLD_TWICE:
+            return _db_limited(1)
+        # past the process cap: one look and an answer, which the shim then repeats (polling)
+        holding = held == viewlimits.HOLD_OK
+        try:
+            deadline = time.monotonic() + (seconds if holding else 0.0)
+            scanned: int | None = None
+            baseline = seen_rules
+            while True:
+                version, changes = await run_in_threadpool(
+                    _live_poll, viewer, start, scanned
+                )
+                if baseline is None:
+                    baseline = version
+                if changes.reset or version != baseline:
+                    return _db_json(200, {"reset": True})
+                if changes.items:
+                    return _db_json(
+                        200, {"changes": changes.items, "cursor": changes.cursor}
+                    )
+                scanned = changes.scanned_to
+                if (
+                    time.monotonic() >= deadline
+                    or events.shutting_down()
+                    or await request.is_disconnected()
+                ):
+                    return _db_json(200, {"changes": [], "cursor": start})
+                await asyncio.sleep(LIVE_POLL_SECONDS)
+                if events.shutting_down():
+                    return _db_json(200, {"changes": [], "cursor": start})
+        finally:
+            if holding:
+                viewlimits.release(tkey)
 
     @app.get("/")
     def bare(request: Request) -> Response:
