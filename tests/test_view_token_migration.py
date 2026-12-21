@@ -87,3 +87,24 @@ def test_the_page_doc_version_index_exists_and_the_gap_read_uses_it(db):
     )
     text = " ".join(str(r) for r in plan)
     assert "page_doc_version" in text and "TEMP B-TREE" not in text
+
+
+@pytest.mark.usefixtures("fresh_schema")
+def test_step_48_adds_signed_out_at_to_a_step_47_database_once(db):
+    """Step 47 landed on main before `person.signed_out_at` existed, so the column is its own step."""
+    _sqlite_only(db)
+
+    def columns():
+        return {r[1] for r in _all(db, "pragma table_info(person)")}
+
+    with db.connect() as conn:
+        conn.execute("alter table person drop column signed_out_at")
+        conn.execute("pragma user_version = 47")
+    assert "signed_out_at" not in columns()
+    db.migrate()
+    assert "signed_out_at" in columns()
+    assert _all(db, "pragma user_version") == [(dbmod.SQLITE_SCHEMA_VERSION,)]
+    with db.connect() as conn:
+        for step in dbmod._SQLITE_STEPS[48]:
+            step(conn)
+    assert "signed_out_at" in columns()

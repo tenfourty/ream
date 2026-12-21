@@ -1399,10 +1399,13 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " revoked_at timestamptz)"
         ),
         "create index if not exists view_token_person on view_token (person)",
-        # when the person last signed out (frame_pass.spend, viewtoken.mint_from_pass)
-        lambda conn: _add_column_once(conn, "person", "signed_out_at", "timestamptz"),
         # the pruned-gap check and the snapshot cursor's fallback read page_doc by version
         "create index if not exists page_doc_version on page_doc (artifact_id, version)",
+    ),
+    # 21 Dec 2026: when the person last signed out (frame_pass.spend, viewtoken.mint_from_pass).
+    # Its own step: step 47 landed on main (98adfb19) before this column existed.
+    48: (
+        lambda conn: _add_column_once(conn, "person", "signed_out_at", "timestamptz"),
     ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
