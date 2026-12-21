@@ -478,6 +478,8 @@ def test_sign_out_revokes_the_persons_view_tokens(web, provider, db):
     spent = frame_pass.spend(db, frame_pass.mint(db, page.id, person="jeremy"), page.id)
     token = viewtoken.mint_from_pass(db, spent).token
     assert viewtoken.check(db, token, page.id) is not None
+    early = frame_pass.mint(db, page.id, person="jeremy")  # minted before, never spent
     signed_in(web, provider)
     assert web.post("/signout", headers=SAME).status_code == 200
     assert viewtoken.check(db, token, page.id) is None
+    assert frame_pass.spend(db, early, page.id) is None  # nor a new token from it

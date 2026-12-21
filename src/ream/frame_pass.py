@@ -113,3 +113,13 @@ def spend(db: Database, token: str, artifact_id: str) -> Spent | None:
         if row
         else None
     )
+
+
+def expire_person(db: Database, person: str) -> int:
+    """Spend every unspent pass minted for `person` (sign-out): a pass minted before it can
+    neither frame a page nor mint a view token afterwards. The number expired."""
+    with db.connect() as conn:
+        return conn.execute(
+            "update frame_pass set used_at = %s where person = %s and used_at is null",
+            (datetime.now(UTC), person),
+        ).rowcount

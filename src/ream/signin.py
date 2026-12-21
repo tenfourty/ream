@@ -31,7 +31,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from ream import oidc, people, ratelimit, settings, viewtoken
+from ream import frame_pass, oidc, people, ratelimit, settings, viewtoken
 from ream.db import Database
 
 log = logging.getLogger("ream.signin")
@@ -290,6 +290,7 @@ def sign_out(db: Database, request: Request) -> Response:
     who = session_person(db, token, datetime.now(UTC))
     if who is not None:
         viewtoken.revoke_person(db, who.id)
+        frame_pass.expire_person(db, who.id)  # an unspent pass could mint a new token
     end_session(db, token)
     out = _page(
         "Signed out",
