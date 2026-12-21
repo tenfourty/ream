@@ -310,7 +310,7 @@ def test_merge_and_update_on_a_write_only_path_are_403_and_seq_is_null(api, db, 
     assert batch(api, heads, "owner", drop, S("drop/b", {})).json()["seq"] is not None
 
 
-# --- the journal: GET /db/changes (live pages slice 3, step 4) ---
+# --- the journal: GET /db-changes (live pages slice 3, step 4) ---
 
 
 def as_person(db, page, who, *raw):
@@ -332,7 +332,18 @@ def as_person(db, page, who, *raw):
 
 
 def changes(api, heads, who, page, query="", word="pages"):
-    return api.get(f"/api/v1/{word}/{page}/db/changes{query}", headers=heads[who])
+    return api.get(f"/api/v1/{word}/{page}/db-changes{query}", headers=heads[who])
+
+
+@pytest.mark.parametrize("word", WORDS)
+def test_a_collection_named_changes_is_listed_by_the_document_route(
+    api, heads, page, word
+):
+    put = batch(api, heads, "owner", page, S("changes/a", {"v": 1}), word=word)
+    assert put.status_code == 200, put.text
+    got = api.get(f"/api/v1/{word}/{page}/db/changes", headers=heads["owner"])
+    assert got.status_code == 200, got.text
+    assert [d["path"] for d in got.json()["items"]] == ["changes/a"]
 
 
 @pytest.mark.parametrize("word", WORDS)

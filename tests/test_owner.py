@@ -670,9 +670,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt, skill.md and the artifacts-publish help re-taken on 21 Dec 2026 for the page database (live pages slice 1, step 7: a paragraph in agents.txt and in skill.md on `--db`, `ream db` and the db_* MCP tools, the tool lists, the help of `--db`); agent.json, the artifacts-decide help and the news tail did not move (the entry 2026-12-21a is added in front).
 # agents.txt and skill.md re-taken on 21 Dec 2026 for the page runtime (live pages slice 2: a paragraph in each on `window.runtime.use("db")`); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 4 (a paragraph in each on `page_data_changed` and `ream db changes`); agent.json and the help digests did not move.
+# agents.txt and skill.md re-taken on 21 Dec 2026 for the journal route moving to `GET /pages/<id>/db-changes` (so `/db/changes` is a collection again); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "8981e08b5378a1dcfaab609c9050da174e2f8afa19f8cec04026d9450f2e9730",
-    "skill.md": "10409278cf661e25488b59cb55787d51af062695fef0941d489d4d19d6c6a442",
+    "agents.txt": "2097a57854eec7eaa7e9e66da6b06bed3251b155397d8e135525de1125750c03",
+    "skill.md": "f1ef49dea8ba029a4ef8fd06d758a74b924a4f6c5522d7f9090a2999ec5127ab",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"

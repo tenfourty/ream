@@ -140,7 +140,7 @@ Errors are JSON `{code, op?, path?, current_version?, reason?}`, never with text
   - a body can run to 16 KiB per document;
   - the rules can change between the write and the read.
 
-  The agent follows up with `GET /db/changes?since=` (section 6), where paths come back fenced and
+  The agent follows up with `GET /db-changes?since=` (section 6), where paths come back fenced and
   filtered by its level.
 - Paths the page's agent cannot read (`read: owner`) are filtered out. If none are left, there is no
   event.
@@ -209,7 +209,7 @@ never text.
 
 Already in place: `/db/batch`, `db_write`, `ream db`. Added in this slice:
 
-- `GET /api/v1/pages/{id}/db/changes?since=SEQ&limit=` (both words, `as`). It answers `{changes:
+- `GET /api/v1/pages/{id}/db-changes?since=SEQ&limit=` (both words, `as`). It answers `{changes:
   [{seq, path, version, deleted, by}], seq, reset}`, built on slice 2's `changes_since` and filtered
   by the caller's level. `by` goes only to the page's own agent; others get null.
 - The MCP `db_changes` tool (read scope; paths fenced, labelled by `by`).
@@ -262,7 +262,7 @@ Each step lands alone, with its docs and the AGENTS.md row in the same change.
    `tests/test_gallery_db_write.py`, `tests/test_gallery_person_read.py`,
    `tests/test_gate_covers_every_route.py`, `tests/test_owner_id_sites.py`,
    `tests/test_scan_call_sites.py`. On a `ci/` branch first.
-4. **The agent's side.** `/db/changes`, `db_changes`, `ream db changes`, the MCP labels, client level
+4. **The agent's side.** `/db-changes`, `db_changes`, `ream db changes`, the MCP labels, client level
    21. Tests: `tests/test_pagedb_api.py`, `tests/test_mcp_db.py`, `tests/test_db_cli.py`.
 5. **The shim and the relay.** `RUNTIME_JS` writes, the pending layer, the evaluator, the gallery
    listener, `write` on the token answer, `self_id` in token reads. Tests: new

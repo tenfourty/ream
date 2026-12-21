@@ -4032,7 +4032,7 @@ def _db_changes(args, key: str) -> int:
     if args.as_:
         pairs.append(("as", args.as_))
     url = (
-        f"{_api_base()}/pages/{quote(args.page_id, safe='')}/db/changes"
+        f"{_api_base()}/pages/{quote(args.page_id, safe='')}/db-changes"
         f"?{urlencode(pairs)}"
     )
     found = _request("GET", url, key, None)

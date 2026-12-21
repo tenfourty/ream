@@ -96,7 +96,7 @@ ROUTES = [
     ("DELETE", "/watch", None),
     ("GET", "/readers", None),
     ("GET", "/db", None),
-    ("GET", "/db/changes?since=0", None),
+    ("GET", "/db-changes?since=0", None),
     ("GET", "/db/notes/n1", None),
     ("POST", "/db/batch", {"ops": [{"op": "set", "path": "notes/n1", "data": {}}]}),
     ("PUT", "/readers", {"readers": ["second"]}),

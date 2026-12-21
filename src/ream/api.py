@@ -3250,9 +3250,8 @@ def agent_router(
             raise HTTPException(404, "no such page")
         return out
 
-    # Registered before the catch-all below, which would otherwise read `changes` as a
-    # collection's name.
-    @router.get("/artifacts/{artifact_id}/db/changes")
+    # Not under `/db/`: the catch-all below would read `changes` as a collection's name.
+    @router.get("/artifacts/{artifact_id}/db-changes")
     def db_changes(
         artifact_id: str,
         since: int = Query(default=0, ge=0),

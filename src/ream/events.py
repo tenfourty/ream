@@ -130,7 +130,7 @@ KINDS = (
     # A reader (`person:<id>`, later `link:<id>`) wrote documents into this agent's live page from
     # the gallery (21 Dec 2026; `pagedb.apply_at`). One per batch, ref_id the batch's journal seq,
     # the summary names the writer, a count and the title, never a path or a body (the agent reads
-    # those fenced through `GET /db/changes`); only paths the agent may read at its own level count,
+    # those fenced through `GET /db-changes`); only paths the agent may read at its own level count,
     # none left means no event. Never written for an agent's own writes. In a feed and waking a
     # waiter by default, as `comment_added` does. Stored name: never renamed.
     "page_data_changed",
