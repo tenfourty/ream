@@ -1843,6 +1843,21 @@ def create_content_app(db: Database) -> FastAPI:
                 status_code=404,
                 headers={**base_headers(), "cache-control": "no-store"},
             )
+        origin = link_origin()
+        if origin is not None:
+            with db.connect() as conn:
+                declared = pagedb.rules_in_force(conn, artifact_id) is not None
+            if declared:
+                # A page with a database follows live on the link host (slice 4): the token
+                # moves to the fragment, which no server or log sees.
+                return RedirectResponse(
+                    f"{origin}/l/{artifact_id}#{token}",
+                    status_code=303,
+                    headers={
+                        "cache-control": "no-store",
+                        "referrer-policy": "no-referrer",
+                    },
+                )
         body, published_at = found
         # The anonymous link: a reader the page was served to (runcove-5t3oj.158.1).
         pageviews.record(db, artifact_id, pageviews.EXTERNAL, "")

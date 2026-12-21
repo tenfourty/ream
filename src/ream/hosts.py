@@ -92,6 +92,18 @@ def is_former(host: str | None) -> bool:
     return configured is not None and host == configured
 
 
+def is_link(host: str | None) -> bool:
+    """True only when `host` (already normalised) equals the link_host setting: the host that
+    serves link views (`linkview.py`). The router checks it BEFORE the content host, so a link
+    host under the content domain (`live.<content domain>`) is never read as a page origin;
+    `artifact_id` only matches 26 characters of `[a-z2-7]`, so it would not be in any case.
+    Unset: no such host."""
+    if host is None:
+        return False
+    configured = normalise(settings.current().link_host)
+    return configured is not None and host == configured
+
+
 def first_host_header(scope: dict) -> str | None:
     """The FIRST `host` header from a raw ASGI scope, decoded latin-1 (HTTP header
     bytes are not guaranteed UTF-8). `app.py`'s router and `content.py`'s app both read

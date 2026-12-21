@@ -178,7 +178,7 @@ class Settings:
     # gallery origin with a 308. Unset: no former host exists, every other name 404s.
     former_host: str = ""
     # The host that serves link views (live pages slice 4): `https://<link_host>/l/<page id>`.
-    # Unset: a link pass is refused (`content._serve`). No start-up checks yet (step 3).
+    # Unset: a link pass is refused (`content._serve`). Checked at start-up (`_link_host_problems`).
     link_host: str = ""
     # Self-updating tools (clientlevel.py, selfupdate.py). The version (a tag or commit hash) a
     # tool older than the minimum level is told it is out of date, and a note of where tools
@@ -336,6 +336,7 @@ class Settings:
                 )
             elif former == self.api_host.strip().lower().removesuffix("."):
                 found.append("REAM_FORMER_HOST must differ from REAM_API_HOST")
+        found.extend(self._link_host_problems(parts.hostname or ""))
         if self.client_install_source and not re.fullmatch(
             r"git\+https://[A-Za-z0-9._~/:-]+", self.client_install_source
         ):
@@ -368,6 +369,34 @@ class Settings:
         found.extend(self._renderer_problems(parts.hostname or ""))
         found.extend(self._mcp_problems())
         return found
+
+    def _link_host_problems(self, gallery_host: str) -> list[str]:
+        """`REAM_LINK_HOST` (live pages slice 4): a bare host name that is none of the gallery's,
+        the API host, the former host, the content host itself or a page origin."""
+        if not self.link_host:
+            return []
+        link = self.link_host.strip().lower().removesuffix(".")
+        if (
+            "/" in self.link_host
+            or "://" in self.link_host
+            or ":" in link
+            or not _HOST_NAME.match(link)
+        ):
+            return ["REAM_LINK_HOST must be a host name, no scheme, port or path"]
+        content = self.content_domain.partition(":")[0].strip().lower() or "localhost"
+        content = content.removesuffix(".")
+        clash = (
+            (gallery_host.lower().removesuffix("."), "the host of REAM_GALLERY_ORIGIN"),
+            (self.api_host.strip().lower().removesuffix("."), "REAM_API_HOST"),
+            (self.former_host.strip().lower().removesuffix("."), "REAM_FORMER_HOST"),
+            (content, "the content host (REAM_CONTENT_DOMAIN)"),
+        )
+        for other, name in clash:
+            if other and link == other:
+                return [f"REAM_LINK_HOST must differ from {name}"]
+        if re.fullmatch(rf"[a-z2-7]{{26}}\.{re.escape(content)}", link):
+            return ["REAM_LINK_HOST must not be a page origin"]
+        return []
 
     def _renderer_problems(self, gallery_host: str) -> list[str]:
         raw = self.renderer_url

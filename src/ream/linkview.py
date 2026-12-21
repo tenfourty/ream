@@ -1,0 +1,214 @@
+"""The link host's app: a live page opened through a share link or a contributor link (live pages
+slice 4; docs/agent/specs/2026-12-21-live-pages-slice4-design.md, sections 1 and 4).
+
+`REAM_LINK_HOST` names a host that serves ONLY this app. Like `internal_port.py` it holds no
+gallery, API, content or MCP app: an allow-list of routes and a 404 for everything else, so the
+host that carries a bearer link in its address never holds a session or a key. The router
+(`app.create_app`) sends the host here before it considers a content host.
+
+* `GET /l/{id}`: a constant page. The token is in the address's fragment, which never reaches
+  a server; the page holds no secret and its only script is `/l.js`.
+* `GET /l.js`: reads the fragment and clears it, asks `/l/{id}/pass` for a pass (the token goes
+  in the `X-Ream-Link` header, never a URL), creates the page's iframe itself, renews the frame's
+  view token and, for a contributor link, relays its writes.
+* `POST /l/{id}/pass`: the pass. Every failure is the same 404.
+* `POST /l/{id}/db/batch`: a contributor link's write (`batch`, below).
+
+The link is the credential, so nothing here sets or reads a cookie."""
+
+from __future__ import annotations
+
+import hmac
+import re
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+
+from ream import frame_pass, links, pageviews, viewlimits
+from ream.db import Database
+from ream.store import content_base, content_domain, content_scheme
+
+_ID = re.compile(r"[a-z2-7]{26}")
+_TOKEN_MAX = 128
+
+_COMMON = {
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "x-robots-tag": "noindex, nofollow",
+}
+
+_PAGE = (
+    "<!doctype html><html lang=en><meta charset=utf-8>"
+    '<meta name=viewport content="width=device-width, initial-scale=1">'
+    '<meta name=robots content="noindex"><meta name=referrer content="no-referrer">'
+    "<title>Live page</title><body>"
+    '<script src="/l.js"></script></html>'
+)
+
+# The one script. Every number and string the server decides is in the pass answer; nothing here
+# is built from the address except the page id, matched against the id alphabet.
+LINK_JS = r"""(function(){
+"use strict";
+var m=/^\/l\/([a-z2-7]{26})\/?$/.exec(location.pathname);
+var token=location.hash.slice(1);
+try{history.replaceState(null,"",location.pathname)}catch(e){}
+var b=document.body;b.style.margin="0";b.style.font="16px/1.5 system-ui,sans-serif";
+function say(t){var p=document.createElement("p");p.textContent=t;p.style.margin="3rem auto";
+  p.style.maxWidth="32rem";p.style.padding="0 1rem";b.textContent="";b.appendChild(p)}
+if(!m||!/^[A-Za-z0-9_-]{16,128}$/.test(token)){say("This link isn't valid, or it has been withdrawn.");return}
+var id=m[1],iframe=null,origin="",level="view",busy=false,times=[],relays=0,reframes=0;
+function ask(){
+  return window.fetch("/l/"+id+"/pass",{method:"POST",credentials:"omit",cache:"no-store",
+    referrerPolicy:"no-referrer",headers:{"X-Ream-Link":token}})
+    .then(function(r){return r.ok?r.json():null}).catch(function(){return null});
+}
+function frame(d){
+  if(!d||typeof d.frame!=="string")return false;
+  var u;try{u=new URL(d.frame)}catch(e){return false}
+  origin=u.origin;level=d.level;
+  if(!iframe){
+    iframe=document.createElement("iframe");
+    iframe.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+    iframe.setAttribute("referrerpolicy","no-referrer");
+    iframe.setAttribute("title","Live page");
+    iframe.style.cssText="border:0;width:100%;height:100vh;display:block";
+    b.textContent="";b.appendChild(iframe);
+  }
+  iframe.src=d.frame;return true;
+}
+// The frame asks for a fresh pass to renew its view token: at most 3 a minute, one at a time.
+function renew(){
+  if(busy)return;var now=Date.now();
+  times=times.filter(function(t){return now-t<60000});if(times.length>=3)return;
+  times.push(now);busy=true;
+  ask().then(function(d){
+    if(d&&typeof d.pass==="string"&&iframe&&iframe.contentWindow)
+      iframe.contentWindow.postMessage({type:"artifact-view-pass",pass:d.pass},origin);
+  }).then(function(){busy=false});
+}
+// A pass the frame could not spend (it ran out, or the link is gone): ask once more, three times.
+function reframe(){
+  if(++reframes>3)return;
+  ask().then(function(d){if(!frame(d)&&iframe)say("This link isn't valid, or it has been withdrawn.")});
+}
+// A contributor link's write: the same checks as the gallery's relay, and only this page's own
+// `/db/batch` is ever fetched. A share link answers 403 here and never reaches the network.
+function write(data){
+  if(typeof data.id!=="string"||data.id.length>32||!Array.isArray(data.ops))return;
+  if(typeof data.key!=="string"||!/^[A-Za-z0-9_-]{8,64}$/.test(data.key))return;
+  var win=iframe.contentWindow,rid=data.id,body;
+  function back(status,v){try{win.postMessage({type:"artifact-db-result",id:rid,status:status,body:v},origin)}catch(e){}}
+  if(level!=="interact"){back(403,{code:"forbidden"});return}
+  if(relays>=32){back(429,{code:"resource_exhausted"});return}
+  try{body=JSON.stringify({ops:data.ops})}catch(e){return}
+  relays++;
+  window.fetch("/l/"+id+"/db/batch",{method:"POST",credentials:"omit",referrerPolicy:"no-referrer",
+    headers:{"Content-Type":"application/json","Idempotency-Key":data.key,"X-Ream-Link":token},body:body})
+    .then(function(r){return r.json().catch(function(){return null}).then(function(v){back(r.status,v)})})
+    .catch(function(){back(0,null)})
+    .then(function(){relays--});
+}
+window.addEventListener("message",function(e){
+  try{
+    if(!iframe||e.source!==iframe.contentWindow||e.origin!==origin)return;
+    var d=e.data;if(!d||typeof d!=="object")return;
+    if(d.type==="artifact-view-renew")renew();
+    else if(d.type==="artifact-expired")reframe();
+    else if(d.type==="artifact-db-write")write(d);
+  }catch(x){}
+});
+ask().then(function(d){if(!frame(d))say("This link isn't valid, or it has been withdrawn.")});
+})();
+"""
+
+
+def _page_headers(artifact_id: str) -> dict[str, str]:
+    frame_src = f"{content_scheme()}://{artifact_id}.{content_domain()}"
+    return {
+        **_COMMON,
+        "content-security-policy": (
+            "default-src 'none'; script-src 'self'; connect-src 'self'; "
+            f"frame-src {frame_src}; base-uri 'none'; form-action 'none'; "
+            "frame-ancestors 'none'"
+        ),
+    }
+
+
+def _gone() -> JSONResponse:
+    """The one answer to every refused link call."""
+    return JSONResponse({"code": "not_found"}, status_code=404, headers=_COMMON)
+
+
+def link_ref_for(conn, artifact_id: str, token: str | None) -> str | None:
+    """The `link_ref` a presented token stands for on this page, or None: a contributor link's
+    token matches `page_link.token_sha256`, a share token the page's current `artifact_share`
+    token. Liveness is `links.level_now`'s, asked separately."""
+    if not token or len(token) > _TOKEN_MAX or not _ID.fullmatch(artifact_id):
+        return None
+    row = conn.execute(
+        "select id from page_link where artifact_id = %s and token_sha256 = %s",
+        (artifact_id, links.token_hash(token)),
+    ).fetchone()
+    if row:
+        return f"link:{row[0]}"
+    row = conn.execute(
+        "select token from artifact_share where artifact_id = %s", (artifact_id,)
+    ).fetchone()
+    if row and hmac.compare_digest(row[0].encode(), token.encode()):
+        return links.share_ref(row[0])
+    return None
+
+
+def create_link_app(db: Database) -> FastAPI:
+    app = FastAPI(
+        docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False
+    )
+
+    @app.middleware("http")
+    async def _headers(request: Request, call_next):
+        response = await call_next(request)
+        for key, value in _COMMON.items():
+            response.headers.setdefault(key, value)
+        return response
+
+    @app.get("/l.js")
+    def script() -> Response:
+        return Response(LINK_JS, media_type="text/javascript", headers={**_COMMON})
+
+    @app.get("/l/{artifact_id}")
+    def page(artifact_id: str) -> Response:
+        if not _ID.fullmatch(artifact_id):
+            return PlainTextResponse("not found", status_code=404, headers=_COMMON)
+        return Response(
+            _PAGE, media_type="text/html", headers=_page_headers(artifact_id)
+        )
+
+    @app.post("/l/{artifact_id}/pass")
+    def pass_(artifact_id: str, request: Request) -> Response:
+        token = request.headers.get("x-ream-link")
+        with db.connect() as conn:
+            ref = link_ref_for(conn, artifact_id, token)
+            level = links.level_now(conn, artifact_id, ref)
+        if ref is None or level is None:
+            return _gone()
+        principal = links.principal(ref)
+        wait = viewlimits.hit_pass(principal, artifact_id)
+        if wait:
+            return JSONResponse(
+                {"code": "resource_exhausted"},
+                status_code=429,
+                headers={**_COMMON, "retry-after": str(int(wait) + 1)},
+            )
+        minted = frame_pass.mint(db, artifact_id, link_ref=ref)
+        pageviews.record(db, artifact_id, pageviews.EXTERNAL, "")
+        return JSONResponse(
+            {
+                "frame": f"{content_base(artifact_id)}/p/{minted}/",
+                "pass": minted,
+                "level": level,
+            },
+            headers=_COMMON,
+        )
+
+    return app

@@ -26,6 +26,7 @@ from ream.api import agent_card_response, agent_router
 from ream.content import create_content_app
 from ream.db import UNSTORABLE_CODE, Database, DataError, unstorable_detail
 from ream.gallery import gallery_router
+from ream.linkview import create_link_app
 from ream.mcp import mcp_router
 from ream.oauth import oauth_router
 from ream.store import gallery_origin
@@ -462,6 +463,7 @@ def create_app(db: Database, partner_inbound: partner_in.Inbound | None = None):
     limiter = ratelimit.FailedAuthLimiter()
     gallery, content = create_gallery_app(db, limiter), create_content_app(db)
     api = create_api_app(db, limiter)
+    link = create_link_app(db)
     partner_hosts, serve_partner = create_partner_dispatch(db, partner_inbound)
 
     async def router(scope, receive, send):
@@ -482,6 +484,10 @@ def create_app(db: Database, partner_inbound: partner_in.Inbound | None = None):
             else:
                 await _forward_to_gallery(scope)(scope, receive, send)
                 return
+        elif hosts.is_link(host):
+            # The link host (live pages slice 4) is matched BEFORE a content host, so a name
+            # under the content domain (`live.<domain>`) can never be read as a page origin.
+            chosen = link
         elif host is not None and host in partner_hosts():
             # This branch alone decides for the partner inbound host (`create_partner_dispatch`).
             await serve_partner(scope, receive, send, host)

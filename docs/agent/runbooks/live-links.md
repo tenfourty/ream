@@ -1,0 +1,48 @@
+# Live links: share links that follow live, contributor links that write (REAM_LINK_HOST)
+
+Design: `docs/agent/specs/2026-12-21-live-pages-slice4-design.md`. A link is a bearer address for a
+reader with no person. It opens a page that declares a database on its own host, so the credential
+never sits on a host that holds a session or a key.
+
+## What to set
+
+`REAM_LINK_HOST=<host name>` (also `ARTIFACTS_LINK_HOST`): a bare host name, no scheme, port or path.
+The homelab's is `live.tenfourty.com`. Start-up refuses a value equal to the gallery host,
+`REAM_API_HOST`, `REAM_FORMER_HOST`, the content host itself (`REAM_CONTENT_DOMAIN` without its port) or a
+page origin (`<26 characters of a-z2-7>.<content host>`), naming the variable. Unset, nothing changes: a
+share link serves today's inert copy and contributor links cannot be made (409 `link_host_unset`).
+
+Link addresses are `https://<link host>/l/<page id>#<token>`; the host is always https.
+
+## DNS and the front door
+
+Point the name where the content domain's wildcard already points: it reaches the same service on the same
+port, and the router (`app.create_app`) tells it apart by `Host`. The link host is matched BEFORE the
+content host, so `live.<content domain>` is never read as a page origin. It needs its own certificate if
+the wildcard on the content domain does not cover it (`live.tenfourty.com` is one label under
+`tenfourty.com`, so a `*.tenfourty.com` certificate does). It must NOT sit behind sign-in: the link is the
+credential, and the front door must pass `X-Ream-Link`, `Idempotency-Key` and `Origin` through and strip no
+cookie it did not set. Do not add CORS headers there; the writes rely on the missing preflight.
+
+## What it serves
+
+Only `GET /l/<id>`, `GET /l.js`, `POST /l/<id>/pass` and `POST /l/<id>/db/batch` (`linkview.py`, which holds
+no gallery, API, content or MCP app). Everything else on that host is a 404. No cookie is set or read.
+
+On the page's own origin `/s/<share token>/` answers a 303 to the link address when the link host is set and
+the page declares a database; otherwise the inert copy, as before.
+
+## Withdrawing
+
+- A contributor link: the owner's Share sheet, or `links.withdraw(db, page, link_id, by)` (it also revokes
+  the link's view tokens in the same transaction). Re-sharing mints a new token; the old one never works again.
+- The share link: stop sharing the page (`store.stop_sharing`), or start it again for a new token.
+
+Both take effect at the next check: a pass or a token mint at once, a live read at its next poll (about a
+second), a write under the page's lock. Every refused call is the same 404 with `{"code": "not_found"}`.
+
+## Checking it works
+
+1. Open a share link: the address bar ends at `/l/<id>` with no fragment, and the board draws.
+2. Change a document as the page's agent: the open screen follows without a reload.
+3. Withdraw: the screen stops following within a few seconds, and a reload says the link is not valid.
