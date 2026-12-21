@@ -308,3 +308,9 @@ def test_the_module_is_pure():
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or "").split(".")[0])
     assert imported <= {"__future__", "re", "collections", "dataclasses", "typing"}
+
+
+@pytest.mark.parametrize("path", [".", "..", "a/../b", "a/./b"])
+def test_dot_segments_are_refused(path):
+    with pytest.raises(dbrules.RulesError):
+        dbrules.parse({"rules": [{"path": path, "read": "view", "write": "admin"}]})

@@ -82,7 +82,8 @@ def effective(held: str, as_: str | None) -> str     # min(held, as_); can only 
 - A rule matches when its segments are a prefix of the target's. The deepest match wins; at equal
   depth the first differing segment from the left decides, a literal beating `{self}`. No match:
   denied to all but the owner.
-- **`{self}` in slice 1 is closed to every key, the publisher included** (Decision B below). For
+- **The level `self` is met by no key in slice 1, the publisher included** (Decision B below). A
+  `{self}` rule with another level (`read: view`) applies that level to every user's subtree, as written. For
   choosing a rule `{self}` matches any segment, so a `data/users/{self}` rule always governs its
   subtree; its `self` level is met only by a caller whose `self_id` equals that segment, or the owner.
   No key has a `self_id` yet. The rejected alternative, "`{self}` matches nothing for non-owners",
@@ -182,7 +183,7 @@ SQLite's write lock.
 
 - **A.** Total caps: 64 MiB of documents a page, 4 MiB a batch (the 12 MiB request cap already rules
   out 50 × 256 KiB). Undo: raise the constants.
-- **B.** `{self}` subtrees are closed to every key in slice 1. Undo: give keys a `self_id`.
+- **B.** The level `self` is met by no key in slice 1. Undo: give keys a `self_id`.
 - **C.** `ream db` prints another agent's data fenced, `--raw` to turn it off.
 - **D.** The built-in scan only on data writes in slice 1; plug-in scanners later, if asked.
 - **E.** Removing a declaration keeps the data unreachable; destroying the page deletes it.
@@ -191,7 +192,12 @@ SQLite's write lock.
 
 - A path writable but not readable (`read: admin, write: view`) shows whether a document exists
   through 409 against 200. It follows from the rules the page's author chose.
-- A filtered or ordered query reads the whole collection.
+- A filtered or ordered query reads the whole collection, so a filter is capped: at most 10, an `in`
+  list of at most 30 values, a value of at most 4,096 characters as JSON.
+- `{self}` is a wildcard when choosing the governing rule, so a deeper `{self}/x` rule at `view` governs
+  `secret/x` under a shallower `secret` rule at `admin`. claude.ai's matching here is not verified;
+  an author keeps private subtrees under a literal prefix.
+- Path segments `.` and `..` are refused, since clients remove them from addresses.
 - An old client drops `db` silently; the echo and the client failing closed cover it.
 
 ## Registries a change here must update

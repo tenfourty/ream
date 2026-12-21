@@ -34,6 +34,10 @@ MAX_FILTERS = 10
 MAX_FIELD_CHARS = 256
 MAX_FIELD_DEPTH = 32
 MAX_CURSOR_CHARS = 4096
+# A filtered query is evaluated in Python over the whole collection, so a filter's own size
+# multiplies the cost: an `in` list of 20,000 over 25,000 documents is minutes of CPU.
+MAX_IN_ITEMS = 30
+MAX_VALUE_CHARS = 4096
 OPS = ("==", "!=", "<", "<=", ">", ">=", "in", "contains")
 
 _MISSING = object()
@@ -123,6 +127,12 @@ def parse_filters(raw: object) -> tuple[Filter, ...]:
         _check_value(value, what)
         if op == "in" and not isinstance(value, list):
             raise QueryError(f"{what}: 'in' takes a list")
+        if op == "in" and len(value) > MAX_IN_ITEMS:
+            raise QueryError(f"{what}: 'in' takes at most {MAX_IN_ITEMS} values")
+        if len(json.dumps(value, separators=(",", ":"))) > MAX_VALUE_CHARS:
+            raise QueryError(
+                f"{what}: the value is longer than {MAX_VALUE_CHARS} characters as JSON"
+            )
         out.append(Filter(parts, op, value))
     return tuple(out)
 
@@ -255,13 +265,17 @@ def encode_cursor(after: object, query: Query, scope: str = "") -> str:
     return base64.urlsafe_b64encode(text.encode("ascii")).decode("ascii").rstrip("=")
 
 
+def _no_constant(name: str) -> object:
+    raise ValueError(f"{name} is not JSON")
+
+
 def decode_cursor(token: str, query: Query, scope: str = "") -> object:
     """What the cursor resumes after, or a `QueryError` if it is not a cursor of this query."""
     if not isinstance(token, str) or not token or len(token) > MAX_CURSOR_CHARS:
         raise QueryError("bad cursor")
     try:
         raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
-        body = json.loads(raw.decode("ascii"))
+        body = json.loads(raw.decode("ascii"), parse_constant=_no_constant)
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise QueryError("bad cursor") from None
     if not isinstance(body, dict) or set(body) != {"after", "q"}:

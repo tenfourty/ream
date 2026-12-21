@@ -89,10 +89,10 @@ def _segments(path: object, index: int) -> tuple[str, ...]:
     if len(parts) > MAX_SEGMENTS:
         raise RulesError(index, f"'path' has more than {MAX_SEGMENTS} segments")
     for part in parts:
-        if part != SELF and not _SEGMENT.fullmatch(part):
+        if part in (".", "..") or (part != SELF and not _SEGMENT.fullmatch(part)):
             raise RulesError(
                 index,
-                "a path segment is 1 to 100 of letters, digits, _ . - or {self}",
+                "a path segment is 1 to 100 of letters, digits, _ . - or {self}, and not . or ..",
             )
     if parts.count(SELF) > 1:
         raise RulesError(index, "'path' has more than one {self}")

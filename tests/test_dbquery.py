@@ -381,3 +381,23 @@ def test_the_module_is_pure():
         "dataclasses",
         "functools",
     }
+
+
+def test_an_in_list_is_capped_at_thirty_values():
+    dbquery.parse_filters([["n", "in", list(range(30))]])
+    with pytest.raises(dbquery.QueryError, match="at most 30"):
+        dbquery.parse_filters([["n", "in", list(range(31))]])
+
+
+def test_a_filter_value_is_capped_in_size():
+    dbquery.parse_filters([["s", "==", "x" * 4000]])
+    with pytest.raises(dbquery.QueryError, match="longer than"):
+        dbquery.parse_filters([["s", "==", "x" * 5000]])
+
+
+def test_a_cursor_carrying_nan_is_refused():
+    q = dbquery.Query(filters=(), order=dbquery.parse_order("n"))
+    body = '{"after":[NaN,"a"],"q":' + json.dumps(dbquery.query_hash(q)) + "}"
+    token = base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")
+    with pytest.raises(dbquery.QueryError):
+        dbquery.decode_cursor(token, q)

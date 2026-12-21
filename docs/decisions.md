@@ -2288,8 +2288,9 @@ version text by a rule, which would free at most 86 MB and reverse the text ruli
 
 **Decided** (artifacts maintainer office, reversible, slice 1; the design is
 `docs/agent/specs/2026-12-21-live-pages-design.md`): A, a page's documents are capped at 64 MiB in total and a batch at
-4 MiB (the request cap already rules out 50 x 256 KiB). B, `{self}` subtrees are closed to every key until keys have a
-`self_id`, the publisher included, because the alternative hands a private subtree to its parent rule and opens it to every
+4 MiB (the request cap already rules out 50 x 256 KiB). B, the level `self` is met by no key until keys have a
+`self_id`, the publisher included (a `{self}` rule whose level is another, such as `read: view`, applies that level to every
+user's subtree, as written), because the alternative hands a private subtree to its parent rule and opens it to every
 viewer. C, `ream db` prints another agent's data fenced, `--raw` turns it off. D, only the built-in secret scan runs on data
 writes for now; plug-in scanners come if asked. E, removing a page's declaration keeps its data unreachable until the
 database is declared again; destroying the page deletes it.
