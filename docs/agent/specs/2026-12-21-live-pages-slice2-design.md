@@ -60,9 +60,12 @@ Refactor with no change for agents: `gate_level(conn, artifact_id, held, as_)`, 
   from the head in chunks and stopping at the first visible row. No visible journal row: the newest
   visible document older than the retained journal, else 0. It is a function of what the caller may
   read only (never `min(seq) - 1`, which would show how far hidden writes moved the journal).
-- `changes_since(conn, artifact_id, rules, caller, cursor, *, scanned_from=None, max_rows=5000,
-  max_bytes=1 MiB) -> Changes(items, cursor, scanned_to, reset)`: `reset` is decided from what the
-  caller may **read** only (Decision 2: nothing on a hidden write): when rows were pruned past the
+- `changes_since(conn, artifact_id, rules, caller, cursor, *, scanned_from=None, gap_from=None,
+  max_rows=None, max_bytes=None) -> Changes(items, cursor, scanned_to, reset, gap_to)` (the two limits
+  default to the module's `CHANGES_MAX_ROWS` = 5000 and 1 MiB, read at call time; `gap_to` is how far
+  the pruned-gap check has looked, passed back as `gap_from` so a hold checks it once): `reset` is decided from what the
+  caller may **read** and the journal's oldest retained seq (Decision 2; the one thing a hidden write
+  moves, see Known limits): when rows were pruned past the
   cursor (`min(seq) > cursor + 1`) AND a document the caller may read still stands with a version in
   that pruned span (`page_doc.version` is the seq of its last write, so its change is gone from the
   journal). Pruning that took only hidden or since-overwritten rows is no reset, and a cursor above
@@ -106,9 +109,9 @@ On the page's own content host, which the frame's sandbox (`allow-same-origin`) 
 
 ## Limits (`src/ream/viewlimits.py`, in-process, like `ratelimit.py`)
 
-`CALLS_PER_MINUTE = 120` per (person, page) (reads, renewals, one per hold opened); one held read per
-(person, page), so a second token of the same person on the same page gets 429 while the first holds;
-`MAX_HOLDS_PER_PERSON = 16` held reads across pages; `MAX_LIVE_HOLDS = 256` per process. The key is
+`CALLS_PER_MINUTE = 240` per (person, page) (reads, renewals, one per hold opened), each (person, page)
+its own budget; up to `MAX_HOLDS_PER_PAGE = 4` held reads per (person, page) (a second window or tab),
+the fifth gets 429; `MAX_HOLDS_PER_PERSON = 16` held reads across pages; `MAX_LIVE_HOLDS = 256` per process. The key is
 a hash of person and page, never the token, so minting tokens buys nothing. Per process, as `ratelimit` already accepts; revisit with a
 second replica.
 
@@ -139,14 +142,22 @@ most about 6.5 KB. `cfg = {t?, exp?, rv?, user: {id, owner}}`; `t` only when a t
 
 - `page_doc.version` equals the journal seq, so visible versions show the page-wide write count
   (accepted in slice 1). A `reset` implies a visible change older than the retained journal (more
-  than 50,000 writes since), never a hidden one.
+  than 50,000 writes since), never a hidden one on its own: reset still depends on the journal's oldest retained seq, which hidden writes move, so it can reveal one bit per visible change at the 50,000-write horizon (the same class as the page-wide version count, accepted).
 - A delete pruned from the journal leaves no trace, so a viewer away for more than `JOURNAL_KEEP`
   writes is not told of a document deleted in that gap unless another visible change in the span forces
   a `reset` (it clears at its next reload or renewal). Knowing it would need a per-path tombstone that
   outlives pruning; not built.
 - A page script can leak what it reads, and `use("user").id()`, through a popup (the frame keeps
   `allow-popups-to-escape-sandbox`): the same class as any page content.
-- Each new hold rescans hidden rows past the cursor, bounded by `JOURNAL_KEEP` and `max_rows`.
+- Each new hold rescans hidden rows past the cursor, bounded by `JOURNAL_KEEP` and `max_rows`; within
+  a hold the scan position and the gap check are carried (`scanned_from`, `gap_from`), and the
+  re-poll before an answer starts from the same position as the poll that found the items, so more
+  than `max_rows` hidden rows never stalls a hold.
+- `snapshot_cursor` costs more the more hidden rows lie above the newest visible one (it scans down
+  from the head in chunks); the pruned-gap read and its fallback use the `page_doc (artifact_id,
+  version)` index.
+- On a 429 from `/_db/live` the shim backs off by `Retry-After` and retries; it never surfaces the
+  429 as an error to listeners.
 - Each visible tab costs two indexed `max(seq)` looks a second; hidden tabs cost nothing.
 
 ## Registries
