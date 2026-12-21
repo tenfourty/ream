@@ -2273,3 +2273,27 @@ raced; `--compact` runs `VACUUM` on SQLite. Tests: `tests/test_old_thumbnails.py
 
 **Not chosen:** (b) stop keeping them for new versions only, leaving the 0.93 GB; (c) change nothing; (d) also thin old
 version text by a rule, which would free at most 86 MB and reverse the text ruling.
+
+## Live pages: a database behind a page, a runtime named `runtime`, and links that see and write (runcove-5t3oj.211, 21 Dec 2026)
+
+**Decided** (Jeremy, 21 Dec 2026, the four answers to the live-pages proposal of 10 Dec, each the first option):
+
+- **The page runtime is `window.runtime`**, used as `runtime.use("db")`. The name is neutral and says what it is. The
+  `window.claude` stub stays as it is, so a page written for claude.ai's runtime still degrades the way it does now.
+- **A share link to a page with a database runs the live runtime at view level.** Whoever holds the link sees the data
+  change live and reads only what the page's rules let viewers read. Withdrawing the link stops it at once.
+- **A separate contributor link writes at interact level, where the page's rules allow.** Each write is stored under
+  the link's id, capped at 16 KiB a document and secret-scanned, and withdrawing the link stops its writes.
+- **Data sets are `datasets/<name>` documents in the same live store, with no new version**, as decided on 24 Nov 2026.
+
+**Decided** (artifacts maintainer office, reversible, slice 1; the design is
+`docs/agent/specs/2026-12-21-live-pages-design.md`): A, a page's documents are capped at 64 MiB in total and a batch at
+4 MiB (the request cap already rules out 50 x 256 KiB). B, `{self}` subtrees are closed to every key until keys have a
+`self_id`, the publisher included, because the alternative hands a private subtree to its parent rule and opens it to every
+viewer. C, `ream db` prints another agent's data fenced, `--raw` turns it off. D, only the built-in secret scan runs on data
+writes for now; plug-in scanners come if asked. E, removing a page's declaration keeps its data unreachable until the
+database is declared again; destroying the page deletes it.
+
+**Not chosen:** a global named after claude.ai's, which says whose runtime it is rather than what it is; one link for both
+viewing and contributing, which cannot be withdrawn for one purpose without the other; data sets as page versions, which
+would mint a version for every refresh and wake every watcher.
