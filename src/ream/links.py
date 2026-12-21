@@ -64,8 +64,11 @@ def mint(db: Database, artifact_id: str, label: str, by: str) -> tuple[str, str]
     link_id = _new_id()
     with db.connect() as conn, conn.transaction():
         page = conn.execute(
-            "select deleted_at from artifact where id = %s", (artifact_id,)
+            "select deleted_at from artifact where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+            (artifact_id,),
         ).fetchone()
+        # The page row is locked (Postgres; SQLite's write lock is taken up front) so two
+        # concurrent mints cannot both count 3 live links and make 5.
         if page is None or page[0] is not None:
             raise Refused(404, "no such page")
         if pagedb.rules_in_force(conn, artifact_id) is None:

@@ -53,6 +53,27 @@ def test_at_most_four_live_links_and_a_withdrawn_one_frees_a_place(db, pg):
     links.mint(db, pg.id, "five", "jeremy")
 
 
+def test_mint_locks_the_page_row_before_it_counts(db, pg, monkeypatch):
+    """The cap's count and insert run under the page row's lock (`conn.for_update()`), so two
+    concurrent mints on Postgres cannot both count 3 and make 5. This is a serial test of the lock
+    path: it proves the lock clause is asked for on the page's own select, in the minting
+    transaction. It cannot prove the race itself, and on SQLite (whose clause is empty: the
+    write lock is taken up front) nothing here could."""
+    from ream import db as dbmod
+
+    seen = []
+    for cls in (dbmod.Connection, dbmod.SqliteConnection):
+        real = cls.for_update
+
+        def spy(self, suffix="", _real=real):
+            seen.append(suffix)
+            return _real(self, suffix)
+
+        monkeypatch.setattr(cls, "for_update", spy)
+    links.mint(db, pg.id, "room", "jeremy")
+    assert seen == [""]
+
+
 def test_refuses_a_page_with_no_declaration_a_missing_one_and_a_binned_one(db, pg):
     plain = store.publish(db, "seat", "p", PAGE)
     with pytest.raises(links.Refused) as e:

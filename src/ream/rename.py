@@ -56,6 +56,8 @@ _PLAIN: tuple[tuple[str, str], ...] = (
     ("connect_request.agent", ""),
     ("page_reader.granted_by", ""),
     ("page_doc.updated_by", ""),
+    ("page_link.created_by", ""),
+    ("page_link.withdrawn_by", ""),
 )
 
 

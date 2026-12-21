@@ -53,12 +53,21 @@ _BASE_CSP = (
 )
 
 
-def headers_for(live: bool) -> dict[str, str]:
+def link_origin() -> str | None:
+    """Where link views are served (live pages slice 4): `https://<REAM_LINK_HOST>`, or None
+    while the setting is unset. Read at call time."""
+    host = settings.current().link_host.strip()
+    return f"https://{host}" if host else None
+
+
+def headers_for(live: bool, parent: str | None = None) -> dict[str, str]:
+    """`parent` is the one origin allowed to frame the page: the gallery's, or for a link view
+    the link origin only."""
     connect = "connect-src 'self'; " if live else "connect-src 'none'; "
     return {
         "content-security-policy": _BASE_CSP
         + connect
-        + f"frame-ancestors {gallery_origin()}",
+        + f"frame-ancestors {parent or gallery_origin()}",
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
         "x-dns-prefetch-control": "off",
@@ -1213,7 +1222,7 @@ def _artifact_id(request: Request) -> str | None:
     return hosts.artifact_id(hosts.normalise(hosts.first_host_header(request.scope)))
 
 
-def expired_page() -> HTMLResponse:
+def expired_page(parent: str | None = None) -> HTMLResponse:
     """What a frame gets for a pass that is spent, expired, for another page, or
     unknown -- one answer for all four, so a pass cannot be used to learn which
     ids exist (homelab-ij8.101).
@@ -1224,17 +1233,24 @@ def expired_page() -> HTMLResponse:
     for a fresh pass and re-points the frame (gallery.js, `artifact-expired`).
     It posts only to the gallery's origin and says nothing but its type. The
     words are for a browser with scripts off, and name what to do.
+
+    `parent` is the framing origin when it is not the gallery's: a link view's (the link origin),
+    which gets no link to the gallery and is framed by that origin only.
     """
-    origin = json.dumps(gallery_origin())
+    origin = json.dumps(parent or gallery_origin())
+    where = (
+        f'<a href="{_html.escape(gallery_origin())}" target="_top">the gallery</a>'
+        if parent is None
+        else "the link"
+    )
     body = (
         "<!doctype html><meta charset=utf-8><title>Expired</title>"
         '<p style="font:15px/1.5 system-ui,sans-serif;margin:2em;opacity:.8">'
-        "This view of the page has expired. Open it again from "
-        f'<a href="{_html.escape(gallery_origin())}" target="_top">the gallery</a>.</p>'
+        f"This view of the page has expired. Open it again from {where}.</p>"
         '<script>try{parent.postMessage({type:"artifact-expired"},'
         f"{origin})}}catch(e){{}}</script>"
     )
-    return HTMLResponse(body, status_code=403, headers=headers_for(False))
+    return HTMLResponse(body, status_code=403, headers=headers_for(False, parent))
 
 
 def base_headers() -> dict[str, str]:
@@ -1325,6 +1341,32 @@ def create_content_app(db: Database) -> FastAPI:
             body = store.version_bodies(conn, artifact_id, [wanted])[wanted]
         return (body, wanted, found[0])
 
+    def _serve_link(spent: frame_pass.Spent, artifact_id: str) -> Response:
+        """A LINK's view of the live page (live pages slice 4), kept apart from the gallery's:
+        framed by the link origin only, `cfg.g` is the link origin and there is no viewer report,
+        page theme, comments or questions. Unset link host: refused, the expired page. The token
+        comes from `mint_from_link_pass`, which asks `links.level_now` again in its own
+        transaction, so a link withdrawn after the pass was minted serves the expired page."""
+        origin = link_origin()
+        if origin is None:
+            return expired_page()
+        if spent.version is not None or spent.changes_from is not None or spent.person:
+            return expired_page(origin)
+        minted = viewtoken.mint_from_link_pass(db, spent)
+        if minted is None:
+            return expired_page(origin)
+        loaded = _load(artifact_id, None)
+        if loaded is None:
+            return Response("not found", status_code=404, media_type="text/plain")
+        body = stamp.apply(loaded[0], loaded[2])
+        cfg = {
+            "g": origin,
+            "t": minted.token,
+            "user": {"id": None, "owner": False, "write": minted.write},
+        }
+        html = inject(body, SHIM + runtime_shim(cfg))
+        return HTMLResponse(html, headers=headers_for(True, origin))
+
     def _serve(request: Request, token: str | None) -> Response:
         artifact_id = _artifact_id(request)
         if artifact_id is None:
@@ -1347,6 +1389,8 @@ def create_content_app(db: Database) -> FastAPI:
         spent = frame_pass.spend(db, token, artifact_id)
         if spent is None:
             return expired_page()
+        if spent.link_ref:
+            return _serve_link(spent, artifact_id)
         n = spent.version
         loaded = _load(artifact_id, n)
         if loaded is None:

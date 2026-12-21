@@ -101,7 +101,12 @@ def mint(
     `session` is the hash of the session the request came in on (`people.Person.session`): in
     the same transaction as the insert the session must still be live, else `SignedOut` and
     nothing is stored (a sign-out between resolving the person and this insert). `link_ref` makes
-    it a link's pass (`/l/{id}/pass` only): it has no person."""
+    it a link's pass (`/l/{id}/pass` only): it has no person, and `ValueError` when given with
+    `person`, `version` or `changes_from`."""
+    if link_ref is not None and (
+        person is not None or version is not None or changes_from is not None
+    ):
+        raise ValueError("a link pass has no person, version or changes_from")
     token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
     with db.connect() as conn, conn.transaction():

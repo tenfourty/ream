@@ -18,6 +18,7 @@ from ream import (
     frame_pass,
     links,
     pagedb,
+    settings,
     store,
     viewlimits,
     viewtoken,
@@ -84,7 +85,7 @@ def test_mint_from_a_link_pass_writes_the_principal_ref_and_level(db, pg):
     c, s = _mint(db, pg, contributor), _mint(db, pg, share)
     assert (c.level, s.level) == ("interact", "view")
     assert c.expires_in == s.expires_in == viewtoken.LINK_LIFETIME_SECONDS == 3600
-    assert c.write is False
+    assert (c.write, s.write) == (True, False)
     rows = _rows(db, "select person, link_ref, level from view_token order by level")
     assert rows == [
         (links.principal(contributor), contributor, "interact"),
@@ -98,18 +99,31 @@ def test_mint_from_a_link_pass_writes_the_principal_ref_and_level(db, pg):
 def test_a_link_pass_is_refused_with_a_person_or_a_version_or_none(db, pg):
     ref = _contributor(db, pg)
     assert viewtoken.mint_from_link_pass(db, None) is None
-    assert (
-        viewtoken.mint_from_link_pass(db, _spend(db, pg, ref, person="jeremy")) is None
-    )
-    assert viewtoken.mint_from_link_pass(db, _spend(db, pg, ref, version=1)) is None
-    assert (
-        viewtoken.mint_from_link_pass(db, _spend(db, pg, ref, changes_from=1)) is None
-    )
+    # `frame_pass.mint` will not make these (below); a hand-built Spent is refused too
+    for odd in (
+        {"person": "jeremy"},
+        {"version": 1},
+        {"changes_from": 1},
+    ):
+        spent = frame_pass.Spent(
+            artifact_id=pg.id,
+            **{"version": None, "link_ref": ref, **odd},
+        )
+        assert viewtoken.mint_from_link_pass(db, spent) is None
     # a person's pass has no ref: the link mint refuses it, as the person mint refuses a link's
     plain = frame_pass.spend(db, frame_pass.mint(db, pg.id, person="jeremy"), pg.id)
     assert viewtoken.mint_from_link_pass(db, plain) is None
     assert viewtoken.mint_from_pass(db, _spend(db, pg, ref)) is None
     assert _rows(db, "select count(*) from view_token") == [(0,)]
+
+
+@pytest.mark.parametrize(
+    "extra", [{"person": "jeremy"}, {"version": 1}, {"changes_from": 1}]
+)
+def test_mint_refuses_a_link_ref_with_a_person_a_version_or_a_base(db, pg, extra):
+    with pytest.raises(ValueError):
+        frame_pass.mint(db, pg.id, link_ref=_contributor(db, pg), **extra)
+    assert _rows(db, "select count(*) from frame_pass") == [(0,)]
 
 
 def test_a_withdrawn_or_unknown_link_mints_nothing(db, pg):
@@ -265,7 +279,7 @@ def test_the_token_route_spends_a_link_pass_and_a_link_token_reads(db, pg, clien
     body = got.json()
     assert (body["level"], body["write"], body["expires_in"]) == (
         "interact",
-        False,
+        True,
         3600,
     )
     doc = client.get("/_db/doc", params={"path": "pub/a"}, headers=_auth(body["token"]))
@@ -301,3 +315,86 @@ def test_the_live_poll_ends_on_withdrawal_with_a_401(db, pg, client):
     assert got.status_code == 401
     assert time.monotonic() - started < 10
     assert viewlimits.live_holds() == 0
+
+
+# THE LINK'S VIEW OF THE PAGE (`content._serve`, a pass with a `link_ref`)
+FRAMED = {"sec-fetch-dest": "iframe"}
+LINK_HOST = "link.example.net"
+
+
+def _serve(db, pg, client, ref):
+    return client.get(f"/p/{frame_pass.mint(db, pg.id, link_ref=ref)}/", headers=FRAMED)
+
+
+def _config(html):
+    import json
+    import re
+
+    found = re.search(r"\}\)\((\{.*?\})\);</script>", html)
+    assert found, html
+    return json.loads(found.group(1))
+
+
+def test_a_link_pass_serves_with_the_link_origin_and_a_link_token(db, pg, client):
+    ref = _contributor(db, pg)
+    with settings.override(link_host=LINK_HOST):
+        got = _serve(db, pg, client, ref)
+    assert got.status_code == 200
+    csp = got.headers["content-security-policy"]
+    assert csp.endswith(f"frame-ancestors https://{LINK_HOST}")
+    assert settings.current().gallery_origin not in csp
+    cfg = _config(got.text)
+    assert cfg["g"] == f"https://{LINK_HOST}"
+    assert cfg["user"] == {"id": None, "owner": False, "write": True}
+    seen = viewtoken.check(db, cfg["t"], pg.id)
+    assert seen is not None and seen.link_ref == ref and seen.self_id is None
+    assert "artifact-viewer" not in got.text  # no viewer report
+    assert "artifact-theme" not in got.text
+
+
+def test_a_share_links_view_cannot_write_and_nor_can_a_link_with_no_writable_rule(
+    db, client
+):
+    ro = store.publish(
+        db,
+        "seat",
+        "ro",
+        PAGE,
+        db_rules={"rules": [{"path": "", "read": "view", "write": "admin"}]},
+        agents_can_read=False,
+    )
+    share = _share(db, ro)
+    contributor = _contributor(db, ro)
+    minted = {r: _mint(db, ro, r) for r in (share, contributor)}
+    assert [m.write for m in minted.values()] == [False, False]
+    assert minted[contributor].level == "interact"
+    client.headers.update({"host": f"{ro.id}.tenfourty.com"})
+    with settings.override(link_host=LINK_HOST):
+        got = _serve(db, ro, client, share)
+    assert _config(got.text)["user"]["write"] is False
+
+
+def test_a_link_withdrawn_after_its_pass_was_minted_serves_the_expired_page(
+    db, pg, client
+):
+    ref = _contributor(db, pg)
+    given = frame_pass.mint(db, pg.id, link_ref=ref)
+    links.withdraw(db, pg.id, ref.removeprefix("link:"), "jeremy")
+    with settings.override(link_host=LINK_HOST):
+        got = client.get(f"/p/{given}/", headers=FRAMED)
+    assert got.status_code == 403
+    assert "artifact-expired" in got.text
+    assert (
+        f"frame-ancestors https://{LINK_HOST}" in got.headers["content-security-policy"]
+    )
+    assert "x</body>" not in got.text
+    assert _rows(db, "select count(*) from view_token") == [(0,)]
+
+
+def test_with_the_link_host_unset_a_link_pass_is_refused(db, pg, client):
+    ref = _contributor(db, pg)
+    assert settings.current().link_host == ""
+    got = _serve(db, pg, client, ref)
+    assert got.status_code == 403
+    assert "x</body>" not in got.text
+    assert _rows(db, "select count(*) from view_token") == [(0,)]

@@ -177,6 +177,9 @@ class Settings:
     # as ever (agents' clients refuse redirects) and forwards every other path to the
     # gallery origin with a 308. Unset: no former host exists, every other name 404s.
     former_host: str = ""
+    # The host that serves link views (live pages slice 4): `https://<link_host>/l/<page id>`.
+    # Unset: a link pass is refused (`content._serve`). No start-up checks yet (step 3).
+    link_host: str = ""
     # Self-updating tools (clientlevel.py, selfupdate.py). The version (a tag or commit hash) a
     # tool older than the minimum level is told it is out of date, and a note of where tools
     # are installed from (advertised, never installed from: each tool has its own fixed source
@@ -688,6 +691,7 @@ _ENV = {
     "content_domain": "REAM_CONTENT_DOMAIN",
     "api_host": "REAM_API_HOST",
     "former_host": "REAM_FORMER_HOST",
+    "link_host": "REAM_LINK_HOST",
     "client_install_source": "REAM_CLIENT_INSTALL_SOURCE",
     "display_tz": "REAM_DISPLAY_TZ",
     "trusted_ip_header": "REAM_TRUSTED_IP_HEADER",

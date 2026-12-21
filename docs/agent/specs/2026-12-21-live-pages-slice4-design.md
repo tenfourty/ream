@@ -54,8 +54,16 @@ On the page origin:
 - `_serve` takes a link pass:
   - `frame-ancestors` is the link origin only;
   - no viewer report, page theme, comments or questions;
-  - `cfg.g` is the link origin, and `cfg.user` is `{id: null, owner: false, write}`.
-- `expired_page` takes the parent origin.
+  - `cfg.g` is the link origin, and `cfg.user` is `{id: null, owner: false, write}`;
+  - the token comes from `viewtoken.mint_from_link_pass` only, never `mint_from_pass`, and that
+    call asks `links.level_now` again, so a link withdrawn while its pass sat unspent (up to 120 s)
+    serves the expired page;
+  - with the link host unset (`settings.link_host`, read through `envnames` as
+    `REAM_LINK_HOST`/`ARTIFACTS_LINK_HOST`, no start-up checks until step 3) a link pass is refused
+    with the expired page.
+- `expired_page` takes the parent origin; a link view's gets the link origin, and no link to the gallery.
+- `write` is True for a contributor (`interact`) link when `dbrules.may_write_somewhere(rules,
+  Caller("interact", self_id=None))`, False for a share link; `POST /_db/token` answers the same value.
 
 Rejected:
 
@@ -69,7 +77,8 @@ Rejected:
 ## 2. Tokens for a reader with no person
 
 - **Passes.** `frame_pass` gains `link_ref`: `share:<sha256 of token>` or `link:<id>`.
-  `mint(link_ref=)` is called only by `/l/{id}/pass`, and `spend` returns the `link_ref`.
+  `mint(link_ref=)` is called only by `/l/{id}/pass`, and `spend` returns the `link_ref`. `mint`
+  raises `ValueError` for a `link_ref` with `person`, `version` or `changes_from`.
 - **Minting.** `viewtoken.mint_from_link_pass` needs a live pass with a `link_ref` and no person.
   - It writes `view_token(person=<principal>, link_ref, level)`.
   - The principal is `link.<id>` or `share.<16 hex of the hash>`. The `.` keeps every principal out
@@ -110,7 +119,8 @@ index page_link_artifact on page_link (artifact_id)
   deleted on withdrawal. Contributor links need an id that `link:<id>` can name, several per room, and
   a row that outlives withdrawal so the label and count stay readable.
 - **Tokens.** 32 random bytes, stored hashed, shown once (decision J).
-- **How many.** At most 4 live contributor links per page.
+- **How many.** At most 4 live contributor links per page. `links.mint` locks the page row
+  (`conn.for_update()`) before it counts, so two concurrent mints cannot make 5 on Postgres.
 - **Refused** on a page with no declaration, and when the link host is unset.
 - **Code.** `src/ream/links.py` holds `mint`, `withdraw`, `listing`, `level_now` and `principal`.
 

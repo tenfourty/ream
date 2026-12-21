@@ -48,6 +48,8 @@ COLUMNS = [
     ("idempotency", "agent", ""),
     ("page_watch", "agent", ""),
     ("page_doc", "updated_by", ""),
+    ("page_link", "created_by", ""),
+    ("page_link", "withdrawn_by", ""),
 ]
 
 
@@ -138,6 +140,21 @@ def _populate(db, agent: str, *, session: str = "s1", scope: str = "x:one"):
             "insert into page_doc (artifact_id, path, collection, body, bytes, version,"
             " updated_at, updated_by) values (%s, 'notes/n1', 'notes', '{}', 2, 1, %s, %s)",
             (page.id, datetime.now(UTC), agent),
+        )
+        # a link the agent made and withdrew (a later step lets an agent do both)
+        conn.execute(
+            "insert into page_link (id, artifact_id, token_sha256, level, created_by,"
+            " created_at, withdrawn_at, withdrawn_by)"
+            " values (%s, %s, %s, 'interact', %s, %s, %s, %s)",
+            (
+                f"l-{agent}"[:12],
+                page.id,
+                f"h-{agent}",
+                agent,
+                datetime.now(UTC),
+                datetime.now(UTC),
+                agent,
+            ),
         )
     assert watches.watch(db, agent, page.id, session=f"{agent}/{session}")
     return token, page.id, asked.id

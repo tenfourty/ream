@@ -130,8 +130,9 @@ def mint_from_pass(db: Database, spent: frame_pass.Spent | None) -> Minted | Non
 def mint_from_link_pass(db: Database, spent: frame_pass.Spent | None) -> Minted | None:
     """A token for the link a spent LIVE pass was minted for (no person, a `link_ref`), or None:
     the link is not live now, the page is binned or has no declaration. It reads at the link's
-    level and never writes through the page (`write` is False: a contributor's write route is
-    its own, `links.level_now` again)."""
+    level. `write` (what `canEdit()` shows) is True for a contributor link on a page with a rule that
+    link may write somewhere (`interact`, no `self_id`), False for a share link; the write itself
+    is the link's own route, `links.level_now` again."""
     if (
         spent is None
         or spent.version is not None
@@ -167,7 +168,15 @@ def mint_from_link_pass(db: Database, spent: frame_pass.Spent | None) -> Minted 
                 spent.link_ref,
             ),
         )
-    return Minted(token, level, LINK_LIFETIME_SECONDS, False)
+    return Minted(
+        token,
+        level,
+        LINK_LIFETIME_SECONDS,
+        level == "interact"
+        and dbrules.may_write_somewhere(
+            found[0], dbrules.Caller("interact", self_id=None)
+        ),
+    )
 
 
 def _link_rules(conn, artifact_id: str) -> tuple[tuple[dbrules.Rule, ...], int] | None:
