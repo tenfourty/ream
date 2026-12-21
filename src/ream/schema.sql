@@ -1654,3 +1654,6 @@ create index if not exists view_token_person on view_token (person);
 -- refused (`frame_pass.spend`, `viewtoken.mint_from_pass`), whatever was in flight at the sign-out.
 alter table person add column if not exists signed_out_at timestamptz;
 create index if not exists page_doc_version on page_doc (artifact_id, version);
+-- SQLite: step 49. Who wrote a journal row (null on older rows); when a watcher was last told of data changes.
+alter table page_doc_change add column if not exists by text;
+alter table page_watch add column if not exists data_notified_at timestamptz;

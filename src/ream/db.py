@@ -1407,6 +1407,14 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
     48: (
         lambda conn: _add_column_once(conn, "person", "signed_out_at", "timestamptz"),
     ),
+    # 21 Dec 2026 (live pages slice 3): who wrote a journal row, and when a watcher was last told
+    # of data changes.
+    49: (
+        lambda conn: _add_column_once(conn, "page_doc_change", "by", "text"),
+        lambda conn: _add_column_once(
+            conn, "page_watch", "data_notified_at", "timestamptz"
+        ),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

@@ -116,6 +116,13 @@ def _declared(table: str) -> tuple[list[tuple[str, str, bool]], list[str]]:
             continue
         name, kind, *rest = line.split()
         columns.append((name, kind, " ".join(rest).startswith("not null")))
+    # columns a later `alter table ... add column` at the end of the file adds (step 49)
+    for m in re.finditer(
+        rf"^alter table {table} add column if not exists (\w+) (\w+)\s*;",
+        text,
+        re.MULTILINE,
+    ):
+        columns.append((m.group(1), m.group(2), False))
     return columns, pk
 
 
@@ -187,3 +194,35 @@ def test_the_foreign_keys_refuse_a_missing_page_and_cascade_on_destroy(db):
     assert store.destroy(db, page, agent="owner")
     for table in TABLES:
         assert _all(db, f"select * from {table}") == []  # noqa: S608
+
+
+# --- step 49 (live pages slice 3): who wrote a journal row, when a watcher was last told ---
+
+
+def test_step_49_adds_two_columns_idempotently_by_construction():
+    assert dbmod.SQLITE_SCHEMA_VERSION >= 49
+    assert len(dbmod._SQLITE_STEPS[49]) == 2
+
+
+@pytest.mark.usefixtures("fresh_schema")
+def test_step_49_adds_both_columns_to_a_step_48_database_once(db):
+    _sqlite_only(db)
+    page = store.publish(db, "owner", "T", PAGE).id
+    _insert_all(db, page)
+    with db.connect() as conn:
+        conn.execute("alter table page_doc_change drop column by")
+        conn.execute("alter table page_watch drop column data_notified_at")
+        conn.execute("pragma user_version = 48")
+    db.migrate()
+    changes = [r[1] for r in _all(db, "pragma table_info(page_doc_change)")]
+    watches = [r[1] for r in _all(db, "pragma table_info(page_watch)")]
+    assert changes.count("by") == 1
+    assert watches.count("data_notified_at") == 1
+    before = _all(db, "select * from page_doc_change")
+    assert before and before[0][-1] is None  # old rows: null
+    db.migrate()
+    with db.connect() as conn:
+        for statement in dbmod._SQLITE_STEPS[49]:
+            statement(conn) if callable(statement) else conn.execute(statement)
+    assert _all(db, "select * from page_doc_change") == before
+    assert _all(db, "pragma user_version") == [(dbmod.SQLITE_SCHEMA_VERSION,)]

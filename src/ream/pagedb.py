@@ -49,6 +49,32 @@ KINDS = ("set", "merge", "update", "delete")
 _OP_KEYS = frozenset({"op", "path", "data", "if_version"})
 _ASCII_SEGMENT = dbrules._SEGMENT
 
+
+@dataclass(frozen=True)
+class Limits:
+    """The size caps of one kind of writer. `AGENT` is slice 1's numbers; `READER` (a signed-in
+    person writing through the gallery) is smaller, and leaves the agent headroom on the page."""
+
+    doc_bytes: int
+    max_ops: int
+    batch_bytes: int
+    page_bytes: int
+    max_docs: int
+
+
+AGENT = Limits(MAX_DOC_BYTES, MAX_OPS, MAX_BATCH_BYTES, MAX_PAGE_BYTES, MAX_DOCS)
+
+
+def _limits(limits: Limits | None) -> Limits:
+    """`limits`, or the agent's, read from the module constants at call time (as slice 1's
+    checks always did, so a test may lower one)."""
+    if limits is not None:
+        return limits
+    return Limits(MAX_DOC_BYTES, MAX_OPS, MAX_BATCH_BYTES, MAX_PAGE_BYTES, MAX_DOCS)
+
+
+READER = Limits(16 * 1024, 20, 64 * 1024, 48 * 1024 * 1024, 20_000)
+
 _log = logging.getLogger("ream.refusals")
 
 
@@ -250,15 +276,16 @@ def _validate(
     raise BadOps(op, "data must be JSON")
 
 
-def check_ops(ops: object) -> list[Op]:
+def check_ops(ops: object, *, limits: Limits | None = None) -> list[Op]:
     """The batch's ops, checked and typed; pure. Each is `{op, path, data?, if_version?}`:
     `set` replaces, `merge` deep-merges (creating), `update` deep-merges and needs the document,
     `delete` removes. `if_version` left out or null: the document must not exist; a
     number: it must exist at that version. At most `MAX_OPS`, no path twice."""
+    limits = _limits(limits)
     if not isinstance(ops, list) or not ops:
         raise BadOps(None, "ops must be a non-empty list")
-    if len(ops) > MAX_OPS:
-        raise BadOps(None, f"at most {MAX_OPS} ops in a batch")
+    if len(ops) > limits.max_ops:
+        raise BadOps(None, f"at most {limits.max_ops} ops in a batch")
     out: list[Op] = []
     seen: set[str] = set()
     total = 0
@@ -300,18 +327,18 @@ def check_ops(ops: object) -> list[Op]:
                 raise BadOps(i, f"{DELETE_KEY} is not a document", path)
             _validate(data, i, markers=kind != "set")
             size = len(_canon(data).encode("utf-8"))
-            if size > MAX_DOC_BYTES:
+            if size > limits.doc_bytes:
                 raise Refused(
                     "doc_too_large",
-                    f"a document is at most {MAX_DOC_BYTES} bytes",
+                    f"a document is at most {limits.doc_bytes} bytes",
                     i,
                     path,
                 )
             total += size
-            if total > MAX_BATCH_BYTES:
+            if total > limits.batch_bytes:
                 raise Refused(
                     "batch_too_large",
-                    f"a batch is at most {MAX_BATCH_BYTES} bytes of data",
+                    f"a batch is at most {limits.batch_bytes} bytes of data",
                     i,
                     path,
                 )
@@ -556,6 +583,17 @@ def prepare(
     """Read only: `NotFound` or `Forbidden` before any scan is spent on the batch."""
     with db.connect() as conn:
         rules, caller = _gate(conn, agent, artifact_id, as_)
+    return prepare_at(rules, caller, ops)
+
+
+def prepare_at(
+    rules, caller: dbrules.Caller, ops: list[Op], limits: Limits | None = None
+) -> Prepared:
+    """`prepare` for rules and a caller worked out elsewhere (the gallery's reader): `Forbidden`
+    before any scan is spent. Pure. Run `scan_writes` on the result, as for an agent."""
+    limits = _limits(limits)
+    if len(ops) > limits.max_ops:
+        raise BadOps(None, f"at most {limits.max_ops} ops in a batch")
     for op in ops:
         if not dbrules.allows(rules, op.segments, "write", caller):
             raise Forbidden(op.index, op.path)
@@ -564,6 +602,11 @@ def prepare(
         ):
             raise Forbidden(op.index, op.path)
     total = sum(len(_canon(op.data).encode()) for op in ops if op.data is not None)
+    if total > limits.batch_bytes:
+        raise Refused(
+            "batch_too_large",
+            f"a batch is at most {limits.batch_bytes} bytes of data",
+        )
     return Prepared(tuple(ops), caller.level, total)
 
 
@@ -587,10 +630,43 @@ def apply(
         with db.connect() as own:
             return apply(db, own, agent, artifact_id, ops, as_)
     with conn.transaction():  # inside the caller's transaction this is a savepoint
-        return _apply(conn, agent, artifact_id, ops, as_)
+        return _apply(
+            conn, lambda c: _gate(c, agent, artifact_id, as_), agent, artifact_id, ops
+        )
 
 
-def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -> dict:
+def apply_at(
+    db: Database,
+    conn,
+    artifact_id: str,
+    ops: list[Op],
+    *,
+    gate,
+    writer: str,
+    limits: Limits | None = None,
+) -> dict:
+    """`apply` for a writer that is not an agent key. `gate(conn)` returns `(rules, caller)` and is
+    called under the page lock, so the person's level is the one in force when the write lands
+    (it raises `NotFound`/`Forbidden` itself when that level is gone). `writer` is stored as
+    `page_doc.updated_by` and `page_doc_change.by`. The caps are `limits`'."""
+    if conn is None:
+        with db.connect() as own:
+            return apply_at(
+                db, own, artifact_id, ops, gate=gate, writer=writer, limits=limits
+            )
+    with conn.transaction():
+        return _apply(conn, gate, writer, artifact_id, ops, limits)
+
+
+def _apply(
+    conn,
+    gate,
+    agent: str,
+    artifact_id: str,
+    ops: list[Op],
+    limits: Limits | None = None,
+) -> dict:
+    limits = _limits(limits)
     lock = (
         "select 1 from artifact where id = %s and deleted_at is null"  # noqa: S608 -- clause from the db layer
         + conn.for_update()
@@ -601,7 +677,7 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
     ).fetchone()
     if locked is None:
         raise NotFound()
-    rules, caller = _gate(conn, agent, artifact_id, as_)
+    rules, caller = gate(conn)
     for op in ops:
         if not dbrules.allows(rules, op.segments, "write", caller):
             raise Forbidden(op.index, op.path)
@@ -663,20 +739,20 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
             _validate(merged, op.index, markers=False)
             new = _canon(merged)
         size = len(new.encode("utf-8"))
-        if size > MAX_DOC_BYTES:
+        if size > limits.doc_bytes:
             raise Refused(
                 "doc_too_large",
-                f"a document is at most {MAX_DOC_BYTES} bytes",
+                f"a document is at most {limits.doc_bytes} bytes",
                 op.index,
                 op.path,
             )
         if found is not None and found[0] == new and readable(op):
             continue
         written += size
-        if written > MAX_BATCH_BYTES:
+        if written > limits.batch_bytes:
             raise Refused(
                 "batch_too_large",
-                f"a batch is at most {MAX_BATCH_BYTES} bytes of data",
+                f"a batch is at most {limits.batch_bytes} bytes of data",
                 op.index,
                 op.path,
             )
@@ -687,11 +763,13 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
         "select count(*), coalesce(sum(bytes), 0) from page_doc where artifact_id = %s",
         (artifact_id,),
     ).fetchone()
-    if delta_docs > 0 and totals[0] + delta_docs > MAX_DOCS:
-        raise Refused("too_many_docs", f"a page holds at most {MAX_DOCS} documents")
-    if delta_bytes > 0 and totals[1] + delta_bytes > MAX_PAGE_BYTES:
+    if delta_docs > 0 and totals[0] + delta_docs > limits.max_docs:
         raise Refused(
-            "page_full", f"a page holds at most {MAX_PAGE_BYTES} bytes of data"
+            "too_many_docs", f"a page holds at most {limits.max_docs} documents"
+        )
+    if delta_bytes > 0 and totals[1] + delta_bytes > limits.page_bytes:
+        raise Refused(
+            "page_full", f"a page holds at most {limits.page_bytes} bytes of data"
         )
     seq = conn.execute(
         "select coalesce(max(seq), 0) from page_doc_change where artifact_id = %s",
@@ -725,9 +803,9 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
                 ),
             )
         conn.execute(
-            "insert into page_doc_change (artifact_id, seq, path, version, deleted)"
-            " values (%s, %s, %s, %s, %s)",
-            (artifact_id, seq, op.path, seq, new is None),
+            "insert into page_doc_change (artifact_id, seq, path, version, deleted, by)"
+            " values (%s, %s, %s, %s, %s, %s)",
+            (artifact_id, seq, op.path, seq, new is None, agent),
         )
         done[op.index] = {
             "version": None if new is None else seq,
