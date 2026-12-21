@@ -974,6 +974,21 @@ def _folder_action(args, key: str) -> int | None:
 # `db` not given (an update then keeps the declaration); None is the JSON null, which removes it.
 _NO_DB = object()
 
+_DB_FILE_MAX = 16 * 1024 * 1024  # the most a --db/--data/--ops file is read for
+
+
+def _read_db_file(path: Path, shown: str) -> str:
+    """A file's text, read for at most `_DB_FILE_MAX` bytes. Over it, or not UTF-8, is a usage
+    error (exit 2) naming the file and never its content."""
+    with path.open("rb") as handle:
+        raw = handle.read(_DB_FILE_MAX + 1)
+    if len(raw) > _DB_FILE_MAX:
+        raise UsageError(f"{shown!r} is over 16 MiB")
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        raise UsageError(f"{shown!r} is not UTF-8 text") from None
+
 
 def _db_declaration(raw: str) -> object:
     """`--db FILE|JSON` as the declaration to send: the JSON itself when the text starts with
@@ -985,7 +1000,7 @@ def _db_declaration(raw: str) -> object:
             raise UsageError(
                 f"--db {raw[:40]!r} is neither JSON ({{...}} or null) nor a file that exists"
             )
-        text = path.read_text()
+        text = _read_db_file(path, raw[:40])
     try:
         value = json.loads(text)
     except ValueError:
@@ -3962,12 +3977,15 @@ def build_db_parser() -> argparse.ArgumentParser:
 def _db_json(source: str, what: str) -> object:
     """The JSON in a file, or on stdin for `-`."""
     if source == "-":
-        text = sys.stdin.read(_DB_READ_MAX + 1)
+        try:
+            text = sys.stdin.read(_DB_READ_MAX + 1)
+        except UnicodeDecodeError:
+            raise UsageError(f"{what}: stdin is not UTF-8 text") from None
     else:
         path = Path(source)
         if not path.is_file():
             raise UsageError(f"no such file: {source}")
-        text = path.read_text()
+        text = _read_db_file(path, source)
     if len(text) > _DB_READ_MAX:
         raise UsageError(f"{what} is over 12 MiB")
     try:

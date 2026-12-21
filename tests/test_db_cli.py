@@ -121,6 +121,37 @@ def test_misuse_exits_2(live, key_file, mine, tmp_path, capsys):
     assert stop.value.code == 2
 
 
+def test_a_file_over_the_read_bound_exits_2_for_data_ops_and_db(
+    live, key_file, mine, tmp_path, monkeypatch, capsys
+):
+    path, _ = key_file
+    monkeypatch.setattr(client, "_DB_FILE_MAX", 64)
+    big = tmp_path / "big.json"
+    big.write_text('{"a": "' + "x" * 100 + '"}')
+    assert run(path, "set", mine, "notes/a", "--data", str(big)) == 2
+    assert "over 16 MiB" in capsys.readouterr().err
+    assert run(path, "batch", mine, "--ops", str(big)) == 2
+    assert "over 16 MiB" in capsys.readouterr().err
+    assert publish(path, tmp_path, "--db", str(big)) == 2
+    assert "over 16 MiB" in capsys.readouterr().err
+
+
+def test_a_file_that_is_not_utf8_exits_2_naming_the_file_not_its_content(
+    live, key_file, mine, tmp_path, capsys
+):
+    path, _ = key_file
+    bad = tmp_path / "latin.json"
+    bad.write_bytes(b'{"a": "caf\xe9 SECRETTEXT"}')
+    assert run(path, "set", mine, "notes/a", "--data", str(bad)) == 2
+    err = capsys.readouterr().err
+    assert "latin.json" in err and "not UTF-8" in err and "SECRETTEXT" not in err
+    assert run(path, "batch", mine, "--ops", str(bad)) == 2
+    assert "not UTF-8" in capsys.readouterr().err
+    assert publish(path, tmp_path, "--db", str(bad)) == 2
+    err = capsys.readouterr().err
+    assert "not UTF-8" in err and "SECRETTEXT" not in err
+
+
 def test_set_batch_merge_and_if_version(live, key_file, db, mine, tmp_path, capsys):
     path, _ = key_file
     data = tmp_path / "d.json"
