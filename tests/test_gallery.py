@@ -644,7 +644,12 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     # question at the foot of the sheet under a blank frame (runcove-5t3oj.93).
     # About 230 bytes put every lifted block back and let the page's slot collapse. The
     # argument lives above `_GALLERY_JS`.
-    assert len(text.encode()) < 8704
+    #
+    # 9472 on 21 Dec 2026 (8704): live pages (runcove-5t3oj.211.3 and .4). The frame's token is
+    # renewed through the gallery (`artifact-view-renew`), and a page's data writes are relayed
+    # by it (`artifact-db-write`), each behind the source, origin and `data-runtime` checks and
+    # a queue cap; the frame holds nothing that can write, so the relay has to live here.
+    assert len(text.encode()) < 9472
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text

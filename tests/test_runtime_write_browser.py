@@ -107,12 +107,9 @@ def test_another_frame_posting_a_write_to_the_gallery_is_ignored(db, served, bro
         "key": "k" * 24,
         "ops": [{"op": "set", "path": "notes/a", "data": {"text": "evil"}}],
     }
-    # a same-origin child window of the gallery page is not the page's frame
-    pg.evaluate(
-        "(m) => { const f = document.createElement('iframe'); document.body.appendChild(f);"
-        " f.contentWindow.eval('parent.postMessage(' + JSON.stringify(m) + ', \"*\")'); }",
-        forged,
-    )
+    # a window that is not the page's frame (here the gallery page itself) posting a write is
+    # ignored. No eval: the gallery's CSP refuses it (a nested frame is the node test's to cover)
+    pg.evaluate("(m) => { window.postMessage(m, '*'); }", forged)
     pg.wait_for_timeout(1500)
     assert _batches(seen, page) == [], "the gallery relayed another window's write"
     have = pagedb.get(db, "seat", page.id, "notes/a", None)

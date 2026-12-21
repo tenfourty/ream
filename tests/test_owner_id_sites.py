@@ -94,6 +94,7 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("viewtoken.py", "_level"): (REQUEST, 1),
     # The runtime's `use("user").isOwner()`: the person the live pass was minted for.
     ("content.py", "_runtime_config"): (REQUEST, 1),
+    ("viewtoken.py", "write_possible"): (REQUEST, 1),
 }
 
 
