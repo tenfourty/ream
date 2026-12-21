@@ -33,7 +33,9 @@ index view_token_person on view_token (person)
   a database the person may read. Expired rows are swept as `frame_pass.mint` does.
 - `check(db, token, artifact_id)` runs on **every** `/_db/*` call: the row by hash and page, expiry,
   revocation, then the level worked out again (owner check; `person_may_read` for `view`; page not
-  binned) and the rules read fresh. Losing read, binning the page or removing the declaration stops the
+  binned) and the rules read fresh, with their version (`Viewer.rules_version`, read first on the same
+  connection: a declaration changing between the two reads can only give an old version with new rules,
+  which the next comparison turns into one spurious reset, never a missed one). Losing read, binning the page or removing the declaration stops the
   token at its next call.
 - **Every failure is one answer**: 401 `{"code": "token_invalid"}`, byte-identical whether the token
   is unknown, for another page, expired, revoked, the reader lost read, or the declaration is gone.
@@ -54,11 +56,18 @@ Refactor with no change for agents: `gate_level(conn, artifact_id, held, as_)`, 
 `query_at`; `get` and `list_or_query` become `held_level` then the `_at` functions. New:
 
 - `snapshot_cursor(conn, artifact_id, rules, caller)`: reads the journal head **before** the
-  documents are read, and answers the newest **visible** journal seq at or below it (no visible row:
-  `min(seq) - 1`, or 0).
+  documents are read, and answers the newest **visible** journal seq at or below it, scanning down
+  from the head in chunks and stopping at the first visible row. No visible journal row: the newest
+  visible document older than the retained journal, else 0. It is a function of what the caller may
+  read only (never `min(seq) - 1`, which would show how far hidden writes moved the journal).
 - `changes_since(conn, artifact_id, rules, caller, cursor, *, scanned_from=None, max_rows=5000,
-  max_bytes=1 MiB) -> Changes(items, cursor, scanned_to, reset)`: `reset` when rows were pruned past
-  the cursor (`min(seq) > cursor + 1`) or the cursor is past the head; otherwise journal rows above
+  max_bytes=1 MiB) -> Changes(items, cursor, scanned_to, reset)`: `reset` is decided from what the
+  caller may **read** only (Decision 2: nothing on a hidden write): when rows were pruned past the
+  cursor (`min(seq) > cursor + 1`) AND a document the caller may read still stands with a version in
+  that pruned span (`page_doc.version` is the seq of its last write, so its change is gone from the
+  journal). Pruning that took only hidden or since-overwritten rows is no reset, and a cursor above
+  the newest visible change (the head included) answers exactly as any quiet cursor, until a visible
+  change exists; otherwise journal rows above
   `max(cursor, scanned_from)` in seq order, kept only where the caller may read the path, merged per
   path to the newest, joined to the current `page_doc` rows. Each item `{path, exists, version,
   data?, updated_at?, updated_by?}` (a delete carries its journal seq as version). At least one item,
@@ -72,16 +81,24 @@ On the page's own content host, which the frame's sandbox (`allow-same-origin`) 
 
 | Route | Answers |
 |---|---|
-| `GET /_db/doc?path=` | `{exists, path, version, data?, cursor}` |
-| `GET /_db/query?c=&where=<json>&order=&limit=` | `{items, cursor}`, first page only, `limit` at most 100 |
+| `GET /_db/doc?path=` | `{exists, path, version, data?, cursor, rv}` |
+| `GET /_db/query?c=&where=<json>&order=&limit=` | `{items, cursor, rv}`, first page only, `limit` at most 100 |
 | `POST /_db/token` with `{pass}` | `{token, expires_in, level}` |
-| `GET /_db/live?cursor=&wait=25&rv=` | `{changes, cursor}` or `{reset: true}` |
+| `GET /_db/live?cursor=&wait=25&rv=` | `{changes, cursor}` or `{reset: true, rv}` |
 
-- `/_db/live` is `async def`: it checks the token in the thread pool, takes the token's one hold and a
-  process slot, then every 0.5 s `await asyncio.sleep(0.5)`, checks `events.shutting_down()` and
+- `/_db/live` is `async def`: it checks the token in the thread pool, takes the person's one hold on
+  the page and a process slot, then every 0.5 s `await asyncio.sleep(0.5)`, checks `events.shutting_down()` and
   `request.is_disconnected()`, and runs `changes_since` in the thread pool (carrying `scanned_to`
   within the hold). It answers only on a visible change, on `reset`, when the rules version in force
-  differs from `rv` (answered as `reset`), or at the deadline with the **same** cursor and no changes.
+  differs from the baseline (answered as `reset`), or at the deadline with the **same** cursor and no
+  changes. **The baseline is `Viewer.rules_version` from the token check that filters the read**,
+  whether or not the client sent `rv`; a sent `rv` that differs answers `reset` at once. The `reset`
+  answer is `{reset: true, rv}` and `/_db/doc` and `/_db/query` carry `rv` too, all the rules version in
+  force, so the shim renews its `rv` from any of them and the next `/_db/live` holds normally.
+  **Before any non-empty `changes` or a `reset` is returned the token is checked again** and what is
+  returned is worked out with the fresh level and rules: a revoked token, a reader who lost read, a
+  binned page or a removed declaration gets the 401 instead (deadline and empty answers need no
+  re-check).
   Decision 5: an async hold, up to 256 per process; past that it answers at once (polling), as the
   gallery's own hold does past its cap.
 - Errors: `BadOps`/`QueryError` 400 `invalid_argument`; over a limit 429 `resource_exhausted` with
@@ -89,8 +106,10 @@ On the page's own content host, which the frame's sandbox (`allow-same-origin`) 
 
 ## Limits (`src/ream/viewlimits.py`, in-process, like `ratelimit.py`)
 
-`CALLS_PER_MINUTE = 120` per token (reads, renewals, one per hold opened); one held read per token;
-`MAX_LIVE_HOLDS = 256` per process. Per process, as `ratelimit` already accepts; revisit with a
+`CALLS_PER_MINUTE = 120` per (person, page) (reads, renewals, one per hold opened); one held read per
+(person, page), so a second token of the same person on the same page gets 429 while the first holds;
+`MAX_HOLDS_PER_PERSON = 16` held reads across pages; `MAX_LIVE_HOLDS = 256` per process. The key is
+a hash of person and page, never the token, so minting tokens buys nothing. Per process, as `ratelimit` already accepts; revisit with a
 second replica.
 
 ## The runtime shim
@@ -119,7 +138,12 @@ most about 6.5 KB. `cfg = {t?, exp?, rv?, user: {id, owner}}`; `t` only when a t
 ## Known limits
 
 - `page_doc.version` equals the journal seq, so visible versions show the page-wide write count
-  (accepted in slice 1). A `reset` implies more than 50,000 writes.
+  (accepted in slice 1). A `reset` implies a visible change older than the retained journal (more
+  than 50,000 writes since), never a hidden one.
+- A delete pruned from the journal leaves no trace, so a viewer away for more than `JOURNAL_KEEP`
+  writes is not told of a document deleted in that gap unless another visible change in the span forces
+  a `reset` (it clears at its next reload or renewal). Knowing it would need a per-path tombstone that
+  outlives pruning; not built.
 - A page script can leak what it reads, and `use("user").id()`, through a popup (the frame keeps
   `allow-popups-to-escape-sandbox`): the same class as any page content.
 - Each new hold rescans hidden rows past the cursor, bounded by `JOURNAL_KEEP` and `max_rows`.

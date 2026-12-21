@@ -154,11 +154,11 @@ def test_every_token_failure_is_one_byte_identical_401(db, pg, client, monkeypat
     with db.connect() as conn:
         conn.execute(
             "update view_token set expires_at = %s where token_sha256 = %s",
-            (datetime.now(UTC) - timedelta(seconds=5), viewlimits.key(expired)),
+            (datetime.now(UTC) - timedelta(seconds=5), viewtoken._hash(expired)),
         )
         conn.execute(
             "update view_token set revoked_at = %s where token_sha256 = %s",
-            (datetime.now(UTC), viewlimits.key(revoked)),
+            (datetime.now(UTC), viewtoken._hash(revoked)),
         )
         conn.execute("delete from agent_person where person = 'ana'")
     answers = []
@@ -210,9 +210,11 @@ def test_no_cookie_is_read_or_set(db, pg, client):
     assert "set-cookie" not in got.headers
 
 
-def test_the_rate_limit_is_per_token(db, pg, client, monkeypatch):
+def test_the_rate_limit_is_per_person_and_page(db, pg, client, monkeypatch):
     monkeypatch.setattr(viewlimits, "CALLS_PER_MINUTE", 3)
-    a, b = mint(db, pg), mint(db, pg)
+    a, a2 = mint(db, pg), mint(db, pg)  # one person, two tokens: one count
+    reader(db)
+    b = mint(db, pg, "ana")
     for _ in range(3):
         assert (
             client.get(
@@ -226,6 +228,10 @@ def test_the_rate_limit_is_per_token(db, pg, client, monkeypatch):
     assert int(over.headers["retry-after"]) >= 1
     assert (
         client.get("/_db/query", params={"c": "pub"}, headers=auth(a)).status_code
+        == 429
+    )
+    assert (
+        client.get("/_db/doc", params={"path": "pub/a"}, headers=auth(a2)).status_code
         == 429
     )
     assert (

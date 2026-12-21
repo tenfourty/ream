@@ -93,6 +93,11 @@ def auth(token):
     return {"authorization": f"Bearer {token}"}
 
 
+def rules_version(db, pg):
+    with db.connect() as conn:
+        return pagedb.rules_version(conn, pg.id)
+
+
 def head(client, tok):
     return client.get("/_db/doc", params={"path": "pub/a"}, headers=auth(tok)).json()[
         "cursor"
@@ -188,28 +193,138 @@ def test_the_cursor_after_a_hidden_write_is_the_last_visible_one(db, pg, client)
 
 def test_a_pruned_journal_gives_reset(db, pg, client):
     tok = mint(db, pg)
-    for i in range(3):
-        write(db, pg, ("pub/a", {"n": 10 + i}))
+    write(db, pg, ("pub/b", {"n": 1}))  # seq 2, its only row about to go
+    write(db, pg, ("pub/a", {"n": 10}))  # seq 3
     with db.connect() as conn:
         conn.execute(
             "delete from page_doc_change where artifact_id = %s and seq < 3", (pg.id,)
         )
     got = live(client, tok, 0, "5")
-    assert got.json() == {"reset": True}
-    assert live(client, tok, 10_000, "5").json() == {"reset": True}  # past the head
+    assert got.json() == {"reset": True, "rv": rules_version(db, pg)}
+    # past the head is a quiet cursor, as any cursor above the newest visible change
+    assert live(client, tok, 10_000, "0").json() == {"changes": [], "cursor": 10_000}
 
 
-def test_a_rules_change_gives_reset(db, pg, client):
-    tok = mint(db, pg)
+RULES2 = {
+    "rules": [
+        {"path": "", "read": "view", "write": "admin"},
+        {"path": "private", "read": "admin", "write": "owner"},
+    ]
+}
+
+
+def change_rules(db, pg, rules=RULES2, body="y"):
     with db.connect() as conn:
-        rv = pagedb.rules_version(conn, pg.id)
+        rev = conn.execute(
+            "select v.revision from version v join artifact a on a.id = v.artifact_id"
+            " and v.n = a.current_version where a.id = %s",
+            (pg.id,),
+        ).fetchone()[0]
+    store.patch(db, "seat", pg.id, PAGE.replace("x", body), rev, db_rules=rules)
+
+
+def test_a_rules_change_resets_once_and_the_new_rv_then_holds(db, pg, client):
+    tok = mint(db, pg)
+    rv = rules_version(db, pg)
     cur = head(client, tok)
     assert live(client, tok, cur, "0", rv=rv).json()["changes"] == []
-    assert live(client, tok, cur, "0", rv=rv + 7).json() == {"reset": True}
+    assert live(client, tok, cur, "0", rv=rv + 7).json() == {"reset": True, "rv": rv}
     fut = in_background(live, client, tok, cur, "20", rv=rv)
     assert until(lambda: viewlimits.live_holds() == 1)
-    store.patch(db, "seat", pg.id, PAGE.replace("x", "y"), pg.revision, db_rules={})
-    assert fut.result(timeout=10).json() == {"reset": True}
+    change_rules(db, pg)
+    new = rules_version(db, pg)
+    assert new != rv
+    assert fut.result(timeout=10).json() == {"reset": True, "rv": new}
+    # the shim renews from the answers: doc and query carry the current rv too
+    assert (
+        client.get("/_db/doc", params={"path": "pub/a"}, headers=auth(tok)).json()["rv"]
+        == new
+    )
+    assert (
+        client.get("/_db/query", params={"c": "pub"}, headers=auth(tok)).json()["rv"]
+        == new
+    )
+    # a client that sends the new rv holds normally: no reset loop
+    got = live(client, tok, cur, "0.3", rv=new)
+    assert got.json() == {"changes": [], "cursor": cur}
+
+
+def test_without_rv_a_rules_change_after_the_check_still_resets(
+    db, pg, client, monkeypatch
+):
+    tok = mint(db, pg)
+    cur = head(client, tok)
+    real = viewtoken.check
+
+    def check_then_change(*a, **kw):
+        out = real(*a, **kw)
+        if not state["done"]:
+            state["done"] = True
+            change_rules(db, pg)  # lands between the check and the first poll
+        return out
+
+    state = {"done": False}
+    monkeypatch.setattr(viewtoken, "check", check_then_change)
+    got = live(client, tok, cur, "0").json()
+    assert got == {"reset": True, "rv": rules_version(db, pg)}
+
+
+def test_a_token_revoked_mid_hold_gets_401_not_the_change(db, pg, client):
+    tok = mint(db, pg)
+    cur = head(client, tok)
+    fut = in_background(live, client, tok, cur, "20")
+    assert until(lambda: viewlimits.live_holds() == 1)
+    viewtoken.revoke_person(db, "jeremy")
+    write(db, pg, ("pub/a", {"n": 99}))
+    got = fut.result(timeout=10)
+    assert got.status_code == 401 and got.json() == {"code": "token_invalid"}
+    assert viewlimits.live_holds() == 0
+
+
+def test_a_reader_who_loses_read_mid_hold_gets_401_not_the_change(db, pg, client):
+    reader(db)
+    tok = mint(db, pg, "ana")
+    cur = head(client, tok)
+    fut = in_background(live, client, tok, cur, "20")
+    assert until(lambda: viewlimits.live_holds() == 1)
+    with db.connect() as conn:
+        conn.execute("delete from agent_person where person = 'ana'")
+    write(db, pg, ("pub/a", {"n": 99}))
+    assert fut.result(timeout=10).status_code == 401
+
+
+def test_a_second_token_of_the_same_person_and_page_is_429(db, pg, client):
+    tok = mint(db, pg)
+    cur = head(client, tok)
+    fut = in_background(live, client, tok, cur, "1.5")
+    assert until(lambda: viewlimits.live_holds() == 1)
+    other = mint(db, pg)  # the same person, another token
+    assert live(client, other, cur, "1").status_code == 429
+    assert fut.result(timeout=10).status_code == 200
+
+
+def test_a_person_holds_at_most_so_many_reads_across_pages(db, pg, client, monkeypatch):
+    monkeypatch.setattr(viewlimits, "MAX_HOLDS_PER_PERSON", 2)
+    assert viewlimits.try_hold("k1", "ana") == viewlimits.HOLD_OK
+    assert viewlimits.try_hold("k2", "ana") == viewlimits.HOLD_OK
+    assert viewlimits.try_hold("k3", "ana") == viewlimits.HOLD_PERSON
+    assert viewlimits.try_hold("k3", "bo") == viewlimits.HOLD_OK
+    viewlimits.release("k1")
+    assert viewlimits.try_hold("k4", "ana") == viewlimits.HOLD_OK
+
+
+def test_a_hidden_write_past_the_horizon_neither_resets_nor_wakes_a_hold(
+    db, pg, client, monkeypatch
+):
+    monkeypatch.setattr(pagedb, "JOURNAL_KEEP", 2)
+    reader(db)
+    tok = mint(db, pg, "ana")
+    cur = head(client, tok)
+    fut = in_background(live, client, tok, cur, "1.2")
+    assert until(lambda: viewlimits.live_holds() == 1)
+    for n in range(5):
+        write(db, pg, (f"private/h{n}", {"n": n}))
+    assert fut.result(timeout=10).json() == {"changes": [], "cursor": cur}
 
 
 def test_a_second_hold_on_one_token_is_429(db, pg, client):

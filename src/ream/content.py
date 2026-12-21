@@ -1298,8 +1298,8 @@ def create_content_app(db: Database) -> FastAPI:
         who = _db_viewer(request)
         if who is None:
             return _db_invalid()
-        token, viewer = who
-        wait = viewlimits.hit(viewlimits.key(token))
+        _token, viewer = who
+        wait = viewlimits.hit(viewlimits.key(viewer.person, viewer.artifact_id))
         if wait:
             return _db_limited(wait)
         caller = dbrules.Caller(level=viewer.level)
@@ -1314,7 +1314,15 @@ def create_content_app(db: Database) -> FastAPI:
         except pagedb.BadOps:
             return _db_bad()
         if found is None:  # missing, or hidden: one answer
-            return _db_json(200, {"exists": False, "path": path, "cursor": cursor})
+            return _db_json(
+                200,
+                {
+                    "exists": False,
+                    "path": path,
+                    "cursor": cursor,
+                    "rv": viewer.rules_version,
+                },
+            )
         return _db_json(
             200,
             {
@@ -1323,6 +1331,7 @@ def create_content_app(db: Database) -> FastAPI:
                 "version": found["version"],
                 "data": found["data"],
                 "cursor": cursor,
+                "rv": viewer.rules_version,
             },
         )
 
@@ -1337,8 +1346,8 @@ def create_content_app(db: Database) -> FastAPI:
         who = _db_viewer(request)
         if who is None:
             return _db_invalid()
-        token, viewer = who
-        wait = viewlimits.hit(viewlimits.key(token))
+        _token, viewer = who
+        wait = viewlimits.hit(viewlimits.key(viewer.person, viewer.artifact_id))
         if wait:
             return _db_limited(wait)
         try:
@@ -1364,7 +1373,10 @@ def create_content_app(db: Database) -> FastAPI:
                 )
         except (pagedb.BadOps, dbquery.QueryError):
             return _db_bad()
-        return _db_json(200, {"items": out["items"], "cursor": cursor})
+        return _db_json(
+            200,
+            {"items": out["items"], "cursor": cursor, "rv": viewer.rules_version},
+        )
 
     @app.post("/_db/token")
     async def db_token(request: Request) -> Response:
@@ -1420,6 +1432,9 @@ def create_content_app(db: Database) -> FastAPI:
             )
         return version, changes
 
+    def _db_reset(rules_version: int) -> JSONResponse:
+        return _db_json(200, {"reset": True, "rv": rules_version})
+
     @app.get("/_db/live")
     async def db_live(
         request: Request,
@@ -1440,31 +1455,49 @@ def create_content_app(db: Database) -> FastAPI:
             seconds = min(max(asked, 0.0), LIVE_MAX_WAIT)
         except ValueError:
             return _db_bad()
-        tkey = viewlimits.key(token)
-        retry = viewlimits.hit(tkey)
+        # (person, page), not the token: one person's many tokens share one rate and one hold
+        pkey = viewlimits.key(viewer.person, viewer.artifact_id)
+        retry = viewlimits.hit(pkey)
         if retry:
             return _db_limited(retry)
-        held = viewlimits.try_hold(tkey)
-        if held == viewlimits.HOLD_TWICE:
+        # The baseline is the rules version the token check read WITH the rules this read is
+        # filtered by, never one read later: a `rv` the client holds that differs is a reset now.
+        baseline = viewer.rules_version
+        if seen_rules is not None and seen_rules != baseline:
+            return _db_reset(baseline)
+        held = viewlimits.try_hold(pkey, viewer.person)
+        if held in (viewlimits.HOLD_TWICE, viewlimits.HOLD_PERSON):
             return _db_limited(1)
         # past the process cap: one look and an answer, which the shim then repeats (polling)
         holding = held == viewlimits.HOLD_OK
         try:
             deadline = time.monotonic() + (seconds if holding else 0.0)
             scanned: int | None = None
-            baseline = seen_rules
             while True:
                 version, changes = await run_in_threadpool(
                     _live_poll, viewer, start, scanned
                 )
-                if baseline is None:
-                    baseline = version
-                if changes.reset or version != baseline:
-                    return _db_json(200, {"reset": True})
-                if changes.items:
-                    return _db_json(
-                        200, {"changes": changes.items, "cursor": changes.cursor}
+                if changes.reset or version != baseline or changes.items:
+                    # Something to say: the token is checked again first, and what is said is
+                    # worked out with the fresh level and rules, so a reader who lost read or a
+                    # revoked token gets the 401, never the change.
+                    fresh = await run_in_threadpool(
+                        viewtoken.check, db, token, viewer.artifact_id
                     )
+                    if fresh is None:
+                        return _db_invalid()
+                    viewer = fresh
+                    if fresh.rules_version != baseline:
+                        return _db_reset(fresh.rules_version)
+                    version, changes = await run_in_threadpool(
+                        _live_poll, viewer, start, None
+                    )
+                    if changes.reset or version != baseline:
+                        return _db_reset(viewer.rules_version)
+                    if changes.items:
+                        return _db_json(
+                            200, {"changes": changes.items, "cursor": changes.cursor}
+                        )
                 scanned = changes.scanned_to
                 if (
                     time.monotonic() >= deadline
@@ -1477,7 +1510,7 @@ def create_content_app(db: Database) -> FastAPI:
                     return _db_json(200, {"changes": [], "cursor": start})
         finally:
             if holding:
-                viewlimits.release(tkey)
+                viewlimits.release(pkey)
 
     @app.get("/")
     def bare(request: Request) -> Response:

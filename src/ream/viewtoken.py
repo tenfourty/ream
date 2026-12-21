@@ -41,25 +41,30 @@ class Viewer:
     person: str
     level: str
     rules: tuple[dbrules.Rule, ...]
+    rules_version: int  # of these rules, read on the same connection
 
 
 def _level(
     conn, person: str, artifact_id: str
-) -> tuple[str, tuple[dbrules.Rule, ...]] | None:
-    """The person's level on the page and the rules in force, or None: no such page, a page in
-    the trash, no declaration, or a person who may not read it. The owner reads everything."""
+) -> tuple[str, tuple[dbrules.Rule, ...], int] | None:
+    """The person's level on the page, the rules in force and their version, or None: no such
+    page, a page in the trash, no declaration, or a person who may not read it. The owner reads
+    everything."""
     row = conn.execute(
         "select deleted_at from artifact where id = %s", (artifact_id,)
     ).fetchone()
     if row is None or row[0] is not None:
         return None
+    # the version first: a declaration changing between the two reads leaves an OLD version with
+    # new rules, which the next poll's comparison turns into one spurious reset, never a miss
+    version = pagedb.rules_version(conn, artifact_id)
     rules = pagedb.rules_in_force(conn, artifact_id)
     if rules is None:
         return None
     if person == settings.owner_id():
-        return "owner", rules
+        return "owner", rules, version
     if access.person_may_read(conn, person, artifact_id):
-        return "view", rules
+        return "view", rules, version
     return None
 
 
@@ -116,7 +121,7 @@ def check(db: Database, token: str, artifact_id: str) -> Viewer | None:
         found = _level(conn, row[0], artifact_id)
     if found is None:
         return None
-    return Viewer(artifact_id, row[0], found[0], found[1])
+    return Viewer(artifact_id, row[0], found[0], found[1], found[2])
 
 
 def revoke_person(db: Database, person: str) -> int:
