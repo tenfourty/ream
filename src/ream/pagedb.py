@@ -937,29 +937,53 @@ def _visible(rules, caller: dbrules.Caller, path: str) -> bool:
     return dbrules.allows(rules, tuple(path.split("/")), "read", caller)
 
 
+def _newest_visible_below(
+    conn, artifact_id: str, rules, caller: dbrules.Caller, above: int, below: int
+) -> int:
+    """The newest `page_doc.version` the caller may read with `above < version < below`, 0 when
+    none. The journal rows under `below` were pruned, so what changed there is known only from the
+    documents still standing (a document's version is the seq of the write that made it)."""
+    upper = below
+    while upper > above + 1:
+        rows = conn.execute(
+            "select path, version from page_doc where artifact_id = %s"
+            " and version > %s and version < %s order by version desc limit %s",
+            (artifact_id, above, upper, _CHUNK),
+        ).fetchall()
+        if not rows:
+            return 0
+        for path, version in rows:
+            if _visible(rules, caller, path):
+                return int(version)
+        upper = rows[-1][1]
+    return 0
+
+
 def snapshot_cursor(conn, artifact_id: str, rules, caller: dbrules.Caller) -> int:
-    """The cursor to pair with documents read AFTER this call: the newest journal seq the caller
-    may read at or below the head read here (none: `min(seq) - 1`, or 0). Reading the head first
-    means a write that lands between this and the document reads has a higher seq than the
-    cursor, so `changes_since` delivers it (a repeat is harmless: versions only go up)."""
+    """The cursor to pair with documents read AFTER this call: the newest change the caller may
+    read at or below the head read here, 0 when there is none. Reading the head first means a
+    write that lands between this and the document reads has a higher seq than the cursor, so
+    `changes_since` delivers it (a repeat is harmless: versions only go up). A function of what
+    the caller may read only: it never shows where the journal starts or how far hidden writes
+    have moved it. Scans down from the head in chunks and stops at the first visible row."""
     lo, head = _journal_bounds(conn, artifact_id)
     if head == 0:
         return 0
-    last = lo - 1
-    lower = 0
-    while lower < head:
+    upper = head + 1
+    while True:
         rows = conn.execute(
             "select seq, path from page_doc_change where artifact_id = %s"
-            " and seq > %s and seq <= %s order by seq limit %s",
-            (artifact_id, lower, head, _CHUNK),
+            " and seq < %s order by seq desc limit %s",
+            (artifact_id, upper, _CHUNK),
         ).fetchall()
         if not rows:
             break
         for seq, path in rows:
             if _visible(rules, caller, path):
-                last = seq
-        lower = rows[-1][0]
-    return max(last, 0)
+                return int(seq)
+        upper = rows[-1][0]
+    # nothing visible in the retained journal: a visible document older than it, if any
+    return _newest_visible_below(conn, artifact_id, rules, caller, 0, lo)
 
 
 def changes_since(
@@ -973,13 +997,24 @@ def changes_since(
     max_rows: int = CHANGES_MAX_ROWS,
     max_bytes: int = CHANGES_MAX_BYTES,
 ) -> Changes:
-    """What the caller may read that changed after `cursor`. `reset` when the journal was
-    pruned past the cursor or the cursor is past the head. The answer's `cursor` is the seq of
+    """What the caller may read that changed after `cursor`. The answer's `cursor` is the seq of
     the last visible row included, so it never moves for a write the caller may not read;
     `scanned_to` is how far the journal was looked at (a caller holding a read may pass it back
-    as `scanned_from` to skip rows already judged invisible)."""
+    as `scanned_from` to skip rows already judged invisible).
+
+    `reset` is decided from what the caller may READ only, so nothing about a hidden write shows:
+    when journal rows past the cursor were pruned (`min(seq) > cursor + 1`) AND a document the
+    caller may read still stands with a version in that pruned span (its change is gone from the
+    journal). Pruning that took only hidden or since-overwritten rows is no reset, and a cursor
+    above the newest visible change answers as any quiet cursor. Known limit: a delete pruned from
+    the journal leaves no trace, so a viewer away for more than `JOURNAL_KEEP` writes is not told
+    of it unless some other visible change in the span forces the reset."""
     lo, head = _journal_bounds(conn, artifact_id)
-    if cursor > head or (lo > cursor + 1 and head > 0):
+    if (
+        head > 0
+        and lo > cursor + 1
+        and _newest_visible_below(conn, artifact_id, rules, caller, cursor, lo)
+    ):
         return Changes([], cursor, cursor, True)
     start = max(cursor, scanned_from or 0)
     rows = conn.execute(

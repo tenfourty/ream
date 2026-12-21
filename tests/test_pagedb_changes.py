@@ -130,23 +130,70 @@ def test_rows_for_one_path_merge_to_the_newest(db, pg):
     assert since(db, pg, got.cursor).items == []
 
 
-def test_a_pruned_journal_past_the_cursor_resets(db, pg):
-    for n in range(3):
-        write(db, pg, S("c/a", {"n": n}))
+def prune(db, pg, upto):
     with db.connect() as conn:
         conn.execute(
-            "delete from page_doc_change where artifact_id = %s and seq <= 2", (pg.id,)
+            "delete from page_doc_change where artifact_id = %s and seq <= %s",
+            (pg.id, upto),
         )
+
+
+def test_a_pruned_visible_change_past_the_cursor_resets(db, pg):
+    write(db, pg, S("c/a", {"n": 1}))  # 1
+    write(db, pg, S("c/b", {"n": 1}))  # 2
+    write(db, pg, S("c/a", {"n": 2}))  # 3
+    prune(db, pg, 2)  # c/b's only row is gone, and it still stands at version 2
     assert since(db, pg, 0).reset
     assert since(db, pg, 1).reset
     assert not since(db, pg, 2).reset
     assert [i["data"] for i in since(db, pg, 2).items] == [{"n": 2}]
 
 
-def test_a_cursor_past_the_head_resets(db, pg):
+def test_pruning_overwritten_or_hidden_rows_does_not_reset(db, pg):
+    write(db, pg, S("c/a", {"n": 1}))  # 1, overwritten by 3
+    write(db, pg, S("private/x", {"n": 1}))  # 2, hidden from a viewer
+    write(db, pg, S("c/a", {"n": 2}))  # 3
+    prune(db, pg, 2)
+    got = since(db, pg, 0)
+    assert not got.reset and [i["data"] for i in got.items] == [{"n": 2}]
+    assert since(
+        db, pg, 0, admin
+    ).reset  # an admin can read private/x, whose row is gone
+
+
+def test_a_cursor_past_the_head_is_a_quiet_cursor(db, pg):
     write(db, pg, S("c/a", {"n": 1}))
-    assert since(db, pg, 99).reset
-    assert since(db, pg, 1).reset is False
+    got = since(db, pg, 99)
+    assert (got.items, got.reset, got.cursor) == ([], False, 99)
+
+
+def test_hidden_writes_change_no_answer_for_any_cursor(db, pg):
+    write(db, pg, S("c/a", {"n": 1}))  # seq 1, the only one the viewer may read
+    for n in range(5):
+        write(db, pg, S(f"private/h{n}", {"n": n}))  # seqs 2..6
+    for cursor in range(1, 9):
+        got = since(db, pg, cursor)
+        assert (got.items, got.reset, got.cursor) == ([], False, cursor), cursor
+    assert since(db, pg, 0).items[0]["version"] == 1
+    assert snap(db, pg) == 1
+
+
+def test_hidden_writes_past_the_journal_horizon_do_not_reset(db, pg, monkeypatch):
+    monkeypatch.setattr(pagedb, "JOURNAL_KEEP", 3)
+    write(db, pg, S("c/a", {"n": 1}))  # seq 1
+    cur = snap(db, pg)
+    for n in range(8):
+        write(db, pg, S(f"private/h{n}", {"n": n}))  # the journal now starts at 7
+    with db.connect() as conn:
+        assert pagedb._journal_bounds(conn, pg.id)[0] > cur + 1
+    got = since(db, pg, cur)
+    assert (got.items, got.reset, got.cursor) == ([], False, cur)
+    assert (
+        snap(db, pg) == cur
+    )  # c/a's row is gone but it stands: older than the journal
+    # ... and a viewer who has it is still told of a later visible change
+    write(db, pg, S("c/a", {"n": 2}))
+    assert [i["data"] for i in since(db, pg, cur).items] == [{"n": 2}]
 
 
 def test_max_bytes_stops_early_but_keeps_one(db, pg):
@@ -176,16 +223,29 @@ def test_snapshot_cursor_is_the_last_visible_seq(db, pg):
     assert snap(db, pg, admin) == 2
 
 
-def test_snapshot_cursor_with_no_visible_row_is_below_the_oldest(db, pg):
+def test_snapshot_cursor_with_no_visible_row_is_zero(db, pg):
     write(db, pg, S("private/x", {"n": 1}))
     write(db, pg, S("private/y", {"n": 1}))
-    with db.connect() as conn:
-        conn.execute(
-            "delete from page_doc_change where artifact_id = %s and seq = 1", (pg.id,)
-        )
+    prune(db, pg, 1)
     cur = snap(db, pg)
-    assert cur == 1
+    assert (
+        cur == 0
+    )  # not `min(seq) - 1`: that would show how far hidden writes moved the journal
     assert not since(db, pg, cur).reset
+
+
+def test_snapshot_cursor_stops_at_the_first_visible_row_from_the_head(
+    db, pg, monkeypatch
+):
+    monkeypatch.setattr(pagedb, "_CHUNK", 2)
+    write(db, pg, S("c/a", {"n": 1}))
+    for n in range(7):
+        write(db, pg, S(f"private/h{n}", {"n": n}))
+    assert snap(db, pg) == 1
+    write(db, pg, S("c/b", {"n": 1}))
+    for n in range(3):
+        write(db, pg, S(f"private/g{n}", {"n": n}))
+    assert snap(db, pg) == 9
 
 
 def test_a_write_between_the_head_and_the_documents_is_delivered(db, pg, monkeypatch):
