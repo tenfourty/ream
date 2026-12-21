@@ -95,6 +95,9 @@ ROUTES = [
     ("PUT", "/watch", None),
     ("DELETE", "/watch", None),
     ("GET", "/readers", None),
+    ("GET", "/db", None),
+    ("GET", "/db/notes/n1", None),
+    ("POST", "/db/batch", {"ops": [{"op": "set", "path": "notes/n1", "data": {}}]}),
     ("PUT", "/readers", {"readers": ["second"]}),
     ("GET", "/decisions", None),
     (
@@ -165,9 +168,9 @@ def test_the_table_lists_every_api_route_under_a_page_id(db):
     listed = {
         (
             m,
-            t.replace("/sections/s1", "/sections/{element_id}").replace(
-                "/versions/1", "/versions/{n}"
-            ),
+            t.replace("/sections/s1", "/sections/{element_id}")
+            .replace("/versions/1", "/versions/{n}")
+            .replace("/db/notes/n1", "/db/{doc_path:path}"),
         )
         for m, t in listed
     }

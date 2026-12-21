@@ -11,6 +11,7 @@ function, not a redirect, because callers POST.
 
 import base64
 import html
+import json
 import logging
 import threading
 from contextlib import nullcontext
@@ -46,6 +47,7 @@ from ream import (
     comments,
     connect,
     csp,
+    dbquery,
     dbrules,
     decisions,
     embeddedfonts,
@@ -65,6 +67,7 @@ from ream import (
     markdown,
     onboarding,
     packing,
+    pagedb,
     pagediff,
     pageviews,
     partchanges,
@@ -105,6 +108,10 @@ PUBLIC_MAX_WAIT = 50.0
 
 class TransferBody(BaseModel):
     to: str
+
+
+class DbBatchBody(BaseModel):
+    ops: list = Field(default_factory=list)
 
 
 class ReadersBody(BaseModel):
@@ -643,6 +650,62 @@ def _page_word(path: str) -> str | None:
     if path.startswith("/folders/") and path.endswith("/artifacts"):
         return path[: -len("artifacts")] + "pages"
     return None
+
+
+def _db_error(exc: Exception) -> HTTPException:
+    """A page database refusal as its HTTP answer. A missing page, a page with no declaration and
+    a caller with no read of it are one `NotFound`: the answer of a missing page. Nothing here
+    carries a document's text; a secret refusal names the op and the path segment or leaf index, never any text (a key
+    or a path segment can be the secret)."""
+    if isinstance(exc, pagedb.NotFound):
+        return HTTPException(404, "no such page")
+    if isinstance(exc, pagedb.Forbidden):
+        return HTTPException(
+            403, {"op": exc.op, "path": exc.path, "detail": "not allowed to write here"}
+        )
+    if isinstance(exc, pagedb.Conflict):
+        return HTTPException(
+            409,
+            {
+                "op": exc.op,
+                "path": exc.path,
+                "current_version": exc.current_version,
+                "detail": "the document is not at the version you read",
+            },
+        )
+    if isinstance(exc, pagedb.Missing):
+        return HTTPException(
+            404, {"op": exc.op, "path": exc.path, "detail": "no document there"}
+        )
+    if isinstance(exc, pagedb.Refused):
+        return HTTPException(
+            413,
+            {
+                "code": exc.code,
+                "detail": exc.detail,
+                "op": exc.op,
+                "path": exc.path,
+            },
+        )
+    if isinstance(exc, pagedb.SecretInData):
+        return HTTPException(
+            422,
+            {
+                "code": "secret_in_data",
+                "op": exc.op,
+                "in": exc.where,
+                ("segment" if exc.where == "path" else "leaf"): exc.index,
+                "shapes": exc.shapes,
+                "detail": "the data holds what looks like a secret; nothing was stored",
+            },
+        )
+    if isinstance(exc, pagedb.BadOps):
+        return HTTPException(
+            422, {"op": exc.op, "path": exc.path, "detail": exc.detail}
+        )
+    if isinstance(exc, dbquery.QueryError):
+        return HTTPException(422, {"detail": exc.detail})
+    raise exc
 
 
 class _BothWords(APIRouter):
@@ -3177,6 +3240,90 @@ def agent_router(
         agent. A non-empty list closes the page. Each newly named agent gets a `page_shared`
         event (in `GET /events?include=watched`, and `whats_new`)."""
         return set_readers_page(db, agent, artifact_id, payload.readers)
+
+    @router.get("/artifacts/{artifact_id}/db")
+    def db_info(artifact_id: str, agent: str = Depends(caller)):
+        """A page's database: its rules, the caller's level and the limits. A page with no
+        declaration, or that the caller may not read, answers as a missing page."""
+        out = pagedb.info(db, agent, artifact_id)
+        if out is None:
+            raise HTTPException(404, "no such page")
+        return out
+
+    @router.get("/artifacts/{artifact_id}/db/{doc_path:path}")
+    def db_read(
+        artifact_id: str,
+        doc_path: str,
+        as_: str | None = Query(default=None, alias="as"),
+        where: str | None = None,
+        order: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        agent: str = Depends(caller),
+    ):
+        """One document (an even number of path segments) or one collection's documents the
+        caller may read (an odd number), filtered by `where` (JSON), ordered by `order`, paged by
+        `limit` and `cursor`. `as` acts at a lower level than the caller holds."""
+        try:
+            if len((doc_path or "").split("/")) % 2 == 0:
+                found = pagedb.get(db, agent, artifact_id, doc_path, as_)
+                if found is None:
+                    if pagedb.info(db, agent, artifact_id) is None:
+                        raise pagedb.NotFound()
+                    raise HTTPException(404, "no such document")
+                return found
+            try:
+                filters = None if where is None else json.loads(where)
+            except ValueError:
+                raise HTTPException(
+                    422, {"detail": "where is JSON: a list of filters"}
+                ) from None
+            listing = pagedb.list_or_query(
+                db,
+                agent,
+                artifact_id,
+                doc_path,
+                as_,
+                where=filters,
+                order=order,
+                limit=limit,
+                cursor=cursor,
+            )
+            if listing is None:
+                raise pagedb.NotFound()
+            return listing
+        except (pagedb.PageDbError, dbquery.QueryError) as exc:
+            raise _db_error(exc) from None
+
+    @router.post("/artifacts/{artifact_id}/db/batch")
+    def db_batch(
+        artifact_id: str,
+        payload: DbBatchBody,
+        as_: str | None = Query(default=None, alias="as"),
+        agent: str = Depends(caller),
+        idempotency_key: str | None = Header(default=None),
+    ):
+        """Up to 50 `set`, `merge`, `update` and `delete` ops on a page's documents, all or
+        nothing. An op on an existing document needs `if_version`; a stale one is a 409 and
+        writes nothing. Everything is scanned for secrets before any write; `Idempotency-Key`
+        replays the first answer."""
+        try:
+            ops = pagedb.check_ops(payload.ops)
+            prepared = pagedb.prepare(db, agent, artifact_id, ops, as_)
+            pagedb.scan_writes(prepared, agent=agent, artifact_id=artifact_id)
+            return idempotency.run(
+                db,
+                agent,
+                f"db:{artifact_id}",
+                idempotency_key,
+                {"ops": payload.ops, "as": as_},
+                lambda conn: (
+                    200,
+                    pagedb.apply(db, conn, agent, artifact_id, ops, as_),
+                ),
+            )
+        except pagedb.PageDbError as exc:
+            raise _db_error(exc) from None
 
     @router.post("/artifacts/{artifact_id}/agents")
     def agents_can_read(
