@@ -193,8 +193,10 @@ SQLite's write lock.
 
 ## Known limits
 
-- A path writable but not readable (`read: admin, write: view`) shows whether a document exists
-  through 409 against 200. It follows from the rules the page's author chose.
+- A path writable but not readable (`read: admin, write: view`) shows only whether a document exists
+  (409 against 200), never its size or version. `merge` and `update` there are a 403 (they depend on
+  the old body, so their size refusals would measure it); `set` and `delete` stay allowed, their
+  results carry `version: null`, and a batch that touches such a path answers `seq: null`.
 - A filtered or ordered query reads the whole collection, so a filter is capped: at most 10, an `in`
   list of at most 30 values, a value of at most 4,096 characters as JSON.
 - `{self}` is a wildcard when choosing the governing rule, so a deeper `{self}/x` rule at `view` governs

@@ -542,6 +542,10 @@ def prepare(
     for op in ops:
         if not dbrules.allows(rules, op.segments, "write", caller):
             raise Forbidden(op.index, op.path)
+        if op.kind in ("merge", "update") and not dbrules.allows(
+            rules, op.segments, "read", caller
+        ):
+            raise Forbidden(op.index, op.path)
     total = sum(len(_canon(op.data).encode()) for op in ops if op.data is not None)
     return Prepared(tuple(ops), caller.level, total)
 
@@ -583,6 +587,12 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
     rules, caller = _gate(conn, agent, artifact_id, as_)
     for op in ops:
         if not dbrules.allows(rules, op.segments, "write", caller):
+            raise Forbidden(op.index, op.path)
+        # merge and update depend on the old body: on a path the caller may not read, their
+        # size refusals and results would reveal it. Same answer as a write the rules refuse.
+        if op.kind in ("merge", "update") and not dbrules.allows(
+            rules, op.segments, "read", caller
+        ):
             raise Forbidden(op.index, op.path)
     paths = [op.path for op in ops]
     have = {
@@ -737,7 +747,10 @@ def _apply(conn, agent: str, artifact_id: str, ops: list[Op], as_: str | None) -
                 "version": got["version"] if got else (found[2] if found else None),
             }
         )
-    return {"results": results, "seq": seq if plan else None}
+    # The journal position moves with every write, so a batch that touched a path the caller
+    # may not read gives it no `seq` (it would give away that a hidden document changed).
+    hidden = not all(seen.values())
+    return {"results": results, "seq": seq if plan and not hidden else None}
 
 
 # --- reading ----------------------------------------------------------------------------------

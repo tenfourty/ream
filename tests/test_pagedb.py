@@ -835,7 +835,7 @@ def test_results_for_an_unreadable_path_are_the_same_whether_or_not_it_exists(db
     pg = store.publish(db, "seat", "t", PAGE.format("<p>1</p>"), db_rules=DROP)
     write(db, pg, S("drop/there", {"a": 1}))
     v = V(db, pg, "drop/there")
-    for kind in ("set", "merge", "delete"):
+    for kind in ("set", "delete"):
         data = {} if kind == "delete" else {"data": {"a": 1}}
         there = write(
             db,
@@ -863,7 +863,7 @@ def test_an_identical_write_to_an_unreadable_path_still_writes(db):
     write(db, pg, S("drop/a", {"a": 1}))
     v = V(db, pg, "drop/a")
     out = write(db, pg, S("drop/a", {"a": 1}, if_version=v), as_="view")
-    assert out["results"][0]["changed"] is True and out["seq"] is not None
+    assert out["results"][0]["changed"] is True and out["seq"] is None
     assert V(db, pg, "drop/a") > v
 
 
@@ -911,3 +911,51 @@ def test_apply_in_a_callers_transaction_is_a_savepoint(db, pg):
         # the refused batch undid only itself
         pagedb.apply(db, conn, "seat", pg.id, _ops(S("notes/b", {"v": 1})), None)
     assert count(db, "page_doc", pg) == 2
+
+
+def test_merge_and_update_on_an_unreadable_path_are_forbidden_and_write_nothing(db):
+    pg = store.publish(db, "seat", "t", PAGE.format("<p>1</p>"), db_rules=DROP)
+    write(db, pg, S("drop/there", {"a": 1}))
+    v = V(db, pg, "drop/there")
+    before = count(db, "page_doc_change", pg)
+    for kind in ("merge", "update"):
+        for path in ("drop/there", "drop/none"):
+            with pytest.raises(pagedb.Forbidden):
+                write(
+                    db,
+                    pg,
+                    {"op": kind, "path": path, "data": {"pad": "x"}, "if_version": v},
+                    as_="view",
+                )
+    assert V(db, pg, "drop/there") == v
+    assert pagedb.get(db, "seat", pg.id, "drop/none", None) is None
+    assert count(db, "page_doc_change", pg) == before
+    # the same ops are fine for a caller who may read the path
+    write(
+        db, pg, {"op": "merge", "path": "drop/there", "data": {"b": 2}, "if_version": v}
+    )
+
+
+def test_seq_is_left_out_when_a_batch_touches_an_unreadable_path(db):
+    pg = store.publish(db, "seat", "t", PAGE.format("<p>1</p>"), db_rules=DROP)
+    out = write(db, pg, S("drop/a", {"a": 1}), as_="view")
+    assert out["seq"] is None
+    two = write(db, pg, S("drop/b", {}), S("drop/c", {}), as_="view")
+    assert two["seq"] is None
+    assert write(db, pg, S("notes/b", {"v": 1}))["seq"] is not None
+
+
+def test_a_set_on_an_unreadable_path_is_judged_on_the_new_body_alone(db):
+    pg = store.publish(db, "seat", "t", PAGE.format("<p>1</p>"), db_rules=DROP)
+    write(db, pg, S("drop/big", {"pad": "x" * 200_000}))
+    v = V(db, pg, "drop/big")
+    small = write(db, pg, S("drop/big", {"a": 1}, if_version=v), as_="view")
+    gone = write(db, pg, S("drop/none", {"a": 1}), as_="view")
+    strip = lambda r: {k: x for k, x in r.items() if k not in ("op", "path")}
+    assert strip(small["results"][0]) == strip(gone["results"][0])
+    assert small["seq"] is None and gone["seq"] is None
+    huge = {"pad": "x" * (pagedb.MAX_DOC_BYTES + 1)}
+    for path in ("drop/big", "drop/none"):
+        with pytest.raises(pagedb.Refused) as e:
+            write(db, pg, S(path, huge), as_="view")
+        assert e.value.code == "doc_too_large"

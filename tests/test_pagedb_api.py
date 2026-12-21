@@ -278,3 +278,33 @@ def test_a_reused_key_with_a_different_body_is_refused(api, heads, page):
         api.get(f"/api/v1/pages/{page}/db/notes/b", headers=heads["owner"]).status_code
         == 404
     )
+
+
+def test_merge_and_update_on_a_write_only_path_are_403_and_seq_is_null(api, db, heads):
+    drop = store.publish(
+        db,
+        "owner",
+        "Drop",
+        PAGE.format("<p>4</p>"),
+        db_rules={
+            "rules": [
+                {"path": "", "read": "view", "write": "admin"},
+                {"path": "drop", "read": "admin", "write": "view"},
+            ]
+        },
+    ).id
+    ok = batch(api, heads, "owner", drop, S("drop/a", {"a": 1}), query="?as=view")
+    assert ok.status_code == 200 and ok.json()["seq"] is None
+    assert ok.json()["results"][0]["version"] is None
+    for kind in ("merge", "update"):
+        r = batch(
+            api,
+            heads,
+            "owner",
+            drop,
+            {"op": kind, "path": "drop/a", "data": {"pad": "x" * 1000}},
+            query="?as=view",
+        )
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["op"] == 0
+    assert batch(api, heads, "owner", drop, S("drop/b", {})).json()["seq"] is not None
