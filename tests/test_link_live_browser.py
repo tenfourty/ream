@@ -11,12 +11,15 @@ missing browser fail the run at start.
 """
 
 import re
+import urllib.error
+import urllib.request
 
 import pytest
 from test_client import _LiveServer
 from test_runtime_browser import (  # noqa: F401  (browser is a fixture)
     CONTENT_DOMAIN,
     GALLERY,
+    _NoRedirect,
     _route,
     _wait_text,
     browser,
@@ -78,7 +81,20 @@ def _screen(browser, live, page, token, want="first"):
     seen: list[tuple[str, str]] = []
     ctx.route(re.compile(r"^https://[^/]+\.tenfourty\.site/"), _route(live, seen))
     pg = ctx.new_page()
-    pg.goto(f"https://{page.id}.{CONTENT_DOMAIN}/s/{token}/")
+    # The `/s/` redirect, asked of the server directly: a 303 fulfilled through Playwright's route
+    # is not followed by the browser for a navigation (net::ERR_NAME_NOT_RESOLVED in CI), so the
+    # screen opens the address the 303 names, as a browser would.
+    req = urllib.request.Request(  # noqa: S310
+        f"{live}/s/{token}/", headers={"host": f"{page.id}.{CONTENT_DOMAIN}"}
+    )
+    try:
+        urllib.request.build_opener(_NoRedirect).open(req, timeout=15)
+        raise AssertionError("the share address did not redirect")
+    except urllib.error.HTTPError as err:
+        assert err.code == 303, err.code
+        where = err.headers["location"]
+    assert where == f"https://{LINK_HOST}/l/{page.id}#{token}", where
+    pg.goto(where)
     frame = None
     waited = 0
     while frame is None and waited < 15000:
