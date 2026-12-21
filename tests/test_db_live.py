@@ -293,23 +293,49 @@ def test_a_reader_who_loses_read_mid_hold_gets_401_not_the_change(db, pg, client
     assert fut.result(timeout=10).status_code == 401
 
 
-def test_a_second_token_of_the_same_person_and_page_is_429(db, pg, client):
+def test_a_fifth_hold_of_the_same_person_and_page_is_429(db, pg, client):
     tok = mint(db, pg)
     cur = head(client, tok)
-    fut = in_background(live, client, tok, cur, "1.5")
+    futs = [
+        in_background(
+            live, client, mint(db, pg), cur, "2.5"
+        )  # other windows, other tokens
+        for _ in range(viewlimits.MAX_HOLDS_PER_PAGE)
+    ]
+    assert until(lambda: viewlimits.live_holds() == viewlimits.MAX_HOLDS_PER_PAGE)
+    assert live(client, tok, cur, "1").status_code == 429
+    assert all(f.result(timeout=10).status_code == 200 for f in futs)
+    assert live(client, tok, cur, "0").status_code == 200  # the holds are given back
+
+
+def test_hidden_rows_past_max_rows_still_deliver_a_visible_write_in_one_hold(
+    db, pg, client, monkeypatch
+):
+    monkeypatch.setattr(pagedb, "CHANGES_MAX_ROWS", 3)
+    reader(db)
+    tok = mint(db, pg, "ana")
+    cur = head(client, tok)
+    fut = in_background(live, client, tok, cur, "10")
     assert until(lambda: viewlimits.live_holds() == 1)
-    other = mint(db, pg)  # the same person, another token
-    assert live(client, other, cur, "1").status_code == 429
-    assert fut.result(timeout=10).status_code == 200
+    for n in range(
+        8
+    ):  # more hidden rows than max_rows between the cursor and the write
+        write(db, pg, (f"private/h{n}", {"n": n}))
+    write(db, pg, ("pub/a", {"n": 99}))
+    got = fut.result(timeout=15)
+    assert got.status_code == 200
+    assert [c["data"] for c in got.json()["changes"]] == [{"n": 99}]
 
 
 def test_a_person_holds_at_most_so_many_reads_across_pages(db, pg, client, monkeypatch):
     monkeypatch.setattr(viewlimits, "MAX_HOLDS_PER_PERSON", 2)
+    monkeypatch.setattr(viewlimits, "MAX_HOLDS_PER_PAGE", 1)
     assert viewlimits.try_hold("k1", "ana") == viewlimits.HOLD_OK
+    assert viewlimits.try_hold("k1", "ana") == viewlimits.HOLD_TWICE
     assert viewlimits.try_hold("k2", "ana") == viewlimits.HOLD_OK
     assert viewlimits.try_hold("k3", "ana") == viewlimits.HOLD_PERSON
     assert viewlimits.try_hold("k3", "bo") == viewlimits.HOLD_OK
-    viewlimits.release("k1")
+    viewlimits.release("k1", "ana")
     assert viewlimits.try_hold("k4", "ana") == viewlimits.HOLD_OK
 
 
@@ -327,7 +353,10 @@ def test_a_hidden_write_past_the_horizon_neither_resets_nor_wakes_a_hold(
     assert fut.result(timeout=10).json() == {"changes": [], "cursor": cur}
 
 
-def test_a_second_hold_on_one_token_is_429(db, pg, client):
+def test_a_second_hold_on_one_token_is_429_past_the_page_cap(
+    db, pg, client, monkeypatch
+):
+    monkeypatch.setattr(viewlimits, "MAX_HOLDS_PER_PAGE", 1)
     tok = mint(db, pg)
     cur = head(client, tok)
     fut = in_background(live, client, tok, cur, "1.5")
