@@ -1598,3 +1598,40 @@ insert into wall_tile (artifact_id, version_n, head, session, section, notify, h
       from artifact a join version v on v.artifact_id = a.id and v.n = a.current_version
      where not exists (select 1 from wall_tile t where t.artifact_id = a.id)
     on conflict do nothing;
+
+-- A page's database (21 Dec 2026; live pages slice 1, docs/agent/specs/2026-12-21-live-pages-design.md).
+-- `page_db_rules`: a row only in a version that declares or changes the rules (null `rules`: the
+-- declaration was removed); the rules in force are the newest row at or below the page's current
+-- version, so an edit, a section update, a restore and an older image's update carry them forward
+-- with no code. Not a column on `version`: reading it would read the live version's whole inline body.
+-- `page_doc`: one JSON document at a slash path; `body` is canonical JSON text (sorted keys, compact),
+-- the same bytes on both databases; `bytes` is kept so a cap never reads a body; `version` is the `seq` of
+-- the change that wrote it, so a deleted and recreated document never repeats one. `page_doc_change`: the
+-- journal (`seq` is max+1 under the page row lock), pruned to the newest 50,000 rows a page in each batch.
+-- Deleting the page cascades all three away. An older image ignores the tables. SQLite: step 46.
+create table if not exists page_db_rules (
+    artifact_id text    not null references artifact(id) on delete cascade,
+    version_n   integer not null,
+    rules       jsonb,
+    primary key (artifact_id, version_n)
+);
+create table if not exists page_doc (
+    artifact_id text        not null references artifact(id) on delete cascade,
+    path        text        not null,
+    collection  text        not null,
+    body        text        not null,
+    bytes       integer     not null,
+    version     bigint      not null,
+    updated_at  timestamptz not null,
+    updated_by  text        not null,
+    primary key (artifact_id, path)
+);
+create index if not exists page_doc_collection on page_doc (artifact_id, collection, path);
+create table if not exists page_doc_change (
+    artifact_id text    not null references artifact(id) on delete cascade,
+    seq         bigint  not null,
+    path        text    not null,
+    version     bigint  not null,
+    deleted     boolean not null,
+    primary key (artifact_id, seq)
+);

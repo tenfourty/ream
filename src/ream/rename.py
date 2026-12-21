@@ -55,6 +55,7 @@ _PLAIN: tuple[tuple[str, str], ...] = (
     ("event.actor", ""),
     ("connect_request.agent", ""),
     ("page_reader.granted_by", ""),
+    ("page_doc.updated_by", ""),
 )
 
 

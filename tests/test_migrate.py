@@ -453,6 +453,27 @@ def _seed(database: Database) -> None:
             ["a1", "beta é", T0, "owner/ü"],
         ),
         (
+            "page_db_rules",
+            "artifact_id, version_n, rules",
+            ["a1", 1, j({"rules": [{"path": "é", "read": "view", "write": "admin"}]})],
+        ),
+        ("page_db_rules", "artifact_id, version_n, rules", ["a1", 2, None]),
+        (
+            "page_doc",
+            "artifact_id, path, collection, body, bytes, version, updated_at, updated_by",
+            ["a1", "notes/é1", "notes", '{"t":"Zürich ☃"}', 17, 3, T0, "beta é"],
+        ),
+        (
+            "page_doc_change",
+            "artifact_id, seq, path, version, deleted",
+            ["a1", 3, "notes/é1", 3, False],
+        ),
+        (
+            "page_doc_change",
+            "artifact_id, seq, path, version, deleted",
+            ["a1", 4, "notes/é2", 4, True],
+        ),
+        (
             "agent_person",
             "agent, person, set_at, set_by",
             ["beta é", "ana-é", T0, "owner/ü"],

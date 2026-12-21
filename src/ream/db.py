@@ -1342,6 +1342,42 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             "     on v.artifact_id = a.id and v.n = a.current_version"
         ),
     ),
+    # 21 Dec 2026: a page's database (see schema.sql and docs/agent/specs/2026-12-21-live-pages-design.md).
+    # An older image ignores the tables.
+    46: (
+        (
+            "create table if not exists page_db_rules ("
+            " artifact_id text not null references artifact(id) on delete cascade,"
+            " version_n integer not null,"
+            " rules jsonb check (rules is null or json_valid(rules)),"
+            " primary key (artifact_id, version_n))"
+        ),
+        (
+            "create table if not exists page_doc ("
+            " artifact_id text not null references artifact(id) on delete cascade,"
+            " path text not null,"
+            " collection text not null,"
+            " body text not null,"
+            " bytes integer not null,"
+            " version bigint not null,"
+            " updated_at timestamptz not null,"
+            " updated_by text not null,"
+            " primary key (artifact_id, path))"
+        ),
+        (
+            "create index if not exists page_doc_collection"
+            " on page_doc (artifact_id, collection, path)"
+        ),
+        (
+            "create table if not exists page_doc_change ("
+            " artifact_id text not null references artifact(id) on delete cascade,"
+            " seq bigint not null,"
+            " path text not null,"
+            " version bigint not null,"
+            " deleted boolean not null,"
+            " primary key (artifact_id, seq))"
+        ),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

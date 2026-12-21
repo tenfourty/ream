@@ -47,6 +47,7 @@ COLUMNS = [
     ("seat_read", "agent", ""),
     ("idempotency", "agent", ""),
     ("page_watch", "agent", ""),
+    ("page_doc", "updated_by", ""),
 ]
 
 
@@ -132,6 +133,11 @@ def _populate(db, agent: str, *, session: str = "s1", scope: str = "x:one"):
                 datetime.now(UTC),
                 agent,
             ),
+        )
+        conn.execute(
+            "insert into page_doc (artifact_id, path, collection, body, bytes, version,"
+            " updated_at, updated_by) values (%s, 'notes/n1', 'notes', '{}', 2, 1, %s, %s)",
+            (page.id, datetime.now(UTC), agent),
         )
     assert watches.watch(db, agent, page.id, session=f"{agent}/{session}")
     return token, page.id, asked.id

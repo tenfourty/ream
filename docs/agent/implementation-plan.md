@@ -2871,3 +2871,8 @@ Work built after the tasks above, newest last. Each line says what a reader can 
   to do: C2 (core deletes `partner.py` and `partner_in.py`, after production has run claimed) and P1 (the
   house plug-in's inbound half, in `ream-homelab`). Ledger: `specs/2026-11-04-core-and-plugins-design.md`,
   step 9e-4.
+- **Live pages, slice 1 (21 Dec 2026; in progress, `ci/live-pages-1`).** A page will be able to declare a database that its
+  own agent reads and writes as JSON documents in batches. Built so far: steps 1-2 of the build order, the pure rule grammar
+  and evaluator (`dbrules`), the pure filters, ordering and cursors (`dbquery`), and the three tables (`page_db_rules`,
+  `page_doc`, `page_doc_change`; SQLite step 46). Still to do: the declaration, `pagedb`, the routes, the MCP tools and the
+  CLI (steps 3-7). Spec `specs/2026-12-21-live-pages-design.md`.
