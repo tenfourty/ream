@@ -20,7 +20,7 @@ ALL=(tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_mar
   tests/test_renderd.py tests/test_shots.py tests/test_shots_offline.py
   tests/test_render_workers_held.py tests/test_canvas_html.py
   tests/test_browser_session_cookie.py tests/test_scan_chromium.py tests/test_changes_strip_browser.py
-  tests/test_pdf_browser.py tests/test_renderd_pdf.py)
+  tests/test_pdf_browser.py tests/test_renderd_pdf.py tests/test_runtime_browser.py)
 SHARDS=7
 
 # Test items, so a file can be dealt across shards (a function id selects all its parameters; the check
@@ -68,7 +68,7 @@ shard_args() {
          "$SO::test_every_local_way_is_tried" "$SO::test_the_flags_are_in_every_run" \
          "$SO::test_a_render_runs_on_the_pipe_and_never_by_its_own_screenshot" "${LF}[scripting-off]" \
          tests/test_menus_browser.py tests/test_shim_marks.py tests/test_thumbs.py \
-         tests/test_thumbnail_wall.py tests/test_render_findings_browser.py tests/test_changes_strip_browser.py tests/test_pdf_browser.py "$FOSTER" \
+         tests/test_thumbnail_wall.py tests/test_render_findings_browser.py tests/test_changes_strip_browser.py tests/test_pdf_browser.py tests/test_runtime_browser.py "$FOSTER" \
          "$SO::test_the_spin_page_sends_stun_with_the_block_off" "$SO::test_stun_leaves_without_the_webrtc_flags" \
          "$SO::test_the_webrtc_flags_alone_stop_stun" ;;
     *) echo "browser-shards: no shard '$1' (1..$SHARDS)" >&2; return 2 ;;
