@@ -11,14 +11,18 @@ from fastapi.responses import (
     PlainTextResponse,
     RedirectResponse,
 )
+from starlette.concurrency import run_in_threadpool
 
 from ream import (
+    dbquery,
+    dbrules,
     decisions,
     email_share,
     frame_pass,
     hosts,
     image_store,
     mail,
+    pagedb,
     pagediff,
     pageframe,
     pagetheme,
@@ -27,6 +31,8 @@ from ream import (
     store,
     templates,
     textvars,
+    viewlimits,
+    viewtoken,
 )
 from ream.db import Database
 from ream.store import (
@@ -1237,6 +1243,152 @@ def create_content_app(db: Database) -> FastAPI:
                 "cache-control": "private, max-age=3600",
                 # The gallery's page embeds it from another origin; the token is the gate.
                 "cross-origin-resource-policy": "cross-origin",
+            },
+        )
+
+    # THE LIVE PAGE'S DATABASE, READ FROM THE FRAME (live pages slice 2). On the page's own
+    # content host, with a view token in `Authorization: Bearer` and nowhere else (never a
+    # query parameter, which would land in logs). No cookie, gallery session or owner
+    # credential is read or set here: the token is the only credential, and `viewtoken.check`
+    # works the level out again on every call. Every token failure is the one byte-identical
+    # answer, and a document the viewer may not read is the answer of a missing one.
+    def _db_json(status: int, body: dict, extra: dict | None = None) -> JSONResponse:
+        return JSONResponse(
+            body, status_code=status, headers={**headers_for(True), **(extra or {})}
+        )
+
+    def _db_invalid() -> JSONResponse:
+        return _db_json(401, {"code": "token_invalid"})
+
+    def _db_bad(message: str = "invalid argument") -> JSONResponse:
+        return _db_json(400, {"code": "invalid_argument", "message": message})
+
+    def _db_limited(retry_after: float) -> JSONResponse:
+        return _db_json(
+            429,
+            {"code": "resource_exhausted"},
+            {"retry-after": str(max(1, int(retry_after + 0.999)))},
+        )
+
+    def _bearer(request: Request) -> str | None:
+        scheme, _, value = request.headers.get("authorization", "").partition(" ")
+        value = value.strip()
+        return value if scheme.lower() == "bearer" and value else None
+
+    def _db_viewer(request: Request):
+        """(token, viewer) for a good token on THIS host's page, else None."""
+        artifact_id = _artifact_id(request)
+        token = _bearer(request)
+        if artifact_id is None or token is None:
+            return None
+        viewer = viewtoken.check(db, token, artifact_id)
+        return None if viewer is None else (token, viewer)
+
+    @app.get("/_db/doc")
+    def db_doc(request: Request, path: str = "") -> Response:
+        who = _db_viewer(request)
+        if who is None:
+            return _db_invalid()
+        token, viewer = who
+        wait = viewlimits.hit(viewlimits.key(token))
+        if wait:
+            return _db_limited(wait)
+        caller = dbrules.Caller(level=viewer.level)
+        try:
+            with db.connect() as conn:
+                cursor = pagedb.snapshot_cursor(
+                    conn, viewer.artifact_id, viewer.rules, caller
+                )
+                found = pagedb.get_at(
+                    conn, viewer.rules, caller, viewer.artifact_id, path
+                )
+        except pagedb.BadOps:
+            return _db_bad()
+        if found is None:  # missing, or hidden: one answer
+            return _db_json(200, {"exists": False, "path": path, "cursor": cursor})
+        return _db_json(
+            200,
+            {
+                "exists": True,
+                "path": found["path"],
+                "version": found["version"],
+                "data": found["data"],
+                "cursor": cursor,
+            },
+        )
+
+    @app.get("/_db/query")
+    def db_query(
+        request: Request,
+        c: str = "",
+        where: str = "",
+        order: str = "",
+        limit: str = "",
+    ) -> Response:
+        who = _db_viewer(request)
+        if who is None:
+            return _db_invalid()
+        token, viewer = who
+        wait = viewlimits.hit(viewlimits.key(token))
+        if wait:
+            return _db_limited(wait)
+        try:
+            filters = json.loads(where) if where else None
+            n = int(limit) if limit else None
+        except ValueError:
+            return _db_bad()
+        caller = dbrules.Caller(level=viewer.level)
+        try:
+            with db.connect() as conn:
+                cursor = pagedb.snapshot_cursor(
+                    conn, viewer.artifact_id, viewer.rules, caller
+                )
+                out = pagedb.query_at(
+                    conn,
+                    viewer.rules,
+                    caller,
+                    viewer.artifact_id,
+                    c,
+                    filters,
+                    order or None,
+                    n,
+                )
+        except (pagedb.BadOps, dbquery.QueryError):
+            return _db_bad()
+        return _db_json(200, {"items": out["items"], "cursor": cursor})
+
+    @app.post("/_db/token")
+    async def db_token(request: Request) -> Response:
+        artifact_id = _artifact_id(request)
+        raw = b""
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > 4096:
+                return _db_bad()
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return _db_bad()
+        if not isinstance(body, dict):
+            return _db_bad()
+        given = body.get("pass")
+        if artifact_id is None or not isinstance(given, str):
+            return _db_invalid()
+
+        def spend_and_mint():
+            return viewtoken.mint_from_pass(
+                db, frame_pass.spend(db, given, artifact_id)
+            )
+
+        minted = await run_in_threadpool(spend_and_mint)
+        if minted is None:
+            return _db_invalid()
+        return _db_json(
+            200,
+            {
+                "token": minted.token,
+                "expires_in": minted.expires_in,
+                "level": minted.level,
             },
         )
 
