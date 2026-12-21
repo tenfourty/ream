@@ -22,6 +22,12 @@ PASSES_PER_MINUTE = 6
 WRITES_PER_MINUTE = 30
 WRITE_BYTES_PER_MINUTE = 256 * 1024
 WRITES_PER_PERSON_MINUTE = 120
+# A link (live pages slice 4) is keyed by its principal (`link.<id>`, `share.<hex>`: the `.` is
+# never in a person id), so a room of screens on one link shares one budget.
+LINK_CALLS_PER_MINUTE = 1200
+LINK_PASSES_PER_MINUTE = 60
+MAX_HOLDS_PER_LINK = 32
+MAX_LINK_HOLDS = 128  # of MAX_LIVE_HOLDS: links cannot starve signed-in readers
 MAX_HOLDS_PER_PAGE = 4
 MAX_HOLDS_PER_PERSON = 16
 WINDOW_SECONDS = 60.0
@@ -39,10 +45,21 @@ _lock = threading.Lock()
 _calls: dict[str, list[float]] = {}
 _holds: dict[str, int] = {}  # (person, page) key -> holds open
 _person: dict[str, int] = {}  # person -> holds open across pages
+_link_holds = 0  # holds open by links, all together
 _writes: dict[
     str, list[tuple[float, int]]
 ] = {}  # key -> (time, bytes) of recent batches
 _clock: Callable[[], float] = time.monotonic
+
+
+def is_link(principal: str) -> bool:
+    """Whether a view token's `person` is a link's principal (never a person id: it holds a `.`)."""
+    return "." in principal
+
+
+def _reset_link_holds() -> None:
+    global _link_holds
+    _link_holds = 0
 
 
 def key(person: str, artifact_id: str) -> str:
@@ -56,6 +73,7 @@ def reset() -> None:
         _holds.clear()
         _person.clear()
         _writes.clear()
+        _reset_link_holds()
 
 
 def hit(token_key: str, limit: int | None = None) -> float:
@@ -78,9 +96,17 @@ def hit(token_key: str, limit: int | None = None) -> float:
         return 0.0
 
 
+def hit_read(person: str, artifact_id: str) -> float:
+    """Count one read (or the start of a live read) for this (person, page); a link's principal
+    has its own, larger budget. 0.0 when allowed, else seconds to wait."""
+    limit = LINK_CALLS_PER_MINUTE if is_link(person) else CALLS_PER_MINUTE
+    return hit(key(person, artifact_id), limit)
+
+
 def hit_pass(person: str, artifact_id: str) -> float:
     """Count one renewal pass for this (person, page); 0.0 when allowed, else seconds to wait."""
-    return hit("pass:" + key(person, artifact_id), PASSES_PER_MINUTE)
+    limit = LINK_PASSES_PER_MINUTE if is_link(person) else PASSES_PER_MINUTE
+    return hit("pass:" + key(person, artifact_id), limit)
 
 
 def take_write(person: str, artifact_id: str, nbytes: int) -> float:
@@ -116,20 +142,32 @@ def take_write(person: str, artifact_id: str, nbytes: int) -> float:
 
 def try_hold(page_key: str, person: str) -> str:
     """Take one of the person's held reads on the page and a process slot together, or say why
-    not."""
+    not. A link's principal is held `MAX_HOLDS_PER_LINK` at a time, and all links together
+    `MAX_LINK_HOLDS`."""
+    global _link_holds
+    link = is_link(person)
     with _lock:
-        if _holds.get(page_key, 0) >= MAX_HOLDS_PER_PAGE:
-            return HOLD_TWICE
-        if _person.get(person, 0) >= MAX_HOLDS_PER_PERSON:
-            return HOLD_PERSON
+        if link:
+            if _holds.get(page_key, 0) >= MAX_HOLDS_PER_LINK:
+                return HOLD_TWICE
+            if _link_holds >= MAX_LINK_HOLDS:
+                return HOLD_FULL
+        else:
+            if _holds.get(page_key, 0) >= MAX_HOLDS_PER_PAGE:
+                return HOLD_TWICE
+            if _person.get(person, 0) >= MAX_HOLDS_PER_PERSON:
+                return HOLD_PERSON
         if sum(_holds.values()) >= MAX_LIVE_HOLDS:
             return HOLD_FULL
         _holds[page_key] = _holds.get(page_key, 0) + 1
         _person[person] = _person.get(person, 0) + 1
+        if link:
+            _link_holds += 1
         return HOLD_OK
 
 
 def release(page_key: str, person: str) -> None:
+    global _link_holds
     with _lock:
         for table, k in ((_holds, page_key), (_person, person)):
             n = table.get(k, 0) - 1
@@ -137,6 +175,8 @@ def release(page_key: str, person: str) -> None:
                 table[k] = n
             else:
                 table.pop(k, None)
+        if is_link(person):
+            _link_holds = max(_link_holds - 1, 0)
 
 
 def live_holds() -> int:

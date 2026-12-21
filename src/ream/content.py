@@ -25,6 +25,7 @@ from ream import (
     frame_pass,
     hosts,
     image_store,
+    links,
     mail,
     pagedb,
     pagediff,
@@ -1540,10 +1541,10 @@ def create_content_app(db: Database) -> FastAPI:
         if who is None:
             return _db_invalid()
         _token, viewer = who
-        wait = viewlimits.hit(viewlimits.key(viewer.person, viewer.artifact_id))
+        wait = viewlimits.hit_read(viewer.person, viewer.artifact_id)
         if wait:
             return _db_limited(wait)
-        caller = dbrules.Caller(level=viewer.level, self_id=viewer.person)
+        caller = dbrules.Caller(level=viewer.level, self_id=viewer.self_id)
         try:
             with db.connect() as conn:
                 cursor = pagedb.snapshot_cursor(
@@ -1588,7 +1589,7 @@ def create_content_app(db: Database) -> FastAPI:
         if who is None:
             return _db_invalid()
         _token, viewer = who
-        wait = viewlimits.hit(viewlimits.key(viewer.person, viewer.artifact_id))
+        wait = viewlimits.hit_read(viewer.person, viewer.artifact_id)
         if wait:
             return _db_limited(wait)
         try:
@@ -1596,7 +1597,7 @@ def create_content_app(db: Database) -> FastAPI:
             n = int(limit) if limit else None
         except ValueError:
             return _db_bad()
-        caller = dbrules.Caller(level=viewer.level, self_id=viewer.person)
+        caller = dbrules.Caller(level=viewer.level, self_id=viewer.self_id)
         try:
             with db.connect() as conn:
                 cursor = pagedb.snapshot_cursor(
@@ -1638,9 +1639,10 @@ def create_content_app(db: Database) -> FastAPI:
             return _db_invalid()
 
         def spend_and_mint():
-            return viewtoken.mint_from_pass(
-                db, frame_pass.spend(db, given, artifact_id)
-            )
+            spent = frame_pass.spend(db, given, artifact_id)
+            if spent is not None and spent.link_ref:
+                return viewtoken.mint_from_link_pass(db, spent)
+            return viewtoken.mint_from_pass(db, spent)
 
         minted = await run_in_threadpool(spend_and_mint)
         if minted is None:
@@ -1660,11 +1662,20 @@ def create_content_app(db: Database) -> FastAPI:
     # `asyncio.sleep`. The answer NEVER carries `scanned_to` or any journal position but the
     # cursor of the last change the viewer may read, so a write the viewer may not read changes
     # nothing they can see, the deadline answer included (the same cursor, no changes).
+    class _LinkGone(Exception):
+        """A link's token is polled and its link is no longer live."""
+
     def _live_poll(
         viewer, cursor: int, scanned_from: int | None, gap_from: int | None = None
     ):
-        caller = dbrules.Caller(level=viewer.level, self_id=viewer.person)
+        caller = dbrules.Caller(level=viewer.level, self_id=viewer.self_id)
         with db.connect() as conn:
+            # a link's viewer asks the link again on EVERY poll, on this connection, so a
+            # withdrawn link ends the hold at its next look rather than at the next change
+            if viewer.link_ref is not None and not links.level_now(
+                conn, viewer.artifact_id, viewer.link_ref
+            ):
+                raise _LinkGone
             version = pagedb.rules_version(conn, viewer.artifact_id)
             changes = pagedb.changes_since(
                 conn,
@@ -1702,7 +1713,7 @@ def create_content_app(db: Database) -> FastAPI:
             return _db_bad()
         # (person, page), not the token: one person's many tokens share one rate and one hold
         pkey = viewlimits.key(viewer.person, viewer.artifact_id)
-        retry = viewlimits.hit(pkey)
+        retry = viewlimits.hit_read(viewer.person, viewer.artifact_id)
         if retry:
             return _db_limited(retry)
         # The baseline is the rules version the token check read WITH the rules this read is
@@ -1720,9 +1731,12 @@ def create_content_app(db: Database) -> FastAPI:
             scanned: int | None = None
             gap: int | None = None
             while True:
-                version, changes = await run_in_threadpool(
-                    _live_poll, viewer, start, scanned, gap
-                )
+                try:
+                    version, changes = await run_in_threadpool(
+                        _live_poll, viewer, start, scanned, gap
+                    )
+                except _LinkGone:
+                    return _db_invalid()
                 if changes.reset or version != baseline or changes.items:
                     # Something to say: the token is checked again first, and what is said is
                     # worked out with the fresh level and rules, so a reader who lost read or a
@@ -1735,9 +1749,12 @@ def create_content_app(db: Database) -> FastAPI:
                     viewer = fresh
                     if fresh.rules_version != baseline:
                         return _db_reset(fresh.rules_version)
-                    version, changes = await run_in_threadpool(
-                        _live_poll, viewer, start, scanned, gap
-                    )
+                    try:
+                        version, changes = await run_in_threadpool(
+                            _live_poll, viewer, start, scanned, gap
+                        )
+                    except _LinkGone:
+                        return _db_invalid()
                     if changes.reset or version != baseline:
                         return _db_reset(viewer.rules_version)
                     if changes.items:

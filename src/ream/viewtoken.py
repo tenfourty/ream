@@ -15,10 +15,13 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from ream import access, dbrules, frame_pass, pagedb, settings
+from ream import access, dbrules, frame_pass, links, pagedb, settings
 from ream.db import Database
 
 LIFETIME_SECONDS = 12 * 3600
+# A link's token lives an hour (live pages slice 4): it is renewed through the parent page, and
+# `check` asks `links.level_now` on every call whatever is left of it.
+LINK_LIFETIME_SECONDS = 3600
 
 # A spent or expired row stays this long before `mint_from_pass` sweeps it, as `frame_pass` does.
 _KEEP_SECONDS = 3600
@@ -43,6 +46,10 @@ class Viewer:
     level: str
     rules: tuple[dbrules.Rule, ...]
     rules_version: int  # of these rules, read on the same connection
+    # What a `{self}` rule is met with: the person's id, None for a link (it meets no `self` rule).
+    # `person` stays the limits' and the token's key: a person id, or a link's principal.
+    self_id: str | None = None
+    link_ref: str | None = None  # the link this token stands for, None for a person's
 
 
 def _level(
@@ -120,6 +127,55 @@ def mint_from_pass(db: Database, spent: frame_pass.Spent | None) -> Minted | Non
     )
 
 
+def mint_from_link_pass(db: Database, spent: frame_pass.Spent | None) -> Minted | None:
+    """A token for the link a spent LIVE pass was minted for (no person, a `link_ref`), or None:
+    the link is not live now, the page is binned or has no declaration. It reads at the link's
+    level and never writes through the page (`write` is False: a contributor's write route is
+    its own, `links.level_now` again)."""
+    if (
+        spent is None
+        or spent.version is not None
+        or spent.changes_from is not None
+        or spent.person
+        or not spent.link_ref
+    ):
+        return None
+    now = datetime.now(UTC)
+    with db.connect() as conn, conn.transaction():
+        level = links.level_now(conn, spent.artifact_id, spent.link_ref)
+        if level is None:
+            return None
+        found = _link_rules(conn, spent.artifact_id)
+        if found is None:
+            return None
+        token = secrets.token_urlsafe(32)
+        conn.execute(
+            "delete from view_token where expires_at < %s",
+            (now - timedelta(seconds=_KEEP_SECONDS),),
+        )
+        conn.execute(
+            "insert into view_token"
+            " (token_sha256, artifact_id, person, level, expires_at, created_at, link_ref)"
+            " values (%s, %s, %s, %s, %s, %s, %s)",
+            (
+                _hash(token),
+                spent.artifact_id,
+                links.principal(spent.link_ref),
+                level,
+                now + timedelta(seconds=LINK_LIFETIME_SECONDS),
+                now,
+                spent.link_ref,
+            ),
+        )
+    return Minted(token, level, LINK_LIFETIME_SECONDS, False)
+
+
+def _link_rules(conn, artifact_id: str) -> tuple[tuple[dbrules.Rule, ...], int] | None:
+    version = pagedb.rules_version(conn, artifact_id)
+    rules = pagedb.rules_in_force(conn, artifact_id)
+    return None if rules is None else (rules, version)
+
+
 def check(db: Database, token: str, artifact_id: str) -> Viewer | None:
     """The viewer a token stands for on THIS page right now, or None for every failure (unknown,
     for another page, expired, revoked, lost read, page binned, declaration removed)."""
@@ -128,23 +184,32 @@ def check(db: Database, token: str, artifact_id: str) -> Viewer | None:
     now = datetime.now(UTC)
     with db.connect() as conn:
         row = conn.execute(
-            "select person from view_token"
+            "select person, link_ref from view_token"
             " where token_sha256 = %s and artifact_id = %s"
             " and revoked_at is null and expires_at > %s",
             (_hash(token), artifact_id, now),
         ).fetchone()
         if row is None:
             return None
+        if row[1] is not None:
+            # a link's token: the link is asked again on every call, whatever is left of the token
+            level = links.level_now(conn, artifact_id, row[1])
+            rules = _link_rules(conn, artifact_id) if level else None
+            if level is None or rules is None:
+                return None
+            return Viewer(artifact_id, row[0], level, rules[0], rules[1], None, row[1])
         found = _level(conn, row[0], artifact_id)
     if found is None:
         return None
-    return Viewer(artifact_id, row[0], found[0], found[1], found[2])
+    return Viewer(artifact_id, row[0], found[0], found[1], found[2], row[0])
 
 
 def revoke_person(db: Database, person: str) -> int:
-    """Revoke every live token of `person` (sign-out); the number revoked."""
+    """Revoke every live token of `person` (sign-out); the number revoked. A link's principal
+    (`link.<id>`, `share.<hex>`) is never a person id, and a link's token is never matched."""
     with db.connect() as conn:
         return conn.execute(
-            "update view_token set revoked_at = %s where person = %s and revoked_at is null",
+            "update view_token set revoked_at = %s where person = %s and link_ref is null"
+            " and revoked_at is null",
             (datetime.now(UTC), person),
         ).rowcount

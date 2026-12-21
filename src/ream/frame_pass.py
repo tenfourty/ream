@@ -58,6 +58,9 @@ class Spent:
     # When the gallery minted it: a person who signed out after this may not use it (`spend`,
     # `viewtoken.mint_from_pass`).
     created_at: datetime | None = None
+    # The link a pass was minted for (live pages slice 4): `share:<sha256>` or `link:<id>`, with no
+    # person. `viewtoken.mint_from_link_pass` reads it.
+    link_ref: str | None = None
 
 
 class SignedOut(HTTPException):
@@ -88,6 +91,7 @@ def mint(
     changes_from: int | None = None,
     person: str | None = None,
     session: str | None = None,
+    link_ref: str | None = None,
 ) -> str:
     """A fresh pass for one page (the live one when `version` is None). The
     plaintext is returned once and never stored. `changes_from` makes it a pass
@@ -96,7 +100,8 @@ def mint(
     pass alone, and the content app reads the person's page theme (`pagetheme`) from it.
     `session` is the hash of the session the request came in on (`people.Person.session`): in
     the same transaction as the insert the session must still be live, else `SignedOut` and
-    nothing is stored (a sign-out between resolving the person and this insert)."""
+    nothing is stored (a sign-out between resolving the person and this insert). `link_ref` makes
+    it a link's pass (`/l/{id}/pass` only): it has no person."""
     token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
     with db.connect() as conn, conn.transaction():
@@ -108,8 +113,8 @@ def mint(
         )
         conn.execute(
             "insert into frame_pass"
-            " (token_sha256, artifact_id, version, changes_from, person, expires_at, created_at)"
-            " values (%s, %s, %s, %s, %s, %s, %s)",
+            " (token_sha256, artifact_id, version, changes_from, person, expires_at, created_at,"
+            " link_ref) values (%s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 _hash(token),
                 artifact_id,
@@ -118,6 +123,7 @@ def mint(
                 person,
                 now + timedelta(seconds=LIFETIME_SECONDS),
                 now,
+                link_ref,
             ),
         )
     return token
@@ -152,7 +158,7 @@ def spend(db: Database, token: str, artifact_id: str) -> Spent | None:
             # a person who signed out after the pass was minted cannot use it, in this statement
             " and not exists (select 1 from person p where p.id = frame_pass.person"
             " and p.signed_out_at >= frame_pass.created_at)"
-            " returning artifact_id, version, changes_from, person, created_at",
+            " returning artifact_id, version, changes_from, person, created_at, link_ref",
             (now, _hash(token), artifact_id, now),
         ).fetchone()
     return (
@@ -162,6 +168,7 @@ def spend(db: Database, token: str, artifact_id: str) -> Spent | None:
             changes_from=row[2],
             person=row[3],
             created_at=row[4],
+            link_ref=row[5],
         )
         if row
         else None
