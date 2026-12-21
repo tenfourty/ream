@@ -103,6 +103,7 @@ function is the seam. `?as=view|interact` on every call can only lower the level
 MAX_DOC_BYTES = 256 * 1024; MAX_DOCS = 25_000; MAX_OPS = 50
 MAX_BATCH_BYTES = 4 * 1024 * 1024; MAX_PAGE_BYTES = 64 * 1024 * 1024
 SCAN_UNIT_MAX = 64 * 1024; JOURNAL_KEEP = 50_000
+MAX_KEY_CHARS = 256; MAX_FIELD_CHARS = 1024; MAX_SCAN_TEXT = 4 * MAX_BATCH_BYTES; MAX_LIST_BYTES = 4 * 1024 * 1024
 def held_level(conn, artifact_id, agent) -> str | None
 def rules_in_force(conn, artifact_id) -> tuple[Rule, ...] | None
 def check_ops(ops: list[dict]) -> list[Op]                 # pure
@@ -122,16 +123,27 @@ def info(db, agent, artifact_id) -> dict | None            # rules, docs, bytes,
   is a 422). Arrays replace whole. No two ops in a batch on one path.
 - `if_version` is a compare-and-swap, and every op on an existing document needs it:
   - omitted or null: the document must not exist; an op on an existing one is a 409;
-  - a number: the document must exist at exactly that version;
-  - a `delete` of a missing document with no `if_version` is a no-op.
+  - a number: the document must exist at exactly that version, else a 409 (also when it does not
+    exist);
+  - a `delete` of a missing document with no `if_version` is a no-op;
+  - an `update` of a missing document with no `if_version` is a 404 `{op, path}`.
 
-  A refusal refuses the whole call: 409 `{op, path, current_version}`, `current_version` null when
-  the caller may not read that path.
+  Every version is checked before any write. A refusal refuses the whole call: 409
+  `{op, path, current_version}`, `current_version` null when the caller may not read that path.
 - `apply` locks the page row, re-resolves level and rules, checks versions, the 25,000-document cap
   and the page byte cap, writes documents and journal rows, prunes the journal, all in one
-  transaction. It never touches `version`, `wall_tile` or `events`.
+  transaction. It never touches `version`, `wall_tile` or `events`. `merge` and `update` on a path
+  the caller may not read are a 403 (`prepare` and `apply` both), as a write the rules refuse is.
+- Results: one per op, `{op, path, changed, deleted, version}`; the answer is `{results, seq}`,
+  `seq` the journal position after the batch, null when nothing was written or when any op touches
+  a path the caller may not read. For such a path the result says nothing of the document: `changed`
+  true, `deleted` only whether the op was a `delete`, `version` null, whether or not it existed, and
+  an identical `set` is written like any other (no identical-write shortcut). Size caps are judged on
+  the new body alone there.
 - A document the caller may not read answers exactly like one that does not exist and is left out of
-  lists. A page with no declaration answers byte-identically to a missing page.
+  lists. A page with no declaration answers byte-identically to a missing page. A listing stops
+  adding documents at `MAX_LIST_BYTES` of answer (always at least one) and returns the cursor after
+  the last one kept.
 
 ## Queries (`dbquery`)
 
@@ -146,15 +158,30 @@ ordered query reads the whole collection, bounded by the caps.
 
 ## Secret scan
 
-Every written document is scanned, from any writer. Each op becomes lines (`"__path__": "<path>"`,
-then one line per string leaf as `json.dumps({key: value})` without its braces), packed into units of
-at most `SCAN_UNIT_MAX`; a longer string is cut into overlapping 56 KiB windows with 8 KiB overlap.
-Each unit is HTML-escaped and passed to `store._check_secrets(unit, "db", ...)`, so markup in data
-never sends the scan down its exact-reading path (a test proves the text view unescapes). The batch
-holds one `scanslots.slot(size=total)`. A refusal names the op and the field path, never the value;
-logs carry only the op index and shapes. The order in a batch is `check_ops` → `prepare` →
-`scan_writes` → `idempotency.run(...)` with `apply`, which keeps the scan out of any transaction and
-SQLite's write lock.
+Every written document is scanned, from any writer. Each op becomes lines: `"__path__": <path>`, then
+one line per leaf (a string, number, boolean or null; each field dotted, list items by index) as
+`json.dumps({field: value}, ensure_ascii=False)` without its braces. `ensure_ascii=False` means the
+scan reads the characters a reader sees, never `\uXXXX` escapes. Lines are packed into units whose
+HTML-escaped text, joined by newlines, is at most `SCAN_UNIT_MAX`. A string leaf whose value passes
+`SCAN_WINDOW` (56 KiB), or whose escaped line would reach `SCAN_UNIT_MAX`, is cut into overlapping
+windows (8 KiB overlap at most a quarter of the window); each window is narrowed (by a quarter at a
+time, to one character at the least) until its escaped line fits. Escaping each unit as HTML keeps
+markup in data off the scan's exact-reading path (a test proves the text view unescapes), and each
+escaped unit goes to `store._check_secrets(unit, "db", ...)`.
+
+Units and lines are built lazily, one at a time, never as a whole list. Caps, all refused before the
+slot is taken (`check_ops`, 422, unless noted): an object key at most
+`MAX_KEY_CHARS` (256), a dotted field path at most `MAX_FIELD_CHARS` (1,024) characters, so one
+key cannot be repeated on every line; and the text the scan would read, counted lazily with escaping,
+at most `MAX_SCAN_TEXT` (16 MiB, 4 x `MAX_BATCH_BYTES`), else 413 `batch_too_large`. `MAX_LIST_BYTES`
+(4 MiB) caps a listing, not the scan.
+
+The batch holds one `scanslots.slot(size=total)`. A refusal names only the op and either a path
+segment index or a leaf index (`{code: secret_in_data, op, in: "path"|"data", segment|leaf, shapes}`),
+never text, since a key or a path segment can itself be the secret; logs carry only the op index and
+shapes. The order in a batch is `check_ops` → `prepare` → `scan_writes` →
+`idempotency.run(...)` with `apply`, which keeps the scan out of any transaction and SQLite's write
+lock.
 
 ## Declaring
 
@@ -172,7 +199,12 @@ SQLite's write lock.
 
 - `GET /api/v1/pages/{id}/db` (info), `GET /api/v1/pages/{id}/db/{doc_path:path}` (a document or a
   collection, with `where`, `order`, `limit`, `cursor`), `POST /api/v1/pages/{id}/db/batch` (with
-  `Idempotency-Key`); both words; `as` on each.
+  `Idempotency-Key`); both words; `as` on each. Errors (`api._db_error`), none carrying a document's
+  text: 404 "no such page" for a missing page, one with no declaration or one the caller cannot
+  read; 403 `{op, path}` for a write the rules refuse (and `merge`/`update` on an unreadable path);
+  409 `{op, path, current_version}`; 404 `{op, path}` for an `update` of a missing document; 413
+  `{code, detail, op, path}` for `doc_too_large`, `batch_too_large`, `too_many_docs`, `page_full`;
+  422 for a secret (above), bad ops `{op, path, detail}` and a bad query `{detail}`.
 - MCP: `db` on `publish_page` and `update_page`; `db_get`, `db_list`, `db_query` (read-only),
   `db_write` (write scope). Each document's `data` goes back as one JSON-encoded string inside the
   fence, labelled with `updated_by`, so document keys never pass unfenced.
