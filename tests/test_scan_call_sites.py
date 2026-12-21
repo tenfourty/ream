@@ -62,6 +62,10 @@ SITES: dict[tuple[str, str, str, str], str] = {
         "store._check_secrets",
         "escaped",
     ): "pagedb.SCAN_UNIT_MAX",
+    # `pagedb.scan_writes` is the one scan of a data write, so a caller of it (the gallery's
+    # `db_batch`, the agent routes, `linkview._write`) adds no site here: the batch's units are
+    # bounded in this entry, and each caller's body is capped before it (128 KiB for a reader
+    # and a contributor link, `MAX_BATCH_BYTES` for an agent).
     # The one path segment a refused path names: a segment is within the path's cap.
     (
         "pagedb.py",

@@ -26,6 +26,9 @@ WRITES_PER_PERSON_MINUTE = 120
 # never in a person id), so a room of screens on one link shares one budget.
 LINK_CALLS_PER_MINUTE = 1200
 LINK_PASSES_PER_MINUTE = 60
+LINK_WRITES_PER_MINUTE = 60
+LINK_WRITE_BYTES_PER_MINUTE = 512 * 1024
+LINK_WRITES_PER_PROCESS_MINUTE = 600
 MAX_HOLDS_PER_LINK = 32
 MAX_LINK_HOLDS = 128  # of MAX_LIVE_HOLDS: links cannot starve signed-in readers
 MAX_HOLDS_PER_PAGE = 4
@@ -114,19 +117,47 @@ def take_write(person: str, artifact_id: str, nbytes: int) -> float:
     seconds until it would be (a refused batch is counted nowhere). Per (person, page):
     `WRITES_PER_MINUTE` batches and `WRITE_BYTES_PER_MINUTE` bytes; per person across pages
     `WRITES_PER_PERSON_MINUTE` batches. The limits are read here, at call time."""
-    page_key = "w:" + key(person, artifact_id)
-    person_key = "wp:" + hashlib.sha256(person.encode()).hexdigest()
+    return _take(
+        "w:" + key(person, artifact_id),
+        "wp:" + hashlib.sha256(person.encode()).hexdigest(),
+        nbytes,
+        WRITES_PER_MINUTE,
+        WRITE_BYTES_PER_MINUTE,
+        WRITES_PER_PERSON_MINUTE,
+    )
+
+
+def take_link_write(principal: str, artifact_id: str, nbytes: int) -> float:
+    """`take_write` for a contributor link (live pages slice 4): `LINK_WRITES_PER_MINUTE` batches
+    and `LINK_WRITE_BYTES_PER_MINUTE` bytes for the link, however many screens share it, and
+    `LINK_WRITES_PER_PROCESS_MINUTE` batches for every link together. Read at call time."""
+    return _take(
+        "lw:" + key(principal, artifact_id),
+        "lwp:all",
+        nbytes,
+        LINK_WRITES_PER_MINUTE,
+        LINK_WRITE_BYTES_PER_MINUTE,
+        LINK_WRITES_PER_PROCESS_MINUTE,
+    )
+
+
+def _take(
+    page_key: str,
+    person_key: str,
+    nbytes: int,
+    batches: int,
+    byte_cap: int,
+    wide_cap: int,
+) -> float:
     now = _clock()
     with _lock:
         mine = [e for e in _writes.pop(page_key, []) if now - e[0] < WINDOW_SECONDS]
         every = [e for e in _writes.pop(person_key, []) if now - e[0] < WINDOW_SECONDS]
-        over = len(mine) >= WRITES_PER_MINUTE or (
-            sum(e[1] for e in mine) + nbytes > WRITE_BYTES_PER_MINUTE
-        )
+        over = len(mine) >= batches or (sum(e[1] for e in mine) + nbytes > byte_cap)
         wait = 0.0
         if over and mine:
             wait = WINDOW_SECONDS - (now - mine[0][0])
-        if len(every) >= WRITES_PER_PERSON_MINUTE:
+        if len(every) >= wide_cap:
             over = True
             wait = max(wait, WINDOW_SECONDS - (now - every[0][0]))
         if not over:

@@ -19,17 +19,30 @@ The link is the credential, so nothing here sets or reads a cookie."""
 from __future__ import annotations
 
 import hmac
+import json
 import re
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from starlette.concurrency import run_in_threadpool
 
-from ream import frame_pass, links, pageviews, viewlimits
+from ream import (
+    dbrules,
+    frame_pass,
+    idempotency,
+    links,
+    pagedb,
+    pageviews,
+    settings,
+    viewlimits,
+)
 from ream.db import Database
 from ream.store import content_base, content_domain, content_scheme
 
 _ID = re.compile(r"[a-z2-7]{26}")
 _TOKEN_MAX = 128
+BODY_MAX = 128 * 1024  # the same cap as the gallery relay (`gallery.DB_WRITE_BODY_MAX`)
 
 _COMMON = {
     "cache-control": "no-store",
@@ -135,6 +148,10 @@ def _page_headers(artifact_id: str) -> dict[str, str]:
     }
 
 
+def link_origin() -> str:
+    return f"https://{settings.current().link_host.strip().lower().removesuffix('.')}"
+
+
 def _gone() -> JSONResponse:
     """The one answer to every refused link call."""
     return JSONResponse({"code": "not_found"}, status_code=404, headers=_COMMON)
@@ -164,6 +181,12 @@ def create_link_app(db: Database) -> FastAPI:
     app = FastAPI(
         docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False
     )
+
+    from ream import app as core  # at call time: `ream.app` imports this module
+
+    core._refuse_unstorable_text(app)
+    core._scrub_validation_errors(app)
+    core._refuse_busy_scans(app)
 
     @app.middleware("http")
     async def _headers(request: Request, call_next):
@@ -210,5 +233,138 @@ def create_link_app(db: Database) -> FastAPI:
             },
             headers=_COMMON,
         )
+
+    @app.post("/l/{artifact_id}/db/batch")
+    async def batch(artifact_id: str, request: Request) -> Response:
+        """A contributor link's batch of writes (design section 4). The credential is the
+        `X-Ream-Link` header: the custom header forces a preflight this host never answers, and
+        `Origin` must be the link origin as well. No cookie is read, and `Authorization` never."""
+        if request.headers.get("origin") != link_origin():
+            return _gone()
+        declared = request.headers.get("content-length")
+        if declared is not None and not declared.isdigit():
+            return JSONResponse({"code": "bad_request"}, 400, headers=_COMMON)
+        if declared is not None and int(declared) > BODY_MAX:
+            return JSONResponse({"code": "too_large"}, 413, headers=_COMMON)
+        # Counted as it arrives, so a chunked body with no Content-Length stops at the cap.
+        chunks: list[bytes] = []
+        received = 0
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > BODY_MAX:
+                return JSONResponse({"code": "too_large"}, 413, headers=_COMMON)
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        is_json = (
+            request.headers.get("content-type", "")
+            .lower()
+            .startswith("application/json")
+        )
+        return await run_in_threadpool(
+            _write,
+            artifact_id,
+            request.headers.get("x-ream-link"),
+            raw,
+            is_json,
+            request.headers.get("idempotency-key"),
+        )
+
+    def _write(
+        artifact_id: str, token: str | None, raw: bytes, is_json: bool, key: str | None
+    ) -> Response:
+        with db.connect() as conn:
+            ref = link_ref_for(conn, artifact_id, token)
+            # a share token is `share:`, which never writes: the same 404 as an unknown one
+            level = (
+                links.level_now(conn, artifact_id, ref)
+                if ref and ref.startswith("link:")
+                else None
+            )
+        if ref is None or level != dbrules.link_level("contributor"):
+            return _gone()
+        link_id = ref.removeprefix("link:")
+        if not is_json:
+            return JSONResponse(
+                {"code": "unsupported_media_type"}, 415, headers=_COMMON
+            )
+        caller = dbrules.Caller("interact", self_id=None)
+        try:
+            payload = json.loads(raw)
+        except (ValueError, RecursionError):  # a deeply nested body is a bad one
+            payload = None
+        try:
+            if not isinstance(payload, dict) or set(payload) - {"ops"}:
+                raise pagedb.BadOps(None, "a body is {ops}")
+            ops = pagedb.check_ops(payload.get("ops"), limits=pagedb.READER)
+            wait = viewlimits.take_link_write(
+                links.principal(ref), artifact_id, len(raw)
+            )
+            if wait:
+                return JSONResponse(
+                    {"code": "resource_exhausted"},
+                    429,
+                    headers={**_COMMON, "retry-after": str(int(wait) + 1)},
+                )
+            with db.connect() as conn:
+                rules, _ = pagedb.gate_level(conn, artifact_id, level, None)
+            prepared = pagedb.prepare_at(rules, caller, ops, limits=pagedb.READER)
+            writer = f"link:{link_id}"
+            pagedb.scan_writes(prepared, agent=writer, artifact_id=artifact_id)
+
+            def gate(conn):
+                # Under the page's lock: a withdrawal that committed first refuses the write.
+                now = links.level_now(conn, artifact_id, ref)
+                if now != level:
+                    raise pagedb.NotFound()
+                return pagedb.gate_level(conn, artifact_id, now, None)[0], caller
+
+            emissions: list = []
+
+            def work(conn):
+                out = pagedb.apply_at(
+                    db,
+                    conn,
+                    artifact_id,
+                    ops,
+                    gate=gate,
+                    writer=writer,
+                    limits=pagedb.READER,
+                    emissions=emissions,
+                )
+                # in the same transaction as the write
+                conn.execute(
+                    "update page_link set writes = writes + 1,"
+                    " docs_written = docs_written + %s, last_write_at = %s"
+                    " where id = %s and artifact_id = %s",
+                    (len(ops), datetime.now(UTC), link_id, artifact_id),
+                )
+                return 200, out
+
+            def action(conn):
+                if conn is not None:
+                    return work(conn)
+                with db.connect() as own, own.transaction():
+                    return work(own)
+
+            answer = idempotency.run(
+                db,
+                writer,
+                f"link-db-batch:{artifact_id}",
+                key,
+                {"ops": payload.get("ops")},
+                action,
+            )
+        except pagedb.NotFound:
+            return _gone()
+        except pagedb.PageDbError as exc:
+            refused = pagedb.refusal(exc)
+            if refused is None:
+                raise
+            return JSONResponse(refused[1], refused[0], headers=_COMMON)
+        for emission in emissions:
+            emission.fire()
+        for name, value in _COMMON.items():
+            answer.headers[name] = value
+        return answer
 
     return app

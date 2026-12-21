@@ -29,6 +29,8 @@ cookie it did not set. Do not add CORS headers there; the writes rely on the mis
 Only `GET /l/<id>`, `GET /l.js`, `POST /l/<id>/pass` and `POST /l/<id>/db/batch` (`linkview.py`, which holds
 no gallery, API, content or MCP app). Everything else on that host is a 404. No cookie is set or read.
 
+A contributor link's write is `POST /l/<id>/db/batch` with `X-Ream-Link`, `Idempotency-Key` and an `Origin` equal to the link origin: at most 128 KiB, `interact` level only, 60 batches and 512 KiB a minute per link, 600 batches a minute for the whole process. It is stored as `link:<id>`, and the page's agent hears `contributor link <id> changed N documents`, never the label.
+
 On the page's own origin `/s/<share token>/` answers a 303 to the link address when the link host is set and
 the page declares a database; otherwise the inert copy, as before.
 

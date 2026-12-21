@@ -9628,41 +9628,10 @@ def gallery_router(db: Database) -> APIRouter:
         (the route's answer reaches page script)."""
         if isinstance(exc, pagedb.NotFound):
             raise HTTPException(404, "no such page")
-        body: dict
-        if isinstance(exc, pagedb.Forbidden):
-            status, body = 403, {"code": "forbidden", "op": exc.op, "path": exc.path}
-        elif isinstance(exc, pagedb.Conflict):
-            status, body = (
-                409,
-                {
-                    "code": "conflict",
-                    "op": exc.op,
-                    "path": exc.path,
-                    "current_version": exc.current_version,
-                },
-            )
-        elif isinstance(exc, pagedb.Missing):
-            status, body = 404, {"code": "missing", "op": exc.op, "path": exc.path}
-        elif isinstance(exc, pagedb.Refused):
-            status, body = (
-                413,
-                {"code": exc.code, "op": exc.op, "path": exc.path},
-            )
-        elif isinstance(exc, pagedb.SecretInData):
-            status, body = (
-                422,
-                {
-                    "code": "secret_in_data",
-                    "op": exc.op,
-                    "in": exc.where,
-                    ("segment" if exc.where == "path" else "leaf"): exc.index,
-                    "shapes": exc.shapes,
-                },
-            )
-        elif isinstance(exc, pagedb.BadOps):
-            status, body = 422, {"code": "bad_ops", "op": exc.op, "path": exc.path}
-        else:
+        refused = pagedb.refusal(exc)
+        if refused is None:
             raise exc
+        status, body = refused
         return JSONResponse(
             body,
             status_code=status,

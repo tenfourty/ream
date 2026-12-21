@@ -130,3 +130,55 @@ def test_a_board_opened_by_a_share_link_follows_live_then_stops_when_withdrawn(
     write(db, page, "third")
     pg.wait_for_timeout(4000)
     assert frame.evaluate("document.getElementById('out').textContent") != "third"
+
+
+def test_a_contributor_link_writes_to_a_second_screen_then_fails_when_withdrawn(
+    db, served, browser
+):
+    from ream import links, pagedb
+
+    live, page = served
+    link_id, token = links.mint(db, page.id, "room", "jeremy")
+    # the contributor's address is the link host's directly (a share link starts at `/s/`)
+    ctx = browser.new_context(viewport={"width": 1000, "height": 800})
+    seen: list[tuple[str, str]] = []
+    ctx.route(re.compile(r"^https://[^/]+\.tenfourty\.site/"), _route(live, seen))
+    screens = []
+    for _ in range(2):
+        pg = ctx.new_page()
+        pg.goto(f"https://{LINK_HOST}/l/{page.id}#{token}")
+        frame, waited = None, 0
+        while frame is None and waited < 15000:
+            frame = next(
+                (f for f in pg.frames if f.url.startswith(f"https://{page.id}.")), None
+            )
+            pg.wait_for_timeout(100)
+            waited += 100
+        assert frame is not None, "the page's frame never appeared"
+        _wait_text(pg, frame, "first", 15000)
+        screens.append((pg, frame))
+    (_a_pg, a_frame), (b_pg, b_frame) = screens
+
+    # the first screen writes through the relay; the second sees it live
+    a_frame.evaluate(
+        "window.__p = window.__db.doc('notes/a').set({text: 'hidden'})"
+        ".then(() => 'ok', (e) => e.code); 0"
+    )
+    assert a_frame.evaluate("window.__p") == "ok"
+    _wait_text(b_pg, b_frame, "hidden", 15000)
+    have = pagedb.get(db, "seat", page.id, "notes/a", None)
+    assert have["data"] == {"text": "hidden"}
+    assert have["updated_by"] == f"link:{link_id}"
+    assert len([s for s in seen if s == ("POST", f"/l/{page.id}/db/batch")]) == 1
+
+    # withdrawn: the next write fails, and nothing is stored
+    assert links.withdraw(db, page.id, link_id, "jeremy")
+    a_frame.evaluate(
+        "window.__q = window.__db.doc('notes/a').set({text: 'again'})"
+        ".then(() => 'ok', (e) => e.code); 0"
+    )
+    failed = a_frame.evaluate("window.__q")
+    assert failed not in (None, "ok"), failed
+    assert pagedb.get(db, "seat", page.id, "notes/a", None)["data"] == {
+        "text": "hidden"
+    }

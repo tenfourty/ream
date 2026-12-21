@@ -680,6 +680,43 @@ def apply_at(
 NOTIFIED_WRITERS = ("person:", "link:")
 
 
+def _who(writer: str) -> str:
+    """The writer as an event's summary names it: a contributor link as such, with its id and never
+    its label (the feed is unfenced)."""
+    kind, _, rest = writer.partition(":")
+    return f"contributor link {rest}" if kind == "link" else writer
+
+
+def refusal(exc: Exception) -> tuple[int, dict] | None:
+    """A refused reader or link write as `(status, JSON body)`: codes and positions, never a word of
+    the batch's text (the answer reaches page script). None for an error that is not one of
+    these; `NotFound` is the caller's own 404."""
+    if isinstance(exc, Forbidden):
+        return 403, {"code": "forbidden", "op": exc.op, "path": exc.path}
+    if isinstance(exc, Conflict):
+        return 409, {
+            "code": "conflict",
+            "op": exc.op,
+            "path": exc.path,
+            "current_version": exc.current_version,
+        }
+    if isinstance(exc, Missing):
+        return 404, {"code": "missing", "op": exc.op, "path": exc.path}
+    if isinstance(exc, Refused):
+        return 413, {"code": exc.code, "op": exc.op, "path": exc.path}
+    if isinstance(exc, SecretInData):
+        return 422, {
+            "code": "secret_in_data",
+            "op": exc.op,
+            "in": exc.where,
+            ("segment" if exc.where == "path" else "leaf"): exc.index,
+            "shapes": exc.shapes,
+        }
+    if isinstance(exc, BadOps):
+        return 422, {"code": "bad_ops", "op": exc.op, "path": exc.path}
+    return None
+
+
 def _notify(
     conn,
     rules,
@@ -712,7 +749,7 @@ def _notify(
                 agent=page[1],
                 actor=writer,
                 ref_id=str(seq),
-                summary=f"{writer} changed {count} {noun}: {page[2]}",
+                summary=f"{_who(writer)} changed {count} {noun}: {page[2]}",
                 data=data,
             ),
         )
@@ -729,7 +766,7 @@ def _notify(
         (artifact_id, page[2], page[1]),
         "watched_data_changed",
         actor=writer,
-        summary=f"{writer} changed {seen} {noun}: {page[2]}",
+        summary=f"{_who(writer)} changed {seen} {noun}: {page[2]}",
         ref_id=str(seq),
         data={"seq": seq, "count": seen, "by": writer},
     )
