@@ -179,6 +179,18 @@ def _client(request: Request) -> str:
     return ratelimit.client_address(request.headers, peer)
 
 
+def _failed(client: str) -> JSONResponse:
+    """A failed credential check. Only failures are limited: a valid link is checked first and is
+    never refused for its address's failures, so one guesser behind a shared address (a room's NAT,
+    or every client when no trusted IP header is set) cannot lock out the links that work. Past
+    the limit a failure answers 429 instead of the 404, which slows guessing."""
+    blocked = _too_many_failures(client)
+    if blocked is not None:
+        return blocked
+    viewlimits.note_failed(client)
+    return _gone()
+
+
 def _too_many_failures(client: str) -> JSONResponse | None:
     """429 for a client address that has failed too many credential checks this minute."""
     wait = viewlimits.failed_wait(client)
@@ -249,16 +261,11 @@ def create_link_app(db: Database) -> FastAPI:
     @app.post("/l/{artifact_id}/pass")
     def pass_(artifact_id: str, request: Request) -> Response:
         token = request.headers.get("x-ream-link")
-        client = _client(request)
-        blocked = _too_many_failures(client)
-        if blocked is not None:
-            return blocked
         with db.connect() as conn:
             ref = link_ref_for(conn, artifact_id, token)
             level = links.level_now(conn, artifact_id, ref)
         if ref is None or level is None:
-            viewlimits.note_failed(client)
-            return _gone()
+            return _failed(_client(request))
         principal = links.principal(ref)
         wait = viewlimits.hit_pass(principal, artifact_id)
         if wait:
@@ -287,17 +294,12 @@ def create_link_app(db: Database) -> FastAPI:
         `Origin` must be the link origin as well. No cookie is read, and `Authorization` never."""
         if request.headers.get("origin") != link_origin():
             return _gone()
-        client = _client(request)
-        blocked = _too_many_failures(client)
-        if blocked is not None:
-            return blocked
         # the credential first (header), then the body: a bad token reads nothing
         credential = await run_in_threadpool(
             _credential, artifact_id, request.headers.get("x-ream-link")
         )
         if credential is None:
-            viewlimits.note_failed(client)
-            return _gone()
+            return _failed(_client(request))
         ref, level = credential
         is_json = (
             request.headers.get("content-type", "")

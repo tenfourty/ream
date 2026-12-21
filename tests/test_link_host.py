@@ -375,9 +375,9 @@ def test_failed_credential_checks_are_limited_per_client_address(app, pg, db):
         assert _post_pass(app, pg.id, "x" * 24).status_code == 404
     over = _post_pass(app, pg.id, "x" * 24)
     assert over.status_code == 429 and "retry-after" in over.headers
-    assert (
-        _post_pass(app, pg.id, token).status_code == 429
-    )  # even a good one, from here
+    # a good link from the same address still works: only failures are limited, so one guesser
+    # behind a shared address (a room's NAT, or no trusted IP header) cannot lock out live links
+    assert _post_pass(app, pg.id, token).status_code == 200
     # another address is unaffected, through the trusted header
     with settings.override(trusted_ip_header="X-Real-IP"):
         good = app.post(
