@@ -1060,9 +1060,7 @@ def _saying_who_reads(result: dict) -> dict:
 
 def _bad_db_rules(exc: dbrules.RulesError) -> HTTPException:
     """A malformed database declaration: 422 naming the rule (None: the declaration as a whole)."""
-    return HTTPException(
-        422, {"field": "db", "rule": exc.index, "detail": exc.detail}
-    )
+    return HTTPException(422, {"field": "db", "rule": exc.index, "detail": exc.detail})
 
 
 def _echo_db(db: Database, artifact_id: str, payload) -> dict:
