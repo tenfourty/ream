@@ -1509,11 +1509,21 @@ function renew(){
     .then(function(d){if(d&&typeof d.src==="string"&&new URL(d.src).origin===contentOrigin)iframe.src=d.src})
     .catch(function(){});
 }
+// The frame's runtime asks for a fresh LIVE pass to renew its view token (live pages slice 2):
+// a bare pass, posted back to the content origin the frame already has, never to the frame's
+// own say-so (only `iframe.contentWindow` from `contentOrigin` is believed, above).
+function viewPass(){
+  window.fetch(location.pathname+"/view-pass",{method:"POST",credentials:"same-origin"})
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(d){if(d&&typeof d.pass==="string"&&iframe.contentWindow)iframe.contentWindow.postMessage({type:"artifact-view-pass",pass:d.pass},contentOrigin)})
+    .catch(function(){});
+}
 window.addEventListener("message",function(event){
   try{
     if(event.source!==iframe.contentWindow||event.origin!==contentOrigin)return;
     var data=event.data;
     if(data&&data.type==="artifact-expired"){renew();return}
+    if(data&&data.type==="artifact-view-renew"){viewPass();return}
     if(!data||typeof data!=="object"||data.type!=="artifact-state")return;
     renewals=0;
     if((data.frame==="viewport")!==vp){vp=!vp;
@@ -9511,6 +9521,30 @@ def gallery_router(db: Database) -> APIRouter:
                     )
                 }
             ),
+            media_type="application/json",
+            headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.post("/a/{artifact_id}/view-pass")
+    def view_pass(
+        artifact_id: str,
+        _guard: None = Depends(_same_origin_write),
+        person: people.Person = people.CURRENT,
+    ) -> Response:
+        """A bare LIVE frame pass for the page the person is reading, for the runtime in the
+        frame to renew its view token (live pages slice 2: gallery.js answers the frame's
+        `artifact-view-renew` with it; the frame spends it at its own origin's `/_db/token`).
+        The page view's read rule: a page the person may not read, or no page, is one 404."""
+        with db.connect() as conn:
+            row = conn.execute(
+                "select 1 from artifact where id = %s and deleted_at is null",
+                (artifact_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(404, "no such page")
+        access.require_page_read(db, person, artifact_id)
+        return Response(
+            json.dumps({"pass": frame_pass.mint(db, artifact_id, person=person.id)}),
             media_type="application/json",
             headers={**gallery_headers(), "cache-control": "no-store"},
         )

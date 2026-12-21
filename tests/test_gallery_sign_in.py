@@ -461,3 +461,23 @@ def test_anyone_is_refused_while_sign_in_is_not_open():
 def test_the_defaults_are_off_and_owner():
     s = settings.current()
     assert s.gallery_signs_in() is False and s.sign_in_who == "owner"
+
+
+def test_sign_out_revokes_the_persons_view_tokens(web, provider, db):
+    """Live pages slice 2: a live page's token does not outlive the session it was read under."""
+    from ream import frame_pass, store, viewtoken
+
+    page = store.publish(
+        db,
+        "seat",
+        "t",
+        "<!doctype html><html><body>x</body></html>",
+        db_rules={"rules": [{"path": "", "read": "view", "write": "admin"}]},
+        agents_can_read=False,
+    )
+    spent = frame_pass.spend(db, frame_pass.mint(db, page.id, person="jeremy"), page.id)
+    token = viewtoken.mint_from_pass(db, spent).token
+    assert viewtoken.check(db, token, page.id) is not None
+    signed_in(web, provider)
+    assert web.post("/signout", headers=SAME).status_code == 200
+    assert viewtoken.check(db, token, page.id) is None

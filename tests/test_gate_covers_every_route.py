@@ -57,6 +57,7 @@ GATED = {
     "/a/{artifact_id}/pin",
     "/a/{artifact_id}/readers",
     "/a/{artifact_id}/rename",
+    "/a/{artifact_id}/view-pass",
     "/a/{artifact_id}/restore",
     "/a/{artifact_id}/restore-version",
     "/a/{artifact_id}/share",

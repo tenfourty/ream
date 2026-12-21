@@ -31,7 +31,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from ream import oidc, people, ratelimit, settings
+from ream import oidc, people, ratelimit, settings, viewtoken
 from ream.db import Database
 
 log = logging.getLogger("ream.signin")
@@ -285,7 +285,12 @@ def callback(db: Database, request: Request) -> Response:
 def sign_out(db: Database, request: Request) -> Response:
     """End the request's session and say so (200, not a redirect: the CSP's `form-action 'self'`
     blocks a redirect out of a form post, and a redirect to sign in would leave for the provider)."""
-    end_session(db, request.cookies.get(SESSION_COOKIE))
+    token = request.cookies.get(SESSION_COOKIE)
+    # A live page's view tokens end with the session they were read under (live pages slice 2).
+    who = session_person(db, token, datetime.now(UTC))
+    if who is not None:
+        viewtoken.revoke_person(db, who.id)
+    end_session(db, token)
     out = _page(
         "Signed out",
         '<p>You are signed out.</p><p><a href="/signin">Sign in again</a></p>',

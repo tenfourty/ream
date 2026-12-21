@@ -46,6 +46,7 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("GET", "/a/{artifact_id}/comments-live"): "read",
     ("GET", "/a/{artifact_id}/live"): "read",
     ("GET", "/a/{artifact_id}/frame"): "read",
+    ("POST", "/a/{artifact_id}/view-pass"): "read",
     ("GET", "/a/{artifact_id}/history"): "read",
     ("GET", "/a/{artifact_id}/pdf"): "read",
     ("GET", "/a/{artifact_id}/stats"): "owner",
