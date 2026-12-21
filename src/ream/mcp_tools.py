@@ -2148,6 +2148,7 @@ def _db_write(call: Call, arguments: dict[str, Any]) -> ToolOutput:
 _DATASET_NAME = {
     "type": "string",
     "description": "The data set's name: 1 to 100 letters, digits, _ . -",
+    "pattern": "^[A-Za-z0-9_.-]{1,100}$",
 }
 
 

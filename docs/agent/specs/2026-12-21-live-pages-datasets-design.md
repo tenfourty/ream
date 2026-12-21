@@ -83,7 +83,7 @@ compare `meta.replaced_at` between pages.
   JSON string labelled with `updated_by`).
 - CLI: `ream data set PAGE NAME FILE|- [--key FIELD] [--columns a,b]` (a JSON array, or `{"rows":
   [...]}`) and `ream data get PAGE NAME [--limit N --cursor C --raw]`, fenced like `ream db`.
-  `CLIENT_LEVEL` and `MIN_CLIENT_LEVEL` go to 23, news `2026-12-21d`, a paragraph in agents.txt and
+  `CLIENT_LEVEL` and `MIN_CLIENT_LEVEL` go to 22, news `2026-12-21d`, a paragraph in agents.txt and
   skill.md.
 
 ## Not done

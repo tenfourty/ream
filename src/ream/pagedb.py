@@ -19,6 +19,7 @@ import html
 import json
 import logging
 import math
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -1365,10 +1366,20 @@ class NoDataset(PageDbError):
     """No such data set on a page the caller can read (404)."""
 
 
+_DATASET_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+
+
 def _dataset_name(name: object) -> str:
     if not isinstance(name, str):
         raise BadOps(None, "a data set name is text")
-    _segments(f"{DATASETS}/{name}", None, want_even=True)
+    # exactly one segment: a name holding "/" would pass the even-segment check as a deeper path
+    # (`a/b/c` -> datasets/a/b/c) while the meta op's segments said (datasets, "a/b/c")
+    if not _DATASET_NAME_RE.fullmatch(name) or name in (".", ".."):
+        raise BadOps(
+            None, "a data set name is 1 to 100 letters, digits, _ . - (one segment)"
+        )
+    if _segments(f"{DATASETS}/{name}", None, want_even=True) != (DATASETS, name):
+        raise BadOps(None, "a data set name is one segment")
     return name
 
 
@@ -1449,7 +1460,7 @@ def check_dataset(
     if columns is not None:
         meta["columns"] = columns
     path = f"{DATASETS}/{name}"
-    ops.append(Op(len(ops), "set", path, (DATASETS, name), meta))
+    ops.append(Op(len(ops), "set", path, tuple(path.split("/")), meta))
     return ops
 
 

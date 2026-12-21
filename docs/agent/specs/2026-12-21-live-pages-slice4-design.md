@@ -199,7 +199,7 @@ tokens.
 - MCP `page_links` (read) and `withdraw_link` (write), with labels fenced.
 - `ream links PAGE [--withdraw ID]`.
 
-Agents do not make links (decision K): they ask the owner on the page. Client level 22, with a news
+Agents do not make links (decision K): they ask the owner on the page. Client level 23, with a news
 entry.
 
 ## Build order

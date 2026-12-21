@@ -415,6 +415,22 @@ def test_the_cli_refuses_and_misuse_exits(live, key_file, mine, tmp_path, capsys
 def test_the_verb_is_registered_and_the_level_is_23():
     assert cli._OTHER["data"] == ("ream.client", "data_run")
     assert "data  " in cli._help()
-    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 23
+    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 22
     entry = next(e for e in news.NEWS if e[0] == "2026-12-21d")
     assert "ream data set" in entry[1]
+
+
+@pytest.mark.parametrize(
+    "bad", ["a/b/c", "a/rows/x", ".", "..", "", "x" * 101, "a b", "é"]
+)
+def test_a_data_set_name_is_exactly_one_safe_segment(bad):
+    """A name with "/" passed the even-segment check as a deeper path while the meta op's segments
+    said (datasets, name), so rules were checked against the wrong path."""
+    with pytest.raises(pagedb.BadOps):
+        pagedb.check_dataset(bad, [{"a": 1}], by="x")
+
+
+def test_the_meta_op_segments_match_its_path():
+    ops = pagedb.check_dataset("board", [{"a": 1}], by="x")
+    for op in ops:
+        assert tuple(op.path.split("/")) == op.segments
