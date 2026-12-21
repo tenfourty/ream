@@ -277,3 +277,74 @@ def test_a_secret_and_a_stale_version_are_refused_as_the_route_refuses(
     assert error and json.loads(text)["current_version"] == 1
     error, text = write(client, me, page, S("notes/n1", {"a": 2}), idempotency_key="k")
     assert error and "unknown argument: idempotency_key" in text
+
+
+# --- db_changes and the page-code writers (live pages slice 3, step 4) ---
+
+
+def as_person(db, page, who, *raw):
+    from ream import dbrules, pagedb
+
+    ops = pagedb.check_ops(list(raw), limits=pagedb.READER)
+    caller = dbrules.Caller("admin")
+    pagedb.apply_at(
+        db,
+        None,
+        page,
+        ops,
+        gate=lambda conn: (pagedb.rules_in_force(conn, page), caller),
+        writer=who,
+        limits=pagedb.READER,
+    )
+
+
+def test_db_changes_fences_every_path_and_writer(db, client, tokens, page):
+    write(client, tokens["mcp-seat"], page, S("notes/n1", {"a": 1}))
+    as_person(db, page, "person:ann", S("notes/" + "x" * 3, {"a": 2}))
+    error, out = tool(client, tokens["mcp-seat"], "db_changes", page_id=page)
+    assert not error, out
+    assert out["seq"] == 2 and out["reset"] is False
+    first, second = out["changes"]
+    assert first["seq"] == 1 and first["version"] == 1 and first["deleted"] is False
+    for item in (first, second):
+        assert item["path"].startswith("<<<") and item["by"].startswith("<<<")
+    assert unfence(first["by"]) == "mcp-seat" and first["by_kind"] == "agent"
+    assert "page code, signed in as ann" in second["path"].splitlines()[0]
+    assert unfence(second["by"]) == "person:ann" and second["by_kind"] == "person"
+    # another agent is told nothing of who
+    error, other = tool(client, tokens["other"], "db_changes", page_id=page, since=1)
+    assert not error and [c["by"] for c in other["changes"]] == [None]
+    assert other["changes"][0]["by_kind"] is None
+
+
+def test_a_person_writer_is_labelled_and_fenced_even_as_the_owners_id(
+    db, client, tokens, page
+):
+    from ream import settings
+
+    owner = settings.owner_id()
+    as_person(db, page, f"person:{owner}", S("notes/n1", {"text": INJECT}))
+    as_person(db, page, "link:abc123", S("notes/n2", {"text": INJECT}))
+    error, got = tool(client, tokens["other"], "db_get", page_id=page, path="notes/n1")
+    assert not error, got
+    for key in ("data", "path", "updated_by"):
+        label = got[key].splitlines()[0]
+        assert got[key].startswith("<<<"), key
+        assert f"page code, signed in as {owner}" in label, (key, label)
+    assert got["updated_by_kind"] == "person"
+    assert INJECT not in got["updated_by"] and INJECT in got["data"]
+    error, link = tool(client, tokens["other"], "db_get", page_id=page, path="notes/n2")
+    assert "contributor link abc123" in link["data"].splitlines()[0]
+    assert link["data"].startswith("<<<") and link["updated_by_kind"] == "link"
+    error, listing = tool(
+        client, tokens["other"], "db_list", page_id=page, collection="notes"
+    )
+    assert [d["updated_by_kind"] for d in listing["items"]] == ["person", "link"]
+    assert all(d["data"].startswith("<<<") for d in listing["items"])
+
+
+def test_db_changes_of_a_page_not_there_is_no_such_page(client, tokens, db):
+    bare = store.publish(db, "mcp-seat", "Bare", PAGE.format("y")).id
+    for page_id in (bare, "abcdefghijklmnopqrstuvwxyz"):
+        error, text = tool(client, tokens["mcp-seat"], "db_changes", page_id=page_id)
+        assert error and "no such page" in text.lower()

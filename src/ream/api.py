@@ -3250,6 +3250,29 @@ def agent_router(
             raise HTTPException(404, "no such page")
         return out
 
+    # Registered before the catch-all below, which would otherwise read `changes` as a
+    # collection's name.
+    @router.get("/artifacts/{artifact_id}/db/changes")
+    def db_changes(
+        artifact_id: str,
+        since: int = Query(default=0, ge=0),
+        limit: int | None = None,
+        as_: str | None = Query(default=None, alias="as"),
+        agent: str = Depends(caller),
+    ):
+        """What changed in a page's database after `since`: `{changes: [{seq, path, version,
+        deleted, by}], seq, reset}`, only paths the caller may read, at most 500 a call. `by`
+        (an agent's name, `person:<id>` or `link:<id>`) goes to the page's own agent only; every
+        other caller gets null. `seq` goes back as the next `since`; `reset` says the journal
+        no longer reaches back that far: read the documents again."""
+        try:
+            out = pagedb.journal_since(db, agent, artifact_id, since, limit, as_)
+            if out is None:
+                raise pagedb.NotFound()
+            return out
+        except pagedb.PageDbError as exc:
+            raise _db_error(exc) from None
+
     @router.get("/artifacts/{artifact_id}/db/{doc_path:path}")
     def db_read(
         artifact_id: str,
@@ -3271,7 +3294,7 @@ def agent_router(
                     if pagedb.info(db, agent, artifact_id) is None:
                         raise pagedb.NotFound()
                     raise HTTPException(404, "no such document")
-                return found
+                return pagedb.with_kind(found)
             try:
                 filters = None if where is None else json.loads(where)
             except ValueError:
@@ -3291,7 +3314,10 @@ def agent_router(
             )
             if listing is None:
                 raise pagedb.NotFound()
-            return listing
+            return {
+                **listing,
+                "items": [pagedb.with_kind(d) for d in listing["items"]],
+            }
         except (pagedb.PageDbError, dbquery.QueryError) as exc:
             raise _db_error(exc) from None
 

@@ -1197,6 +1197,7 @@ SPEC_TOOLS = {
     "db_get": mcp.READ,
     "db_list": mcp.READ,
     "db_query": mcp.READ,
+    "db_changes": mcp.READ,
     "db_write": mcp.WRITE,
     "publish_page": mcp.WRITE,
     "update_page": mcp.WRITE,

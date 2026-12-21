@@ -1227,6 +1227,89 @@ def changes_since(
     return Changes(items, last_seq, max(scanned_to, last_seq), False, max(lo, checked))
 
 
+JOURNAL_DEFAULT = 100
+JOURNAL_MAX = 500
+
+
+def kind_of(by: str | None) -> str | None:
+    """Who wrote, as a word: `person` and `link` for page code acting for someone signed in or
+    holding a contributor link, `agent` for anything else, None for no writer on record."""
+    if not by:
+        return None
+    if by.startswith("person:"):
+        return "person"
+    if by.startswith("link:"):
+        return "link"
+    return "agent"
+
+
+def with_kind(doc: dict) -> dict:
+    """A document as an agent is answered: `updated_by_kind` beside `updated_by`."""
+    return {**doc, "updated_by_kind": kind_of(doc.get("updated_by"))}
+
+
+def journal_since(
+    db: Database,
+    agent: str,
+    artifact_id: str,
+    since: int,
+    limit: int | None,
+    as_: str | None,
+) -> dict | None:
+    """The page's journal after `since`, for an agent, as `{changes: [{seq, path, version,
+    deleted, by}], seq, reset}`: only paths the caller may read; `seq` is the last visible row
+    returned (`since` when none, so a hidden write never moves it); `reset` as `changes_since`
+    decides it. `by` only for the page's own agent (`admin`), null for any other. None when the
+    page is not there for the caller; `BadOps` for a bad `since` or `limit`."""
+    if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+        raise BadOps(None, "since is a whole number, 0 or more")
+    if limit is None:
+        limit = JOURNAL_DEFAULT
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise BadOps(None, f"limit is a whole number from 1 to {JOURNAL_MAX}")
+    limit = min(limit, JOURNAL_MAX)
+    with db.connect() as conn:
+        held = held_level(conn, artifact_id, agent)
+        try:
+            rules, caller = gate_level(conn, artifact_id, held, as_)
+        except NotFound:
+            return None
+        lo, head = _journal_bounds(conn, artifact_id)
+        if (
+            head > 0
+            and lo > since + 1
+            and _newest_visible_below(conn, artifact_id, rules, caller, since, lo)
+        ):
+            return {"changes": [], "seq": since, "reset": True}
+        out: list[dict] = []
+        last = since
+        scanned = since
+        while len(out) < limit:
+            rows = conn.execute(
+                "select seq, path, version, deleted, by from page_doc_change"
+                " where artifact_id = %s and seq > %s order by seq limit %s",
+                (artifact_id, scanned, _CHUNK),
+            ).fetchall()
+            for seq, path, version, deleted, by in rows:
+                scanned = seq
+                if _visible(rules, caller, path):
+                    out.append(
+                        {
+                            "seq": int(seq),
+                            "path": path,
+                            "version": int(version),
+                            "deleted": bool(deleted),
+                            "by": by if held == "admin" else None,
+                        }
+                    )
+                    last = int(seq)
+                    if len(out) >= limit:
+                        break
+            if len(rows) < _CHUNK:
+                break
+    return {"changes": out, "seq": last, "reset": False}
+
+
 def info(db: Database, agent: str, artifact_id: str) -> dict | None:
     """The page's declaration, the caller's level and the limits; counts of documents and bytes
     only for `admin` (a reader is not told how much it cannot read). None as `get`."""

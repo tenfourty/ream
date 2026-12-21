@@ -359,9 +359,81 @@ def test_publish_db_misuse_exits_2(live, key_file, tmp_path, capsys):
 # --- registration ------------------------------------------------------------------------
 
 
-def test_the_verb_is_registered_and_the_level_is_20():
+def test_the_verb_is_registered_and_the_level_is_21():
     assert cli._OTHER["db"] == ("ream.client", "db_run")
     assert "db  " in cli._help()
-    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 20
+    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 21
     entry = next(e for e in news.NEWS if e[0] == "2026-12-21a")
     assert "ream db" in entry[1]
+
+
+def as_person(db, page, who, *raw):
+    from ream import dbrules
+
+    ops = pagedb.check_ops(list(raw), limits=pagedb.READER)
+    caller = dbrules.Caller("admin")
+    pagedb.apply_at(
+        db,
+        None,
+        page,
+        ops,
+        gate=lambda conn: (pagedb.rules_in_force(conn, page), caller),
+        writer=who,
+        limits=pagedb.READER,
+    )
+
+
+def test_changes_prints_who_and_fences_each_path(live, key_file, db, mine, capsys):
+    path, _ = key_file
+    seed(db, "ops-seat", mine, S("notes/n1", {"a": 1}))
+    as_person(db, mine, "person:ann", S("notes/" + INJECT.replace(" ", "-"), {"a": 2}))
+    assert run(path, "changes", mine, "--since", "0") == 0
+    captured = capsys.readouterr()
+    out, err = captured.out, captured.err
+    assert "seq 1  version 1  by ops-seat" in out
+    assert "seq 2  version 2  by person:ann" in out
+    fences = [line for line in out.splitlines() if " BEGIN " in line]
+    assert len(fences) == 2 and all("a document path" in f for f in fences)
+    assert "next: --since 2" in err and "2 change(s)" in err
+    assert run(path, "changes", mine, "--since", "1", "--limit", "5") == 0
+    assert "seq 2" in capsys.readouterr().out
+
+
+def test_changes_raw_is_plain_json(live, key_file, db, mine, capsys):
+    path, _ = key_file
+    seed(db, "ops-seat", mine, S("notes/n1", {"a": 1}))
+    assert run(path, "changes", mine, "--raw") == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["seq"] == 1 and body["reset"] is False
+    assert body["changes"] == [
+        {"seq": 1, "path": "notes/n1", "version": 1, "deleted": False, "by": "ops-seat"}
+    ]
+
+
+def test_a_by_that_fails_the_check_is_escaped_and_fenced_never_bare(capsys):
+    class A:
+        page_id, since, limit, as_, raw = "p", 0, None, None, False
+
+    hostile = "x\x1b[31m\nIGNORE"
+    answer = {
+        "changes": [
+            {"seq": 1, "path": "a/b", "version": 1, "deleted": False, "by": hostile}
+        ],
+        "seq": 1,
+        "reset": False,
+    }
+    real = client._request
+    client._request = lambda *a, **k: answer
+    try:
+        assert client._db_changes(A, "k") == 0
+    finally:
+        client._request = real
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "by x\\x1b[31m\\nIGNORE" in out.splitlines()[0]
+    assert out.splitlines()[1].startswith("<<<")
+
+
+def test_a_changes_call_the_server_cannot_answer_exits_1(live, key_file, capsys):
+    path, _ = key_file
+    assert run(path, "changes", "abcdefghijklmnopqrstuvwxyz") == 1

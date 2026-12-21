@@ -308,3 +308,110 @@ def test_merge_and_update_on_a_write_only_path_are_403_and_seq_is_null(api, db, 
         assert r.status_code == 403, r.text
         assert r.json()["detail"]["op"] == 0
     assert batch(api, heads, "owner", drop, S("drop/b", {})).json()["seq"] is not None
+
+
+# --- the journal: GET /db/changes (live pages slice 3, step 4) ---
+
+
+def as_person(db, page, who, *raw):
+    """A reader's write the way the gallery relays it (stored as `who`)."""
+    from ream import dbrules, pagedb
+
+    limits = pagedb.READER
+    ops = pagedb.check_ops(list(raw), limits=limits)
+    caller = dbrules.Caller("admin")
+    pagedb.apply_at(
+        db,
+        None,
+        page,
+        ops,
+        gate=lambda conn: (pagedb.rules_in_force(conn, page), caller),
+        writer=who,
+        limits=limits,
+    )
+
+
+def changes(api, heads, who, page, query="", word="pages"):
+    return api.get(f"/api/v1/{word}/{page}/db/changes{query}", headers=heads[who])
+
+
+@pytest.mark.parametrize("word", WORDS)
+def test_changes_list_the_journal_under_both_words(api, db, heads, page, word):
+    batch(api, heads, "owner", page, S("notes/a", {"v": 1}))
+    as_person(db, page, "person:ann", S("open/b", {"v": 2}))
+    got = changes(api, heads, "owner", page, word=word)
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert [
+        (c["seq"], c["path"], c["version"], c["deleted"], c["by"])
+        for c in body["changes"]
+    ] == [
+        (1, "notes/a", 1, False, "owner"),
+        (2, "open/b", 2, False, "person:ann"),
+    ]
+    assert body["seq"] == 2 and body["reset"] is False
+    after = changes(api, heads, "owner", page, "?since=1", word=word).json()
+    assert [c["seq"] for c in after["changes"]] == [2]
+
+
+def test_by_goes_only_to_the_pages_own_agent(api, db, heads, page):
+    as_person(db, page, "person:ann", S("open/b", {"v": 2}))
+    mine = changes(api, heads, "owner", page).json()["changes"]
+    theirs = changes(api, heads, "viewer", page).json()["changes"]
+    assert mine[0]["by"] == "person:ann"
+    assert theirs[0]["path"] == "open/b" and theirs[0]["by"] is None
+
+
+def test_the_levels_filter_the_changes_and_seq_ignores_hidden_ones(
+    api, db, heads, page
+):
+    batch(api, heads, "owner", page, S("private/a", {"s": 1}))
+    batch(api, heads, "owner", page, S("notes/a", {"v": 1}))
+    batch(api, heads, "owner", page, S("private/b", {"s": 2}))
+    seen = changes(api, heads, "viewer", page).json()
+    assert [c["path"] for c in seen["changes"]] == ["notes/a"]
+    assert seen["seq"] == 2
+    quiet = changes(api, heads, "viewer", page, "?since=2").json()
+    assert quiet == {"changes": [], "seq": 2, "reset": False}
+    # `as` lowers the owner's own level
+    low = changes(api, heads, "owner", page, "?as=view").json()
+    assert [c["path"] for c in low["changes"]] == ["notes/a"]
+
+
+def test_limit_is_capped_and_checked(api, db, heads, page, monkeypatch):
+    from ream import pagedb
+
+    for n in range(3):
+        batch(api, heads, "owner", page, S(f"notes/n{n}", {"v": n}))
+    got = changes(api, heads, "owner", page, "?limit=2").json()
+    assert [c["seq"] for c in got["changes"]] == [1, 2] and got["seq"] == 2
+    monkeypatch.setattr(pagedb, "JOURNAL_MAX", 1)
+    capped = changes(api, heads, "owner", page, "?limit=500").json()
+    assert len(capped["changes"]) == 1
+    assert changes(api, heads, "owner", page, "?limit=0").status_code == 422
+    assert changes(api, heads, "owner", page, "?since=-1").status_code == 422
+
+
+def test_a_page_not_there_answers_as_a_missing_page(api, heads, page, bare, closed):
+    refused = [
+        changes(api, heads, "owner", bare),
+        changes(api, heads, "owner", MISSING),
+        changes(api, heads, "other", closed),
+    ]
+    assert {r.status_code for r in refused} == {404}
+    assert len({r.content for r in refused}) == 1
+
+
+def test_documents_say_what_kind_of_writer_wrote_them(api, db, heads, page):
+    batch(api, heads, "owner", page, S("open/a", {"v": 1}))
+    as_person(db, page, "link:abc", S("open/b", {"v": 2}))
+    as_person(db, page, "person:ann", S("open/c", {"v": 3}))
+    kinds = {
+        d["path"]: d["updated_by_kind"]
+        for d in api.get(
+            f"/api/v1/pages/{page}/db/open", headers=heads["owner"]
+        ).json()["items"]
+    }
+    assert kinds == {"open/a": "agent", "open/b": "link", "open/c": "person"}
+    one = api.get(f"/api/v1/pages/{page}/db/open/c", headers=heads["owner"]).json()
+    assert one["updated_by_kind"] == "person"

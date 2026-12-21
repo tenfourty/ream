@@ -3868,7 +3868,7 @@ def readers_run() -> None:
 
 # --- ream db (live pages: the database behind a page) ------------------------------------
 
-_DB_VERBS = ("get", "list", "query", "batch", "set")
+_DB_VERBS = ("get", "list", "query", "batch", "set", "changes")
 _DB_READ_MAX = 12 * 1024 * 1024  # the service's own cap on a request body
 
 
@@ -3942,6 +3942,21 @@ def build_db_parser() -> argparse.ArgumentParser:
     for each in (listed, query):
         each.add_argument("--limit", type=int, metavar="N", help="at most N (1 to 100)")
         each.add_argument("--cursor", metavar="C", help="the `next` of the last page")
+    changed = sub.add_parser(
+        "changes",
+        parents=[common],
+        help="what changed after a seq, and who changed it (--since)",
+    )
+    changed.add_argument(
+        "--since",
+        type=int,
+        default=0,
+        metavar="N",
+        help="the `seq` of the last call (default 0, the start)",
+    )
+    changed.add_argument(
+        "--limit", type=int, metavar="N", help="at most N (1 to 500, default 100)"
+    )
     batch = sub.add_parser(
         "batch", parents=[common, write], help="up to 50 writes, all or nothing"
     )
@@ -4003,6 +4018,50 @@ def _db_doc_text(doc: dict) -> str:
     return fence.fence(f"{head}\n{data}", doc.get("updated_by"), "page data") + (
         f"\n(updated {when})" if when else ""
     )
+
+
+# A writer's name as the service stores it: an agent, `person:<id>` or `link:<id>`. Anything
+# else is escaped and fenced, never printed as it came.
+_DB_BY = re.compile(r"(person:|link:)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}", re.ASCII)
+
+
+def _db_changes(args, key: str) -> int:
+    pairs = [("since", str(args.since))]
+    if args.limit is not None:
+        pairs.append(("limit", str(args.limit)))
+    if args.as_:
+        pairs.append(("as", args.as_))
+    url = (
+        f"{_api_base()}/pages/{quote(args.page_id, safe='')}/db/changes"
+        f"?{urlencode(pairs)}"
+    )
+    found = _request("GET", url, key, None)
+    if not isinstance(found, dict) or not isinstance(found.get("changes"), list):
+        print("the server did not answer a list of changes", file=sys.stderr)
+        return 1
+    if args.raw:
+        print(json.dumps(found, ensure_ascii=False))
+        return 0
+    if found.get("reset"):
+        print(
+            "reset: the journal no longer reaches back that far; read the documents again"
+            f" (`{prog_name('ream db')} list`), then continue from seq {found.get('seq')}"
+        )
+    for item in found["changes"]:
+        by = item.get("by")
+        who = (
+            by
+            if isinstance(by, str) and _DB_BY.fullmatch(by)
+            else (fence.escape(by) if by else "not shown")
+        )
+        what = "deleted" if item.get("deleted") else f"version {item.get('version')}"
+        # The path is a key someone chose, so it goes inside a fence; `by` is printed bare
+        # only after the check above, and is the fence's label either way.
+        print(f"seq {item.get('seq')}  {what}  by {who}")
+        print(fence.fence(f"path: {item.get('path')}", by, "a document path"))
+    print(f"{len(found['changes'])} change(s)", file=sys.stderr)
+    print(f"next: --since {found.get('seq')}", file=sys.stderr)
+    return 0
 
 
 def _db_query_string(args) -> str:
@@ -4085,6 +4144,8 @@ def db_main(argv: list[str] | None = None) -> int:
         key = maybe_rotate(args, _resolve_key(args))
         if args.verb in ("batch", "set"):
             return _db_write(args, key, ops)
+        if args.verb == "changes":
+            return _db_changes(args, key)
         target = args.path if args.verb == "get" else args.collection
         url = (
             f"{_api_base()}/pages/{quote(args.page_id, safe='')}/db/"
