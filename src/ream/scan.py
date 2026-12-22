@@ -178,7 +178,7 @@ import operator
 import re
 import string
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any
@@ -2470,6 +2470,11 @@ _SHOWN_RAW = frozenset(["textarea", "xmp", "plaintext"])
 _NEVER_SHOWN_OR_RAW = _NEVER_SHOWN | _SHOWN_RAW
 
 
+# How far past a piece of text html5lib's position may be when it hands the text over
+# (`_TokenViews._marked`): 3 for `]]>`, up to 7 for what it gives back at the edge of a chunk.
+_READ_PAST = 8
+
+
 class _OtherLineEnds:
     """The line ends of a page only the raw view has (a form feed, a vertical tab, U+2028 ...:
     `_OTHER_LINE_ENDS`; `_markup_view` keeps each as it is), which html5lib's own line numbers do not
@@ -2585,13 +2590,13 @@ class _TokenViews:
         marker = others.marker
         if marker in data:  # from a reference (`&#1;`): not one of the markers
             data = data.replace(marker, "\x00")
-        begin = end - len(data)
-        if begin < 0 or not others.markup.startswith(data, begin):
-            return (
-                data,
-                others.before(end),
-                0,
-            )  # a reference: its text is not the page's
+        # the tokenizer may have read a little past the text: the `]]>` of a CDATA section, or
+        # characters it gave back at the edge of one of html5lib's chunks
+        begin = others.markup.rfind(data, max(end - len(data) - _READ_PAST, 0), end)
+        if begin < 0 or "&" in others.markup[begin + len(data) : end]:
+            # a reference: its text is not the page's
+            return data, others.before(end), 0
+        end = begin + len(data)
         first, last = others.before(begin), others.before(end)
         if first == last:
             return data, first, 0
@@ -2692,9 +2697,9 @@ def _exact_views(
     seen: set[str] = set()
     values = _AttributeValues()
     others = None  # most pages have no line end but line feeds, and html5lib's lines are theirs
-    if _OTHER_LINE_END_RE.search(markup) is not None:
-        others = _OtherLineEnds(markup, deadline)
     try:
+        if _OTHER_LINE_END_RE.search(markup) is not None:
+            others = _OtherLineEnds(markup, deadline)
         with scanslots.slot(
             scanslots.SMALL_PAGE + 1
         ):  # ScanBusy goes up: a busy server
@@ -2738,6 +2743,7 @@ def _exact_views(
                             _post_decode(text_view, deadline)
                             for text_view in reader.texts()
                         ]
+                        plain_views = list(token_views)
                         for index, marked in enumerate(token_views):
                             if others is None or others.marker not in marked:
                                 views.append((marked, csp.Lines, True))
@@ -2747,18 +2753,25 @@ def _exact_views(
                             full = marked.replace(others.marker, "\n")
                             token_views[index] = full
                             views.append((full, csp.Lines, True))
-                            views.append(
-                                _joined(
-                                    full, marked.replace(others.marker, ""), deadline
-                                )
-                            )
+                            _check_deadline(deadline)
+                            pieces = marked.split(others.marker)
+                            plain = plain_views[index] = "".join(pieces)
+                            # where each marker stood is known, so it is not searched for
+                            stood = itertools.accumulate(map(len, pieces[:-1]))
+                            views.append((plain, _JoinedFactory(stood), True))
+                            del pieces
                         if dom_order:
-                            for token_view, text_view in zip(
-                                token_views, _dom_texts(tree, deadline), strict=True
+                            for token_view, plain, text_view in zip(
+                                token_views,
+                                plain_views,
+                                _dom_texts(tree, deadline),
+                                strict=True,
                             ):
                                 if others is not None:  # as `_TokenViews._marked` does
                                     text_view = text_view.replace(others.marker, "\x00")
                                 dom_view = _post_decode(text_view, deadline)
+                                if dom_view == plain:
+                                    continue  # that view is there, with its lines
                                 # where the tree's text is the tokens' with line feeds left
                                 # out, its lines are the tokens' (a table that fosters moves
                                 # text, and then it has its own)
@@ -3691,8 +3704,8 @@ class _JoinedFactory:
     """`csp.Lines` for a reading made without the line feeds of its tags (`_JoinedLines`); it keeps
     the offsets, for `_unmarked`."""
 
-    def __init__(self, removed: "list[int]") -> None:
-        self.removed = removed
+    def __init__(self, removed: "Iterable[int]") -> None:
+        self.removed = array.array("I", removed)  # a list is nine times the size
 
     def __call__(self, text: str) -> "_JoinedLines":
         return _JoinedLines(csp.Lines(text), self.removed)

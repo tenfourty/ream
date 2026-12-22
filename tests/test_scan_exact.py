@@ -1549,3 +1549,36 @@ def test_the_second_html_reading_uses_a_marker_the_page_does_not_hold():
 def test_a_reference_beside_another_line_end_does_not_move_a_finding(page, line):
     found = [f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"]
     assert found == [line]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        f"<svg><title><![CDATA[{AWS}\f\f]]></title></svg>",
+        f"<table>x</table><svg><text><![CDATA[{AWS} a\u2028b\u2028c]]></text></svg>",
+        f"<svg><style><![CDATA[/* {AWS} */\n\f.a{{}}]]></style></svg><noscript></noscript>",
+        *(
+            f"<table>x</table>{'q' * n}{tag}r {AWS} \f\f\f\f"
+            for tag in ("<!DOCx>", "<!-x>", "<![CDAx>")
+            for n in range(10212, 10226)
+        ),
+    ],
+)
+def test_line_ends_after_a_key_do_not_move_it_where_html5lib_read_past_the_text(page):
+    found = [f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"]
+    assert found == [1]
+
+
+def test_a_form_feed_written_as_a_reference_beside_a_real_one_is_not_taken_for_it():
+    page = f"a\f&#12;b <i>{AWS}</i>\n{UNDECIDED.replace(AWS, '')}"
+    found = [f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"]
+    assert found == [2]
+
+
+def test_the_cpu_clock_while_the_line_ends_are_listed_is_too_complex(monkeypatch):
+    def late(*_):
+        raise scan.ScanCpuTimeout
+
+    monkeypatch.setattr(scan, "_OtherLineEnds", late)
+    with pytest.raises(scan.ScanTooComplex):
+        scan._scan("a\fb\n" + UNDECIDED, None)
