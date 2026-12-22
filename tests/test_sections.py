@@ -1041,19 +1041,23 @@ def test_the_parse_is_stopped_between_tokens_not_only_after_it(monkeypatch):
 
 @pytest.mark.scaling
 @pytest.mark.parametrize("call", ["check_target", "verify", "slots"])
-def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(call):
+def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(
+    monkeypatch, call
+):
     """html5lib compares each new attribute name with every earlier one of the tag, all
     inside ONE token: on 60,000 attributes (under the page cap) that was 157 s of CPU with
     no look at the clock. The look is between tokenizer steps, so it is stopped at
-    the limit (`scan.SCAN_CPU_SECONDS`, 10 s), and the slot is free again."""
+    the limit (`scan.SCAN_CPU_SECONDS`, 10 s), and the slot is free again. The wall backstop is
+    pushed out of the way: on a starved CI runner it ended the scan at 8.6 s of CPU."""
     import time
 
     from ream import scan, scanslots
 
+    monkeypatch.setattr(scan, "SCAN_WALL_SECONDS_PER_SLOT", 3600.0)
     attrs = " ".join(f"a{i}" for i in range(60_000))
     page = f'<div id="t"><p {attrs}>x</p></div>'
     assert len(page) < sections.SECTION_PAGE_MAX
-    cpu, wall = time.thread_time(), time.monotonic()
+    cpu = time.thread_time()
     with pytest.raises(scan.ScanTimeout):
         if call == "check_target":
             sections.check_target(page, "t")
@@ -1063,8 +1067,6 @@ def test_a_start_tag_of_sixty_thousand_attributes_is_stopped_at_the_time_limit(c
             sections.slots(page)
     spent = time.thread_time() - cpu
     assert scan.SCAN_CPU_SECONDS <= spent < scan.SCAN_CPU_SECONDS + 3
-    # CPU is the bound; wall only has to be sane on a loaded runner (31.9 s seen on sec CI, 5 Dec 2026).
-    assert time.monotonic() - wall < 6 * scan.SCAN_CPU_SECONDS
     assert scanslots.in_use() == 0
 
 

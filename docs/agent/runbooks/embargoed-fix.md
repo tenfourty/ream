@@ -61,17 +61,13 @@ git switch -c sec/<name>
 
 The staging repo's `main` is not kept current and nothing builds from it: branch from the public
 `main` fetched by URL (`git fetch "$PUB" main`, then `git switch -c sec/<name> FETCH_HEAD`), so the
-patch applies cleanly in step 4. The public repo's address depends on whether the forge repo has been
-renamed from `runcove/artifacts` to `runcove/ream`; set `PUB` from one test:
+patch applies cleanly in step 4. The public repo is `runcove/ream`:
 
 ```bash
-FORGE_AS=<you> forge tea api /repos/runcove/ream     # an answer: use the new name; not found: the old
-PUB=https://git.tenfourty.site/runcove/ream.git          # it answered: renamed
-PUB=https://git.tenfourty.site/runcove/artifacts.git     # not found: not renamed yet
+PUB=https://git.tenfourty.site/runcove/ream.git
 ```
 
-Before the rename never push to `ream.git` (the name does not exist, and a push might create a
-repository); after it never use the old name (git over HTTPS does not follow its redirect). Here
+Never use its old name, `runcove/artifacts` (git over HTTPS does not follow the redirect). Here
 `PUB` is only ever fetched.
 
 - **Never add the public repo (or the GitHub mirror) as a remote of this clone.** Fetch it by URL;

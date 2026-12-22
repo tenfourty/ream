@@ -63,7 +63,7 @@ here:
    the renderer's anyway. The renderer's tag still follows the app's (`renderer.lock` tag equals
    `core.lock`'s), but the two files hold different digests.
 
-Needs the secret `CORE_LOCK_TOKEN` on `runcove/artifacts` (write access to ream-homelab, nothing
+Needs the secret `CORE_LOCK_TOKEN` on `runcove/ream` (write access to ream-homelab, nothing
 else; never in a file or on a command line). Without it `core-lock` fails with "CORE_LOCK_TOKEN is
 not set". Core's own `pin` job and `pin-pr.sh` are off; `pin-pr.sh` stays only for its selftest in
 the `test` job and for a rollback.
