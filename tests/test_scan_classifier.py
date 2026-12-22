@@ -768,3 +768,32 @@ def test_a_finding_after_tags_with_form_feeds_is_on_the_right_line():
     page = "<i\fa=1>" * 5 + "<b>" + "AKIA" + "</b><b>" + "IOSFODNN7EXAMPLE" + "</b>"
     found = [(f.shape, f.line) for f in scan._scan(page, None)]
     assert found == [("aws_access_key_id", 6)]
+
+
+@pytest.mark.parametrize("end", ["\f", "\v", "\x1c", "\x85", "\u2028"])
+@pytest.mark.parametrize(
+    "piece", ["<a%sb>", "</a%sb>", "<!--%s-->", "<!%s>", "<svg><a%sb></a></svg>"]
+)
+def test_a_tag_with_no_value_or_a_comment_keeps_the_line_end_only_the_raw_view_shows(
+    piece, end
+):
+    page = piece % end + "x"
+    raw = scan._dashes_as_hyphen(
+        scan._other_spaces_as_space(scan._one_line_ending(page, None), None), None
+    )
+    markup = scan._markup_view(page, None)
+    assert "\n" in raw and "\n" not in markup
+    assert scan._detag(raw, None, None, markup) == "\nx"
+    assert scan._detag(raw, None, None, markup, True) == "\nx"
+    for scripting in (True, False):
+        views, needs_exact = scan._detag_html(
+            raw, markup, None, None, scripting=scripting
+        )
+        assert not needs_exact and views[0] == "\nx"
+
+
+@pytest.mark.parametrize("piece", ["<i\fa>", "</i\fa>", "<!--\f-->", "<!\f>"])
+def test_one_split_key_after_such_a_tag_is_one_finding_on_its_own_line(piece):
+    page = f"<p>x</p>\n{piece}\n<b>AKIA</b><b>IOSFODNN7EXAMPLE</b>"
+    found = [(f.shape, f.line) for f in scan._scan(page, None)]
+    assert found == [("aws_access_key_id", 4)]

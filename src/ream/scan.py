@@ -1496,9 +1496,9 @@ def _detag(
                             out.append(marker * lines)
                     else:
                         out.append(_tag(text[start:end], tag, start, True))
-                elif "\n" in tag:
+                elif lines := text.count("\n", start, end):  # in `text`, as above
                     plain = 0
-                    out.append(marker * text.count("\n", start, end))
+                    out.append(marker * lines)
                 if not html_only and tag[1:2] in _RAW_FIRST:
                     name = _TAG_NAME.match(tag, 1)
                     raw_text = (
@@ -1857,8 +1857,10 @@ def _detag_html(
                 streak = 0
                 # a comment, a bogus comment, `</>`, or something that never closes: dropped
                 # (`rest`, `tag_rest`: to the end of the page, which is where `end` is)
-                if "\n" in markup[start:end]:
-                    out.append("\n" * text.count("\n", start, end))
+                # counted in `text`, not in `markup` (see `_detag`)
+                lines = text.count("\n", start, end)
+                if lines:
+                    out.append("\n" * lines)
                 if mode and markup.startswith("<![CDATA[", start):
                     return (
                         "",
@@ -1868,11 +1870,13 @@ def _detag_html(
                 continue
             tag = found.group()
             name = found.group(found.lastindex)  # the `name` group closes last
-            if "=" in tag or "\n" in tag or mode & 1:
+            # counted in `text`, not in `tag` (see `_detag`)
+            lines = text.count("\n", start, end)
+            if "=" in tag or lines or mode & 1:
                 streak = 0
             else:
                 streak += 1
-            if "=" in tag or "\n" in tag:
+            if "=" in tag or lines:
                 # this gate must stay in step with `_TagReader.read` and `_detag` (tests cover both)
                 if values is None or not (
                     "&" in tag
@@ -1881,8 +1885,6 @@ def _detag_html(
                     or _srcdoc_word(tag)
                 ):
                     # nothing for the tag reader to add: only its newlines are kept
-                    # counted in `text`, not in `tag` (see `_detag`)
-                    lines = text.count("\n", start, end)
                     if lines:
                         out.append("\n" * lines)
                 else:
