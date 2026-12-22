@@ -1494,3 +1494,58 @@ def test_a_page_of_svg_with_a_cdata_style_is_not_refused_for_its_size():
     unit = "<svg><style><![CDATA[a{b:c}]]></style><path d='M0 0'/></svg>\n"
     page = unit * ((600 * 1024) // len(unit))
     assert scan._scan(page, None) == []
+
+
+@pytest.mark.parametrize("end", ["\f", "\v", "\x1c", "\x1d", "\x1e", "\x85", "\u2028"])
+@pytest.mark.parametrize(
+    "piece", ["x%sy", "%s", "<i title='q%sr'>z</i>", "<!--%s-->", "<b>x</b>%s &amp; y"]
+)
+def test_the_exact_path_counts_every_line_end_the_raw_view_has(piece, end):
+    page = f"<p>x</p>\n{piece % end}\n{UNDECIDED}"
+    line = page[: page.index(AWS)].count("\n") + 2
+    lines = {f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"}
+    assert lines == {line}
+
+
+@pytest.mark.parametrize("end", ["\f", "\v", "\u2028"])
+def test_a_key_right_after_such_a_line_end_in_one_piece_of_text_is_on_its_own_line(end):
+    page = (
+        f"<noscript></noscript><table>a{end}b{end}{AWS[:4]}<b\n>{AWS[4:]}</b></table>"
+    )
+    found = [f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"]
+    assert found and set(found) <= {3, 4}, found
+
+
+def test_a_form_feed_inside_a_header_is_still_a_space_to_the_exact_path():
+    header = "-----BEGIN RSA PRIV" + "ATE KEY-----"
+    page = "a\fb\n" + UNDECIDED.replace(AWS, header.replace("BEGIN RSA", "BEGIN\fRSA"))
+    views = [v for v, _, _ in scan._exact_views(page, scan._markup_view(page), None)]
+    assert any(header in view for view in views)
+    assert not any("\x01" in view for view in views)
+
+
+def test_a_reference_to_the_marker_is_not_taken_for_a_line_end():
+    page = f"a\fb\n{UNDECIDED}<p>{AWS[:4]}&#1;{AWS[4:]}</p>"
+    views = [v for v, _, _ in scan._exact_views(page, scan._markup_view(page), None)]
+    assert all(view.count(AWS) <= 1 for view in views)
+
+
+def test_the_second_html_reading_uses_a_marker_the_page_does_not_hold():
+    # the page's own U+0001 is not a line feed to that reading: it stays where it was
+    page = f"<svg><title>a\x01b</title></svg><b\n>c\n{UNDECIDED}"
+    pages = [page, page.replace("<svg>", "<noscript></noscript><svg>")]
+    for text in pages:
+        for view, _, _ in scan._views(text, None):
+            assert "a\nb" not in view
+
+
+@pytest.mark.parametrize(
+    "page, line",
+    [
+        (f"\n{AWS}</td>\x85x<table><tr><td>&#1;", 2),
+        (f"x&#10;<b\f>y <i>{AWS}\n{UNDECIDED.replace(AWS, '')}", 2),
+    ],
+)
+def test_a_reference_beside_another_line_end_does_not_move_a_finding(page, line):
+    found = [f.line for f in scan._scan(page, None) if f.shape == "aws_access_key_id"]
+    assert found == [line]

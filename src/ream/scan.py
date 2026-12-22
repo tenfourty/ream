@@ -2470,17 +2470,57 @@ _SHOWN_RAW = frozenset(["textarea", "xmp", "plaintext"])
 _NEVER_SHOWN_OR_RAW = _NEVER_SHOWN | _SHOWN_RAW
 
 
+class _OtherLineEnds:
+    """The line ends of a page only the raw view has (a form feed, a vertical tab, U+2028 ...:
+    `_OTHER_LINE_ENDS`; `_markup_view` keeps each as it is), which html5lib's own line numbers do not
+    count: where each stands, and where each line of `markup` html5lib counts begins. `marker` is a
+    character the page does not hold, which `_TokenViews` writes for each."""
+
+    __slots__ = ("ends", "marker", "markup", "starts")
+
+    def __init__(self, markup: str, deadline: "_Deadline | None") -> None:
+        self.markup = markup
+        self.marker = _marker_for(markup)
+        self.ends = array.array("I")
+        self.starts = array.array("I", [0])
+        for n, found in enumerate(_OTHER_LINE_END_RE.finditer(markup)):
+            if not n & 0xFFF:
+                _check_deadline(deadline)
+            self.ends.append(found.start())
+        if self.ends:
+            for n, found in enumerate(_LINE_FEED_RE.finditer(markup)):
+                if not n & 0xFFF:
+                    _check_deadline(deadline)
+                self.starts.append(found.end())
+
+    def offset(self, position: "tuple[int, int]") -> int:
+        """The offset in `markup` of a position html5lib gave (a line from 1, a column from 0)."""
+        line, column = position
+        return self.starts[min(line, len(self.starts)) - 1] + column
+
+    def before(self, offset: int) -> int:
+        """How many of them stand before `offset`."""
+        return bisect.bisect_left(self.ends, offset)
+
+
 class _TokenViews:
     """What html5lib's tokenizer made of a page, as views: the text of its character tokens
     joined in order and padded with newlines to the line each began on, three ways (all of it;
     without the content of the elements a browser never shows; without every raw-text
     element's), and the attribute values of its start tags (`htmltree.parse`'s `on_token`).
     The tokenizer has decoded the references. The line is read from the tokenizer's position, so
-    a newline written as a reference (`&#10;`) can put later text a line or so down."""
+    a newline written as a reference (`&#10;`) can put later text a line or so down.
 
-    __slots__ = ("chars", "newlines", "seen", "values")
+    html5lib counts line feeds alone. With `others` (a page that has other line ends), its marker is
+    written for each of those the page has before a piece of text, so the text with the markers made
+    line feeds has the lines of the page, and without them it is the text a browser reads, where a
+    form feed is a space and not a line end (`_exact_views` reads both)."""
 
-    def __init__(self, seen: set) -> None:
+    __slots__ = ("chars", "marks", "newlines", "others", "seen", "values")
+
+    def __init__(self, seen: set, others: "_OtherLineEnds | None" = None) -> None:
+        self.others = others
+        self.marks = [0, 0, 0]  # the markers written so far, one count for each way
         self.chars: list[list[str]] = [[], [], []]
         self.newlines = [0, 0, 0]
         self.values = _AttributeValues()
@@ -2497,23 +2537,70 @@ class _TokenViews:
                 name not in _NEVER_SHOWN,
                 name not in _NEVER_SHOWN | _SHOWN_RAW,
             )
-            start = tokenizer.stream.position()[0] - data.count("\n")
+            position = tokenizer.stream.position()
+            feeds = data.count("\n")
+            start = position[0] - feeds
+            others = self.others
+            before = after = 0
+            if others is not None:
+                data, before, after = self._marked(data, others.offset(position))
             for index in range(3):
                 if keep[index]:
                     pad = start - 1 - self.newlines[index]
                     if pad > 0:
                         self.chars[index].append("\n" * pad)
                         self.newlines[index] += pad
+                    if others is not None:
+                        # against both counts: a line feed from a reference before this text has
+                        # already moved it down
+                        pad = (
+                            start
+                            - 1
+                            + before
+                            - self.newlines[index]
+                            - self.marks[index]
+                        )
+                        if pad > 0:
+                            self.chars[index].append(others.marker * pad)
+                            self.marks[index] += pad
+                        self.marks[index] += after
                     self.chars[index].append(data)
-                    self.newlines[index] += data.count("\n")
+                    self.newlines[index] += feeds
         elif kind == 3 and token["data"]:  # StartTag
-            line = tokenizer.stream.position()[0]
+            position = tokenizer.stream.position()
+            line = position[0]
+            if self.others is not None:
+                line += self.others.before(self.others.offset(position))
             for name, value in token["data"].items():
                 if name == "srcdoc" and value:
                     self.values.add_doc(line, value)
                 if value and value not in self.seen:
                     self.seen.add(value)
                     self.values.add(line, value, None)
+
+    def _marked(self, data: str, end: int) -> "tuple[str, int, int]":
+        """`data`, which the tokenizer had read by offset `end`, with a marker before each other line
+        end the page has in it, how many stand before it, and how many are in it."""
+        others = self.others
+        marker = others.marker
+        if marker in data:  # from a reference (`&#1;`): not one of the markers
+            data = data.replace(marker, "\x00")
+        begin = end - len(data)
+        if begin < 0 or not others.markup.startswith(data, begin):
+            return (
+                data,
+                others.before(end),
+                0,
+            )  # a reference: its text is not the page's
+        first, last = others.before(begin), others.before(end)
+        if first == last:
+            return data, first, 0
+        pieces, at = [], begin
+        for offset in others.ends[first:last]:
+            pieces.append(others.markup[at:offset])
+            at = offset
+        pieces.append(others.markup[at:end])
+        return marker.join(pieces), first, last - first
 
     def texts(self) -> "list[str]":
         return ["".join(chars) for chars in self.chars]
@@ -2604,6 +2691,9 @@ def _exact_views(
     views: list[tuple[str, Callable[[str], Any], bool]] = []
     seen: set[str] = set()
     values = _AttributeValues()
+    others = None  # most pages have no line end but line feeds, and html5lib's lines are theirs
+    if _OTHER_LINE_END_RE.search(markup) is not None:
+        others = _OtherLineEnds(markup, deadline)
     try:
         with scanslots.slot(
             scanslots.SMALL_PAGE + 1
@@ -2619,7 +2709,7 @@ def _exact_views(
                         spent += len(markup)
                         if spent > EXACT_INPUT_MAX:
                             raise ScanTooComplex
-                        reader = _TokenViews(seen)
+                        reader = _TokenViews(seen, others)
                         try:
                             tree = htmltree.parse(
                                 markup,
@@ -2648,12 +2738,26 @@ def _exact_views(
                             _post_decode(text_view, deadline)
                             for text_view in reader.texts()
                         ]
-                        for token_view in token_views:
-                            views.append((token_view, csp.Lines, True))
+                        for index, marked in enumerate(token_views):
+                            if others is None or others.marker not in marked:
+                                views.append((marked, csp.Lines, True))
+                                continue
+                            # with the page's other line ends as line feeds, for the lines, and
+                            # without them, as a browser reads the text
+                            full = marked.replace(others.marker, "\n")
+                            token_views[index] = full
+                            views.append((full, csp.Lines, True))
+                            views.append(
+                                _joined(
+                                    full, marked.replace(others.marker, ""), deadline
+                                )
+                            )
                         if dom_order:
                             for token_view, text_view in zip(
                                 token_views, _dom_texts(tree, deadline), strict=True
                             ):
+                                if others is not None:  # as `_TokenViews._marked` does
+                                    text_view = text_view.replace(others.marker, "\x00")
                                 dom_view = _post_decode(text_view, deadline)
                                 # where the tree's text is the tokens' with line feeds left
                                 # out, its lines are the tokens' (a table that fosters moves
@@ -3106,6 +3210,12 @@ _OTHER_LINE_ENDS = (
     "\u2028",
     "\u2029",
 )
+
+
+# The same less the carriage return, which HTML makes a line feed (`_markup_view`): the line ends the
+# raw view has and html5lib does not count (`_OtherLineEnds`).
+_OTHER_LINE_END_RE = re.compile("[" + "".join(_OTHER_LINE_ENDS[1:]) + "]")
+_LINE_FEED_RE = re.compile("\n")
 
 
 def _one_line_ending(text: str, deadline: "_Deadline | None" = None) -> str:
@@ -3625,7 +3735,7 @@ def _joined(
     deadline: "_Deadline | None" = None,
     removed: "list[int] | None" = None,
 ) -> "tuple[str, Callable[[str], Any], bool] | None":
-    """The view for `joined` (`_decode`d, `_TEXT_LF` already put back as a line feed), the reading of
+    """The view for `joined` (`_decode`d, `_TEXT_LF` or the marker chosen for it already put back as a line feed), the reading of
     the page that `full` is with its tags' line feeds left out; None where it is `full`."""
     if joined == full:
         return None
@@ -3704,9 +3814,9 @@ def _views(
     foster = _may_foster(markup, deadline)
     html_pass = _html_pass_needed(markup)
     if foster or html_pass:
-        # the page with its own line feeds as `_TEXT_LF`, for the readings that leave a tag's out
+        # the page with its own line feeds as `marker`, for the readings that leave a tag's out
         raw_text = (
-            raw_view.replace("\n", _TEXT_LF)
+            raw_view.replace("\n", marker)
             if "\n" in raw_view and "<" in raw_view
             else None
         )
@@ -3734,7 +3844,7 @@ def _views(
                     raw_text, markup, None, deadline, scripting=scripting
                 )
                 for full, view in zip(fulls, made, strict=True):
-                    joined = _decode(view, deadline).replace(_TEXT_LF, "\n")
+                    joined = _decode(view, deadline).replace(marker, "\n")
                     other = _joined(full, joined, deadline)
                     if other is not None:
                         yield other
