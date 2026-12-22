@@ -2,23 +2,17 @@
 
 Through the forge API, as yourself (`FORGE_AS=<you> forge tea api …`):
 
-1. `/repos/runcove/artifacts/actions/runs?limit=N&page=1` gives the run's `id`. Always send
+1. `/repos/runcove/ream/actions/runs?limit=N&page=1` gives the run's `id`. Always send
    `page=1`: Forgejo ignores `limit` without it and loads every run, a heavy query on the forge's
    database.
-2. `/repos/runcove/artifacts/actions/runs/<id>/jobs` gives the job's `id`.
-3. `/repos/runcove/artifacts/actions/jobs/<job id>/logs` gives the log.
-
-The paths here name `runcove/artifacts`, the repo's name until the forge renames it to `runcove/ream`.
-Use `runcove/ream` in them if `forge tea api /repos/runcove/ream` answers, and `runcove/artifacts` if it
-says not found. Do not rely on the old name still working after the rename, least of all for the cancel
-below, which is a write.
+2. `/repos/runcove/ream/actions/runs/<id>/jobs` gives the job's `id`.
+3. `/repos/runcove/ream/actions/jobs/<job id>/logs` gives the log.
 
 Grep out only the lines you need. The tests mint throwaway keys, and a log carries their
 `Bearer art_…` lines.
 
 A superseded run still holds the runner. Cancel it before pushing again to the same branch:
-`forge tea api -X POST /repos/<repo>/actions/runs/<id>/cancel`, with `<repo>` the name that test gave
-(`runcove/ream`, or `runcove/artifacts` before the rename).
+`forge tea api -X POST /repos/runcove/ream/actions/runs/<id>/cancel`.
 
 ## Proving the browser tests ran
 

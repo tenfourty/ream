@@ -2,19 +2,17 @@
 # scripts/guards/workflow-runner-guard.sh — refuse a Forgejo or GitHub workflow that could run a job in
 # the PRIVATE staging copy of this repo, or put a public job onto the runners dedicated to it.
 #
-# WHY. The same code lives in the public repo runcove/ream (formerly runcove/artifacts) and in a private
+# WHY. The same code lives in the public repo runcove/ream and in a private
 # copy, runcove-sec/artifacts-sec, which since 13 Dec 2026 is only a read-only staging place where an
 # embargoed fix is pushed as a `sec/` branch to be read (docs/agent/runbooks/embargoed-fix.md); it has no
 # CI and builds nothing. Its runners are still labelled runcove-sec and the private copy still has repo
 # secrets, so no public job may run there or claim that label. The rules below keep it so:
 #
 #   1. every workflow file in .forgejo/workflows (ci.yml and any added later): every job has a job-level
-#      `if:` with `github.repository == 'runcove/artifacts'` as one of its top-level `&&` conjuncts.
-#      While the forge repo is renamed runcove/artifacts -> runcove/ream (FORGE_REPO below) the
-#      conjunct may instead be `github.repository == 'runcove/ream'`, or a parenthesised
-#      disjunction of ONLY such equality tests on those two names (nothing else inside it).
+#      `if:` with `github.repository == 'runcove/ream'` (FORGE_REPO below) as one of its top-level `&&`
+#      conjuncts. No other name passes, and no `||` of names.
 #      The guard keeps every gated job's `if:` in a form that both the server and the runner evaluate
-#      to false outside the named repos, so these jobs do not run in the private staging copy. That holds only
+#      to false outside the named repo, so these jobs do not run in the private staging copy. That holds only
 #      for an `if:` the expression parser can read (an error is not a false), so the whole `if:` is read
 #      with the evaluator's lexer (only space, tab, newline and carriage return are whitespace outside a
 #      string literal; a word is letters, digits and _ - . *) and grammar, and one it cannot parse is refused.
@@ -35,7 +33,7 @@
 #   `&& false`. A job with a `uses:` (a called workflow) is refused: what it runs is not on this page.
 #   2. .github/workflows (absent is fine): the same as rule 1, except that the gate is
 #      `github.repository == 'tenfourty/ream'`, the public GitHub mirror that publish.yml runs on and
-#      that PyPI's trusted publisher is pinned to (gating on runcove/artifacts would stop publishing
+#      that PyPI's trusted publisher is pinned to (gating on runcove/ream would stop publishing
 #      there). No file in it is special, none may name runcove-sec.
 #      Forgejo reads this folder only when .forgejo/workflows does not exist, and a forge setting or
 #      version change could change that; the gate keeps its jobs out of the private copy either way.
@@ -73,11 +71,7 @@
 # Exit codes: 0 ok, 1 refused (naming every file and job), 2 --selftest failed, 3 usage or cannot run.
 set -uo pipefail
 SELF="workflow-runner-guard"
-# The gate of .forgejo/workflows: the names this repo may have on the forge. Two while it is renamed
-# runcove/artifacts -> runcove/ream (step 2 of 9: CI must keep running whichever name the forge holds);
-# back to `runcove/ream` alone when the rename is done. A fixed list, comma-separated: a job's gate may
-# be one equality on one of these, or a parenthesised || of only such equalities.
-FORGE_REPO="runcove/artifacts,runcove/ream"
+FORGE_REPO="runcove/ream"       # the gate of .forgejo/workflows: this repo's one name on the forge
 GITHUB_REPO="tenfourty/ream"    # the gate of .github/workflows: the public GitHub mirror (publish.yml)
 USAGE="usage: $0 [--dir <dir> | --github-dir <dir> | --selftest | --install-uv <bin dir> | --help]"
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && pwd)
@@ -202,7 +196,7 @@ def read_yaml(text):
 PYEOF
 
 # check_dir <dir> [forgejo|github] — prints a refusal per problem and a final count line; rc 0 clean,
-# 1 refused, 3 cannot run (no PyYAML). forgejo (the default): the gate runcove/artifacts (or runcove/ream, FORGE_REPO),
+# 1 refused, 3 cannot run (no PyYAML). forgejo (the default): the gate runcove/ream (FORGE_REPO),
 # the directory must exist and hold a workflow. github: the gate tenfourty/ream, no special file,
 # and a missing directory or one with no workflow is fine.
 check_dir() {
@@ -225,20 +219,18 @@ import yaml
 
 SELF = "workflow-runner-guard"
 KIND = sys.argv[2]  # "forgejo" or "github"
-GATE_REPOS = sys.argv[3].split(",")  # the names a gate may test: one, or the two of a rename
-GATE_REPO = " or ".join(GATE_REPOS)  # for messages
+GATE_REPO = sys.argv[3]  # the one name a gate may test
 SEC_LABEL = "runcove-sec"  # the label of the runners dedicated to the private repo: no public job may name it
 
 
 def is_gate_term(c):
-    """One equality `github.repository == '<an allowed name>'`, exactly (string compare, so a different
-    case or a space inside the quotes is not a name)."""
+    """One equality `github.repository == '<GATE_REPO>'`, exactly (string compare, so a different
+    case or a space inside the quotes is not the name)."""
     return (
         len(c) == 3
         and c[0] == ("w", "github.repository")
         and c[1] == ("op", "==")
-        and c[2][0] == "str"
-        and c[2][1] in GATE_REPOS
+        and c[2] == ("str", GATE_REPO)
     )
 
 problems = []
@@ -446,13 +438,6 @@ def strip_parens(toks):
     return toks
 
 
-def is_gate_disjunction(toks):
-    """Two or more terms joined by ||, every one a plain gate equality on an allowed name (no other
-    term, no nested parentheses)."""
-    parts = split_top(toks, "||")
-    return len(parts) > 1 and all(is_gate_term(p) for p in parts)
-
-
 def conjuncts(toks):
     toks = strip_parens(toks)
     if len(split_top(toks, "||")) > 1:
@@ -490,19 +475,15 @@ def gate_problem(expr):
         check_grammar(toks0)
         toks = strip_parens(toks0)
         if len(split_top(toks, "||")) > 1:
-            # A || at the top is refused, except a whole `if:` that is one parenthesised gate disjunction.
-            if toks != toks0 and is_gate_disjunction(toks):
-                return None
             return "the `if:` has a top-level || (it could be true without the gate)"
         cs = conjuncts(toks)
     except ValueError as e:
         return f"the `if:` could not be read ({e})"
     except RecursionError:
         return "the `if:` could not be read (nested too deep)"
-    ok = [is_gate_term(c) or is_gate_disjunction(c) for c in cs]
+    ok = [is_gate_term(c) for c in cs]
     if not any(ok):
-        more = f" (or the same on {', '.join(GATE_REPOS[1:])}, or a parenthesised || of only such tests)" if len(GATE_REPOS) > 1 else ""
-        return f"the `if:` has no top-level conjunct `github.repository == '{GATE_REPOS[0]}'`{more}"
+        return f"the `if:` has no top-level conjunct `github.repository == '{GATE_REPO}'`"
     if not ok[0]:
         return "the gate is not the first top-level conjunct of the `if:`"
     return None
@@ -559,7 +540,7 @@ def check_file(path, rel):
                 refuse(where, "`runs-on` is an expression, which could name the dedicated runner")
         cond = job.get("if")
         if "if" not in job:
-            refuse(where, f"has no job-level `if:` (the private copy would run it: gate it with `github.repository == '{GATE_REPOS[0]}'`)")
+            refuse(where, f"has no job-level `if:` (the private copy would run it: gate it with `github.repository == '{GATE_REPO}'`)")
         elif not isinstance(cond, str):
             refuse(where, f"`if:` is {cond!r}, not a string: write the gate, then `&& false`")
         else:
@@ -619,7 +600,7 @@ selftest() {
   local fail=0
   tmp=$(mktemp -d) # global, so the EXIT trap still sees it
   trap 'rm -rf "$tmp"' EXIT
-  local G="github.repository == 'runcove/artifacts'"
+  local G="github.repository == 'runcove/ream'"
 
   # pubwf <dir> <file> <raw job line>... — a workflow, one job per argument (j1, j2, ...) whose
   # extra line is the argument verbatim; "-" adds no line.
@@ -661,7 +642,7 @@ selftest() {
   # --- passes ---
   local d=$tmp/p1
   pubwf "$d" ci.yml "if: \"$G\""
-  case_ "a gated public job" 0 "$d" "1 workflow files, 1 jobs (1 gated to runcove/artifacts or runcove/ream, none on runcove-sec)"
+  case_ "a gated public job" 0 "$d" "1 workflow files, 1 jobs (1 gated to runcove/ream, none on runcove-sec)"
   d=$tmp/p2
   pubwf "$d" ci.yml \
     "if: \"$G && !contains(github.event.head_commit.message, '[skip ci]')\"" \
@@ -726,13 +707,15 @@ selftest() {
   case_ "the gate compared to false" 1 "$d" "no top-level conjunct"
   pubwf "$d" ci.yml "if: \"github.repository == 'runcove/artifacts-sec'\""
   case_ "another repo name" 1 "$d" "no top-level conjunct"
-  pubwf "$d" ci.yml "if: \"github.repository == 'Runcove/Artifacts'\""
+  pubwf "$d" ci.yml "if: \"github.repository == 'runcove/ream-sec'\""
+  case_ "another repo name that starts with this one's" 1 "$d" "no top-level conjunct"
+  pubwf "$d" ci.yml "if: \"github.repository == 'Runcove/Ream'\""
   case_ "the gate in another letter case" 1 "$d" "no top-level conjunct"
-  pubwf "$d" ci.yml "if: \"github.repository != 'runcove/artifacts'\""
+  pubwf "$d" ci.yml "if: \"github.repository != 'runcove/ream'\""
   case_ "the gate with !=" 1 "$d" "no top-level conjunct"
   pubwf "$d" ci.yml "if: \"contains(github.event.head_commit.message, '${G//\'/\'\'}')\""
   case_ "the gate text inside a string" 1 "$d" "no top-level conjunct"
-  pubwf "$d" ci.yml "if: \"github.event.repository.full_name == 'runcove/artifacts'\""
+  pubwf "$d" ci.yml "if: \"github.event.repository.full_name == 'runcove/ream'\""
   case_ "a different context for the same name" 1 "$d" "no top-level conjunct"
   pubwf "$d" ci.yml "if: false"
   case_ "if: false (a boolean)" 1 "$d" "not a string"
@@ -746,78 +729,85 @@ selftest() {
   case_ "\${{ }} mixed with other text" 1 "$d" "mixes"
   pubwf "$d" ci.yml "uses: ./.forgejo/workflows/x.yml" "if: \"$G\""
   case_ "a job-level uses" 1 "$d" "job-level \`uses:\`"
-  # --- the two-name gate of the rename (runcove/artifacts and runcove/ream, and only those) ---
-  local A="github.repository == 'runcove/artifacts'" R="github.repository == 'runcove/ream'"
-  d=$tmp/tn_pass
+  # --- one name only: the repo's former name (runcove/artifacts) is no gate, alone or in a || ---
+  local A="github.repository == 'runcove/artifacts'"
+  d=$tmp/on_pass
   pubwf "$d" ci.yml \
-    "if: \"$R\"" \
-    "if: \"($A || $R)\"" \
-    "if: \"($R || $A)\"" \
-    "if: \"($A || $R) && !contains(github.event.head_commit.message, '[skip ci]')\"" \
-    "if: \"($A || $R) && github.ref == 'refs/heads/main' && false\"" \
-    "if: \"$R && github.ref == 'refs/heads/main'\"" \
-    "if: \"(  $A  ||  $R  )\"" \
-    "if: \"\${{ ($A || $R) && always() }}\"" \
-    "if: \"$A && true\""
-  case_ "the single new name, the two-name disjunction in several positions, the old single name" 0 "$d" "9 jobs"
-  d=$tmp/tn_r
-  local one n=0
+    "if: \"$G\"" \
+    "if: \"(  $G  )\"" \
+    "if: \"($G) && github.ref == 'refs/heads/main' && false\"" \
+    "if: \"\${{ ($G) && always() }}\""
+  case_ "one name: the gate alone and in several positions" 0 "$d" "4 jobs"
+  d=$tmp/on_r
+  local one
+  # an `if:` that is a || as a whole, whatever its terms are
   for one in \
-    "($A || true)" \
-    "($A || $R || true)" \
-    "($A || 'x')" \
-    "($A || github.repository == 'evil/x')" \
-    "($A || github.repository == 'runcove/artifacts-sec')" \
-    "($A || github.repository != 'runcove/ream')" \
-    "($A || github.repository == 'runcove/Ream')" \
-    "($A || github.repository == 'RUNCOVE/ream')" \
-    "($A || github.repository == ' runcove/ream')" \
-    "($A || github.repository == 'runcove/ream ')" \
-    "($A || github.repository == 'runcove/ream/')" \
-    "($A || GitHub.Repository == 'runcove/ream')" \
-    "($A || github.event.repository.full_name == 'runcove/ream')" \
-    "($A || ($R))" \
-    "($A || !($R))" \
-    "($A || $R && false)" \
-    "($A || github.ref == 'refs/heads/main')" \
-    "($A || $R) || true" \
-    "true || ($A || $R)" \
-    "$A || $R" \
-    "(github.ref == 'refs/heads/main' || $A || $R)" \
-    "(x && $A || true)" \
-    "($A && x || true) && y" \
-    "($A && x || $R) && y" \
-    "!($A || $R)" \
-    "($A || $R) == false" \
-    "$A != true" \
-    "github.repository == 'runcove/Ream'" \
-    "github.repository == 'runcove/ream '" \
-    "github.repository != 'runcove/ream'" \
-    "github.repository == 'runcove/rea'"; do
-    n=$((n + 1))
+    "($A || $G)" \
+    "($G || $A)" \
+    "(  $A  ||  $G  )" \
+    "\${{ ($A || $G) }}" \
+    "$A || $G" \
+    "($G || $G)" \
+    "($G || true)" \
+    "($G || $A || true)" \
+    "($G || 'x')" \
+    "($G || github.repository == 'evil/x')" \
+    "($G || github.repository == 'runcove/artifacts-sec')" \
+    "($G || github.repository != 'runcove/ream')" \
+    "($G || github.repository == 'runcove/Ream')" \
+    "($G || github.event.repository.full_name == 'runcove/ream')" \
+    "($G || ($G))" \
+    "($G || !($G))" \
+    "($G || $G && false)" \
+    "($G || github.ref == 'refs/heads/main')" \
+    "($G) || true" \
+    "true || ($G)" \
+    "($A || $G) || true" \
+    "(github.ref == 'refs/heads/main' || $A || $G)" \
+    "(x && $G || true)"; do
     pubwf "$d" ci.yml "if: \"$one\""
-    case_ "the two-name gate: refuse [$one]" 1 "$d" "REFUSED"
+    case_ "one name: refuse the || [$one]" 1 "$d" "top-level ||"
   done
-  pubwf "$d" ci.yml "if: \"($A || true)\""
-  case_ "the two-name gate: (gate || true) names the cause" 1 "$d" "top-level ||"
-  pubwf "$d" ci.yml "if: \"(github.ref == 'refs/heads/main' || $R) && true\""
-  case_ "the two-name gate: a disjunction with another term is no gate" 1 "$d" "no top-level conjunct \`github.repository == 'runcove/artifacts'\`"
-  pubwf "$d" ci.yml "if: \"($A || $R) && true\"" "if: \"($A || x)\""
-  case_ "the two-name gate: one good job does not excuse a bad one" 1 "$d" "j2"
-  pubwf "$d" ci.yml "if: \"github.ref == 'refs/heads/main' && ($A || $R)\""
-  case_ "the two-name gate: a disjunction gate that is not the first conjunct" 1 "$d" "not the first"
-  pubwf "$d" ci.yml "if: \"fromJSON('x') && $R\""
-  case_ "the two-name gate: the new name that is not the first conjunct" 1 "$d" "not the first"
-  # a Forgejo directory holding the two-name form still refuses a job on the dedicated label
-  d=$tmp/tn_sec
-  pubwf "$d" ci.yml "runs-on: runcove-sec" "if: \"($A || $R)\""
-  case_ "the two-name gate: a public job on runcove-sec is still refused" 1 "$d" "REFUSED"
-  # the GitHub mirror's gate is not widened: the forge's names do not pass there
-  d=$tmp/tn_gh
-  pubwf "$d" publish.yml "if: \"($R || $A)\""
-  gcase_ "the two forge names are no gate in .github/workflows" 1 "$d" "REFUSED"
-  pubwf "$d" publish.yml "if: \"($H || $R)\""
-  gcase_ "the mirror gate or a forge name is no gate in .github/workflows" 1 "$d" "REFUSED"
+  # no top-level conjunct is the gate: the former name, a || group, or a near miss of the name
+  for one in \
+    "$A" \
+    "($A)" \
+    "$A && true" \
+    "\${{ $A && always() }}" \
+    "($A || $G) && !contains(github.event.head_commit.message, '[skip ci]')" \
+    "($G || $A) && true" \
+    "($G || $G) && true" \
+    "\${{ ($A || $G) && always() }}" \
+    "github.ref == 'refs/heads/main' && ($A || $G)" \
+    "(github.ref == 'refs/heads/main' || $G) && true" \
+    "($G && x || true) && y" \
+    "($G && x || $A) && y" \
+    "!($G)" \
+    "!($A || $G)" \
+    "($G) == false" \
+    "$G != true" \
+    "github.repository == 'runcove/Ream'" \
+    "github.repository == 'RUNCOVE/ream'" \
+    "github.repository == ' runcove/ream'" \
+    "github.repository == 'runcove/ream '" \
+    "github.repository == 'runcove/ream/'" \
+    "github.repository == 'runcove/rea'" \
+    "github.repository == 'runcove/artifacts,runcove/ream'" \
+    "github.repository != 'runcove/ream'" \
+    "GitHub.Repository == 'runcove/ream'"; do
+    pubwf "$d" ci.yml "if: \"$one\""
+    case_ "one name: no gate in [$one]" 1 "$d" "no top-level conjunct \`$G\`"
+  done
+  pubwf "$d" ci.yml "if: \"$G && true\"" "if: \"$A && true\""
+  case_ "one name: one good job does not excuse one on the former name" 1 "$d" "ci.yml job j2: the \`if:\` has no top-level conjunct"
+  pubwf "$d" ci.yml "if: \"$A && $G\""
+  case_ "one name: the gate after the former name is not the first conjunct" 1 "$d" "not the first"
+  # the GitHub mirror's gate is not widened: the forge's name does not pass there
+  d=$tmp/on_gh
+  pubwf "$d" publish.yml "if: \"($G || $A)\""
+  gcase_ "the forge names in a || are no gate in .github/workflows" 1 "$d" "top-level ||"
+  pubwf "$d" publish.yml "if: \"($H || $G)\""
+  gcase_ "the mirror gate or the forge's is no gate in .github/workflows" 1 "$d" "top-level ||"
 
   # --- the three `if:` forms the expression evaluator reads differently from this reader ---
   # (1) a bracket outside a string literal
@@ -1083,7 +1073,7 @@ selftest() {
   # the two directories hold different gates: the mirror's name does not pass in .forgejo/workflows
   d=$tmp/g_x
   pubwf "$d" ci.yml "if: \"$H\""
-  case_ "the mirror's gate in a Forgejo workflow" 1 "$d" "no top-level conjunct \`github.repository == 'runcove/artifacts'\`"
+  case_ "the mirror's gate in a Forgejo workflow" 1 "$d" "no top-level conjunct \`github.repository == 'runcove/ream'\`"
   # --- refusals: explicit YAML tags and mapping keys that are not strings ---
   # Workflow files may not use explicit YAML tags (on a key or a value) or non-string mapping keys.
   # The base64 words below are built here from plain key names, so no opaque blob is pasted.

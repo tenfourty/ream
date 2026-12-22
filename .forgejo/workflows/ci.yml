@@ -63,7 +63,7 @@ jobs:
   prior-pass:
     runs-on: docker-light
     timeout-minutes: 5
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]')"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]')"
     outputs:
       skip: ${{ steps.ask.outputs.skip }}
     steps:
@@ -103,7 +103,7 @@ jobs:
     # Public repo only, named: the private staging copy (runcove-sec/artifacts-sec) has no CI and never runs this file, and
     # scripts/guards/workflow-runner-guard.sh refuses a job that does not carry this gate first.
     needs: prior-pass
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     # Three parallel jobs (run 1606: one serial job took 9m51, 8 of them two guard selftests). Each
     # selftest runs in exactly one part, none is skipped: `run-selftests.sh --check-parts` (in `rest`)
     # fails if a check is in no part or two, and the gate `test` needs all three.
@@ -186,7 +186,7 @@ jobs:
         password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 20
     needs: prior-pass
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     env:
       REAM_BROWSER: /nonexistent/browser
     steps:
@@ -214,7 +214,7 @@ jobs:
         password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 30
     needs: prior-pass
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     strategy:
       fail-fast: false
       matrix:
@@ -282,7 +282,7 @@ jobs:
         password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 45
     needs: prior-pass
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     strategy:
       fail-fast: false
       matrix:
@@ -349,7 +349,7 @@ jobs:
         password: ${{ secrets.REAM_CI_REGISTRY_READ_TOKEN }}
     timeout-minutes: 45
     needs: prior-pass
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     strategy:
       fail-fast: false
       matrix:
@@ -404,7 +404,7 @@ jobs:
     # a slow runner (the whole step took 68 min on one on 8 Dec 2026, main run #1591).
     timeout-minutes: 45
     needs: prior-pass
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && needs.prior-pass.outputs.skip != 'true'"
     strategy:
       fail-fast: false
       matrix:
@@ -453,7 +453,7 @@ jobs:
     needs: [prior-pass, lint, smoke]
     runs-on: docker-light
     timeout-minutes: 5
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && always()"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && always()"
     steps:
       - name: lint and smoke passed, or a ci/ run already passed this tree
         env:
@@ -476,7 +476,7 @@ jobs:
     # The `rollup` lane (homelab, 9 Dec): a small alpine shell, no checkout, no secrets; this job only reads `needs`.
     runs-on: rollup
     timeout-minutes: 5
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && !contains(github.event.head_commit.message, '[skip ci]') && always()"
+    if: "github.repository == 'runcove/ream' && !contains(github.event.head_commit.message, '[skip ci]') && always()"
     steps:
       # Two ways to be green, and nothing else is: `prior-pass` said `true` (a ci/ run already passed this
       # exact tree: the test jobs were skipped, all of them, and only `true` from a job that itself
@@ -513,7 +513,7 @@ jobs:
     timeout-minutes: 30
     # Only the public repo publishes here (named, not "anything but the sec repo"): a copy of this
     # file in any other repo, the private embargo repo first, never pushes to this registry.
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
+    if: "github.repository == 'runcove/ream' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
     services:
       dind:
         image: docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
@@ -891,7 +891,7 @@ jobs:
     # OFF: production now pins from ream-homelab (9 Nov 2026), whose pin job opens the deployment's pin
     # PR, and the deployment's lander no longer accepts this repo as a source; `core-lock` below is the
     # only path on main. To roll back see docs/agent/runbooks/image-from-ream-homelab.md.
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && false"
+    if: "github.repository == 'runcove/ream' && false"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -918,7 +918,7 @@ jobs:
     needs: [fast-gate, image]
     runs-on: deploy-docker
     timeout-minutes: 10
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && needs.image.outputs.core_ref != ''"
+    if: "github.repository == 'runcove/ream' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && needs.image.outputs.core_ref != ''"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -944,7 +944,7 @@ jobs:
   ci-image:
     runs-on: deploy-docker
     timeout-minutes: 30
-    if: "(github.repository == 'runcove/artifacts' || github.repository == 'runcove/ream') && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
+    if: "github.repository == 'runcove/ream' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
     services:
       dind:
         image: docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
