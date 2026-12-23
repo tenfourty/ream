@@ -26,6 +26,8 @@ jobs:
   build:
     if: github.repository == 'tenfourty/ream'
     runs-on: ubuntu-latest
+    env:
+      PYTHONSAFEPATH: "1" # Python tools import from their own install, not from the checkout; -I alone does not reach pip under build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,8 +37,8 @@ jobs:
           python-version: "3.12"
       - name: build the sdist and wheel
         run: |
-          python -m pip install --upgrade build
-          python -m build
+          python -I -m pip install --upgrade build
+          python -I -m build
           ls dist
           # Only ream-artifacts goes to PyPI (`ream` there is someone else's package).
           for f in dist/*; do
