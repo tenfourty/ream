@@ -16,7 +16,7 @@ failures and their settings. For a contributor nothing changes: land on `main` a
 3. It then opens or updates the one pull request on `runcove/ream-homelab` (`core: lock <sha12>`, branch
    `core-lock/next`) that moves `core.lock` and `renderer.lock` to those images, set to merge when that repo's
    checks succeed. ream-homelab's CI runs the combined suite against the new core and refuses a malformed lock,
-   or two locks with the same digest. Green, it merges by itself. Red, it stays open for this office.
+   or two locks with the same digest. Green, it merges by itself. Red, it stays open for whoever landed the core change.
 4. The deployed image (core plus ream-homelab's plug-ins) is built and published from `ream-release` too, as a
    `main-<stamp>-<sha12>` pair (the app image and, when `renderer.lock`'s tag equals `core.lock`'s, the renderer
    image) in the private `ream-deploy` org. Homelab's lander deploys only a complete pair: it commits the image
