@@ -9,9 +9,9 @@ their failures and their settings. For a contributor nothing changes: land on `m
    on the commit, to be fixed forward, and does not hold publishing. Publishing finds the job by its name and
    reads main's own run, so do not rename `fast-gate` or `ci.yml`.
 2. `ream-build` builds two images from the commit's Dockerfile, and `ream-release` publishes them. `--target full` (its last stage, the image with
-   the browser) is published as `runcove/artifacts:<sha12>` and, under the same digest, as
-   `runcove/artifacts-renderer:<sha12>`; `--target app` (no browser) as `runcove/artifacts-core:<sha12>`. Each
-   also has its Ream name with the same digest: `runcove/ream`, `runcove/ream-renderer` and `runcove/ream-core`.
+   the browser) is published as `ream-deploy/artifacts:<sha12>` and, under the same digest, as
+   `ream-deploy/artifacts-renderer:<sha12>`; `--target app` (no browser) as `ream-deploy/artifacts-core:<sha12>`.
+   Images from before that date are in `runcove`, under the same names.
    The core and renderer digests always differ: the deployed service has no browser, and the renderer needs one.
 3. `ream-release` then opens or updates the one pull request on `runcove/ream-homelab` (`core: lock <sha12>`, branch
    `core-lock/next`) that moves `core.lock` and `renderer.lock` to those images, set to merge when that repo's

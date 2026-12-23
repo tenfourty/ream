@@ -211,7 +211,7 @@ that a request needs answers 503 with `Retry-After`. The secret scan also has a 
 The image sets `MALLOC_ARENA_MAX=2` (Dockerfile, `base` stage): glibc gives each worker thread its own malloc arena and never returns it, and the threads that scan large pages held 638 MB in 21 arenas of one idle process.
 `REAM_RENDERER_URL` (also `ARTIFACTS_RENDERER_URL`; unset: nothing changes, the browser runs in the
 service's own process as on a fresh install, in an image that has one: `full`, a plain `docker build .`) names a renderer running as its own process or pod, for resource
-isolation: `python -m ream.renderd --port 8091`, from a `full` image (`runcove/artifacts-renderer`; the deployed service's
+isolation: `python -m ream.renderd --port 8091`, from a `full` image (`ream-deploy/artifacts-renderer`; the deployed service's
 `app` image has no browser, so renderd cannot run from it). It must be `http://host:port` with an explicit port and
 nothing else (no path, query, fragment or credentials), on a host other than the gallery's, `REAM_API_HOST` and
 `REAM_FORMER_HOST`, or start-up refuses. Set, `thumbs.render_report` sends the stamped page there through
@@ -294,9 +294,8 @@ unattributed until its next real change -- an identical republish mints no versi
 
 **A push to `main` is published and deployed by itself; this repo only tests** (since 23 Dec 2026,
 `docs/decisions.md`). Once `fast-gate` (`lint` and the smoke set) is green on a `main` commit, `runcove/ream-build`
-builds it and `runcove-release/ream-release` publishes its `app` image (no browser, `runcove/artifacts-core:<sha12>`) and its `full` image (`runcove/artifacts:<sha12>` and
-`runcove/artifacts-renderer:<sha12>`), each also under its Ream name with the same digest (`ream-core`, `ream`,
-`ream-renderer`), and moves `core.lock` and `renderer.lock` in `runcove/ream-homelab` by a pull request that merges when
+builds it and `runcove-release/ream-release` publishes its `app` image (no browser, `ream-deploy/artifacts-core:<sha12>`) and its `full` image (`ream-deploy/artifacts:<sha12>` and
+`ream-deploy/artifacts-renderer:<sha12>`, one digest), and moves `core.lock` and `renderer.lock` in `runcove/ream-homelab` by a pull request that merges when
 that repo's checks pass. The deployed image is built from there and homelab's lander puts it into production. The core and
 renderer digests always differ, and a lock pair with one digest is refused. Do not rename `ci.yml` or its `fast-gate`: they are
 looked up by name. `scripts/guards/workflow-runner-guard.sh` refuses a job here that asks for the deploy builder or for any

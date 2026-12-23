@@ -64,9 +64,9 @@ answers 404, which the app reads as "renderer unavailable" (a 503 to the agent o
 
 ## What a deployment adds
 
-1. **A Deployment** of one replica, running its own pinned `runcove/artifacts-renderer:<sha12>`: the
+1. **A Deployment** of one replica, running its own pinned `ream-deploy/artifacts-renderer:<sha12>`: the
    Dockerfile's `full` target, the one with the browser. Since 22 Nov 2026 (step 3 of the browser-free
-   service image) the service's own image, `runcove/artifacts-core:<sha12>`, is the `app` target and has
+   service image) the service's own image, `ream-deploy/artifacts-core:<sha12>`, is the `app` target and has
    no browser, so **the two images differ by digest and the renderer must never be the app image**: a
    renderer pod on it has no browser and cannot render. Publishing refuses a core digest equal to the
    renderer's (the full image's), and ream-homelab's CI refuses a `renderer.lock` digest equal to `core.lock`'s.
@@ -136,5 +136,5 @@ image) is not affected.
 browser) plus ream-homelab's plug-ins layer, so unsetting the variable there leaves it with no renderer and
 no browser. Going back to a browser in the service would need a core lock on a full-target core, and CI no
 longer builds one (the core is the `app` target). Until one exists, keep the renderer pod. Never pin a plain
-`runcove/artifacts:<sha12>` or `artifacts-renderer` image as the service: either would deploy a core without
+`ream-deploy/artifacts:<sha12>` or `artifacts-renderer` image as the service: either would deploy a core without
 ream-homelab's plug-ins.

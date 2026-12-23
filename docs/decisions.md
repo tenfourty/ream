@@ -2320,7 +2320,7 @@ moved to two repositories of their own, one that builds and one that publishes (
 setting its test jobs need and off the deploy builder.
 
 **Why the route stays the same for a contributor:** a change still lands on `main`, and a main commit is still published
-once its `fast-gate` is green, under the same image names, with nothing to ask for or start by hand. Only where
+once its `fast-gate` is green, under the same image names in an owner of their own (`ream-deploy`), with nothing to ask for or start by hand. Only where
 the publishing steps run has changed.
 
 **Not chosen:** keeping the publishing jobs here beside the tests. Testing a change and publishing it are separate
