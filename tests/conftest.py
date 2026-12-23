@@ -25,11 +25,14 @@ its own SQL is Postgres's) is skipped. CI runs the suite both ways.
 """
 
 import contextlib
+import ipaddress
 import json
 import os
 import re
 import shutil
 import signal
+import socket
+import sys
 import tempfile
 import threading
 import time
@@ -46,7 +49,7 @@ import psutil
 import psycopg
 import pytest
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from ream import db as _dbmod
 from ream import events
@@ -79,6 +82,114 @@ os.environ["REAM_HOST_LABEL"] = "BABA"
 os.environ["REAM_PROXY_NOTES_FILE"] = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "fixtures", "house_proxy_notes.txt"
 )
+
+
+# --- no test reaches a real host ----------------------------------------------------------
+#
+# One test once called the live service on every CI run, and passed: the code it drove logs a
+# failed call and carries on. So the whole suite, collection included, may connect only to
+# this machine (loopback and unix sockets).
+#
+# An audit hook, because Python raises these events inside the socket module itself: urllib,
+# http.client, httpx, asyncio and uvicorn all pass here, and a test that patches
+# `socket.getaddrinfo` or `socket.socket.connect` cannot switch it off.
+#
+# NOT covered: what does its networking outside this Python. libpq (psycopg) connects in C, so
+# the database of PG_TEST_DSN needs only its name let through below. A child process has no
+# hook: the ones the tests start are node on local scripts, git on local repositories, uv with
+# --no-index, a headless browser, renderd, and our own Python on fixed code; several run with
+# `-I` or an environment of their own, so there is no one place to install it in them all.
+
+
+class RealHostRefused(RuntimeError):
+    """Not an OSError on purpose: code that handles "the network is down" must not handle this."""
+
+
+_REFUSED: list[str] = []  # what the guard refused, for `_refuse_real_hosts` to report
+
+
+def _is_this_machine(host: str | None) -> bool:
+    if host in (None, "", "localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return False
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
+def _is_ip_address(host: str | None) -> bool:
+    try:
+        ipaddress.ip_address((host or "").split("%")[0])
+    except ValueError:
+        return False
+    return True
+
+
+def _database_hosts() -> set[str]:
+    """The host names in PG_TEST_DSN: psycopg looks them up in Python, then libpq connects."""
+    dsn = os.environ.get("PG_TEST_DSN")
+    return set(str(conninfo_to_dict(dsn).get("host", "")).split(",")) if dsn else set()
+
+
+_DATABASE_HOSTS = _database_hosts()
+
+
+def _network_guard(event: str, args: tuple) -> None:
+    if not event.startswith("socket."):
+        return
+    if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
+        sock, address = args
+        if sock.family not in (socket.AF_INET, socket.AF_INET6) or address is None:
+            return
+        host, what = address[0], "connection"
+    elif event in ("socket.getaddrinfo", "socket.gethostbyname"):
+        host, what = args[0], "name lookup"
+    elif event == "socket.gethostbyaddr":
+        host, what = args[0], "reverse lookup"
+    elif event == "socket.getnameinfo":
+        host, what = args[0][0], "reverse lookup"
+    else:
+        return
+    if isinstance(host, (bytes, bytearray)):
+        host = host.decode("ascii", "replace")
+    # Looking up a numeric address sends nothing; connecting to it is refused.
+    if what == "name lookup" and (_is_ip_address(host) or host in _DATABASE_HOSTS):
+        return
+    if _is_this_machine(host):
+        return
+    message = (
+        f"a test tried to reach a real host: {what} for {host!r} refused, nothing was sent"
+        f" ({os.environ.get('PYTEST_CURRENT_TEST', 'outside any test')},"
+        f" thread {threading.current_thread().name}). Use the `live` server, a loopback"
+        " address, or a stub."
+    )
+    _REFUSED.append(message)
+    raise RealHostRefused(message)
+
+
+sys.addaudithook(_network_guard)
+
+
+def fail_if_refused(refused: list[str]) -> None:
+    if refused:
+        pytest.fail("\n".join(refused), pytrace=False)
+
+
+@pytest.fixture()
+def real_hosts_refused() -> list[str]:
+    """What the guard has refused in this test. Only the guard's own tests empty it."""
+    return _REFUSED
+
+
+@pytest.fixture(autouse=True)
+def _refuse_real_hosts():
+    """Fail a test that tried, even when the code under test swallowed the refusal. The first
+    autouse fixture here, so it reports after the others have stopped their servers."""
+    yield
+    refused = list(_REFUSED)
+    _REFUSED.clear()
+    fail_if_refused(refused)
 
 
 def _share_fastapi_type_adapters() -> None:
