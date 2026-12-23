@@ -682,8 +682,9 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 21 Dec 2026 for the journal route moving to `GET /pages/<id>/db-changes` (so `/db/changes` is a collection again); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 5 (writes from the page: a sentence or two in each naming set, update, delete and add); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for data sets (live pages: a paragraph in each on `ream data`, `PUT /pages/<id>/datasets/<name>`, MCP `replace_dataset` and `get_dataset`, and the tool lists); agent.json and the help digests did not move.
+# agents.txt re-taken on 23 Dec 2026 for answers read over MCP (runcove-5t3oj.160.21: one sentence after the ack line says that read acknowledges, and a form's still needs `ream ack`); skill.md, agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "7f8216acfec65b8698844ab161ec0d3e28ad997f287cf6299bfdc4b1a3622f6d",
+    "agents.txt": "f0da752370564236d552eb531ceff3999fb16b99e3cbf3e87e2e47b933b9a8e9",
     "skill.md": "0e962bb02849f1c0e8f11c347191850d040798ae392fdbc34ef7cabddacd7529",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
