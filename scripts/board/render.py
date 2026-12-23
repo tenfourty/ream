@@ -44,7 +44,7 @@ BEADS_REPO = os.environ.get("BOARD_BEADS_REPO", str(Path.home() / "repos" / "run
 GALLERY = (
     os.environ.get("REAM_GALLERY")
     or os.environ.get("ARTIFACTS_GALLERY")
-    or "https://artifacts.tenfourty.site"
+    or "https://ream.tenfourty.site"
 )
 PARIS = ZoneInfo("Europe/Paris")
 

@@ -362,7 +362,7 @@ def test_publish_db_misuse_exits_2(live, key_file, tmp_path, capsys):
 def test_the_verb_is_registered_and_the_level_is_23():
     assert cli._OTHER["db"] == ("ream.client", "db_run")
     assert "db  " in cli._help()
-    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 24
+    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 25
     entry = next(e for e in news.NEWS if e[0] == "2026-12-21a")
     assert "ream db" in entry[1]
 

@@ -61,7 +61,9 @@ MAIN_PORT = 8000
 # kept here so the many agents on several machines that run the tools with no variable set
 # keep working (core-and-plugins design, slice 2). It moves into the house plug-in's client
 # hook in slice 7, and the tools then have no default endpoint.
-HOUSE_DEFAULT_API = "https://artifacts.tenfourty.site/api/v1"
+# Ream's own name since 23 Dec 2026: the old one, artifacts.tenfourty.site, answers for good, but
+# a machine that shares it in the house DNS made every call wait 30 seconds.
+HOUSE_DEFAULT_API = "https://ream.tenfourty.site/api/v1"
 
 # The owner the command-line tools name in their own `--help` and news when the machine has
 # no `REAM_OWNER_*` variables, which is nearly every agent's machine. OUR house's, kept

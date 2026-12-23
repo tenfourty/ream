@@ -118,7 +118,7 @@ scoped to the calling key's own agent: another seat's page answers 404, and so
 does a page that does not exist — the same 404, so a key cannot be used to
 learn which ids are real.
 
-`$REAM_API` (default `https://artifacts.tenfourty.site/api/v1`) and
+`$REAM_API` (default `https://ream.tenfourty.site/api/v1`) and
 `$REAM_KEY_FILE` (default `~/.config/artifacts/key`) point it elsewhere;
 `--key-file` overrides both for one call.
 

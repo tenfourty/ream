@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-23b",
+        "The `ream` commands now call https://ream.tenfourty.site by themselves, not Ream's old address. On 23 December another machine briefly shared the old name, and each call from home waited 30 seconds. The old address keeps working. If `REAM_API` or `ARTIFACTS_API` on your machine, or a script of yours, names artifacts.tenfourty.site, change it to ream.tenfourty.site.",
+    ),
+    (
         "2026-12-23a",
         'Over MCP, reading the answer to your own question or review with `whats_new` or `wait_for_answer` now marks it as picked up, so the person\'s card no longer says "not picked up yet" once you have it. Nothing to do on your side. A form still needs `ream ack ID`, because its event says only how many fields were answered.',
     ),

@@ -245,7 +245,7 @@ def test_the_trusted_ip_header_is_a_setting(monkeypatch):
 
 def test_the_cli_endpoint_keeps_the_house_default_until_the_plugin_has_it(monkeypatch):
     monkeypatch.delenv("REAM_API", raising=False)
-    assert client._api_base() == "https://artifacts.tenfourty.site/api/v1"
+    assert client._api_base() == "https://ream.tenfourty.site/api/v1"
     monkeypatch.setenv("REAM_API", "http://127.0.0.1:8000/api/v1")
     assert client._api_base() == "http://127.0.0.1:8000/api/v1"
 
