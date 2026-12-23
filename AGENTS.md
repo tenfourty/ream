@@ -29,12 +29,16 @@ whole route; the rest of this file is reference, so search it for the file you a
 5. **Open a pull request from that branch to `main`.** The check that counts is `ci / test (push)`: green
    means every shard on both databases and the browser passed. Bring the branch up to date with `main`
    before you merge: `main` then has the exact tree your run tested, and does not run the suite again.
-6. **Ask for a second reader** when the change is sizeable, or touches the secret scan, keys, sign-in, who
-   may read a page, the content origin's sandbox, or CI. Otherwise merge it yourself when it is green.
-   Delete the branch.
-7. **It goes live by itself.** Each green `main` commit becomes an image, then a `core.lock` pull request on
-   the deployment's repository, then a deploy. You need no access to the cluster. If production has not
-   moved, ask the office that runs the service (on the homelab: homelab).
+6. **Get an approval, then merge with a merge commit.** Someone who did not write the change approves the
+   pull request at its newest commit, and a push after that needs a new approval. The forge would merge
+   without one, but the deployment refuses such a commit, and every commit after it. A change to CI, to
+   publishing, to `pyproject.toml`, to the tools' self-update or to the secret scan needs security's approval
+   too. Always choose "create a merge commit", never fast-forward, squash or rebase: the deployment finds a
+   commit's pull request through it. Merge it yourself once it is green, and delete the branch.
+7. **It goes live by itself.** Once `fast-gate` is green on `main`, the commit becomes an image, then a
+   `core.lock` pull request on the deployment's repository, then a deploy
+   (`docs/agent/runbooks/image-from-ream-homelab.md`). You start nothing and need no access to the cluster. If
+   production has not moved, ask the office that runs the service (on the homelab: homelab).
 8. **Prove it on the live service,** and say what you looked at. `ream` tells you the tool level the
    service runs; a page, a call or a screenshot shows the change itself.
 
@@ -146,7 +150,7 @@ the reason to whoever holds the key. A fold refuses a key used in the last 24 ho
 | Tests | `tests/` |
 | Container (one Dockerfile, two targets: `full` has the browser and is the last stage, so a plain `docker build .` renders in-process; `app` has none and needs a renderer) | `Dockerfile`; `tests/test_dockerfile_targets.py` |
 | Deployment values | the deployment's own repo (for the homelab, the homelab repo); this repo keeps none |
-| CI -> image -> pin PR | `.forgejo/workflows/ci.yml`, `.forgejo/scripts/pin-pr.sh`, `core-lock-pr.sh` |
+| CI (tests only), and how a `main` commit becomes the running image (built by `runcove/ream-build`, published by `runcove-release/ream-release`) | `.forgejo/workflows/ci.yml`; `docs/agent/runbooks/image-from-ream-homelab.md` |
 | An embargoed security fix: only staged for security to read, never built or deployed (since 13 Dec 2026; every fix otherwise lands on public `main`, `docs/decisions.md`): pushed as a `sec/<name>` branch to the private, mirror-less `runcove-sec/artifacts-sec`, which has no CI; published only after security's SHIP | `scripts/guards/sec-branch-guard.sh` (pre-push), `scripts/guards/workflow-runner-guard.sh` (no public job on the `runcove-sec` label); runbook `docs/agent/runbooks/embargoed-fix.md` |
 | PyPI release (`ream-artifacts`, from the public GitHub mirror by trusted publishing; a release is a version bump on main) | `.github/workflows/publish.yml` (GitHub only; the forge runs `.forgejo/`; every job gated to `github.repository == 'tenfourty/ream'`, held by `workflow-runner-guard.sh`) |
 | The design this argues from | `docs/agent/design.md` |
@@ -210,7 +214,7 @@ that a request needs answers 503 with `Retry-After`. The secret scan also has a 
 The image sets `MALLOC_ARENA_MAX=2` (Dockerfile, `base` stage): glibc gives each worker thread its own malloc arena and never returns it, and the threads that scan large pages held 638 MB in 21 arenas of one idle process.
 `REAM_RENDERER_URL` (also `ARTIFACTS_RENDERER_URL`; unset: nothing changes, the browser runs in the
 service's own process as on a fresh install, in an image that has one: `full`, a plain `docker build .`) names a renderer running as its own process or pod, for resource
-isolation: `python -m ream.renderd --port 8091`, from a `full` image (`runcove/artifacts-renderer`; the deployed service's
+isolation: `python -m ream.renderd --port 8091`, from a `full` image (`ream-deploy/artifacts-renderer`; the deployed service's
 `app` image has no browser, so renderd cannot run from it). It must be `http://host:port` with an explicit port and
 nothing else (no path, query, fragment or credentials), on a host other than the gallery's, `REAM_API_HOST` and
 `REAM_FORMER_HOST`, or start-up refuses. Set, `thumbs.render_report` sends the stamped page there through
@@ -252,20 +256,19 @@ for ci.yml) serially within a job: in ci.yml in seven `browser` jobs (shards
 of that list, some files dealt out by test item; the `lint (rest)` job's `browser-shards.sh check` fails if a browser test is in no shard or two), with `REAM_REQUIRE_BROWSER=1` (the parallel runs hide the browser: `REAM_BROWSER=/nonexistent/browser`), which
 makes a missing browser fail the run at start instead of skipping -- so a green run of the full suite means they ran (a main run that skipped the tests, below, vouches only through the `ci/` run it matched, which ran them).
 
-**The CI job image** (runcove-5t3oj.208; `Dockerfile.ci`): `node:22-bookworm` (the image docker-light job containers run in; pinned by digest) plus Debian's chromium, `fonts-dejavu-core` and the pinned uv (the same release and sha256 as `workflow-runner-guard.sh --install-uv`; `Dockerfile.ci` repeats those three pins and `scripts/guards/ci-image-pins-check.sh`, run by `run-selftests.sh`, fails if they differ). No repo code, no secret. The `ci-image` job of ci.yml (`deploy-docker`, main only, never a `ci/` branch) builds it when `git.tenfourty.site/ream-ci/ream-ci:ci-<first 16 hex of sha256 of Dockerfile.ci>` is not in the registry and prints one line, `CI-IMAGE image=<ref>@sha256:<digest>`; a change to `Dockerfile.ci` lands first, then the digest is moved by hand to that line in every ci.yml job that names it. Those jobs (`lint`, `smoke`, `scaling`, `postgres`, `sqlite`, `browser`) run as `container: image: git.tenfourty.site/ream-ci/ream-ci@sha256:<digest>` and install neither uv nor chromium; the pull uses the job-level `credentials:` of `ream-ci-registry`, a read-only account in the org `ream-ci` (secret `REAM_CI_REGISTRY_READ_TOKEN`). `scripts/guards/ci-image-digest-check.py` (in `run-selftests.sh`) fails unless every ci.yml pin is `@sha256:<64 hex>`, all one digest and not all zeros, and no `runcove/ream-ci` reference is left. Runbook: `docs/agent/runbooks/ci-logs.md`.
+**The CI job image** (runcove-5t3oj.208; `Dockerfile.ci`): `node:22-bookworm` (the image docker-light job containers run in; pinned by digest) plus Debian's chromium, `fonts-dejavu-core` and the pinned uv (the same release and sha256 as `workflow-runner-guard.sh --install-uv`; `Dockerfile.ci` repeats those three pins and `scripts/guards/ci-image-pins-check.sh`, run by `run-selftests.sh`, fails if they differ). No repo code, no secret. The `ci-image` job of `runcove-release/ream-release`'s `core` workflow builds it from a `main` commit when `git.tenfourty.site/ream-ci/ream-ci:ci-<first 16 hex of sha256 of Dockerfile.ci>` is not in the registry and prints one line, `CI-IMAGE image=<ref>@sha256:<digest>`; a change to `Dockerfile.ci` lands first, then the digest in every ci.yml job that names it is moved by hand to the one that line gives. Those jobs (`lint`, `smoke`, `scaling`, `postgres`, `sqlite`, `browser`) run as `container: image: git.tenfourty.site/ream-ci/ream-ci@sha256:<digest>` and install neither uv nor chromium; the pull uses the job-level `credentials:` of `ream-ci-registry`, a read-only account in the org `ream-ci` (secret `REAM_CI_REGISTRY_READ_TOKEN`). `scripts/guards/ci-image-digest-check.py` (in `run-selftests.sh`) fails unless every ci.yml pin is `@sha256:<64 hex>`, all one digest and not all zeros, and no `runcove/ream-ci` reference is left. Runbook: `docs/agent/runbooks/ci-logs.md`.
 
 **ci.yml's layout** (runcove-5t3oj.208; one serial pass took 78 min): `lint` x3, in parallel (`scripts/guards/run-selftests.sh --part`: `ggshield` is the ggshield-gate selftest, `runner-guard` the workflow-runner-guard selftest, `rest` is ruff, every other guard selftest and scan, the script selftests, the shard check and `run-selftests.sh --check-parts`, which fails if a guard check is in no part or two), the suite in three kinds of job, each cut by `.forgejo/scripts/suite-shards.sh` (which holds the counts and what a shard runs; the one `suite` job of four shards ran five steps in turn and took 16-21 min): `scaling` x3 (the timing tests, serial, dealt out by their seconds, longest first, `REAM_TEST_SHARD_BY=time`; about 400 s of test work each), `postgres` x3 (the suite on Postgres, once; about 450 s each quiet) and `sqlite` x3 (the suite on SQLite, no Postgres service, then again with `REAM_PLUGINS=none` and no plug-in installed, which proves core stands alone and was the `core-bare` job: that run is on SQLite only, since 9 Dec 2026, `docs/decisions.md`; about 450 s each); a `postgres` or `sqlite` shard keeps every n-th test of the sorted list (`REAM_TEST_SHARD=i/n`); `tests/conftest.py` `_select_shard`, proven a partition by `tests/test_shard.py`, and `suite-shards.sh check` (in `lint (rest)`) fails if collecting the suite errors, if a job's matrix is not the script's count, or if `shard_of` places a collected id in no shard or two of any kind; that the dealing is a partition of any list is `tests/test_shard.py`'s to prove, not the check's), `browser` x7 (about 470 s of test work each; the dealing and its estimated seconds are in `.forgejo/scripts/browser-shards.sh`), and `test`, a
-gate that is green only when those are: `core-lock` needs `fast-gate` and `image`, not `test`, and `core-lock` is the check homelab's CI watcher
-(`scripts/forge-ci-check.sh`) judges for this repo; the gate keeps the name `test` for continuity, and it stays a failing check on a main commit whose full suite is red. The fast gate (`fast-gate`, on `ci/` branches too, skipped with the suite when `prior-pass` says `true`; a `ci/` run must show `smoke` and `fast-gate` green for `prior-pass` to vouch for its tree; only `core-lock` is main-only) is green when `lint` and `smoke` are; `smoke` runs the few core files named in `.forgejo/scripts/smoke.sh` (publish, the secret scan, API keys, the gallery and its start-up) on SQLite on one slot, and `smoke.sh check`, in `lint (rest)`, fails if a named file is gone, `core-lock`'s `needs` drift, or its `if:` holds a status function (`always()` and the like would let it run past a red gate). Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists and the script's count together (`COUNT_<kind>` in `suite-shards.sh`, the browser `SHARDS`; the checks fail if they differ). A run holds 20 slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7), plus three for seconds (`prior-pass`, `test`, `fast-gate`), of the house's 20. A plug-in's breaker state and failure counts are shared
+gate that is green only when those are: it is the check a pull request needs, and it stays a failing check on a main commit whose full suite is red, but publishing waits only for `fast-gate`, which `ream-release` finds by that name in main's own run. The fast gate (`fast-gate`, on `ci/` branches too, skipped with the suite when `prior-pass` says `true`; a `ci/` run must show `smoke` and `fast-gate` green for `prior-pass` to vouch for its tree) is green when `lint` and `smoke` are; `smoke` runs the few core files named in `.forgejo/scripts/smoke.sh` (publish, the secret scan, API keys, the gallery and its start-up) on SQLite on one slot, and `smoke.sh check`, in `lint (rest)`, fails if a named file is gone, or the `needs` of `fast-gate` or `test` drift. Every pytest call prints `--durations=30`. To use more or fewer slots change the shard lists and the script's count together (`COUNT_<kind>` in `suite-shards.sh`, the browser `SHARDS`; the checks fail if they differ). A run holds 20 slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7), plus three for seconds (`prior-pass`, `test`, `fast-gate`), of the house's 20. A plug-in's breaker state and failure counts are shared
 through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 
 **A push to `main` skips the tests when a `ci/*` run already passed its exact tree** (runcove-5t3oj.208; docs/decisions.md,
-8 Dec 2026): we land by fast-forward, so main's re-run proves nothing new. The `prior-pass` job
+8 Dec 2026): a branch that is up to date with `main` merges to the very tree its run tested, so main's re-run proves nothing new. The `prior-pass` job
 (`.forgejo/scripts/prior-pass.py`, selftest `--selftest`, also run in that job) asks the forge's API, with the job's own token (not read only: Forgejo's actions token may write; the script sends only GETs and refuses redirects),
 for a successful `ci.yml` push run on a branch under `ci/` whose commit has the same git TREE as the pushed commit (a rebase
 changes the sha, not the tree; the forge's `tree.sha` of a commit is the commit's own sha, so the tree id is computed from the root tree's entries and must equal `git rev-parse <sha>^{tree}` of the job's checkout, else the answer is "run") created within 7 days (a missing or unparseable date does not count) and whose jobs show `test` (the gate), `smoke`, `fast-gate`, every `lint` part, and every `scaling`, `postgres`, `sqlite` and `browser` shard `success`. A run on
 `main` never counts. Only on a positive match is `skip=true`: every `lint` part, `smoke`, `scaling`, `postgres`, `sqlite` and `browser` then skip, `test` and `fast-gate` accept exactly that
-(all of them skipped, `prior-pass` succeeded, `skip` true), and `image` and `core-lock` run as before. **Fail closed:** no token, a
+(all of them skipped, `prior-pass` succeeded, `skip` true), and the commit is published as any other. **Fail closed:** no token, a
 network error, a timeout, an HTTP error, an answer of an unexpected shape, a run still going, anything else but a match gives
 `skip=false` and the whole suite runs (a failed lookup of one candidate commit skips that candidate only); a ci/ branch, a manual dispatch and a [skip ci] commit never skip. Because the tree matches, that
 run used this very workflow file and these very tests. If the `prior-pass` JOB itself fails (checkout, its timeout, its selftest), the test jobs are skipped and `test` goes red, on any ref, `ci/` branches included. A rebase or an edit to any file, a doc included, is a new tree and runs the suite.
@@ -274,7 +277,7 @@ run used this very workflow file and these very tests. If the `prior-pass` JOB i
 gallery or UI fix lands on `main` after lint and its named test file; `main`'s CI runs the full suite and a red
 `main` is fixed forward by whoever landed it, however long that takes, never reverted (docs/decisions.md, 9 Dec 2026). Any other change, and always
 security, secret-scan, CI-gate and release code, is pushed first to a `ci/<name>` branch: CI runs the full suite
-on it and never builds an image or deploys from it. Land on `main` once that run is green, then delete the branch.
+on it, and nothing is published or deployed from it. Land on `main` once that run is green, then delete the branch.
 Reading a run's log without a browser, safely: `docs/agent/runbooks/ci-logs.md`.
 
 **Old names work for good** (docs/decisions.md, "Ream inside the code too"). The package is `ream`;
@@ -292,17 +295,14 @@ without a label a page says only which KEY published it. `REAM_SESSION="<agent>/
 ref>"` rides on the page, version, decision and events. A page published without it stays
 unattributed until its next real change -- an identical republish mints no version.
 
-**A push to `main` asks to deploy.** CI runs the fast gate (`lint` and the smoke set; the full suite runs alongside and does not hold the deploy), builds the `app` image (no browser) and pushes it as
-`runcove/artifacts-core:<sha12>`, and the `full` image (the browser) as `runcove/artifacts:<sha12>` and
-`runcove/artifacts-renderer:<sha12>`, and each of the three is also pushed as `runcove/ream:<sha12>`, `runcove/ream-core:<sha12>`
-and `runcove/ream-renderer:<sha12>` with the same digest (the job fails if a Ream name's digest differs; the old names stay what the job outputs
-and `core-lock` reads, until the contract step); the core and renderer digests differ: CI refuses a core digest equal to the full (renderer) one, and
-ream-homelab's pin (`pin-pr.sh --check-renderer-lock`) is to refuse a `renderer.lock` digest equal to `core.lock`'s (that check is
-added in ream-homelab, separately from this repo's change). Then the `core-lock` job (`.forgejo/scripts/core-lock-pr.sh`, secret
-`CORE_LOCK_TOKEN`) opens a PR on `runcove/ream-homelab` moving its `core.lock` to that image (and `renderer.lock` to `runcove/artifacts-renderer:<sha12>` when that image was published), set to merge when that
-repo's checks succeed. ream-homelab builds the deployed image and its `flux tags` step pushes it as a `main-*` app and renderer pair to the
-`ream-deploy` org; production follows those pairs through homelab's lander (it commits the image lines to homelab main, Flux deploys them), and a
-rollback is homelab's hand pin (their rollback notes). There is no pin PR any more. Core's own `pin` job (`pin-pr.sh`) is off. How it flows, and rollback: `docs/agent/runbooks/image-from-ream-homelab.md`.
+**A push to `main` is published and deployed by itself; this repo only tests** (since 23 Dec 2026,
+`docs/decisions.md`). Once `fast-gate` (`lint` and the smoke set) is green on a `main` commit, `runcove/ream-build`
+builds it and `runcove-release/ream-release` publishes its `app` image (no browser, `ream-deploy/artifacts-core:<sha12>`) and its `full` image (`ream-deploy/artifacts:<sha12>` and
+`ream-deploy/artifacts-renderer:<sha12>`, one digest), and moves `core.lock` and `renderer.lock` in `runcove/ream-homelab` by a pull request that merges when
+that repo's checks pass. The deployed image is built from there and homelab's lander puts it into production. The core and
+renderer digests always differ, and a lock pair with one digest is refused. Do not rename `ci.yml` or its `fast-gate`: they are
+looked up by name. `scripts/guards/workflow-runner-guard.sh` refuses a job here that asks for the deploy builder or for any
+registry setting but the test image's. The steps, and rollback: `docs/agent/runbooks/image-from-ream-homelab.md`.
 
 After changing a CLI, reinstall it where agents run it (`uv tool install <checkout> --force`).
 

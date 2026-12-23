@@ -29,6 +29,11 @@
 #      `${{` must be `${{ ... }}` with nothing before or after it, and a bare one has no leading or
 #      trailing whitespace); and `[`, `]`, `{` or `}` outside a string literal is refused. The expression
 #      evaluator reads those forms differently from this reader.
+#      This repo's workflows only test; publishing has a repository of its own. So in .forgejo/workflows
+#      the one secret is REAM_CI_REGISTRY_READ_TOKEN (CI_SECRET below), written `secrets.<name>`, and any other
+#      use of the word `secrets` in a key or a value is refused (another name, an index, the context
+#      passed whole; a shell comment in a `run:` counts, a YAML comment does not). No job's `runs-on`
+#      names deploy-docker, the deploy builder.
 #   A job-level `if:` that is not a string (`if: false`) is refused too: write the gate and then
 #   `&& false`. A job with a `uses:` (a called workflow) is refused: what it runs is not on this page.
 #   2. .github/workflows (absent is fine): the same as rule 1, except that the gate is
@@ -220,6 +225,10 @@ import yaml
 SELF = "workflow-runner-guard"
 KIND = sys.argv[2]  # "forgejo" or "github"
 GATE_REPO = sys.argv[3]  # the one name a gate may test
+DEPLOY_LABEL = "deploy-docker"  # the deploy builder's label: no job in .forgejo/workflows may name it
+CI_SECRET = "REAM_CI_REGISTRY_READ_TOKEN"  # the one secret .forgejo/workflows may read
+# The word `secrets` (context names are read in any letter case) not followed by exactly `.<CI_SECRET>`.
+OTHER_SECRET = re.compile(rf"(?<![A-Za-z0-9_])(?i:secrets)(?![A-Za-z0-9_])(?!\.{CI_SECRET}(?![A-Za-z0-9_-]))")
 SEC_LABEL = "runcove-sec"  # the label of the runners dedicated to the private repo: no public job may name it
 
 
@@ -502,6 +511,19 @@ def leaves(v):
         yield repr(v)
 
 
+def strings(v):
+    """Every string in a parsed document, mapping keys included."""
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, list):
+        for x in v:
+            yield from strings(x)
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield from strings(k)
+            yield from strings(x)
+
+
 def check_file(path, rel):
     """Returns the number of jobs seen."""
     try:
@@ -521,6 +543,11 @@ def check_file(path, rel):
         refuse(rel, f"{len(docs)} YAML documents (exactly one is read)")
         return 0
     doc = docs[0]
+    if KIND == "forgejo":
+        for text in strings(doc):
+            for m in OTHER_SECRET.finditer(text):
+                near = text[m.start() : m.start() + 60].splitlines()[0]
+                refuse(rel, f"{near!r}: the only secret here is `secrets.{CI_SECRET}` [rule: one secret]")
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
     if not isinstance(jobs, dict) or not jobs:
         refuse(rel, "no `jobs:` mapping with a job in it")
@@ -536,6 +563,8 @@ def check_file(path, rel):
         for leaf in (leaves(ro) if "runs-on" in job else []):
             if SEC_LABEL in leaf.casefold():
                 refuse(where, f"`runs-on` names {SEC_LABEL}, the dedicated runner's label, in a public workflow")
+            if KIND == "forgejo" and DEPLOY_LABEL in leaf.casefold():
+                refuse(where, f"`runs-on` names {DEPLOY_LABEL}, the deploy builder: publishing has its own repository")
             if "${{" in leaf:
                 refuse(where, "`runs-on` is an expression, which could name the dedicated runner")
         cond = job.get("if")
@@ -943,6 +972,45 @@ selftest() {
   wfjob docker-light "$G" >"$d/ci.yml"
   printf '    runs-on: runcove-sec\n' >>"$d/ci.yml"
   case_ "a duplicate runs-on key" 1 "$d" "does not parse"
+  # --- refusals: the deploy builder, and any secret but the CI image's read token ---
+  d=$tmp/deploy
+  mkdir -p "$d"
+  wfjob deploy-docker "$G" >"$d/ci.yml"
+  case_ "a job on deploy-docker" 1 "$d" "names deploy-docker"
+  wfjob "[docker-light, Deploy-Docker]" "$G" >"$d/ci.yml"
+  case_ "deploy-docker in a list, other letter case" 1 "$d" "names deploy-docker"
+  local one_secret="[rule: one secret]" ok_secret="secrets.REAM_CI_REGISTRY_READ_TOKEN" n=0 bad_secret
+  d=$tmp/secret_ok
+  pubwf "$d" ci.yml "env: {A: \"\${{ $ok_secret }}\"}
+    if: \"$G\"" "env: {A: \"\${{$ok_secret}}\", B: my_secrets_file} # secrets.OTHER in a YAML comment
+    if: \"$G\""
+  case_ "the CI image's read token, and words that only contain the name" 0 "$d" "2 jobs"
+  for bad_secret in "secrets.OTHER" "secrets.REAM_CI_REGISTRY_READ_TOKEN_2" "secrets.REAM_CI_REGISTRY_READ_TOKEN-x" \
+    "SECRETS.OTHER" "secrets['OTHER']" "secrets [ 'OTHER' ]" "secrets . OTHER" "secrets.*" "toJSON(secrets)" "secrets" \
+    "$ok_secret || secrets.OTHER"; do
+    n=$((n + 1))
+    d=$tmp/secret_$n
+    pubwf "$d" ci.yml "env: {A: \"\${{ $bad_secret }}\"}
+    if: \"$G\""
+    case_ "secret refused: $bad_secret" 1 "$d" "$one_secret"
+  done
+  d=$tmp/secret_if
+  pubwf "$d" ci.yml "if: \"$G && secrets.OTHER != ''\""
+  case_ "secret refused: in a bare if" 1 "$d" "$one_secret"
+  d=$tmp/secret_key
+  pubwf "$d" ci.yml "secrets: inherit
+    if: \"$G\""
+  case_ "secret refused: a secrets key" 1 "$d" "$one_secret"
+  d=$tmp/secret_escape
+  pubwf "$d" ci.yml "env: {A: \"\${{ \\x73ecrets.OTHER }}\"}
+    if: \"$G\""
+  case_ "secret refused: written with a YAML escape" 1 "$d" "$one_secret"
+  d=$tmp/secret_second
+  pubwf "$d" ci.yml "if: \"$G\""
+  pubwf "$d" other.yaml "env: {A: \"\${{ secrets.OTHER }}\"}
+    if: \"$G\""
+  case_ "secret refused: in a second workflow file" 1 "$d" "other.yaml: "
+
   d=$tmp/r6
   pubwf "$d" ci.yml "if: \"$G\""
   wfjob runcove-sec-unpriv "$G" >"$d/sec.yml"

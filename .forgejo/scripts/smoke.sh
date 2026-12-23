@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # smoke.sh -- the smoke set of ci.yml's `smoke` job, the part of the `fast-gate` that tests code
 # (runcove-5t3oj.208; docs/decisions.md, "Small fixes land on main directly; main deploys after a fast gate").
-# On a push to main, `core-lock` (the deploy) waits for lint, this set and the image build, not for the full suite.
+# A main commit is published once lint and this set are green (`fast-gate`), without waiting for the full suite.
 #
 #   smoke.sh run      run the set on SQLite (no Postgres service), one slot, REAM_BROWSER none
-#   smoke.sh check    every file named below exists, once, and ci.yml's deploy job (`core-lock`) needs
-#                     `fast-gate` and `image` and not `test`, and its `if:` holds no status function (always(),
-#                     !cancelled(), failure(), success(), cancelled()) (needs PyYAML, or uv)
+#   smoke.sh check    every file named below exists, once, and in ci.yml `fast-gate` needs `lint` and `smoke`
+#                     and `test` does not wait for `smoke` (needs PyYAML, or uv)
 #   smoke.sh list     print the files, one a line
 #
 # The one list. Publish, the secret scan's reading and its call sites, API keys and `/me`, the gallery and its
@@ -54,16 +53,9 @@ import yaml
 
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 need = lambda j: set([jobs[j]["needs"]] if isinstance(jobs[j]["needs"], str) else jobs[j]["needs"])
-got = need("core-lock")
-assert got == {"fast-gate", "image"}, f"core-lock needs {sorted(got)}, expected fast-gate and image"
 assert {"lint", "smoke"} <= need("fast-gate"), "fast-gate must need lint and smoke"
-import re
-
-cond = str(jobs["core-lock"].get("if", ""))
-bad = re.findall(r"\b(always|cancelled|failure|success)\s*\(", cond, re.I)
-assert not bad, f"core-lock's if: holds a status function {bad}: it would run past a red fast-gate"
 assert {"lint", "smoke"} & need("test") == {"lint"}, "test (the full gate) must not wait for smoke"
-print("smoke: core-lock needs fast-gate and image; fast-gate needs lint and smoke")
+print("smoke: fast-gate needs lint and smoke; test does not wait for smoke")
 PY
   echo "smoke: $n files exist"
 }

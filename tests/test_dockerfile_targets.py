@@ -1,8 +1,8 @@
 """The Dockerfile's two image targets (decisions.md, 22 Nov 2026): `app` carries no browser,
 `full` does and is the last stage, so a plain `docker build .` still renders in-process.
 
-Read from the file, not from a build (no image is built here); CI's `image` job proves the
-built images the same way, by running them. The helpers take the Dockerfile's text, so the
+Read from the file, not from a build (no image is built here); the publishing repository's
+build proves the built images, by running them. The helpers take the Dockerfile's text, so the
 rules below are also proved against small made-up Dockerfiles.
 """
 
