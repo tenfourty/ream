@@ -2,7 +2,8 @@
 
 Since 23 Dec 2026 (`docs/decisions.md`) this repo only tests. Its images are built in
 `runcove/ream-build` and published from `runcove-release/ream-release`, whose README is the runbook for both: the steps,
-their failures and their settings. For a contributor nothing changes: land on `main` and it is published.
+their failures and their settings. For a contributor: merge an approved pull request with a merge commit (`AGENTS.md`,
+"Start here", step 6), and it is published.
 
 1. A push to `main` here runs `.forgejo/workflows/ci.yml`. The commit may be published once its `fast-gate` job
    (`lint` and `smoke`) is green. The rest of the suite runs alongside: a failure there stays a red `test` check

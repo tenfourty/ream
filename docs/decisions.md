@@ -2320,8 +2320,11 @@ moved to two repositories of their own, one that builds and one that publishes (
 setting its test jobs need and off the deploy builder.
 
 **Why the route stays the same for a contributor:** a change still lands on `main`, and a main commit is still published
-once its `fast-gate` is green, under the same image names in an owner of their own (`ream-deploy`), with nothing to ask for or start by hand. Only where
-the publishing steps run has changed.
+once its `fast-gate` is green, under the same image names in an owner of their own (`ream-deploy`), with nothing to start by hand.
+
+**What is new for a contributor:** each pull request needs an approval at its merged commit by someone who did not write
+it, and lands as a merge commit, no longer by fast-forward. Several people now change this repo, so a second pair of
+eyes reads each change before it goes live, and the merge commit is how the deployment finds the pull request it checks.
 
 **Not chosen:** keeping the publishing jobs here beside the tests. Testing a change and publishing it are separate
 duties with separate settings, and each is simpler to read and to change alone.

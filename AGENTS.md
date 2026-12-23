@@ -29,9 +29,12 @@ whole route; the rest of this file is reference, so search it for the file you a
 5. **Open a pull request from that branch to `main`.** The check that counts is `ci / test (push)`: green
    means every shard on both databases and the browser passed. Bring the branch up to date with `main`
    before you merge: `main` then has the exact tree your run tested, and does not run the suite again.
-6. **Ask for a second reader** when the change is sizeable, or touches the secret scan, keys, sign-in, who
-   may read a page, the content origin's sandbox, or CI. Otherwise merge it yourself when it is green.
-   Delete the branch.
+6. **Get an approval, then merge with a merge commit.** Someone who did not write the change approves the
+   pull request at its newest commit, and a push after that needs a new approval. The forge would merge
+   without one, but the deployment refuses such a commit, and every commit after it. A change to CI, to
+   publishing, to `pyproject.toml`, to the tools' self-update or to the secret scan needs security's approval
+   too. Always choose "create a merge commit", never fast-forward, squash or rebase: the deployment finds a
+   commit's pull request through it. Merge it yourself once it is green, and delete the branch.
 7. **It goes live by itself.** Once `fast-gate` is green on `main`, the commit becomes an image, then a
    `core.lock` pull request on the deployment's repository, then a deploy
    (`docs/agent/runbooks/image-from-ream-homelab.md`). You start nothing and need no access to the cluster. If
@@ -260,7 +263,7 @@ gate that is green only when those are: it is the check a pull request needs, an
 through the `sink_breaker` and `plugin_failure` tables (`sinks.bind`).
 
 **A push to `main` skips the tests when a `ci/*` run already passed its exact tree** (runcove-5t3oj.208; docs/decisions.md,
-8 Dec 2026): we land by fast-forward, so main's re-run proves nothing new. The `prior-pass` job
+8 Dec 2026): a branch that is up to date with `main` merges to the very tree its run tested, so main's re-run proves nothing new. The `prior-pass` job
 (`.forgejo/scripts/prior-pass.py`, selftest `--selftest`, also run in that job) asks the forge's API, with the job's own token (not read only: Forgejo's actions token may write; the script sends only GETs and refuses redirects),
 for a successful `ci.yml` push run on a branch under `ci/` whose commit has the same git TREE as the pushed commit (a rebase
 changes the sha, not the tree; the forge's `tree.sha` of a commit is the commit's own sha, so the tree id is computed from the root tree's entries and must equal `git rev-parse <sha>^{tree}` of the job's checkout, else the answer is "run") created within 7 days (a missing or unparseable date does not count) and whose jobs show `test` (the gate), `smoke`, `fast-gate`, every `lint` part, and every `scaling`, `postgres`, `sqlite` and `browser` shard `success`. A run on

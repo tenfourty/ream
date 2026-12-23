@@ -4,8 +4,8 @@
     python3 -I .forgejo/scripts/prior-pass.py              the `prior-pass` job of ci.yml
     python3 -I .forgejo/scripts/prior-pass.py --selftest   offline, canned forge answers
 
-We land on main by fast-forward, so main's push run tests exactly the tree a `ci/*` branch run
-already tested. This asks the forge whether a run of this workflow on a `ci/*` branch passed the
+A branch that is up to date with main merges to its own tree, so main's push run tests exactly the
+tree a `ci/*` branch run already tested. This asks the forge whether a run of this workflow on a `ci/*` branch passed the
 full gate for a commit with the SAME GIT TREE as the one pushed (a rebase changes the sha, never
 the tree). Only then it writes `skip=true` to $GITHUB_OUTPUT; ci.yml's test jobs skip on it and the
 `test` and `fast-gate` jobs accept that.

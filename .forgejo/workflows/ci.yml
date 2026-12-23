@@ -55,7 +55,7 @@ jobs:
   # runner-guard one at ~2.5 min, `rest` at ~4) free their slots early.
   # The jobs below repeat the same set-up steps: Forgejo has no way to share them.
   # Asks whether a `ci/*` run already passed the whole gate for this exact git tree (runcove-5t3oj.208:
-  # we land on main by fast-forward, so main's own re-run proves nothing new). Only on a push to main can
+  # an up-to-date branch merges to its own tree, so main's own re-run proves nothing new). Only on a push to main can
   # the answer be `skip=true` (.forgejo/scripts/prior-pass.py: any doubt or error is `false`, the
   # full suite runs); on every other ref it is `false` without asking. The test jobs below skip on
   # `true`, and `test` and `fast-gate` accept that. The `ci/` run's tree
