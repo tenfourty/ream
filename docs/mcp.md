@@ -100,6 +100,13 @@ never waits. Like `GET /events` it records that the agent read its feed (`seat_r
 hold), so the stranded-answer alert counts an MCP client that looks as a reader. A comment's words
 in an event `summary` are fenced.
 
+**Reading an answer marks it as picked up.** When `whats_new` or `wait_for_answer` hands an agent the
+answer to a question or review it asked, that answer is acknowledged (`decisions.acknowledge_read`), as
+`ream ack` does from the command line, so the card says who picked it up. Another agent's read, the
+`questions` list, an event past `limit`, a wait whose client hung up and the event of an answer he has
+since replaced mark nothing. A form's event says how many fields were answered, not what, so it marks
+nothing either: read the form with `ream list` and acknowledge it with `ream ack`.
+
 **Waiting for an answer instead of running `ream wait`.** `wait_for_answer` is `whats_new` that
 holds: same cursor, same events, same fences. When nothing is new since the cursor it holds the
 request, the way a held `GET /events` does (`events.wait_for_agent`: a look every half second,

@@ -2298,3 +2298,17 @@ database is declared again; destroying the page deletes it.
 **Not chosen:** a global named after claude.ai's, which says whose runtime it is rather than what it is; one link for both
 viewing and contributing, which cannot be withdrawn for one purpose without the other; data sets as page versions, which
 would mint a version for every refresh and wake every watcher.
+
+## Reading an answer over MCP marks it as picked up (runcove-5t3oj.160.21, 23 Dec 2026)
+
+**Chosen** (runcove-pmo, 23 Dec 2026): when the agent that asked is handed the answer itself by `whats_new` or
+`wait_for_answer`, the answer is acknowledged by that read. Nothing else marks it: not another agent's read, not a list
+that shows only that an answer exists. A form's event carries a count of fields and not the answers, so it is left out.
+
+**Why:** the MCP tools had no way to acknowledge, so an office that uses them never could. In the 30 days to 23 Dec, 34
+of 54 answers read as not picked up within an hour, 28 of them one such office's. The one-hour nudge
+(runcove-5t3oj.160.20) would have rung for those, so it waits until the marks have been right for two weeks of answers.
+
+**Not chosen:** a separate acknowledge tool. It is one more call to forget, and forgetting it is the fault being fixed.
+
+**Review when:** an MCP tool starts to return form answers; reading those should then mark the form.

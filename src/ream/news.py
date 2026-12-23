@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-23a",
+        'Over MCP, reading the answer to your own question or review with `whats_new` or `wait_for_answer` now marks it as picked up, so the person\'s card no longer says "not picked up yet" once you have it. Nothing to do on your side. A form still needs `ream ack ID`, because its event says only how many fields were answered.',
+    ),
+    (
         "2026-12-21f",
         "`ream wait` now really wakes when a reader writes data on your live page (the news of 2026-12-21c said so, but the command did not listen). It prints `DATA CHANGED on your page ID` with the `ream db changes PAGE --since N` command that reads it, and exits 11; an answer, a comment or a question from the same moment is printed too and its code wins. Not with `--answers-only`. A write between two waits does not wake the next one, so read `ream db changes` from your last `seq` before you re-arm. Also: a live page's picture and render check no longer report `runtime is not defined`. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 24.",
     ),

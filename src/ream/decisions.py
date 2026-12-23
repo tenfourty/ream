@@ -2629,6 +2629,46 @@ def _acknowledge(
     return _with_held(conn, [_row_to_decision(row)])[0]
 
 
+def acknowledge_read(
+    db: Database, agent: str, rows, *, session: str | None = None
+) -> None:
+    """Acknowledge every answer that `rows`, events just handed to `agent`, gave it in
+    full (the MCP `whats_new` and `wait_for_answer`: their caller has no other way to say
+    it has seen an answer).
+
+    Three things are left alone. A question that is not `agent`'s own (`_ASKER`). A form:
+    its event says how many fields were answered, never what, so reading it is not reading
+    the answer. And an answer that is no longer the current one, because he answered again
+    or the question was reopened: the newer answer has its own event, and only that event
+    marks it. The row is locked first, so an answer landing now is either seen here as
+    newer or comes after the mark, which it clears."""
+    newest: dict[str, int] = {}
+    for row in rows:
+        if row.kind == "decision_answered" and row.ref_id:
+            newest[row.ref_id] = max(row.seq, newest.get(row.ref_id, 0))
+    for decision_id, seq in newest.items():
+        with db.connect() as conn, conn.transaction():
+            due = conn.execute(
+                "select decision.id from decision"  # noqa: S608 -- _ASKER is a fixed constant, not caller input
+                " join artifact on artifact.id = decision.artifact_id"
+                f" where decision.id = %s and {_ASKER} = %s"
+                " and decision.kind <> 'form'"
+                " and decision.answered_at is not null"
+                " and decision.acknowledged_at is null"
+                + conn.for_update(" of decision"),
+                (decision_id, agent),
+            ).fetchone()
+            if due is None:
+                continue
+            (latest,) = conn.execute(
+                "select max(seq) from event"
+                " where ref_id = %s and kind = 'decision_answered'",
+                (decision_id,),
+            ).fetchone()
+            if latest == seq:
+                _acknowledge(conn, agent, decision_id, session=session)
+
+
 # How long an answer may sit uncollected before it is worth saying so. Ten
 # minutes is chosen to be far longer than any healthy round trip -- a held
 # request returns within a second of an answer, and the agent acknowledges as

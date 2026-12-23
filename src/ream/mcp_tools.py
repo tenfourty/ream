@@ -1303,6 +1303,9 @@ def _whats_new(call: Call, arguments: dict[str, Any]) -> dict:
         call.db, call.agent, since=since, limit=limit, include_watched=True
     )
     cursor = events.safe_cursor(since, pre, rows, limit)
+    # The agent is being given these answers, and has no other call to say it saw them.
+    # Before the cursor moves: a failure here leaves the events to be answered again.
+    decisions.acknowledge_read(call.db, call.agent, rows, session=call.session)
     _save_seen(call, cursor)
     out = [
         {
@@ -1476,7 +1479,9 @@ def _wait_for_answer(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     cursor = events.safe_cursor(since, pre, rows, limit)
     # A client that hung up mid-hold never reads this answer: leave the cursor, so the
     # next wait or whats_new answers these events again rather than losing them.
+    # Nor has it seen the answers in them, so nothing is marked as picked up either.
     if not _gone(call):
+        decisions.acknowledge_read(call.db, call.agent, rows, session=call.session)
         _save_seen(call, cursor)
     out = [
         {

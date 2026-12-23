@@ -559,7 +559,8 @@ first "/" (cove-maintainer/ab12 is the cove-maintainer team), or --team
 NAME. Another team's answer under the same key never wakes you; a question
 asked with no label belongs to the office named like the key. Your own answer
 left unacknowledged is shown again at most hourly (list shows it until you
-ack). --all-teams hears everything (--office and --all-offices still work); --json prints each wake as one line.
+ack). Over MCP, reading the answer to your own question with whats_new or
+wait_for_answer acknowledges it; a form's still needs `ream ack`. --all-teams hears everything (--office and --all-offices still work); --json prints each wake as one line.
 
 Before arming a wait in a fresh session, run `ream listening`: exit
 0 means a session of your office already holds one (do not start a second), 3
