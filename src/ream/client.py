@@ -531,6 +531,7 @@ def _read_key_fd(number: int) -> str:
             f"--key-fd {number} did not carry a valid agent key "
             f"({len(content)} characters read)"
         )
+    selfupdate.note_key_fd(number, content)
     return content
 
 

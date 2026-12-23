@@ -8,6 +8,7 @@ import sys
 import time
 import urllib.request
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -182,6 +183,7 @@ def updater(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("REAM_INSTALL_SOURCE", SOURCE)
     monkeypatch.setattr(selfupdate, "_done", False)
     monkeypatch.setattr(selfupdate, "_mutated", False)
+    monkeypatch.setattr(selfupdate, "_key_fd", None)
     monkeypatch.setattr(
         selfupdate.shutil,
         "which",
@@ -1879,3 +1881,98 @@ def test_the_servers_note_is_not_offered_to_a_tool_with_plugins(
     out = updater.out.getvalue()
     assert "forge.example/runcove" not in out
     assert "house-plugin" in out
+
+
+# ---- a key that came on a descriptor survives the restart (runcove-5t3oj.224) ----
+
+FD_KEY = "art_" + "D" * 40  # shape-valid dummy
+
+
+def _spent_key_fd():
+    """A descriptor whose key the client has already read, as at the moment of a restart."""
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, FD_KEY.encode())
+    os.close(write_fd)
+    assert client._read_key_fd(read_fd) == FD_KEY
+    return read_fd
+
+
+def test_the_restarted_command_can_read_the_key_from_the_same_descriptor(
+    updater, monkeypatch
+):
+    fd = _spent_key_fd()
+    read_again = []
+    monkeypatch.setattr(
+        selfupdate.os,
+        "execv",
+        lambda *a: read_again.append((os.get_inheritable(fd), os.read(fd, 1000))),
+    )
+    try:
+        selfupdate.on_response("GET", STALE)
+    finally:
+        os.close(fd)
+        selfupdate.os.environ.pop("REAM_SELF_UPDATED", None)
+    assert read_again == [(True, FD_KEY.encode())]
+
+
+def test_a_key_that_cannot_be_handed_on_means_no_restart(updater, monkeypatch):
+    fd = _spent_key_fd()
+
+    def no_pipe():
+        raise OSError("too many open files")
+
+    monkeypatch.setattr(selfupdate.os, "pipe", no_pipe)
+    try:
+        selfupdate.on_response("GET", STALE)
+    finally:
+        os.close(fd)
+        selfupdate.os.environ.pop("REAM_SELF_UPDATED", None)
+    assert updater.execs == []
+    said = updater.out.getvalue()
+    assert "run the command again to use the new tool" in said
+    assert FD_KEY not in said
+
+
+_RESTARTS = """
+import os, sys
+from ream import client, clientlevel, selfupdate
+key = client._read_key_fd(int(sys.argv[1]))
+if not os.environ.get("REAM_SELF_UPDATED"):
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+    selfupdate._run = lambda command: Done()
+    selfupdate._installed_level = lambda: clientlevel.CLIENT_LEVEL
+    selfupdate._retire_old_tools = lambda command: ("", True)
+    selfupdate._ORIGINAL_ARGV = [sys.executable, *sys.argv]
+    selfupdate.on_response("GET", {"x-ream-client-outdated": "true"})
+    sys.exit("did not restart")
+print("restarted with the key" if key == "art_" + "D" * 40 else "wrong key")
+"""
+
+
+def test_a_real_restart_keeps_the_key_from_the_wrappers_pipe(tmp_path):
+    script = tmp_path / "tool.py"
+    script.write_text(_RESTARTS)
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, FD_KEY.encode() + b"\n")
+    os.close(write_fd)
+    env = {
+        "PATH": os.environ["PATH"],
+        "PYTHONPATH": str(Path(client.__file__).parents[1]),
+        "XDG_STATE_HOME": str(tmp_path),
+        "REAM_INSTALL_SOURCE": SOURCE,
+    }
+    try:
+        done = subprocess.run(  # noqa: S603 -- our own Python and script
+            [sys.executable, str(script), str(read_fd)],
+            pass_fds=[read_fd],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        os.close(read_fd)
+    assert done.stdout == "restarted with the key\n", done.stderr
+    assert FD_KEY not in done.stderr

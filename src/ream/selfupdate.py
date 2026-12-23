@@ -42,7 +42,9 @@ wheel its own index serves, and the index is the one the tool was installed from
 the server names. No downgrade: the installed copy's
 level must be at least this one's. At most one attempt an hour per machine (a stamp file), so a
 server that always says "out of date" cannot cause an install loop. The command is an argument
-list, never a shell string. No key is ever printed or passed.
+list, never a shell string. No key is ever printed, or passed to uv. A key that came on a descriptor
+(`--key-fd`, usually a pipe already read to its end) is put back on the same descriptor, in a
+fresh pipe, for the re-run command alone; if that fails there is no re-run.
 
 `REAM_NO_SELF_UPDATE=1` turns the install off (the line is still printed). `REAM_SELF_UPDATED`
 is the loop guard: set on the re-exec, so one command updates at most once.
@@ -102,6 +104,9 @@ _MIN_GAP = 3600  # seconds between two attempts on one machine
 
 _done = False  # one decision per process
 _mutated = False  # this process sent a change, or read stdin: it must never run twice
+_key_fd: tuple[int, str] | None = (
+    None  # the descriptor a key was read from, and the key
+)
 
 _ENV_KEEP = ("PATH", "HOME", "TMPDIR", "LANG", "REQUESTS_CA_BUNDLE")
 _ENV_KEEP_PREFIX = ("XDG_", "UV_", "SSL_CERT_")
@@ -113,6 +118,30 @@ def note_mutation() -> None:
     it, so this process never re-execs (it still installs)."""
     global _mutated
     _mutated = True
+
+
+def note_key_fd(number: int, key: str) -> None:
+    """The key was read from this descriptor, usually a pipe that can be read only once.
+    Kept in memory only, so `_refill_key_fd` can hand it to the restarted command."""
+    global _key_fd
+    _key_fd = (number, key)
+
+
+def _refill_key_fd() -> None:
+    """Put a fresh pipe holding the key on the descriptor it came from, for the command
+    about to restart. The key passes through the pipe alone: never a file, the environment
+    or the command line."""
+    if _key_fd is None:
+        return
+    number, key = _key_fd
+    reader, writer = os.pipe()
+    try:
+        # A key is far smaller than a pipe's buffer, so this never waits for a reader.
+        os.write(writer, key.encode())
+        os.dup2(reader, number)
+    finally:
+        os.close(writer)
+        os.close(reader)
 
 
 def _install_env() -> dict[str, str]:
@@ -740,6 +769,7 @@ def on_response(method: str, headers, api_url: str | None = None) -> None:
     sys.stdout.flush()
     sys.stderr.flush()
     try:
+        _refill_key_fd()
         os.execv(program, _ORIGINAL_ARGV)  # noqa: S606 -- our own command, once
     except OSError:
         _say("updated; run the command again to use the new tool.")
