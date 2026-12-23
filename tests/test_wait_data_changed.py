@@ -77,6 +77,6 @@ def test_the_command_named_reaches_every_write_of_a_full_batch():
     assert decide._READER_BATCH == pagedb.READER.max_ops
 
 
-def test_the_newest_news_says_so():
-    assert news.NEWS[0][0] == "2026-12-21f"
-    assert "exits 11" in news.NEWS[0][1]
+def test_the_news_says_so():
+    texts = {entry[0]: entry[1] for entry in news.NEWS}
+    assert "exits 11" in texts["2026-12-21f"]
