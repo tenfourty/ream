@@ -19,11 +19,13 @@ whole route; the rest of this file is reference, so search it for the file you a
 2. **Find the code.** Look up the row in the table under "WHAT"; it names the source files and the tests that
    hold them. Read `docs/decisions.md` before you undo something odd: the reason is usually there.
 3. **Build it test first,** and run the test files you touched
-   (`uv run pytest -q tests/test_x.py`). Not on the management machine beyond one named file: CI runs the
-   whole suite.
-4. **Push a branch named `ci/<topic>`.** Only `main` and `ci/**` start CI. **Pushing publishes:** the
-   repository is mirrored to public GitHub, every branch, within minutes. So no secret, no private detail
-   and no unreleased security fix ("An embargoed security fix" in the table) ever goes into a branch.
+   (`uv run pytest -q tests/test_x.py`); on your own machine the whole suite is fine too, and CI runs it in any
+   case. Only the homelab's management node (the machine that runs homelab's timers and many offices' sessions)
+   is off limits beyond one named file. **If the machine holds a real Ream key,** run the tests away from it: an
+   empty `HOME`, no `REAM_*` or `ARTIFACTS_*` variable set, and no network but loopback.
+4. **Push a branch named `ci/<topic>`.** Only `main` and `ci/**` start CI. **Merging publishes:** `main` and the
+   tags are copied to public GitHub, history included. So no secret, no private detail and no unreleased
+   security fix ("An embargoed security fix" in the table) ever goes into a branch.
 5. **Open a pull request from that branch to `main`.** The check that counts is `ci / test (push)`: green
    means every shard on both databases and the browser passed. Bring the branch up to date with `main`
    before you merge: `main` then has the exact tree your run tested, and does not run the suite again.

@@ -8,3 +8,6 @@ dist/
 
 # Claude Code saves "don't ask again" approvals here, word for word: never commit it.
 /.claude/settings.local.json
+
+# ggshield's cache of a scan.
+.cache_ggshield
