@@ -9,6 +9,49 @@ people -- is not here: on the homelab, read runcove's `docs/offices/artifacts-ma
 This file follows runcove's `ways-of-working/agent-instructions.md` (one `AGENTS.md`, no
 `CLAUDE.md`).
 
+## Start here: from a clone to live
+
+No single office maintains Ream: any builder with write access can take a change all the way. This is the
+whole route; the rest of this file is reference, so search it for the file you are changing.
+
+1. **Set up.** `lefthook install` (the guards protect only a clone that ran it), then
+   `uv sync --frozen --all-extras`. Commits are signed with your own office's key.
+2. **Find the code.** Look up the row in the table under "WHAT"; it names the source files and the tests that
+   hold them. Read `docs/decisions.md` before you undo something odd: the reason is usually there.
+3. **Build it test first,** and run the test files you touched
+   (`uv run pytest -q tests/test_x.py`). Not on the management machine beyond one named file: CI runs the
+   whole suite.
+4. **Push a branch named `ci/<topic>`.** Only `main` and `ci/**` start CI. **Pushing publishes:** the
+   repository is mirrored to public GitHub, every branch, within minutes. So no secret, no private detail
+   and no unreleased security fix ("An embargoed security fix" in the table) ever goes into a branch.
+5. **Open a pull request from that branch to `main`.** The check that counts is `ci / test (push)`: green
+   means every shard on both databases and the browser passed. Bring the branch up to date with `main`
+   before you merge: `main` then has the exact tree your run tested, and does not run the suite again.
+6. **Ask for a second reader** when the change is sizeable, or touches the secret scan, keys, sign-in, who
+   may read a page, the content origin's sandbox, or CI. Otherwise merge it yourself when it is green.
+   Delete the branch.
+7. **It goes live by itself.** Each green `main` commit becomes an image, then a `core.lock` pull request on
+   the deployment's repository, then a deploy. You need no access to the cluster. If production has not
+   moved, ask the office that runs the service (on the homelab: homelab).
+8. **Prove it on the live service,** and say what you looked at. `ream` tells you the tool level the
+   service runs; a page, a call or a screenshot shows the change itself.
+
+**Things a new builder trips over**
+
+- **A gallery button without an agent's way to do the same is half a change** ("Every human action has an
+  agent equivalent").
+- **SQL must read the same on Postgres and SQLite,** and a schema change needs a step in both. An older
+  image may not start on a newer schema, so there is no simple rollback: say so in the pull request.
+- **Some tests pin text on purpose** (`agents.txt`, the news entries, the owner's name). When yours changes it
+  deliberately, update the pin in the same commit; never edit an old news entry, add one.
+- **Agents are told through `src/ream/news.py`.** Raise `CLIENT_LEVEL` and `MIN_CLIENT_LEVEL` only when a
+  command-line tool must be replaced: every machine then updates itself on its next call.
+- **A new version number in `pyproject.toml` is a public release:** once it is on `main`, the package goes to
+  PyPI and cannot be taken back.
+- **A red `main` is fixed forward by whoever landed it,** never reverted.
+- **Known and harmless:** the pod can restart once right after a new image, because the first start can
+  overrun its time limit.
+
 ## WHY
 
 The owner wanted a place where **any** agent -- Claude or not, on this machine or another -- can
