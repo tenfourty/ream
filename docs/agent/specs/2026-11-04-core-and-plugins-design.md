@@ -800,6 +800,8 @@ drivers; CI only (not on the management machine).
    on `main`, and its lock PRs (`core: lock <sha12>`, branch `core-lock/next`) have merged on
    `runcove/ream-homelab` (#25 to #28); the production pod runs the image tagged with the plug-in
    repo's merge commit of #28, which locks core `9cc0b61fa9e9`, then `main`.
+   *(23 Dec 2026: core's `image`, `pin` and `core-lock` jobs and their scripts, described in parts 1 and 2 as
+   built then, are gone from this repo; publishing moved to a repository of its own, `docs/decisions.md`.)*
    **Step 8 as built (summary, 20 Nov 2026).** Done: the plug-in repo exists and builds the deployed
    image; core publishes the `-core` image and the lock-bump PRs; one real pin PR was merged as
    proof; the lander binds to ream-homelab's run. Not done, by choice: `core-with-house` in core
