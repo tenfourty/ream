@@ -6,16 +6,16 @@ name: ci
 # every other tool that ever reads this file.
 "on":
   push:
-    # A `ci/...` branch runs the tests only, never image or deploy: tests don't
-    # run on the management machine (13 Oct 2026), so a change is proven here before it
-    # reaches main.
+    # Tests only, on main and on `ci/...` branches: tests don't run on the management machine
+    # (13 Oct 2026), so a change is proven here before it reaches main. Images are built and
+    # published from a repository of their own (docs/agent/runbooks/image-from-ream-homelab.md).
     branches: [main, "ci/**"]
   workflow_dispatch:
 
-# One queue per branch: main's runs stay in order (each one pins an image), and a
-# ci/ branch no longer waits behind main's image and pin (runcove-5t3oj.41). A newer push to a
+# One queue per branch: main's runs stay in order, and a ci/ branch does not wait behind them
+# (runcove-5t3oj.41). A newer push to a
 # branch other than main cancels that branch's older run (a stale ci/ run once held a newer one
-# queued for over an hour); main never cancels, as its runs build images and open core-lock PRs.
+# queued for over an hour); main never cancels, as publishing reads the `fast-gate` of each main commit's run.
 # The expression form is the one Forgejo's reference documents for this key
 # (`cancel-in-progress: ${{ forgejo.ref_name != 'main' }}`); it is written as `!= 'main'`, not
 # `startsWith(... 'ci/')`, because a function is not shown there. `github.ref_name` below is the
@@ -46,9 +46,9 @@ jobs:
   #            what each runs, and `check` proves every test is in one shard of each kind.
   #   browser  x7 shards of the browser tests, ~400 s of test work each (.forgejo/scripts/browser-shards.sh)
   #   test     a gate: green only when all of the above are. It keeps the name `test` for continuity and
-  #            means "every test job passed"; on main it no longer holds the deploy (it stays a failing check).
+  #            means "every test job passed"; on main it does not hold publishing (it stays a failing check).
   #   smoke    a few core test files on one slot, and `fast-gate`, green when `lint` and `smoke` are:
-  #            `core-lock` needs `fast-gate` and `image`, and is the check homelab's CI watcher judges.
+  #            publishing a main commit needs its `fast-gate` green, so keep that job's name.
   # Twenty slots (lint 3, smoke 1, scaling 3, postgres 3, sqlite 3, browser 7) plus `prior-pass` and `fast-gate` (each holds one for
   # seconds) per run, at most twenty-two (`test` runs on the separate `rollup` lane); a push to main whose tree already passed on a ci/ branch runs none of the
   # twenty (`prior-pass`, below); the pool has 20 shared by the house. The two lint legs that end first (the
@@ -58,7 +58,7 @@ jobs:
   # we land on main by fast-forward, so main's own re-run proves nothing new). Only on a push to main can
   # the answer be `skip=true` (.forgejo/scripts/prior-pass.py: any doubt or error is `false`, the
   # full suite runs); on every other ref it is `false` without asking. The test jobs below skip on
-  # `true`, `test` accepts that, and `image` and `core-lock` run as always. The `ci/` run's tree
+  # `true`, and `test` and `fast-gate` accept that. The `ci/` run's tree
   # equals this commit's, so it ran this very workflow file and these very tests.
   prior-pass:
     runs-on: docker-light
@@ -140,14 +140,6 @@ jobs:
         if: matrix.part == 'rest'
         run: scripts/guards/run-selftests.sh --check-parts
 
-      - name: pin-pr selftest
-        if: matrix.part == 'rest'
-        run: .forgejo/scripts/pin-pr.sh --selftest
-
-      - name: core-lock-pr selftest
-        if: matrix.part == 'rest'
-        run: .forgejo/scripts/core-lock-pr.sh --selftest
-
       # The browser shards must be a partition of the browser tests: a test in no shard would
       # silently never run. Collecting needs no browser.
       - name: browser shards cover every browser test
@@ -156,7 +148,7 @@ jobs:
           REAM_BROWSER: /nonexistent/browser
         run: .forgejo/scripts/browser-shards.sh check
 
-      # The smoke set (the fast gate's tests): its files exist, and the deploy job waits for the fast gate.
+      # The smoke set (the fast gate's tests): its files exist, and the fast gate waits for it and `lint`.
       - name: smoke set is well formed
         if: matrix.part == 'rest'
         run: .forgejo/scripts/smoke.sh check
@@ -169,11 +161,11 @@ jobs:
           REAM_BROWSER: /nonexistent/browser
         run: .forgejo/scripts/suite-shards.sh check
 
-  # The fast gate (docs/decisions.md, "Small fixes land on main directly; main deploys after a fast gate"): on a
-  # push to main the deploy (`core-lock`) waits for `fast-gate` and `image`, not for `test`. `smoke` is a few
+  # The fast gate (docs/decisions.md, "Small fixes land on main directly; main deploys after a fast gate"): a
+  # main commit is published once `fast-gate` is green, without waiting for `test`. `smoke` is a few
   # core test files (.forgejo/scripts/smoke.sh) on one slot, queued straight after `lint` so no suite shard
   # sits ahead of it; `fast-gate` is green when it and `lint` are. Both run on ci/ branches too, so a ci/ run
-  # exercises them before main and vouches for them through `prior-pass`; only `core-lock` is main-only. Like
+  # exercises them before main and vouches for them through `prior-pass`. Like
   # the suite jobs, `smoke` is skipped when `prior-pass` says a ci/ run already passed this tree.
   smoke:
     runs-on: docker-light
@@ -448,7 +440,8 @@ jobs:
         run: .forgejo/scripts/browser-shards.sh run ${{ matrix.shard }}
 
   # Green only when `lint` (all three parts) and `smoke` are, or `prior-pass` said `true` and both were skipped.
-  # `always()` so a failure reports red, not skipped. Runs on ci/ branches too (`core-lock` does not).
+  # `always()` so a failure reports red, not skipped. Runs on ci/ branches too. Publishing
+  # reads this job by its name on main's run.
   fast-gate:
     needs: [prior-pass, lint, smoke]
     runs-on: docker-light
@@ -470,7 +463,7 @@ jobs:
           fi
 
   # The full suite's gate (the name `test` is kept for continuity): green
-  # only when every test job is. On main it does not hold the deploy (`core-lock` waits for `fast-gate`) but stays a failing check. `always()` so it reports red, not skipped, when one of them fails.
+  # only when every test job is. On main it does not hold publishing (which waits for `fast-gate`) but stays a failing check. `always()` so it reports red, not skipped, when one of them fails.
   test:
     needs: [prior-pass, lint, scaling, postgres, sqlite, browser]
     # The `rollup` lane (homelab, 9 Dec): a small alpine shell, no checkout, no secrets; this job only reads `needs`.
@@ -502,500 +495,3 @@ jobs:
             [ "$LINT" = success ] && [ "$SCALING" = success ] && [ "$POSTGRES" = success ] \
               && [ "$SQLITE" = success ] && [ "$BROWSER" = success ]
           fi
-
-  # No `needs:` -- the image builds while the tests run. An image whose tests fail
-  # is only ever pushed to the internal registry; `deploy` below waits for both.
-  image:
-    # A deploy builder of its own (the deployment's labels, 6 Nov 2026): one slot, main only.
-    runs-on: deploy-docker
-    # A hung job fails here instead of holding a builder for the runner's default of hours
-    # (6 Oct 2026: a test job sat idle for 35 min on a CPU-starved builder03).
-    timeout-minutes: 30
-    # Only the public repo publishes here (named, not "anything but the sec repo"): a copy of this
-    # file in any other repo, the private embargo repo first, never pushes to this registry.
-    if: "github.repository == 'runcove/ream' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
-    services:
-      dind:
-        image: docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
-        # No --dns here: act puts services on a user-defined network, where --dns only sets
-        # the embedded resolver's forwarder -- the dind still sees `nameserver 127.0.0.11`,
-        # its inner dockerd discards that loopback entry and gives ITS containers Google's
-        # 8.8.8.8/8.8.4.4 (measured: run 2741 here, run 608 of another project).
-        # The fix is on the inner side instead: `docker build` takes --network host
-        # (below), so the build's containers use the dind's own embedded resolver
-        # rather than the inner bridge's fallback. The "dns check" step proves it
-        # on every run, against the configuration the build actually uses.
-        options: --privileged
-        env:
-          DOCKER_TLS_CERTDIR: ""
-    env:
-      DOCKER_HOST: tcp://dind:2375
-    # The pushed image as <repo>:<sha12>@sha256:<digest>, for the pin job.
-    outputs:
-      ref: ${{ steps.build.outputs.ref }}
-      # The core image's ref (the `app` image, no browser; empty if its step failed, or if it
-      # reused an existing image); the `core-lock` job reads it.
-      core_ref: ${{ steps.core.outputs.ref }}
-      # The renderer image's ref (the full image, with the browser: the same digest as `ref`,
-      # under its own tag; empty if its step failed, or if it reused an existing image); the
-      # `core-lock` job passes it on. It never has the core image's digest.
-      renderer_ref: ${{ steps.renderer.outputs.ref }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-
-      # Copied from another project's build-image workflow (first ~30
-      # lines): the job container has no docker CLI of its own, only the dind
-      # service, so install the static CLI and wait for the daemon before using it.
-      - name: docker cli
-        run: |
-          d=$(mktemp -d)
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$d/docker.tgz" \
-            https://download.docker.com/linux/static/stable/x86_64/docker-28.3.3.tgz
-          printf '%s  %s\n' 40c16bcf324f354b382d07e845e6a79e3493fc0c09b252dff9e1a46125589bff "$d/docker.tgz" \
-            | sha256sum -c --status -
-          tar xz -C "$d" -f "$d/docker.tgz"
-          install "$d/docker/docker" /usr/local/bin/docker
-          rm -rf "$d"
-          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done
-          docker info >/dev/null
-
-      # Proves the BUILD never resolves through Google: an inner
-      # default bridge falls back to 8.8.8.8/8.8.4.4, and `docker build --network host`
-      # avoids that by using the dind's own embedded resolver instead.
-      #
-      # This used to also assert `docker run --dns <the cluster resolver's ClusterIP>`,
-      # read from the cluster on 19 Sep 2026. That was correct while the runner lived
-      # IN the cluster and is wrong now: since 00:03 on 21 Sep the image job's builder
-      # (then the `docker` label, cibuild01; `deploy-docker` since 6 Nov) is outside the cluster, which cannot reach a ClusterIP and
-      # should not be able to. The right answer was not to ask for that address to be
-      # opened up -- it was to notice the check was asserting a MECHANISM (one specific
-      # resolver) rather than the PROPERTY it exists for, on a container configuration
-      # the build does not even use.
-      #
-      # So: assert the property, against the configuration the build actually runs in.
-      - name: dns check
-        run: |
-          set -euo pipefail
-          hostconf=$(docker run --rm --network host alpine:3 cat /etc/resolv.conf)
-          printf '%s\n' "$hostconf"
-          if grep -q '8\.8\.[48]\.[48]' <<<"$hostconf"; then echo "a host-network build container would resolve via Google" >&2; exit 1; fi
-          if grep -q '1\.1\.1\.1' <<<"$hostconf"; then echo "a host-network build container would resolve via Cloudflare" >&2; exit 1; fi
-          grep -q '^nameserver ' <<<"$hostconf" || { echo "a host-network build container has no resolver at all" >&2; exit 1; }
-          docker run --rm --network host alpine:3 getent hosts git.tenfourty.site \
-            || { echo "a host-network build container cannot resolve git.tenfourty.site" >&2; exit 1; }
-
-      - name: build and push
-        id: build
-        env:
-          REGISTRY_PASSWORD: "${{ secrets.REGISTRY_PUSH_TOKEN }}"
-        run: |
-          set -eu
-          if [ -z "$REGISTRY_PASSWORD" ]; then
-            echo "REGISTRY_PUSH_TOKEN is not set on this repo" >&2
-            exit 1
-          fi
-          sha12="${GITHUB_SHA:0:12}"
-          image="git.tenfourty.site/runcove/artifacts:${sha12}"
-
-          printf '%s' "$REGISTRY_PASSWORD" | docker login git.tenfourty.site \
-            -u artifacts-publisher --password-stdin  # this repo's own push account (package write only)
-
-          # The release build uses only layers this runner built itself, never a tag pulled from
-          # the registry (runcove-5t3oj.104); the runner's own layer store still spares a
-          # rebuild of unchanged steps.
-          # A re-run of a commit whose image is already in the registry must NOT rebuild and
-          # re-push it: a rebuild has another digest, which would move a tag a pin may already
-          # name (the deployment's pin lander refuses a re-pushed tag). Reuse it.
-          reused=0
-          if pulled=$(docker pull "$image" 2>&1); then
-            # A tag's presence is NOT proof that CI built it (anyone able to push could have put
-            # one there), so a reused image is never certified: no PUBLISHED line below, and the
-            # pin lander, which needs exactly one, refuses a pin that only a re-run vouches for.
-            echo "$image is already in the registry (a re-run): reusing it, nothing rebuilt or pushed, and not certified by this run"
-            reused=1
-          else
-            case "$pulled" in
-              *"manifest unknown"*|*"not found"*) ;;
-              *) echo "$pulled" >&2; echo "could not tell whether $image exists" >&2; exit 1 ;;
-            esac
-            # --target full: the image with the browser, as a plain `docker build .` builds it
-            # (Dockerfile; `full` is its last stage). It is `artifacts:<sha12>` and the renderer's
-            # image. The core image is the `app` target, built in the next step but one; the
-            # last step runs it.
-            docker build --network host --target full \
-              --build-arg IMAGE_REFRESH="$(date -u +%G-W%V)" \
-              --build-arg CHROMIUM_REFRESH="$(date -u +%G-W%V)" \
-              -t "$image" .
-            docker push "$image"
-          fi
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" \
-            | grep -m1 '^git.tenfourty.site/runcove/artifacts@sha256:' | cut -d@ -f2)
-          [ -n "$digest" ] || { echo "no registry digest for $image after the push" >&2; exit 1; }
-          echo "ref=${image}@${digest}" >> "$GITHUB_OUTPUT"
-          echo "reused=${reused}" >> "$GITHUB_OUTPUT"
-          # One line, printed once, that the deployment's pin lander reads from this job's log to bind
-          # the pinned digest to main's own CI run (runcove-5t3oj.19): do not reword it.
-          if [ "$reused" = 0 ]; then
-            echo "PUBLISHED image=${image} digest=${digest}"
-          else
-            echo "REUSED image=${image} digest=${digest} (existing tag, not built or certified by this run)"
-          fi
-
-      # The plug-in-free core image (core-and-plugins design 7.1 option A, step 8):
-      # runcove/artifacts-core:<sha12>, for ream-homelab to build the deployed image on. Built
-      # `--target app`: the image with NO browser (Dockerfile; docs/decisions.md, 22 Nov 2026), so
-      # rendering in the service's own process cannot be turned on by configuration; renders run
-      # in the renderer (the image of the step below). It is NOT the image built above: its digest
-      # differs from `artifacts:<sha12>`'s and from the renderer's, and the step fails if it is
-      # the same. It shares the `build` stage with the full image (cached in this job's daemon),
-      # so both carry the same wheels. A failure here fails nothing by itself (`core_ref` stays
-      # empty, so `core-lock` does not run); the last step then fails the job, even when the push
-      # succeeded and only the digest read-back failed (a fresh run with no core ref fails there). It logs in
-      # again with the same token. A re-run reuses an existing core tag, as above.
-      - name: push core image
-        id: core
-        continue-on-error: true
-        env:
-          REGISTRY_PASSWORD: "${{ secrets.REGISTRY_PUSH_TOKEN }}"
-          # Tagged from the exact digest the build step produced, never from the mutable
-          # :<sha12> tag; and only when this run built it (reused=0).
-          BUILD_REF: ${{ steps.build.outputs.ref }}
-          BUILD_REUSED: ${{ steps.build.outputs.reused }}
-        run: |
-          set -eu
-          if [ "$BUILD_REUSED" != 0 ]; then
-            echo "REUSED core: the image was not built by this run (reused=${BUILD_REUSED:-unset}), so no core image is pushed or certified"
-            exit 0
-          fi
-          case "$BUILD_REF" in
-            git.tenfourty.site/runcove/artifacts:*@sha256:*) ;;
-            *) echo "unexpected build ref" >&2; exit 1 ;;
-          esac
-          [ -n "$REGISTRY_PASSWORD" ] || { echo "REGISTRY_PUSH_TOKEN is not set on this repo" >&2; exit 1; }
-          sha12="${GITHUB_SHA:0:12}"
-          core="git.tenfourty.site/runcove/artifacts-core:${sha12}"
-          printf '%s' "$REGISTRY_PASSWORD" | docker login git.tenfourty.site \
-            -u artifacts-publisher --password-stdin
-          if pulled=$(docker pull "$core" 2>&1); then
-            echo "REUSED core: $core already exists in the registry; nothing pushed, not certified by this run"
-            exit 0
-          fi
-          case "$pulled" in
-            *"manifest unknown"*|*"not found"*) ;;
-            *) echo "$pulled" >&2; echo "could not tell whether $core exists" >&2; exit 1 ;;
-          esac
-          docker build --network host --target app \
-            --build-arg IMAGE_REFRESH="$(date -u +%G-W%V)" \
-            -t "$core" .
-          docker push "$core"
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$core" \
-            | grep -m1 '^git.tenfourty.site/runcove/artifacts-core@sha256:' | cut -d@ -f2)
-          [ -n "$digest" ] || { echo "no registry digest for $core after the push" >&2; exit 1; }
-          [ "$digest" != "${BUILD_REF##*@}" ] || { echo "core digest equals the full image's: the core image must be the app target" >&2; exit 1; }
-          echo "ref=${core}@${digest}" >> "$GITHUB_OUTPUT"
-          echo "PUBLISHED core image=${core} digest=${digest}"
-
-      # The renderer's own image tag: runcove/artifacts-renderer:<sha12>, the SAME digest as
-      # the image built above (the `full` target, which holds the browser), so a deployment pins
-      # the renderer apart from the service (docs/decisions.md, 22 Nov 2026). It must never be the
-      # app image. A failure here is reported but does not fail the job (`core-lock` then moves
-      # `core.lock` only). A re-run reuses an existing renderer tag.
-      - name: push renderer image
-        id: renderer
-        continue-on-error: true
-        env:
-          REGISTRY_PASSWORD: "${{ secrets.REGISTRY_PUSH_TOKEN }}"
-          # Tagged from the exact digest the build step produced, never from the mutable
-          # :<sha12> tag; and only when this run built it (reused=0).
-          BUILD_REF: ${{ steps.build.outputs.ref }}
-          BUILD_REUSED: ${{ steps.build.outputs.reused }}
-        run: |
-          set -eu
-          if [ "$BUILD_REUSED" != 0 ]; then
-            echo "REUSED renderer: the image was not built by this run (reused=${BUILD_REUSED:-unset}), so no renderer image is pushed or certified"
-            exit 0
-          fi
-          case "$BUILD_REF" in
-            git.tenfourty.site/runcove/artifacts:*@sha256:*) ;;
-            *) echo "unexpected build ref" >&2; exit 1 ;;
-          esac
-          [ -n "$REGISTRY_PASSWORD" ] || { echo "REGISTRY_PUSH_TOKEN is not set on this repo" >&2; exit 1; }
-          sha12="${GITHUB_SHA:0:12}"
-          renderer="git.tenfourty.site/runcove/artifacts-renderer:${sha12}"
-          printf '%s' "$REGISTRY_PASSWORD" | docker login git.tenfourty.site \
-            -u artifacts-publisher --password-stdin
-          if pulled=$(docker pull "$renderer" 2>&1); then
-            echo "REUSED renderer: $renderer already exists in the registry; nothing pushed, not certified by this run"
-            exit 0
-          fi
-          case "$pulled" in
-            *"manifest unknown"*|*"not found"*) ;;
-            *) echo "$pulled" >&2; echo "could not tell whether $renderer exists" >&2; exit 1 ;;
-          esac
-          docker tag "$BUILD_REF" "$renderer"
-          docker push "$renderer"
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$renderer" \
-            | grep -m1 '^git.tenfourty.site/runcove/artifacts-renderer@sha256:' | cut -d@ -f2)
-          [ -n "$digest" ] || { echo "no registry digest for $renderer after the push" >&2; exit 1; }
-          [ "$digest" = "${BUILD_REF##*@}" ] || { echo "renderer digest differs from the built image's" >&2; exit 1; }
-          echo "ref=${renderer}@${digest}" >> "$GITHUB_OUTPUT"
-          echo "PUBLISHED renderer image=${renderer} digest=${digest}"
-
-      # Each image above is also pushed under its Ream name (step 3 of the rename; the old names
-      # stay what this job outputs and what `core-lock` reads, until the contract step):
-      #   artifacts -> ream, artifacts-core -> ream-core, artifacts-renderer -> ream-renderer.
-      # Each is tagged from the exact digest the step above read back from the registry, pushed,
-      # and read back again; the job fails unless the new name's digest is the old name's. No
-      # `continue-on-error`: a Ream name that cannot be shown to hold the same image fails the job.
-      # The core image's Ream name must also differ from the full image's, as the core step
-      # requires of the old names. A re-run (nothing built by this run) pushes nothing, as above.
-      # The PUBLISHED lines use the SAME labels as the old names' (`PUBLISHED image=`,
-      # `PUBLISHED core image=`, `PUBLISHED renderer image=`) with the Ream path and nothing after
-      # the digest, which is the shape the pin lander binds to either name (homelab
-      # `qd-pin-lander.py`); each path differs, so each pattern still matches exactly one line. The
-      # proof of equal digests is a line of its own (`SAME-DIGEST`). A Ream tag that already exists
-      # is not pushed again: with the same digest as the old name's it logs `REUSED` (no PUBLISHED
-      # line, as for the old names) and passes; with another digest the job fails.
-      - name: push Ream-named images
-        env:
-          REGISTRY_PASSWORD: "${{ secrets.REGISTRY_PUSH_TOKEN }}"
-          BUILD_REF: ${{ steps.build.outputs.ref }}
-          BUILD_REUSED: ${{ steps.build.outputs.reused }}
-          CORE_REF: ${{ steps.core.outputs.ref }}
-          RENDERER_REF: ${{ steps.renderer.outputs.ref }}
-        run: |
-          set -eu
-          if [ "$BUILD_REUSED" != 0 ]; then
-            echo "REUSED ream names: the images were not built by this run (reused=${BUILD_REUSED:-unset}), so none is pushed or certified under a Ream name"
-            exit 0
-          fi
-          [ -n "$REGISTRY_PASSWORD" ] || { echo "REGISTRY_PUSH_TOKEN is not set on this repo" >&2; exit 1; }
-          sha12="${GITHUB_SHA:0:12}"
-          repo="git.tenfourty.site/runcove"
-          printf '%s' "$REGISTRY_PASSWORD" | docker login git.tenfourty.site \
-            -u artifacts-publisher --password-stdin
-          # publish <old repo name> <old ref: repo:tag@sha256:digest> <new repo name> <label>
-          # <label> is the old name's PUBLISHED label: `PUBLISHED`, `PUBLISHED core` or `PUBLISHED renderer`.
-          # Sets new_digest. Runs in this shell (never in $(...)), so its exit stops the step.
-          publish() {
-            old_name="$1"; old_ref="$2"; new_name="$3"; label="$4"
-            new="${repo}/${new_name}:${sha12}"
-            case "$old_ref" in
-              "${repo}/${old_name}:${sha12}@sha256:"*) ;;
-              *) echo "unexpected ref for ${old_name}: ${old_ref}" >&2; exit 1 ;;
-            esac
-            want="${old_ref##*@}"
-            [ -n "$want" ] || { echo "no digest in ${old_ref}" >&2; exit 1; }
-            if pulled=$(docker pull "$new" 2>&1); then
-              # Present already (a re-run): never pushed again. It is accepted only if it is the
-              # old name's image, and never certified by this run (REUSED, no PUBLISHED line).
-              new_digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$new" \
-                | grep -m1 "^${repo}/${new_name}@sha256:" | cut -d@ -f2)
-              [ -n "$new_digest" ] || { echo "no registry digest for the existing $new" >&2; exit 1; }
-              [ "$new_digest" = "$want" ] || { echo "the existing $new has digest ${new_digest}, but ${old_name} has ${want}" >&2; exit 1; }
-              echo "REUSED ${new_name} image=${new} digest=${new_digest} (existing tag, same digest as ${old_name}; not pushed or certified by this run)"
-              echo "SAME-DIGEST ${new_name}=${new_digest} ${old_name}=${want}"
-              return 0
-            fi
-            case "$pulled" in
-              *"manifest unknown"*|*"not found"*) ;;
-              *) echo "$pulled" >&2; echo "could not tell whether $new exists" >&2; exit 1 ;;
-            esac
-            docker tag "$old_ref" "$new"
-            docker push "$new"
-            new_digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$new" \
-              | grep -m1 "^${repo}/${new_name}@sha256:" | cut -d@ -f2)
-            [ -n "$new_digest" ] || { echo "no registry digest for $new after the push" >&2; exit 1; }
-            [ "$new_digest" = "$want" ] || { echo "$new has digest ${new_digest}, but ${old_name} has ${want}" >&2; exit 1; }
-            echo "SAME-DIGEST ${new_name}=${new_digest} ${old_name}=${want}"
-            # The pin lander's line: the old label, the Ream path, nothing after the digest.
-            echo "${label} image=${new} digest=${new_digest}"
-          }
-          publish artifacts "$BUILD_REF" ream "PUBLISHED"
-          full_digest="$new_digest"
-          if [ -z "$CORE_REF" ]; then
-            echo "the core image step published no ref in a run that built the images" >&2
-            exit 1
-          fi
-          publish artifacts-core "$CORE_REF" ream-core "PUBLISHED core"
-          [ "$new_digest" != "$full_digest" ] || { echo "ream-core digest equals ream's: the core image must be the app target" >&2; exit 1; }
-          if [ -n "$RENDERER_REF" ]; then
-            publish artifacts-renderer "$RENDERER_REF" ream-renderer "PUBLISHED renderer"
-          else
-            echo "SKIPPED ream-renderer: the renderer step published no ref (it does not fail the job), so there is nothing to push under the Ream name"
-          fi
-
-      # The browser-free image, proved by running it: the image pushed as `artifacts-core` (the
-      # step above built it `--target app`) must find no browser inside it; then the same
-      # assertion on the full image, which must find one, so an empty result cannot pass for a
-      # proof. Both images also run tini. The core image is run by the ref the push step output
-      # (`<repo>:<sha12>@sha256:<digest>`), pulled first so what runs is what the registry holds;
-      # on a re-run (nothing pushed by this run) it is the tag's current image, and a tag that is
-      # not there fails the step. It has no `continue-on-error` and no `if:` (tests pin both). It runs AFTER the tags are pushed, so a failure here does not
-      # stop an image from being published, but it fails the job, and `core-lock` (which needs this
-      # job to succeed) is skipped for that commit. A re-run does not recover it: the re-run finds
-      # the pushed tag and reuses it, so `core_ref` is empty and `core-lock` stays off even when
-      # this step then passes. Only a new commit on main unblocks the deploy.
-      - name: core image has no browser
-        env:
-          REGISTRY_PASSWORD: "${{ secrets.REGISTRY_PUSH_TOKEN }}"
-          CORE_REF: ${{ steps.core.outputs.ref }}
-          BUILD_REUSED: ${{ steps.build.outputs.reused }}
-        run: |
-          set -eu
-          [ -n "$REGISTRY_PASSWORD" ] || { echo "REGISTRY_PUSH_TOKEN is not set on this repo" >&2; exit 1; }
-          # A run that built the images must have published a core ref. Without one (the push or its
-          # digest read-back failed) `core-lock` is skipped, and the tag fallback below could find
-          # an image that was pushed anyway and let the job go green: fail here instead.
-          if [ -z "$CORE_REF" ] && [ "$BUILD_REUSED" = 0 ]; then
-            echo "the core image step published no ref in a run that built the images" >&2
-            exit 1
-          fi
-          sha12="${GITHUB_SHA:0:12}"
-          full="git.tenfourty.site/runcove/artifacts:${sha12}"
-          core="${CORE_REF:-git.tenfourty.site/runcove/artifacts-core:${sha12}}"
-          printf '%s' "$REGISTRY_PASSWORD" | docker login git.tenfourty.site \
-            -u artifacts-publisher --password-stdin
-          docker pull "$core"
-          check='
-          import shutil, sys
-          from ream import rendercore
-          found = [n for n in ("chromium", "chrome-headless-shell") if shutil.which(n)]
-          available = rendercore.available()
-          print(f"{sys.argv[1]}: available={available} found={found}")
-          if sys.argv[1] == "core":
-              ok, msg = available is False and found == [], "the core image carries a browser"
-          else:
-              ok, msg = available is True and bool(found), "the full image carries no browser"
-          if not ok:
-              print("FAIL: " + msg, file=sys.stderr)
-              sys.exit(1)
-          '
-          docker run --rm --entrypoint /app/.venv/bin/python "$core" -c "$check" core
-          docker run --rm --entrypoint /app/.venv/bin/python "$full" -c "$check" full
-          docker run --rm --entrypoint /usr/bin/tini "$core" --version
-          docker run --rm --entrypoint /usr/bin/tini "$full" --version
-
-  # Opens the pull request on the deployment repo that moves production onto this image
-  # (15 Oct 2026): the manifests live there, pinned by digest, and only a
-  # merged pin PR deploys. It changes the one `image:` line; the deployment's maintainer
-  # merges it. PIN_PR_TOKEN belongs to a bot account that only reads the deployment repo
-  # and pushes to its own fork, so a branch workflow reading it can open a PR at worst.
-  pin:
-    # Both: a failed or skipped test blocks the pin even though image is green.
-    needs: [test, image]
-    # The shared deploy builder: plain `deploy` is runcove/runcove's alone and never takes an
-    # artifacts job (7 Nov 2026). Needs only git, curl and python3 against the forge.
-    runs-on: deploy-docker
-    timeout-minutes: 10
-    # OFF: production now pins from ream-homelab (9 Nov 2026), whose pin job opens the deployment's pin
-    # PR, and the deployment's lander no longer accepts this repo as a source; `core-lock` below is the
-    # only path on main. To roll back see docs/agent/runbooks/image-from-ream-homelab.md.
-    if: "github.repository == 'runcove/ream' && false"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          # The whole history: the script refuses to move production to an older commit.
-          fetch-depth: 0
-
-      - name: open the pin PR
-        env:
-          PIN_PR_TOKEN: ${{ secrets.PIN_PR_TOKEN }}
-          # Through the environment, not interpolated into the script: the script
-          # validates it as <repo>:<sha12>@sha256:<digest> before using it.
-          IMAGE_REF: ${{ needs.image.outputs.ref }}
-        run: .forgejo/scripts/pin-pr.sh "$GITHUB_SHA" "$IMAGE_REF"
-
-  # Waits for the fast gate and the image, not the full suite: `test` runs alongside and stays a red check on a
-  # failing main (nothing reverts it).
-  # The path to production (docs/decisions.md, 9 Nov 2026; `pin` above is off): opens the one pull request on
-  # runcove/ream-homelab that moves its `core.lock` to this core image and asks the forge to merge
-  # it when that repo's checks succeed; ream-homelab then builds the deployed image and opens the
-  # deployment pin PR. Runs only when the `image` job published a core image this run
-  # (a REUSED core has no new ref). CORE_LOCK_TOKEN belongs to an account that can push to and merge on
-  # ream-homelab only.
-  core-lock:
-    needs: [fast-gate, image]
-    runs-on: deploy-docker
-    timeout-minutes: 10
-    if: "github.repository == 'runcove/ream' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') && needs.image.outputs.core_ref != ''"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          # The whole history: the script refuses to move the lock to an older commit.
-          fetch-depth: 0
-
-      - name: open the core.lock PR
-        env:
-          CORE_LOCK_TOKEN: ${{ secrets.CORE_LOCK_TOKEN }}
-          # Through the environment, not interpolated into the script: the script
-          # validates it as the core image's <repo>:<sha12>@sha256:<digest> before using it.
-          CORE_REF: ${{ needs.image.outputs.core_ref }}
-          # The renderer image's ref (empty if its step failed: then only core.lock moves);
-          # validated by the script as the renderer's <repo>:<sha12>@sha256:<digest>.
-          RENDERER_REF: ${{ needs.image.outputs.renderer_ref }}
-        run: .forgejo/scripts/core-lock-pr.sh "$GITHUB_SHA" "$CORE_REF" "$RENDERER_REF"
-
-  # The prebuilt job image of the test jobs (runcove-5t3oj.208; Dockerfile.ci): chromium, fonts and uv
-  # installed once here instead of in every job. Main only, never a ci/ branch. It builds only
-  # when the tag, the first 16 hex of the sha256 of Dockerfile.ci, is not in the registry yet, so most pushes do
-  # nothing here. Nothing depends on it: the test jobs name an image by digest (a constant in this file), moved by
-  # hand after this prints its line.
-  ci-image:
-    runs-on: deploy-docker
-    timeout-minutes: 30
-    if: "github.repository == 'runcove/ream' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]')"
-    services:
-      dind:
-        image: docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
-        options: --privileged
-        env:
-          DOCKER_TLS_CERTDIR: ""
-    env:
-      DOCKER_HOST: tcp://dind:2375
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-
-      # As in the `image` job: the job container has no docker CLI, only the dind service.
-      - name: docker cli
-        run: |
-          d=$(mktemp -d)
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$d/docker.tgz" \
-            https://download.docker.com/linux/static/stable/x86_64/docker-28.3.3.tgz
-          printf '%s  %s\n' 40c16bcf324f354b382d07e845e6a79e3493fc0c09b252dff9e1a46125589bff "$d/docker.tgz" \
-            | sha256sum -c --status -
-          tar xz -C "$d" -f "$d/docker.tgz"
-          install "$d/docker/docker" /usr/local/bin/docker
-          rm -rf "$d"
-          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done
-          docker info >/dev/null
-
-      - name: build and push the CI image
-        env:
-          REGISTRY_PASSWORD: "${{ secrets.REGISTRY_PUSH_TOKEN }}"
-        run: |
-          set -eu
-          [ -n "$REGISTRY_PASSWORD" ] || { echo "REGISTRY_PUSH_TOKEN is not set on this repo" >&2; exit 1; }
-          scripts/guards/ci-image-pins-check.sh
-          tag=$(sha256sum Dockerfile.ci | cut -c1-16)
-          [ "${#tag}" -eq 16 ] || { echo "no input hash for Dockerfile.ci" >&2; exit 1; }
-          image="git.tenfourty.site/ream-ci/ream-ci:ci-${tag}"
-          printf '%s' "$REGISTRY_PASSWORD" | docker login git.tenfourty.site \
-            -u artifacts-publisher --password-stdin  # this repo's own push account (package write only)
-          if pulled=$(docker pull "$image" 2>&1); then
-            echo "$image is already in the registry: nothing built or pushed"
-            exit 0
-          fi
-          case "$pulled" in
-            *"manifest unknown"*|*"not found"*) ;;
-            *) echo "$pulled" >&2; echo "could not tell whether $image exists" >&2; exit 1 ;;
-          esac
-          # The context is an empty directory (-f names Dockerfile.ci alone): no repo file reaches the image. Only this
-          # job holds the publisher credential, and only a push to main reaches it (no workflow_dispatch).
-          ctx=$(mktemp -d)
-          docker build --network host -f Dockerfile.ci -t "$image" "$ctx"
-          docker push "$image"
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" \
-            | grep -m1 '^git.tenfourty.site/ream-ci/ream-ci@sha256:' | cut -d@ -f2)
-          [ -n "$digest" ] || { echo "no registry digest for $image after the push" >&2; exit 1; }
-          echo "CI-IMAGE image=git.tenfourty.site/ream-ci/ream-ci:ci-${tag}@${digest}"

@@ -8,7 +8,7 @@ We land on main by fast-forward, so main's push run tests exactly the tree a `ci
 already tested. This asks the forge whether a run of this workflow on a `ci/*` branch passed the
 full gate for a commit with the SAME GIT TREE as the one pushed (a rebase changes the sha, never
 the tree). Only then it writes `skip=true` to $GITHUB_OUTPUT; ci.yml's test jobs skip on it and the
-image and core-lock jobs run as before.
+`test` and `fast-gate` jobs accept that.
 
 THE TREE. Forgejo answers `/git/commits/<sha>` with the COMMIT sha as `tree.sha` (and `/git/trees/<commit>` with
 the commit sha as `sha`), so those fields are no tree digest. The tree id is computed here from the root tree's
@@ -344,7 +344,7 @@ def _jobs(**over):
         **{f"sqlite ({i})": "success" for i in range(1, 4)},
         **{f"browser ({i})": "success" for i in range(1, 8)},
         "test": "success",
-        "image": "skipped",
+        "another-job": "skipped",
     }
     base.update(over)
     return [

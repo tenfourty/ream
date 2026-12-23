@@ -68,9 +68,8 @@ answers 404, which the app reads as "renderer unavailable" (a 503 to the agent o
    Dockerfile's `full` target, the one with the browser. Since 22 Nov 2026 (step 3 of the browser-free
    service image) the service's own image, `runcove/artifacts-core:<sha12>`, is the `app` target and has
    no browser, so **the two images differ by digest and the renderer must never be the app image**: a
-   renderer pod on it has no browser and cannot render. CI refuses a core digest equal to the
-   renderer's (the full image's), and ream-homelab's pin (`pin-pr.sh --check-renderer-lock`) is to refuse a
-   `renderer.lock` digest equal to `core.lock`'s (added in ream-homelab, separately from this repo's change).
+   renderer pod on it has no browser and cannot render. Publishing refuses a core digest equal to the
+   renderer's (the full image's), and ream-homelab's CI refuses a `renderer.lock` digest equal to `core.lock`'s.
    Homelab's `ream-renderer-pod-guard.sh` checks only that the renderer's image is
    `artifacts-renderer:<12 hex>@sha256:`; it compares no digests. Give the start line as the container's
    `args:`, and set no `command:`:

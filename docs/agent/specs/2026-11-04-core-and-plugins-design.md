@@ -516,7 +516,7 @@ succeed; ream-homelab builds the deployed image and opens the homelab pin PR. Co
 is off. Runbook: `docs/agent/runbooks/image-from-ream-homelab.md`. Core's `core-bare` job (7.3) is
 built and runs the whole suite on both databases with no plug-in; as of 7b part 5 it was not
 listed as a required check, because the lander names its required checks in the homelab repo (not
-re-checked in this pass). *(8 Dec 2026: `core-bare` is no longer a job; its steps run in ci.yml's `suite` shards and gate `core-lock` through the `test` job; from 9 Dec 2026 `test` no longer gates `core-lock` on main, `fast-gate` does, and a red core-bare run is a failing `test` check to fix forward; and from 9 Dec 2026 the core-bare run is on SQLite only, Postgres runs the suite once, `docs/decisions.md`.)* **`core-with-house` was not built:** ream-homelab's own `test` job installs the core named in `core.lock` and tests the
+re-checked in this pass). *(8 Dec 2026: `core-bare` is no longer a job; its steps run in ci.yml's `suite` shards and gate `core-lock` through the `test` job; from 9 Dec 2026 `test` no longer gates `core-lock` on main, `fast-gate` does, and a red core-bare run is a failing `test` check to fix forward; and from 9 Dec 2026 the core-bare run is on SQLite only, Postgres runs the suite once, `docs/decisions.md`.)* *(23 Dec 2026: the `image`, `pin` and `core-lock` jobs are gone from this repo; publishing moved to a repository of its own, `docs/decisions.md`.)* **`core-with-house` was not built:** ream-homelab's own `test` job installs the core named in `core.lock` and tests the
 plug-ins against it, which is the drift check the job was for (step 8, part 1).
 
 ## 8. Slicing

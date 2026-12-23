@@ -124,10 +124,9 @@ learn which ids are real.
 
 ## How deploys happen
 
-Every push to `main` runs `.forgejo/workflows/ci.yml`: tests, then an image
-build pushed to the forge's registry as `<repo>:<sha12>`, then a pull request on
-the deployment's own repo that moves its `core.lock` to that image
-(`.forgejo/scripts/core-lock-pr.sh`). That repo builds the deployed image and opens
-the pin PR; production moves when that PR is merged. The runbook is
+Every push to `main` runs `.forgejo/workflows/ci.yml`, which only tests. Once its
+`fast-gate` job is green, the images are built and published from a repository of
+their own, which then opens a pull request on the deployment's own repo to move its
+`core.lock` to the new image. The runbook is
 `docs/agent/runbooks/image-from-ream-homelab.md`. This repo keeps no deployment
 values: they are in the deployment's own repo.

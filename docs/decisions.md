@@ -2312,3 +2312,16 @@ of 54 answers read as not picked up within an hour, 28 of them one such office's
 **Not chosen:** a separate acknowledge tool. It is one more call to forget, and forgetting it is the fault being fixed.
 
 **Review when:** an MCP tool starts to return form answers; reading those should then mark the form.
+
+## Images are published from a repository of their own (runcove-5t3oj.225, 23 Dec 2026)
+
+**Chosen:** this repo's CI only tests. Building and publishing the images, and moving the deployment's lock to them,
+moved to a repository of its own (`docs/agent/runbooks/image-from-ream-homelab.md`). A guard keeps ci.yml to the one
+setting its test jobs need and off the deploy builder.
+
+**Why the route stays the same for a contributor:** a change still lands on `main`, and a main commit is still published
+once its `fast-gate` is green, under the same image names, with nothing to ask for or start by hand. Only where
+the publishing steps run has changed.
+
+**Not chosen:** keeping the publishing jobs here beside the tests. Testing a change and publishing it are separate
+duties with separate settings, and each is simpler to read and to change alone.
