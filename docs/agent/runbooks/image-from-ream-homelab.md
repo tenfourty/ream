@@ -1,23 +1,23 @@
 # How a core change reaches production
 
-Since 23 Dec 2026 (`docs/decisions.md`) this repo only tests. Its images are built and published from a
-repository of their own, `runcove/ream-release`, whose README is the runbook for the publishing steps, their
-failures and their settings. For a contributor nothing changes: land on `main` and it is published.
+Since 23 Dec 2026 (`docs/decisions.md`) this repo only tests. Its images are built in
+`runcove/ream-build` and published from `runcove-release/ream-release`, whose README is the runbook for both: the steps,
+their failures and their settings. For a contributor nothing changes: land on `main` and it is published.
 
 1. A push to `main` here runs `.forgejo/workflows/ci.yml`. The commit may be published once its `fast-gate` job
    (`lint` and `smoke`) is green. The rest of the suite runs alongside: a failure there stays a red `test` check
    on the commit, to be fixed forward, and does not hold publishing. Publishing finds the job by its name and
    reads main's own run, so do not rename `fast-gate` or `ci.yml`.
-2. `ream-release` builds two images from the commit's Dockerfile. `--target full` (its last stage, the image with
+2. `ream-build` builds two images from the commit's Dockerfile, and `ream-release` publishes them. `--target full` (its last stage, the image with
    the browser) is published as `runcove/artifacts:<sha12>` and, under the same digest, as
    `runcove/artifacts-renderer:<sha12>`; `--target app` (no browser) as `runcove/artifacts-core:<sha12>`. Each
    also has its Ream name with the same digest: `runcove/ream`, `runcove/ream-renderer` and `runcove/ream-core`.
    The core and renderer digests always differ: the deployed service has no browser, and the renderer needs one.
-3. It then opens or updates the one pull request on `runcove/ream-homelab` (`core: lock <sha12>`, branch
+3. `ream-release` then opens or updates the one pull request on `runcove/ream-homelab` (`core: lock <sha12>`, branch
    `core-lock/next`) that moves `core.lock` and `renderer.lock` to those images, set to merge when that repo's
    checks succeed. ream-homelab's CI runs the combined suite against the new core and refuses a malformed lock,
    or two locks with the same digest. Green, it merges by itself. Red, it stays open for whoever landed the core change.
-4. The deployed image (core plus ream-homelab's plug-ins) is built and published from `ream-release` too, as a
+4. The deployed image (core plus ream-homelab's plug-ins) goes the same way through both, as a
    `main-<stamp>-<sha12>` pair (the app image and, when `renderer.lock`'s tag equals `core.lock`'s, the renderer
    image) in the private `ream-deploy` org. Homelab's lander deploys only a complete pair: it commits the image
    lines to homelab main and Flux deploys them. When the two locks' tags differ, only an app tag is published and
