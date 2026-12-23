@@ -90,7 +90,7 @@ def test_a_publish_failure_never_propagates(tmp_path, logged, monkeypatch):
 
 
 def test_an_unchanged_page_is_reported_as_minting_no_version(
-    tmp_path, logged, monkeypatch
+    tmp_path, logged, monkeypatch, touches
 ):
     """`revision` is a hash of the stored body, so a debounced hook firing on a
     bead that did not change the page must create nothing. Asserted on the
