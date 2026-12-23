@@ -30,8 +30,8 @@ whole route; the rest of this file is reference, so search it for the file you a
    means every shard on both databases and the browser passed. Bring the branch up to date with `main`
    before you merge: `main` then has the exact tree your run tested, and does not run the suite again.
 6. **Get an approval, then merge with a merge commit.** Someone who did not write the change approves the
-   pull request at its newest commit, and a push after that needs a new approval. The forge would merge
-   without one, but the deployment refuses such a commit, and every commit after it. A change to CI, to
+   pull request at its newest commit, and a push after that needs a new approval. The forge does not merge
+   without one, and the deployment refuses a commit that has none, and every commit after it. A change to CI, to
    publishing, to `pyproject.toml`, to the tools' self-update or to the secret scan needs security's approval
    too. Always choose "create a merge commit", never fast-forward, squash or rebase: the deployment finds a
    commit's pull request through it. Merge it yourself once it is green, and delete the branch.
