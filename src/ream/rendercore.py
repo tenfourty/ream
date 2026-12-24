@@ -60,6 +60,10 @@ log = logging.getLogger("ream.thumbs")
 # which is a degraded wall and not a broken service.
 BROWSER_ENV = "REAM_BROWSER"
 
+# The most real time a page may hold the browser. The browser's own start, before
+# it is handed the page, has the same limit again (`_on_pipe`): on a machine short
+# of CPU the start alone took 13 to 17 s (measured 24 Dec 2026, one core shared with
+# 30 busy loops), and counted against the page that made a plain page a timeout.
 TIMEOUT_SECONDS = 20
 
 # THE BROWSER'S MEMORY IS THE POD'S MEMORY. Chromium runs inside the pod's own
@@ -526,7 +530,8 @@ _RESOLVE_JS = (
 
 
 class _Watch:
-    """Ends the browser's process group at the deadline, or when its memory passes
+    """Ends the browser's process group at `deadline` (which `_on_pipe` moves once,
+    from the browser's start to the page's), or when its memory passes
     the ceiling, from a thread of its own while the caller talks to it; `reason`
     then says which. A render and a screenshot both run under it (`_on_pipe`)."""
 
@@ -771,9 +776,8 @@ def _await_frames(pipe: devtools.Pipe, session: str) -> None:
         log.info("picture taken without waiting for frames: none within the bound")
 
 
-def _converse(pipe: devtools.Pipe, page_url: str, request, offline: _Offline):
-    """The DevTools conversation of one screenshot, on a browser just started."""
-    session = _open_page(pipe, offline)
+def _converse(pipe: devtools.Pipe, session: str, page_url: str, request):
+    """The DevTools conversation of one screenshot, on a blank page (`_open_page`)."""
     viewport = renderwire.SHOT_VIEWPORTS[request.width]
     pipe.call("Page.enable", session=session)
     pipe.call(
@@ -922,8 +926,8 @@ def _shoot_in(argv: list[str], workdir: str, page_url: str, request) -> renderwi
             _data_limited(argv, RENDER_MAX_DATA_BYTES),
             workdir,
             page_url,
-            lambda pipe, offline: _converse(pipe, page_url, request, offline),
-            deadline=time.monotonic() + TIMEOUT_SECONDS,
+            lambda pipe, session: _converse(pipe, session, page_url, request),
+            timeout=TIMEOUT_SECONDS,
             max_message=SHOT_MESSAGE_MAX_BYTES,
             max_rss=RENDER_MAX_RSS_BYTES,
         )
@@ -980,13 +984,12 @@ _PDF_LINKS_JS = r"""(function(){
 PDF_MESSAGE_MAX_BYTES = renderwire.PDF_MESSAGE_MAX_CHARS
 
 
-def _pdf_converse(pipe: devtools.Pipe, page_url: str, request, offline: _Offline):
-    """The DevTools conversation of one PDF, on a browser just started."""
+def _pdf_converse(pipe: devtools.Pipe, session: str, page_url: str, request):
+    """The DevTools conversation of one PDF, on a blank page (`_open_page`)."""
     width, _ = _PDF_PAPER_PX[(request.paper, request.orientation)]
     paper_w, paper_h = _PDF_PAPER_INCHES[request.paper]
     if request.orientation == "landscape":
         paper_w, paper_h = paper_h, paper_w
-    session = _open_page(pipe, offline)
     pipe.call("Page.enable", session=session)
     pipe.call(
         "Emulation.setDeviceMetricsOverride",
@@ -1104,8 +1107,8 @@ def _pdf_in(argv: list[str], workdir: str, page_url: str, request) -> renderwire
             _data_limited(argv, RENDER_MAX_DATA_BYTES),
             workdir,
             page_url,
-            lambda pipe, offline: _pdf_converse(pipe, page_url, request, offline),
-            deadline=time.monotonic() + TIMEOUT_SECONDS,
+            lambda pipe, session: _pdf_converse(pipe, session, page_url, request),
+            timeout=TIMEOUT_SECONDS,
             max_message=PDF_MESSAGE_MAX_BYTES,
             max_rss=RENDER_MAX_RSS_BYTES,
         )
@@ -1161,15 +1164,19 @@ def _on_pipe(
     page_url: str,
     converse,
     *,
-    deadline: float,
+    timeout: float,
     max_message: int,
     max_rss: int,
     env: dict | None = None,
     keep_stderr: bool = False,
 ) -> _Ran:
     """Start the browser (`argv`, through `_PIPE_SHIM`) on its DevTools pipe, with
-    every target it starts held and offline (`_Offline`), run
-    `converse(pipe, offline)`, and end its whole group, whatever happened. The
+    every target it starts held and offline (`_Offline`), open a blank page, run
+    `converse(pipe, session)` on it, and end its whole group, whatever happened.
+    `timeout` bounds two things apart, each ended by `_Watch`: the browser's start,
+    up to the blank page, which nothing of the caller's page can lengthen; then the
+    conversation, so a slow start takes nothing from the page's time and a page
+    never holds the browser longer than `timeout`. The
     envelope a screenshot and a render share: an environment built from nothing,
     its own process group, the deadline and memory ceiling (`_Watch`). The data
     limit is the caller's: `argv` comes already `_data_limited`, and `max_rss` is
@@ -1181,6 +1188,7 @@ def _on_pipe(
     watch = None
     reader = None
     chunks: list[bytes] = []
+    deadline = time.monotonic() + timeout
     try:
         try:
             proc = subprocess.Popen(  # noqa: S603 -- argv list, fixed shell text, binary from config
@@ -1218,7 +1226,9 @@ def _on_pipe(
         value = None
         error = None
         try:
-            value = converse(pipe, offline)
+            session = _open_page(pipe, offline)
+            watch.deadline = pipe.deadline = time.monotonic() + timeout
+            value = converse(pipe, session)
         except devtools.Timeout as exc:
             _kill_group(proc)
             error = exc
@@ -1253,10 +1263,9 @@ RENDER_MESSAGE_MAX_BYTES = 4 * ((renderwire.PNG_MAX_BYTES + 3) // 3) + 64 * 1024
 
 
 def _render_converse(
-    pipe: devtools.Pipe, offline: _Offline, page_url: str, width: int, height: int
+    pipe: devtools.Pipe, session: str, page_url: str, width: int, height: int
 ) -> bytes:
     """The DevTools conversation of one render: the window's picture, as PNG."""
-    session = _open_page(pipe, offline)
     pipe.call("Page.enable", session=session)
     pipe.call(
         "Emulation.setDeviceMetricsOverride",
@@ -1290,7 +1299,8 @@ def _render_run(
 ) -> subprocess.CompletedProcess:
     """Run one render's browser on its pipe (`_on_pipe`, so the page reaches
     nothing but itself) and write its picture to `shot`; the browser's log is the
-    answer's stderr. Raises TimeoutExpired past `timeout`,
+    answer's stderr. Raises TimeoutExpired past `timeout`
+    (the browser's start, or the page: `_on_pipe`),
     RenderTooBig past `max_rss`, OSError or ValueError if it could not start. A
     conversation that failed otherwise leaves no picture, as a browser that wrote
     none did."""
@@ -1298,8 +1308,8 @@ def _render_run(
         argv,
         cwd,
         page_url,
-        lambda pipe, offline: _render_converse(pipe, offline, page_url, width, height),
-        deadline=time.monotonic() + timeout,
+        lambda pipe, session: _render_converse(pipe, session, page_url, width, height),
+        timeout=timeout,
         max_message=RENDER_MESSAGE_MAX_BYTES,
         max_rss=max_rss,
         env=env,
