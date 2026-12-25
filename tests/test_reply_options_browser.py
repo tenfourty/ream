@@ -302,3 +302,69 @@ def test_a_mark_goes_to_the_panel_with_the_reply_when_its_picture_fails(
         assert not errors, errors
     finally:
         ctx.close()
+
+
+@pytest.mark.parametrize("why", ["the thread is gone", "its other box is sending"])
+def test_a_failed_reply_with_nowhere_to_go_is_kept_as_unfinished(
+    browser, served, db, why
+):
+    """Its card is closed, and the panel's copy of the thread cannot take it: the mark, the
+    words and the picture become an unfinished comment on the same words."""
+    origin, ident = served
+    _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    go = _slow_picture(ctx, ["gone", "gone"])
+    try:
+        _frame_height_settled(pg)
+        pg.frames[1].locator("p").nth(30).scroll_into_view_if_needed()
+        _marks_painted(pg.frames[1], 1)
+        _rest_on(pg, 30)
+        card = pg.locator(".hovercard")
+        card.locator("label.opt").nth(1).click()
+        _with_picture(card, "Not on Friday")
+        card.locator("form.creply > button[type=submit]").click()
+        _until(pg, lambda: go.held)
+        pg.keyboard.press("Escape")
+        assert card.count() == 0
+        reply = pg.locator("#comments li.thread form.creply")
+        if why == "the thread is gone":
+            pg.evaluate("document.querySelector('#comments li.thread').remove()")
+        else:
+            pg.click(".cbtn")
+            pg.locator("#comments li.thread .crow").click()
+            _with_picture(reply, "something else")
+            reply.locator("button[type=submit]").first.click()
+            _until(pg, lambda: len(go.held) == 2)
+            pg.click(".cbtn")
+        go()
+        pg.locator(".cchordhint", has_text="It is under Unfinished").wait_for()
+        if why != "the thread is gone":
+            go()
+            _until(pg, lambda: reply.locator("[name=body]").is_editable())
+            assert reply.locator("[name=body]").input_value() == "something else"
+            assert reply.locator(".cpic").count() == 1
+        pg.click(".cbtn")
+        kept = pg.locator(".cdrafts button")
+        assert kept.count() == 1 and "(b) Not on Friday" in kept.inner_text()
+        assert "Paragraph 30" in kept.inner_text()
+        kept.click()
+        new = pg.locator(".wcard")
+        assert new.locator("[name=body]").input_value() == "(b) Not on Friday"
+        assert new.locator(".cpic").count() == 1
+        new.locator(".cpicx").click()
+        new.locator("[name=body]").press("Enter")
+        _until(
+            pg,
+            lambda: (
+                [
+                    (r.body, r.quote[:12])
+                    for r in comments.list_for_artifact(db, ident)
+                    if r.author_kind == "human" and not r.thread_root
+                ][1:]
+                == [("(b) Not on Friday", "Paragraph 30")]
+            ),
+        )
+        assert _said(db, ident) == []
+        assert not errors, errors
+    finally:
+        ctx.close()

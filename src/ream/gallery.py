@@ -3380,8 +3380,15 @@ if(document.addEventListener){
 // (whose row then says "Not sent yet") and come back with the next card.
 function carry(from,to){var a=from&&from.querySelector?from.querySelector("[name=body]"):null,b=to&&to.querySelector?to.querySelector("[name=body]"):null;
   if(!a||!b||a.value===b.value&&pick(from)===pick(to))return;
+  // The list's copy is sending words of its own: these go to "Unfinished", unless they are
+  // being sent too.
+  if(b.form&&b.form.dataset.busy){if(!a.form.dataset.busy)stow(from);return}
   b.value=a.value;grow(b);var l=pick(from);radios(to).forEach(function(r){r.checked=r.value===l});
   try{b.dispatchEvent(new Event("input",{bubbles:true}))}catch(x){}}
+// A reply with nowhere of its own to wait is kept as an unfinished comment on the same words.
+function stow(c){var m=c.about,fm=c.querySelector("form.creply"),l=pick(c),t=fm?fm.querySelector("[name=body]").value:"",p=fm?pics(fm).slice():[];
+  if(!m||!ds||!l&&!t.trim()&&!p.length)return false;
+  keep({quote:m.quote,anchor:m.anchor,rect:m.rect,name:m.name,text:(l?"("+l+") ":"")+t,p:p,hand:1});return true}
 function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){carry(hc,thread(hid));drop(hc);hc=null;hid=null;tellCard();lift(null)}pr=false;rs=false}
 // The frame is told what the cards are open on, so it can draw that part's line thicker.
 var told="";
@@ -3448,6 +3455,8 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   var k=li.querySelector(".ckind"),lab=document.createElement("span");
   var sl=li.querySelector(".cstate"),yo=li.classList&&li.classList.contains("yours");
   lab.className=k?k.className:yo?"ckind cst cyours":"ckind cst";lab.textContent=k?k.textContent:sl?sl.textContent:"Comment";
+  var mm=marks.filter(function(m){return m.id===id})[0],mq=li.querySelector(".cquote");
+  if(mm)c.about={quote:String(mm.quote||""),anchor:mm.anchor,rect:r,name:mq?mq.textContent.trim():""};
   var hd=document.createElement("div");hd.className="hchead";hd.appendChild(lab);c.appendChild(hd);
   var sq=seq(),ix=sq.indexOf(id);
   if(ix>=0){var nv=document.createElement("span");nv.className="hcnav";
@@ -3716,7 +3725,8 @@ function refused(fm,why,plain){setBusy(fm,false);
       // A closed card has already left its words there, and they may have been added to since.
       if(b.value.indexOf(a.value)!==0)b.value=(b.value.trim()?b.value+"\\n":"")+a.value;grow(b);
       pics(fm).forEach(function(p){pics(pf).push(p)});paint(pf);setPick(pf.parentNode,pick(fm.parentNode));asks(pf);
-      hint(no+"Your reply is in the comments.",9000);fm=pf}}
+      hint(no+"Your reply is in the comments.",9000);fm=pf}
+    else if(stow(hx)){hint(no+"It is under Unfinished in the comments.",9000);return}}
   say(fm,why||plain)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;
@@ -3857,14 +3867,15 @@ function drafted(){tellDrafts();
     b.addEventListener("click",function(){resume(d)});
     dbox.appendChild(b)});
   sift()}
+// The page can open a card and put a key in it, over and over: twenty are kept, and one
+// nobody typed in goes before one somebody did.
+function keep(d){ds.push(d);
+  while(ds.length>20){var i=ds.findIndex(function(x){return !x.hand});ds.splice(Math.max(i,0),1);
+    if(i<0)hint("Only the newest 20 unfinished comments are kept.")}
+  drafted()}
 function putBy(){
   var p=pics(wf).slice();
-  if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;if(p.length)last.hand=1;ds.push(last);
-    // The page can open a card and put a key in it, over and over: twenty are kept, and one
-    // nobody typed in goes before one somebody did.
-    while(ds.length>20){var i=ds.findIndex(function(d){return !d.hand});ds.splice(Math.max(i,0),1);
-      if(i<0)hint("Only the newest 20 unfinished comments are kept.")}
-    drafted()}
+  if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;if(p.length)last.hand=1;keep(last)}
   wi.value="";clearPics(wf);last=null}
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.
