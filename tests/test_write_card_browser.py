@@ -113,7 +113,9 @@ def test_select_and_type_sends_a_comment_beside_the_words(browser, served, db, p
         ctx.close()
 
 
-def test_explain_goes_at_once_and_an_empty_comment_never(browser, served, db, plan):
+def test_an_empty_comment_is_never_sent_and_send_and_picture_are_all_there_is(
+    browser, served, db, plan
+):
     origin, _ = served
     ctx, pg, errors = _open_page(browser, origin, plan.id, 1280)
     try:
@@ -123,9 +125,13 @@ def test_explain_goes_at_once_and_an_empty_comment_never(browser, served, db, pl
         _card(pg).locator("[name=body]").press("Enter")
         pg.wait_for_timeout(300)
         assert _mine(db, plan.id) == [] and _card(pg).is_visible()
-        _card(pg).get_by_role("button", name="Explain").click()
-        row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
-        assert (row.kind, row.quote) == ("explain", "Paragraph 1")
+        add, send = _card(pg).get_by_role("button").all()
+        assert add.get_attribute("aria-label") == "Add a picture"
+        assert send.inner_text() == "Send"
+        box = _card(pg).locator("[name=body]").bounding_box()
+        for b in (add, send):  # all in the box's own line
+            at = b.bounding_box()
+            assert abs(at["y"] + at["height"] / 2 - box["y"] - box["height"] / 2) < 6
         assert not errors, errors
     finally:
         ctx.close()
@@ -183,7 +189,7 @@ def test_on_a_phone_the_card_is_a_sheet_at_the_bottom(browser, served, db, plan)
         assert (box["x"], box["width"]) == (0, 390)
         assert abs(box["y"] + box["height"] - 800) <= 1
         assert "Paragraph 1" in _card(pg).locator(".wabout").inner_text()
-        for b in _card(pg).locator(".wquick button").all():
+        for b in _card(pg).get_by_role("button").all():
             assert b.bounding_box()["height"] >= 44
         assert not pg.evaluate(
             "() => document.activeElement === document.querySelector('.wcard input')"

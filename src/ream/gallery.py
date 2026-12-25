@@ -793,20 +793,21 @@ details[open] > summary.cgh::after{content:"hide"}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wcard.wnamed .wabout,.wcard.wsheet .wabout{display:block}
 .wcard .cnew{margin:0}
+.wcard .cnew [name=body]{flex:1 1 7rem;width:7rem}
 .wcard .cnew button[type=submit]:disabled{opacity:.5;cursor:default}
-.wcard .cattach{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.35rem;width:100%;margin:0}
-.wquick{display:flex;gap:.35rem;margin-right:auto}
+.wcard .cattach{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;width:100%;margin:0}
+.wcard .cattach:not(:has(.cpics > *,.cpics-say:not(:empty))){display:none}
 .wcard .cnote{display:none}
 .wcard .cattach:has(.cpics > *) .cnote{display:block;order:9;width:100%}
-.wquick[hidden]{display:none}
-.wquick button,.wcard .cattachbtn{margin:0;border:1px solid var(--line);border-radius:.45rem;background:none;color:var(--ink);
+.wcard .cattachbtn{display:none;align-items:center;margin:0;border:1px solid var(--line);border-radius:.45rem;background:none;color:var(--ink);
   padding:.3rem .6rem;font:500 .8rem/1.2 var(--sans-short);cursor:pointer}
-.wquick button:hover,.wcard .cattachbtn:hover{border-color:var(--accent);color:var(--accent-ink)}
-.wquick button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.cpics-on .wcard .cattachbtn{display:flex}
+.wcard .cattachbtn .mi{width:1.15rem;height:1.15rem}
+.wcard .cattachbtn:hover{border-color:var(--accent);color:var(--accent-ink)}
 .wcard.wsheet{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;border-radius:1rem 1rem 0 0;
   border-width:1px 0 0;padding-bottom:calc(.6rem + env(safe-area-inset-bottom))}
 .wcard.wsheet [name=body]{font-size:1rem;min-height:2.6rem}
-.wcard.wsheet button,body.ctouch .wquick button{min-height:2.75rem;padding:0 .95rem;font-size:.95rem}
+.wcard.wsheet button{min-height:2.75rem;padding:0 .95rem;font-size:.95rem}
 .cdrafts{margin:0 0 .9rem}
 .cdrafts[hidden]{display:none}
 .cdrafts p{margin:0 0 .3rem;color:var(--muted);font-size:.8rem}
@@ -3764,9 +3765,7 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;
   if(!fm||!/(^|\\s)(cnew|creply)(\\s|$)/.test(fm.className||"")||typeof fetch!=="function"||typeof FormData!=="function")return;
   e.preventDefault();var id=root(fm);if(fm.dataset&&fm.dataset.busy||id&&wip[id]&&wip[id].sent)return;
-  // The card: Send and Enter are a plain comment and need words; its other buttons do not.
-  if(fm===wf){if(e.submitter)field("kind","comment");
-    if(fm.querySelector("input[name=kind]").value==="comment"&&!wf.querySelector("[name=body]").value.trim())return}
+  if(fm===wf&&!wi.value.trim())return;
   if(id)take(fm);
   // What is sent is what the form says now, whatever is drawn before the pictures are up.
   var mine=pics(fm).slice(),saved=false,body=new FormData(fm);setBusy(fm,true);
@@ -3840,21 +3839,19 @@ if(P&&P.querySelectorAll){
   list()}
 if(!form)return;
 // THE WRITING CARD (25 Dec 2026, in place of the pill and the box in the panel). Selected
-// words, or a picked chart, open it beside them: a box to write in, Send, and three requests
-// that go at once, with or without words (Explain, Shorten, Fix). Its form is a copy of the
-// panel's own, so pictures, posting in place and failures are the same code. On a narrow
-// window it is a sheet at the bottom.
+// words, or a picked chart, open it beside them: a box to write in, a picture button and Send. Its form is
+// a copy of the panel's own, so pictures, posting in place and failures are the same code. On
+// a narrow window it is a sheet at the bottom.
 var wf=form.cloneNode(true),last=null,held2=null;
 bar=document.createElement("div");bar.className="wcard";bar.hidden=true;
 bar.setAttribute("role","group");bar.setAttribute("aria-label","New comment");
-var about=document.createElement("p"),quick=document.createElement("div");
-about.className="wabout";quick.className="wquick";
+var about=document.createElement("p");about.className="wabout";
 if(wf.removeAttribute)wf.removeAttribute("id");
 var wi=wf.querySelector("[name=body]"),wb=wf.querySelector("button");
-[["explain","Explain"],["shorten","Shorten"],["fix","Fix"]].forEach(function(k){
-  var b=document.createElement("button");b.type="button";b.textContent=k[1];b.dataset.kind=k[0];quick.appendChild(b)});
-var wa=wf.querySelector(".cattach");if(wa)wa.insertBefore(quick,wa.firstChild);else wf.appendChild(quick);
-var wp=wf.querySelector(".cattachbtn");if(wp)wp.textContent="Picture";
+// The picture button stands in the box's own line, as a sign with its name to be read out.
+var wp=wf.querySelector(".cattachbtn");
+if(wp){wp.innerHTML='<svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M1.5 3h13v10h-13V3Zm1.4 1.4v6l3-3.2 2.5 2.6 1.6-1.6 3.1 3V4.4H2.9ZM10.6 5.4a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2Z"/></svg>';
+  wp.setAttribute("aria-label","Add a picture");wp.title="Add a picture";if(wb&&wb.parentNode===wf)wf.insertBefore(wp,wb)}
 bar.appendChild(about);bar.appendChild(wf);host().appendChild(bar);
 function num(v){return typeof v==="number"&&isFinite(v)}
 // The page can send any message at any time. While the keyboard is in the card nothing it
@@ -3866,9 +3863,6 @@ function field(n,v){var x=wf.querySelector("input[name="+n+"]");
   if(!x){x=document.createElement("input");x.type="hidden";x.name=n;wf.appendChild(x)}x.value=v}
 function wsync(){if(wb&&!(wf.dataset&&wf.dataset.busy))wb.disabled=!wi.value.trim()}
 wi.addEventListener("input",function(){if(last)last.hand=1;wsync()});
-quick.addEventListener("click",function(e){
-  var b=e.target&&e.target.closest?e.target.closest("button"):null;if(!b||!b.dataset.kind||!last)return;
-  field("kind",b.dataset.kind);if(wf.requestSubmit)wf.requestSubmit();else wf.submit()});
 function hint(t,ms){var h=document.querySelector(".cchordhint");
   if(!h){h=document.createElement("div");h.className="cchordhint";h.setAttribute("role","status")}
   host().appendChild(h);h.textContent=t;h.hidden=false;clearTimeout(hint.t);hint.t=setTimeout(function(){h.hidden=true},ms||3000)}
@@ -3921,9 +3915,6 @@ function card(w,fo){
   shutCard();if(!busy())hide();last=w;held2=null;
   field("quote",w.quote);field("anchor",JSON.stringify(w.anchor));field("kind","comment");
   about.textContent=w.name||w.quote;bar.classList.toggle("wnamed",!!(w.el||w.kept));
-  // A request needs words to name what it is about, and only words can be shortened.
-  quick.hidden=!w.quote.trim();
-  quick.children[1].hidden=!!w.el&&/^(svg|img|canvas|picture|video|figure|table)$/.test(String(w.anchor.tag||""));
   wi.value=w.text||"";
   wi.placeholder=w.el||w.kept||touch?"Comment":"Just type to comment";
   (w.p||[]).forEach(function(x){pics(wf).push(x)});w.p=null;paint(wf);

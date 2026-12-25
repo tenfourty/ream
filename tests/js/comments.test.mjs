@@ -132,12 +132,10 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   new Function("document", "window", "location", "URL", "fetch", "FormData", "setTimeout", "clearTimeout", src)(
     doc, win, location, URL, fetchImpl || undefined, FD, clk.setTimeout, clk.clearTimeout);
   const bar = docBody.children.find((c) => c.className === "wcard");
-  const buttons = {}, wform = bar && bar.querySelector("form"), quick = bar && bar.querySelector(".wquick");
-  if (quick) quick.children.forEach((b) => { buttons[b.dataset.kind] = b; });
+  const wform = bar && bar.querySelector("form");
   const field = (n) => { const x = wform && wform.querySelector(`input[name=${n}]`); return x ? x.value : undefined; };
   const send = (data, { source = frameWin, origin = "https://abc.tenfourty.com" } = {}) =>
     (listeners.message || []).forEach((fn) => fn({ source, origin, data }));
-  const click = (kind) => quick.on.click({ target: buttons[kind] });
   const reload = () => (frameOn.load || []).forEach((fn) => fn({}));
   const submit = (fm, e = {}) => { const ev = { target: fm, prevented: false, preventDefault() { ev.prevented = true; }, ...e };
     (docOn.submit || []).forEach((fn) => fn(ev)); return ev; };
@@ -152,7 +150,7 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const isOpen = () => docBody.classList.contains("cpanel-open");
   const card = () => docBody.children.filter((c) => c.className === "hovercard");
   const scroll = () => (listeners.scroll || []).concat(capture.scroll || []).forEach((fn) => fn({}));
-  return { scrolls, bar, buttons, wform, quick, field, iframe, session, form, body, location, send, click, framePosts, states, unplacedEl, reload, submit, extra, doc,
+  return { scrolls, bar, wform, field, iframe, session, form, body, location, send, framePosts, states, unplacedEl, reload, submit, extra, doc,
            panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, sw, setTouch, matchMedia, mqList };
 }
 const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
@@ -161,7 +159,6 @@ const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
 
 { const g = build();
   ok(g.bar && g.bar.hidden === true, "a hidden writing card exists");
-  ok(Object.keys(g.buttons).join() === "explain,shorten,fix", "offering Explain, Shorten and Fix");
   ok(g.wform && g.wform !== g.form && g.wform.className === "cnew", "with its own copy of the panel's form");
   g.send(SEL);
   const text = g.wform.querySelector("[name=body]"), send = g.wform.querySelector("button");
@@ -171,9 +168,7 @@ const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
   ok(!text.focused && !g.isOpen() && g.history.entries === 0, "nothing takes the keyboard, and the panel stays as it is");
   ok(send.disabled === true, "Send waits for words");
   text.value = "why?"; text.on.input({}); ok(send.disabled === false, "and is on once there are some");
-  g.click("explain");
-  ok(g.field("kind") === "explain" && g.wform.submits === 1, "Explain sends at once, as its own kind");
-  g.wform.querySelector("input[name=kind]").value = "comment"; text.value = " ";
+  text.value = " ";
   g.submit(g.wform, {}); ok(g.wform.dataset.busy !== "1", "an empty comment is never sent"); }
 { const g = build();                                  // beside the text where there is room
   g.send({ ...SEL, edge: 300 });
@@ -187,10 +182,6 @@ const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
   ok(g.bar.hidden === true, "clearing the selection hides it");
   g.send({ ...SEL, rect: { top: "x", left: 1, height: 1 } });
   ok(g.bar.hidden === true, "a malformed rect is ignored"); }
-{ const g = build();
-  g.send(SEL);
-  g.quick.on.click({ target: g.quick });
-  ok(!g.wform.submits, "a click that hits no button does nothing"); }
 
 // Marks on the page (page review step 1, Task 5): the embedded marks go into
 // the frame once the page says it is there, once per load, only to the frame's
@@ -802,7 +793,6 @@ const typing = (g) => !!g.wform.querySelector("[name=body]").focused;
      && g.field("kind") === "comment", "the quote and the anchor go into its form, as a plain comment");
   const about = g.bar.querySelector(".wabout");
   ok(!g.bar.hidden && about.textContent === "Plan Price Pro $12 a month" && g.bar.classList.contains("wnamed"), "the spot is named above the box, as text");
-  ok(g.quick.hidden === false && g.buttons.shorten.hidden === true && !g.buttons.explain.hidden, "Explain and Fix are offered on a table, Shorten only on words");
   ok(!typing(g) && g.framePosts.length === 0, "the page can send any message, so a pick alone does not take the keyboard");
   const c = build(); c.doc.activeElement = c.iframe; c.send(PIN);
   ok(typing(c), "it does when the reader was in the page");

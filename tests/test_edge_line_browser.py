@@ -98,22 +98,6 @@ def test_pointing_at_a_part_offers_a_line_and_pressing_it_a_comment(
         ctx.close()
 
 
-def test_a_request_may_be_about_a_part(browser, served, db, plan):
-    origin, _ = served
-    ctx, pg, errors = _open_page(browser, origin, plan.id, 1280)
-    try:
-        _frame_height_settled(pg)
-        x, y, there = _line(pg, pg.frames[1], "#b")
-        assert there
-        pg.mouse.click(x, y)
-        _card(pg).get_by_role("button", name="Shorten").click()
-        row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
-        assert row.kind == "shorten" and row.quote.startswith("The second one")
-        assert not errors, errors
-    finally:
-        ctx.close()
-
-
 def test_a_part_with_comments_keeps_its_line_which_opens_them(
     browser, served, db, plan
 ):

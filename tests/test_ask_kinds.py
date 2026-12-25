@@ -257,9 +257,9 @@ def test_the_agent_sees_the_kind_and_owes_a_reply(kind):
 # ---- the card and the words agents read ------------------------------------------------
 
 
-def test_the_card_offers_the_three_kinds(client):
-    html = client.get("/comments.js").text
-    assert '[["explain","Explain"],["shorten","Shorten"],["fix","Fix"]]' in html
+def test_the_card_no_longer_offers_them(client):
+    js = client.get("/comments.js").text.lower()
+    assert "shorten" not in js and "explain" not in js
 
 
 def test_onboarding_teaches_the_kinds_and_the_body_route():
