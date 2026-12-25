@@ -39,7 +39,9 @@ size, and a page count from `/Type /Page` cross-checked with `/Count`.
 Caps: input `RENDER_MAX_BYTES` (1 MiB) as today; `PDF_MAX_BYTES` 5 MiB; the DevTools message bound
 the base64 of that plus 64 KiB (too long -> `pdf_too_big`, 413); `PDF_MAX_PAGES` 100: the browser is
 asked for pages 1-101 and a 101st page refuses the request (413), never a silent cut. Run limit as
-the screenshot's, under the client's 30 s; the slot wait 5 s.
+the screenshot's: 20 s for the page, counted once the browser has started, and the same limit again
+for that start (well under a second unless the machine is short of CPU; past the client's 30 s in all,
+the client answers `renderer_unavailable`); the slot wait 5 s.
 
 ## No renderer, no browser
 

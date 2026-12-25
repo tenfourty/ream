@@ -336,6 +336,7 @@ if mode in ("hang", "child"):
     note(child=child.pid)
     if mode == "hang":
         time.sleep(60)
+time.sleep(cfg.get("start_delay", 0))
 fin, fout = os.fdopen(3, "rb", buffering=0), os.fdopen(4, "wb", buffering=0)
 def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -793,6 +794,38 @@ def test_a_page_that_stalls_the_browser_is_a_timeout(fake, monkeypatch):
     assert (
         rendercore.shoot(binary, PAGE, renderwire.shot_request()).outcome == "timeout"
     )
+
+
+@pytest.mark.parametrize("path", ["shot", "pdf", "render"])
+def test_the_pages_time_starts_once_the_browser_has(fake, monkeypatch, path):
+    """A browser slow to start (a starved machine) leaves the page its whole limit:
+    both deadlines, the pipe's and the watch's, are set again when the page is about
+    to open. Deadlines are compared, not runs timed, so load cannot fail this."""
+    delay = 1.0
+    watches, left = [], []
+    real_watch, real_load = rendercore._Watch, rendercore._load
+
+    def watch(*args):
+        watches.append(real_watch(*args))
+        return watches[-1]
+
+    def load(pipe, session, page_url):
+        left.append((pipe.deadline - started, watches[0].deadline - started))
+        return real_load(pipe, session, page_url)
+
+    monkeypatch.setattr(rendercore, "_Watch", watch)
+    monkeypatch.setattr(rendercore, "_load", load)
+    binary, _ = fake(start_delay=delay)
+    started = time.monotonic()
+    if path == "shot":
+        rendercore.shoot(binary, PAGE, renderwire.shot_request())
+    elif path == "pdf":
+        rendercore.print_pdf(binary, PAGE, renderwire.pdf_request())
+    else:
+        rendercore.screenshot(binary, PAGE)
+    ((pipe_left, watch_left),) = left
+    assert pipe_left >= rendercore.TIMEOUT_SECONDS + delay
+    assert watch_left == pipe_left
 
 
 def test_a_browser_past_the_memory_ceiling_is_ended(fake, monkeypatch):
