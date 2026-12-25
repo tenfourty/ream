@@ -514,6 +514,42 @@ def _send_refused(ctx, pg, box):
     assert "Not saved" in pg.content()
 
 
+@pytest.mark.parametrize("width", (1280, 390))
+def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, width):
+    """The page grows while it loads, so one jump at the start ends far above the question.
+    The view goes along until the page stands still, but never against the reader."""
+    origin, _ = served
+    page, row = _placed(db, tall=120)
+    if width == 390:
+        ctx, pg, errors = _phone(browser, origin, page.id)
+    else:
+        ctx, pg, errors = _open_page(browser, origin, page.id, width)
+    seen = (
+        "() => { const r = document.querySelector('.sheet .ask').getBoundingClientRect();"
+        " return r.top >= 40 && r.bottom <= innerHeight }"
+    )
+    try:
+        pg.wait_for_function(LIFTED)
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        pg.wait_for_function(LIFTED)
+        pg.wait_for_function(seen, timeout=4000)
+        pg.wait_for_timeout(600)
+        assert pg.evaluate(seen)
+        # The reader moves on: a page that changes its size does not fetch them back.
+        # (Within the five seconds, so it is the scroll that ends it.)
+        pg.evaluate("window.scrollTo(0, 0)")
+        pg.wait_for_timeout(100)
+        pg.frames[-1].evaluate("document.body.style.paddingBottom = '700px'")
+        pg.wait_for_timeout(600)
+        assert pg.evaluate("scrollY") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_remark_with_the_same_letter_is_kept_when_the_save_fails(browser, served, db):
     """An agent wrote (a) down for him; he adds only a remark. The letter on the server is
     then the one he sent, whether the save worked or not: the remark tells the two apart."""

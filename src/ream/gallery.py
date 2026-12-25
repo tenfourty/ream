@@ -1572,7 +1572,7 @@ document.querySelectorAll("[data-decision-id]").forEach(function(el){
   decisionEls.set(el.getAttribute("data-decision-id"),el);
 });
 function isNum(v){return typeof v==="number"&&isFinite(v)}
-var homes=new Map();var fits=true,landed=false,slots=[];
+var homes=new Map();var fits=true,since=0,stood=null,slots=[];
 // A press on a control reached the page under it (`artifact-slot-press`): on this page the
 // controls stand above it from now on, and in this browser for a month.
 var LOST="ream-lost:"+location.pathname,lost=false;
@@ -1681,6 +1681,17 @@ window.addEventListener("message",function(event){
     if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
   }catch(e){}
 });
+// A link to a question, or back to a remark under it: it has only now got its place, and the
+// page still grows for a moment, so one jump would end short of it. The view goes along for
+// five seconds at most, and no longer once the reader has scrolled or is typing.
+function land(){
+  if(since<0)return;
+  var goal=location.hash&&document.getElementById(location.hash.slice(1)),up=goal,on=document.activeElement;
+  while(up&&up!==sheet)up=up.parentNode;
+  if(!since)since=Date.now();
+  if(Date.now()-since>5000||(stood!==null&&Math.abs(window.scrollY-stood)>2)||(on&&/^(INPUT|TEXTAREA)$/.test(on.tagName))){since=-1;return}
+  if(up){goal.scrollIntoView({block:"center"});stood=window.scrollY}
+}
 function place(){
       var seen=new Set();var sizes=[];
       // `fits`: a slot coordinate points nowhere while the frame is clipped.
@@ -1704,11 +1715,7 @@ function place(){
         if(isStatic(el)){down(el);return}
         var h=el.offsetHeight;if(isNum(h))sizes.push({id:slot.id,height:h});
       });
-      // A link to a question, or back to a remark under it: it has only now got its place.
-      if(lifting&&!landed){landed=true;
-        var goal=location.hash&&document.getElementById(location.hash.slice(1));
-        for(var up=goal;up;up=up.parentNode)if(up===sheet){goal.scrollIntoView({block:"center"});break}
-      }
+      if(lifting)land();
       // Tell the page how tall each control it asked for actually turned out,
       // so its slot can reserve exactly that room. Without this the control is
       // positioned over content that never moved aside and the page reads as
