@@ -18,7 +18,7 @@ import textwrap
 import pytest
 from fastapi.testclient import TestClient
 
-from ream import access, comments, decisions, people, store
+from ream import access, comments, decisions, gallery, people, store
 from ream import db as ream_db
 from ream.app import create_gallery_app
 
@@ -88,7 +88,7 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("POST", "/pq/{question_id}/answer"): "owner",
     ("GET", "/f/{folder_id}"): (
         "exempt: a listing, not a page: its SQL is filtered by access.and_reads in "
-        "_wall_fetch and _folder_pages, and a folder with no readable page is a 404"
+        "_wall_where and _folder_pages, and a folder with no readable page is a 404"
     ),
     ("GET", "/f/{folder_id}/rename"): "owner",
     ("POST", "/f/{folder_id}/rename"): "owner",
@@ -549,7 +549,7 @@ def test_every_list_query_goes_through_the_read_clause():
     A new list view is added here, or its reason for needing none is."""
     src = pathlib.Path(__file__).resolve().parent.parent / "src" / "ream"
     for file, fn in (
-        ("gallery.py", "_wall_fetch"),
+        ("gallery.py", "_wall_where"),
         ("gallery.py", "_folder_pages"),
         ("gallery.py", "_folder_readable"),
         ("decisions.py", "across_seats"),
@@ -558,6 +558,45 @@ def test_every_list_query_goes_through_the_read_clause():
         ("inbox.py", "count"),
     ):
         assert "and_reads" in _called_in(str(src / file), fn), (file, fn)
+    # What the wall lists and what it counts take that clause from one place.
+    for fn in ("_wall_fetch", "_wall_totals"):
+        assert "_wall_where" in _called_in(str(src / "gallery.py"), fn), fn
+
+
+def test_the_count_of_a_long_wall_holds_only_what_the_person_may_read(
+    app, db, listed, monkeypatch
+):
+    """Past one page the number, the tabs and the list of agents come from a count of their
+    own: it must not tell a second person of the pages closed to them."""
+    monkeypatch.setattr(gallery, "_WALL_PAGE", 1)
+    for n in range(2):
+        store.publish(db, "bot", f"Another {n}", PAGE)
+    store.publish(db, "hidden-agent", "Closed too", PAGE, agents_can_read=False)
+
+    def said(client, url="/?view=grid"):
+        return re.search(r'<span class="count">(\d+)', client.get(url).text)[1]
+
+    def reachable(client, url="/?view=grid"):
+        seen = set()
+        while url:
+            html = client.get(url).text
+            seen |= set(re.findall(r'href="/a/([a-z2-7]{26})"', html))
+            more = re.search(r'<a href="([^"]+)" rel="next">Older pages', html)
+            url = more and more[1].replace("&amp;", "&")
+        return seen
+
+    flat = "/?agent=bot"
+    # One client at a time: both are the same app, and `_mine` takes the second person off it.
+    theirs = _as_other(app)
+    their_number, their_pages = int(said(theirs, flat)), reachable(theirs, flat)
+    their_wall = theirs.get("/").text
+    his = _mine(app)
+    his_number, his_pages = int(said(his, flat)), reachable(his, flat)
+    assert their_number == len(their_pages) == 3
+    assert his_number == len(his_pages) == 4
+    assert his_pages - their_pages == {listed["closed"][0]}
+    assert "agent=hidden-agent" in his.get("/").text
+    assert "hidden-agent" not in their_wall
 
 
 def test_a_search_finds_the_closed_page_for_the_owner_only(app, listed):

@@ -116,8 +116,9 @@ _WARNED_NO_PRLIMIT = False
 RSS_POLL_SECONDS = 0.1
 _PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
 _RENDER_SLOT = threading.BoundedSemaphore(1)
-# A render waits at most this long for its turn.
-SLOT_WAIT_SECONDS = TIMEOUT_SECONDS + 10
+# A render waits at most this long for its turn: longer than the one ahead can take, which
+# is the browser's start and then its page, each up to TIMEOUT_SECONDS (`_on_pipe`).
+SLOT_WAIT_SECONDS = 2 * TIMEOUT_SECONDS + 10
 
 
 def too_big_to_render(html: str) -> bool:
