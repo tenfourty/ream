@@ -297,6 +297,20 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
     g.submit(f); await tick(); await tick(); await tick();
     ok(f.submitted === 1 && btn.disabled === false, "a failed post falls back to the plain form submit"); } }
 
+// "Unfinished" holds twenty. A page can open a card and put a key in it over and over, so an
+// entry nobody typed in goes first, whatever its age; then the oldest.
+{ const g = build(); g.doc.activeElement = g.iframe;
+  const box = g.wform.querySelector("[name=body]"), at = (n) => ({ ...SEL, quote: "q" + n, anchor: { ...SEL.anchor, start: n, end: n + 2 } });
+  const kept = () => JSON.parse(g.session.get("ream.comments.unsent:abc") || "[]").map((d) => d.text);
+  const byHand = (n) => { g.send(at(n)); box.value = "mine " + n; box.on.input({}); g.key("Escape"); };
+  const byPage = (n) => { g.send(at(n)); g.send({ type: "artifact-comment-type", key: "x" }); g.send({ type: "artifact-comment-press" }); };
+  byHand(1); for (let n = 2; n < 60; n++) byPage(n);
+  ok(kept().length === 20 && kept()[0] === "mine 1", "a page filling it never pushes out typed words: " + kept().join());
+  for (let n = 60; n < 79; n++) byHand(n);
+  byPage(90);
+  ok(kept().length === 20 && kept().every((t) => t.startsWith("mine")) && kept()[0] === "mine 1", "nor does its next one: " + kept().join());
+  byHand(91);
+  ok(kept().length === 20 && kept()[0] === "mine 60" && kept()[19] === "mine 91", "then the oldest goes: " + kept().join()); }
 // Pictures on a comment: chosen files are held (four at most, pictures only), each is
 // staged with POST <action>/image when the comment is sent, and the comment names them in
 // repeated `image` fields. A refusal is said on the form and the words are not sent

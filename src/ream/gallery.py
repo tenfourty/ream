@@ -3712,8 +3712,10 @@ function refused(fm,why,plain){setBusy(fm,false);
   if(fm===wf&&bar.hidden){putBy();hint(no+"It is under Unfinished in the comments.",9000);return}
   if(hx&&hx!==hc){var li=thread(hx.getAttribute("data-mark-id")),pf=li&&li.querySelector("form.creply"),
       a=fm.querySelector("[name=body]"),b=pf&&pf.querySelector("[name=body]");
-    if(a&&b&&!pf.dataset.busy){b.value=(b.value.trim()?b.value+"\\n":"")+a.value;grow(b);
-      pics(fm).forEach(function(p){pics(pf).push(p)});paint(pf);
+    if(a&&b&&!pf.dataset.busy){
+      // A closed card has already left its words there, and they may have been added to since.
+      if(b.value.indexOf(a.value)!==0)b.value=(b.value.trim()?b.value+"\\n":"")+a.value;grow(b);
+      pics(fm).forEach(function(p){pics(pf).push(p)});paint(pf);setPick(pf.parentNode,pick(fm.parentNode));asks(pf);
       hint(no+"Your reply is in the comments.",9000);fm=pf}}
   say(fm,why||plain)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
@@ -3819,7 +3821,7 @@ function fromPage(){return document.activeElement===f}
 function field(n,v){var x=wf.querySelector("input[name="+n+"]");
   if(!x){x=document.createElement("input");x.type="hidden";x.name=n;wf.appendChild(x)}x.value=v}
 function wsync(){if(wb&&!(wf.dataset&&wf.dataset.busy))wb.disabled=!wi.value.trim()}
-wi.addEventListener("input",wsync);
+wi.addEventListener("input",function(){if(last)last.hand=1;wsync()});
 quick.addEventListener("click",function(e){
   var b=e.target&&e.target.closest?e.target.closest("button"):null;if(!b||!b.dataset.kind||!last)return;
   field("kind",b.dataset.kind);if(wf.requestSubmit)wf.requestSubmit();else wf.submit()});
@@ -3843,7 +3845,7 @@ function resume(d){var i=ds.indexOf(d);if(i<0||onWay())return;ds.splice(i,1);dra
   card(d,true)}
 function drafted(){tellDrafts();
   try{window.sessionStorage.setItem(UK,JSON.stringify(ds.filter(function(d){return String(d.text||"").trim()}).map(function(d){
-    return{quote:d.quote,anchor:d.anchor,rect:d.rect,edge:d.edge,el:d.el,name:d.name,text:d.text}})))}catch(x){}
+    return{quote:d.quote,anchor:d.anchor,rect:d.rect,edge:d.edge,el:d.el,name:d.name,text:d.text,hand:d.hand}})))}catch(x){}
   if(!P)return;
   if(!dbox){if(!ds.length)return;dbox=document.createElement("div");dbox.className="cdrafts";
     P.insertBefore(dbox,P.querySelector(".cpane-open")||P.querySelector(".cfoot"))}
@@ -3857,7 +3859,12 @@ function drafted(){tellDrafts();
   sift()}
 function putBy(){
   var p=pics(wf).slice();
-  if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;ds.push(last);drafted()}
+  if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;if(p.length)last.hand=1;ds.push(last);
+    // The page can open a card and put a key in it, over and over: twenty are kept, and one
+    // nobody typed in goes before one somebody did.
+    while(ds.length>20){var i=ds.findIndex(function(d){return !d.hand});ds.splice(Math.max(i,0),1);
+      if(i<0)hint("Only the newest 20 unfinished comments are kept.")}
+    drafted()}
   wi.value="";clearPics(wf);last=null}
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.

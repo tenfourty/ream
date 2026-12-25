@@ -7,12 +7,15 @@ Needs the system's headless browser, as test_panel_browser.py does (same fixture
 import pytest
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
+    _frame_height_settled,
     _mark,
+    _marks_painted,
     _open_page,
     _rest_on,
     browser,
     served,
 )
+from test_write_card_browser import _slow_picture, _until, _with_picture
 
 from ream import comments, thumbs
 
@@ -258,6 +261,44 @@ def test_on_a_phone_it_all_fits(browser, served, db):
         sheet.locator("form.creply > button[type=submit]").click()
         sheet.locator(".bubbles").get_by_text("(b) All day").wait_for(timeout=10000)
         assert _said(db, ident) == [("b", "")]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_mark_goes_to_the_panel_with_the_reply_when_its_picture_fails(
+    browser, served, db
+):
+    """The card is closed while the picture uploads and the upload fails: the marked option,
+    the words and the picture are all in the panel's copy, and nothing was sent."""
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    go = _slow_picture(ctx, ["gone"])
+    try:
+        _frame_height_settled(pg)
+        pg.locator("#artifact-frame").scroll_into_view_if_needed()
+        pg.frames[1].locator("p").nth(30).scroll_into_view_if_needed()
+        _marks_painted(pg.frames[1], 1)
+        _rest_on(pg, 30)
+        card = pg.locator(".hovercard")
+        card.locator("label.opt").nth(1).click()
+        _with_picture(card, "Not on Friday")
+        card.locator("form.creply > button[type=submit]").click()
+        _until(pg, lambda: go.held)
+        pg.keyboard.press("Escape")
+        assert card.count() == 0
+        go()
+        pg.locator(".cchordhint", has_text="Your reply is in the comments.").wait_for()
+        row = _row(pg, root)
+        assert row.locator("input:checked").get_attribute("value") == "b"
+        assert row.locator("[name=body]").input_value() == "Not on Friday"
+        assert row.locator(".cpic").count() == 1
+        assert (
+            row.locator(".unsent").inner_text()
+            == "(b) and your remark are not sent yet."
+        )
+        assert _said(db, ident) == []
         assert not errors, errors
     finally:
         ctx.close()
