@@ -17,7 +17,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     served,
 )
 
-from ream import thumbs
+from ream import keys, thumbs
 
 pytestmark = [
     pytest.mark.skipif(
@@ -110,5 +110,39 @@ def test_a_page_menu_shuts_on_a_click_away_on_escape_and_when_the_frame_takes_fo
         pg.evaluate("document.getElementById('artifact-frame').focus()")
         pg.wait_for_function(f"document.querySelectorAll('{OPEN}').length === 0")
         assert not errors
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_each_agents_box_is_beside_its_own_name(browser, served, db, width):
+    """The checklist of who can read a closed page. The boxes took the width of a text field, so
+    each sat on a line of its own, as near the name above it as its own: he could let the wrong
+    agent read the page."""
+    origin, page_id = served
+    for name in ("security", "ch", "a-very-long-agent-name-that-fills-the-line"):
+        keys.mint(db, agent=name)
+    ctx = browser.new_context(viewport={"width": width, "height": 800})
+    pg = ctx.new_page()
+    try:
+        pg.goto(f"{origin}/a/{page_id}/readers")
+        rows = pg.evaluate(
+            """() => [...document.querySelectorAll("input[name=reader]")].map(box => {
+                const label = box.closest("label"), words = document.createRange();
+                words.selectNodeContents(label); words.setStartAfter(box);
+                const b = box.getBoundingClientRect(), t = words.getBoundingClientRect();
+                return {name: label.innerText.trim(), height: label.offsetHeight,
+                        off: Math.abs((b.top + b.bottom) / 2 - (t.top + t.bottom) / 2),
+                        gap: t.left - b.right, box: b.width}})"""
+        )
+        assert {r["name"] for r in rows} >= {"security", "ch"}
+        for row in rows:
+            assert row["off"] <= 3, row  # on the same line
+            assert 0 <= row["gap"] <= 16, row  # and next to it
+            assert 12 <= row["box"] <= 28 and row["height"] >= 32, row
+        # Pressing the name ticks its own box and no other.
+        pg.get_by_text("security", exact=True).click()
+        ticked = "[...document.querySelectorAll('input[name=reader]:checked')].map(b => b.value)"
+        assert pg.evaluate(ticked) == ["security"]
     finally:
         ctx.close()

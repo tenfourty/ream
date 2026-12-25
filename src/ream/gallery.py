@@ -2254,6 +2254,10 @@ _CONNECT_CSS = (
     "font-size:.9rem;user-select:all;overflow-wrap:anywhere;overflow-x:auto;max-width:100%;box-sizing:border-box}.cx .err{color:var(--connect-err)}.cx .ok{color:var(--connect-ok)}"
     ".cx dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem .75rem;margin:.5rem 0}"
     ".cx dt{opacity:.7}.cx .row{display:flex;gap:.5rem;flex-wrap:wrap}"
+    # A box to tick stands beside its own name, on one line, never at a text field's width.
+    ".cx .pick{display:flex;align-items:center;gap:.6rem;min-height:2.25rem;cursor:pointer;"
+    "overflow-wrap:anywhere}.cx .pick input{flex:none;width:1.1rem;height:1.1rem;margin:0}"
+    ".cx .pick+.row{margin-top:.75rem}"
     ".cx .boxes{display:flex;gap:.35rem;align-items:center;margin:.35rem 0 .9rem}"
     ".cx .boxes input{width:2.4rem;min-width:0;height:2.9rem;margin:0;padding:0;text-align:center;"
     "font:600 1.35rem var(--mono-short);text-transform:uppercase}"
@@ -9788,8 +9792,8 @@ def gallery_router(db: Database) -> APIRouter:
         names = sorted(store.reader_candidates(db, publisher) | chosen)
         ident = escape(artifact_id)
         boxes = "".join(
-            f'<label class="row"><input type="checkbox" name="reader"'
-            f' value="{escape(n)}"{" checked" if n in chosen else ""}> {escape(n)}</label>'
+            f'<label class="pick"><input type="checkbox" name="reader"'
+            f' value="{escape(n)}"{" checked" if n in chosen else ""}><span>{escape(n)}</span></label>'
             for n in names
         )
         body = (
