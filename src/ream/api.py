@@ -2173,7 +2173,7 @@ def ask_question(
         ) from exc
     except decisions.InvalidOptions as exc:
         raise HTTPException(
-            422, {"field": exc.field, "detail": "not a valid set of options"}
+            422, {"field": exc.field, "detail": decisions.OPTIONS_RULE}
         ) from exc
     except decisions.InvalidField as exc:
         raise HTTPException(422, {"field": exc.field, "detail": exc.detail}) from exc

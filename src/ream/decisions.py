@@ -365,6 +365,14 @@ class InvalidAnswer(Exception):
         self.field = "answer"
 
 
+# What a refusal says: the whole rule, the same words whichever check failed.
+OPTIONS_RULE = (
+    f"two to {MAX_OPTIONS} options, each {{letter, label, preview?}}: letter one lower-case "
+    f"a-z, each different; label 1 to {MAX_LABEL_BYTES} bytes; preview at most "
+    f"{MAX_PREVIEW_BYTES} bytes and {MAX_PREVIEW_LINES} lines. recommended: one of the letters"
+)
+
+
 def _validate_options(options: object) -> tuple[list[dict], set[str]]:
     """Normalise and validate `options`. Returns the validated list (in the caller's
     order -- this is a lettered sequence of buttons, not a set) and the set of letters

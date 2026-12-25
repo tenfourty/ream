@@ -222,3 +222,23 @@ def test_a_refused_argument_names_the_ones_there_are(client, on, token, seat):
 def test_an_update_with_answers_says_nothing_more_is_owed():
     assert "nothing more is owed" in mcp_tools._next_update({"answers": ["c1"]})
     assert "nothing more is owed" not in mcp_tools._next_update({"body": "x"})
+
+
+def test_refused_options_say_the_whole_rule_and_never_what_was_sent(
+    client, on, token, seat
+):
+    for options, recommended in (
+        ([{"letter": "A", "label": "zebra"}, {"letter": "B", "label": "no"}], "A"),
+        (OPTIONS, "q"),
+    ):
+        error, text = call_tool(
+            client,
+            token,
+            "ask",
+            page_id=seat["mine"].id,
+            question="Which?",
+            options=options,
+            recommended=recommended,
+        )
+        assert error and decisions.OPTIONS_RULE in text and "zebra" not in text
+    assert "lower-case a-z" in decisions.OPTIONS_RULE
