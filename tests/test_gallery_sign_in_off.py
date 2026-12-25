@@ -58,6 +58,7 @@ def test_no_new_header_cookie_or_form_on_a_page(web, db):
     # the profile menu is the bytes it always was
     assert gallery._PROFILE in web.get(_url("/")).text
     assert gallery._profile() == gallery._PROFILE
+    assert "data-viewer" not in web.get(_url("/")).text
 
 
 def test_a_session_cookie_means_nothing_while_it_is_off(web, db):

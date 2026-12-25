@@ -187,6 +187,14 @@ def test_sign_out_ends_the_session_and_clears_the_cookie(web, provider, db):
     assert web.get("/").status_code == 303
 
 
+def test_a_page_says_who_is_signed_in_only_while_somebody_is(web, provider):
+    """`/menus.js` removes other people's unsent words by it."""
+    signed_in(web, provider)
+    assert '<body data-viewer="jeremy">' in web.get("/").text
+    assert "data-viewer" not in web.post("/signout", headers=SAME).text
+    assert people.VIEWER.get() is None
+
+
 def test_a_cross_site_sign_out_is_refused_and_the_session_stays(web, provider, db):
     signed_in(web, provider)
     got = web.post("/signout", headers={"sec-fetch-site": "cross-site"})

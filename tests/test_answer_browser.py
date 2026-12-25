@@ -7,6 +7,8 @@ keyboard does the same as the mouse, and the form still works with scripts off.
 Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
 """
 
+from datetime import UTC, datetime
+
 import pytest
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
@@ -15,7 +17,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     served,
 )
 
-from ream import comments, decisions, store, thumbs
+from ream import comments, decisions, owner, settings, signin, store, thumbs
 from ream import db as dbmod
 
 pytestmark = [
@@ -670,3 +672,89 @@ def test_a_remark_under_an_answer_is_kept_when_the_save_fails(browser, served, d
         assert not errors, errors
     finally:
         ctx.close()
+
+
+DRAFTS = """() => [localStorage, sessionStorage].flatMap(s => Object.keys(s)
+  .filter(k => /^ream-answer:|unsent/.test(k)).map(k => s.getItem(k)))
+  .filter(v => v !== "[]").sort()"""
+
+
+def _sign_in(ctx, db, person="jeremy"):
+    ctx.add_cookies(
+        [
+            {
+                "name": signin.SESSION_COOKIE,
+                "value": signin.open_session(db, person, datetime.now(UTC)),
+                "domain": "127.0.0.1",
+                "path": "/",
+                "secure": True,
+            }
+        ]
+    )
+
+
+@pytest.fixture()
+def signed_in(browser, served, db):
+    """A browser with sign-in on: an unsent choice, and a comment left unfinished in a tab."""
+    origin, ident = served
+    row = _ask(db, ident)
+    with db.connect() as conn:
+        owner.seed_person(conn, "jeremy")
+    with settings.override(gallery_sign_in="on"):
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        ctx.route("https://*.tenfourty.com/**", _forward(origin))
+        _sign_in(ctx, db)
+        pg = ctx.new_page()
+        pg.errors = []
+        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+        pg.goto(f"{origin}/a/{ident}")
+        pg.evaluate(
+            """() => sessionStorage.setItem("ream.comments.unsent:"
+              + location.pathname.split("/")[2],
+              JSON.stringify([{quote: "words", anchor: {}, text: "half a comment"}]))"""
+        )
+        pg.reload()
+        _form(pg, row).locator("[name=note]").fill("half a remark")
+        yield ctx, pg, row
+        ctx.close()
+
+
+def _kept(pg):
+    return " ".join(pg.evaluate(DRAFTS))
+
+
+def test_signing_out_deletes_what_was_not_sent_in_every_tab(signed_in, served):
+    ctx, pg, row = signed_in
+    origin, _ = served
+    other = ctx.new_page()
+    other.goto(f"{origin}/")  # the wall: no question there, and the menu is
+    assert "half a remark" in _kept(pg) and "half a comment" in _kept(pg)
+    other.locator("details.profile > summary").click()
+    with other.expect_navigation():
+        other.get_by_role("button", name="Sign out").click()
+    assert "You are signed out." in other.content()
+    pg.wait_for_function("() => !Object.keys(localStorage).length", timeout=5000)
+    assert _kept(pg) == _kept(other) == ""
+    assert _form(pg, row).locator("[name=note]").input_value() == ""
+    _said(pg, row, IDLE)
+    assert "half a comment" not in pg.content()
+    assert not pg.errors, pg.errors
+
+
+def test_another_person_does_not_find_them_and_the_same_one_does(signed_in, served, db):
+    ctx, pg, row = signed_in
+    origin, ident = served
+    _sign_in(ctx, db)  # the session ran out, and he signs in again
+    pg.goto(f"{origin}/a/{ident}")
+    _said(pg, row, "Your remark is not sent yet.")
+    assert "half a comment" in _kept(pg) and "half a comment" in pg.content()
+    with db.connect() as conn:
+        conn.execute(
+            "insert into person (id, name, created_at) values (%s, %s, %s)",
+            ("sam", "Sam", datetime.now(UTC)),
+        )
+    _sign_in(ctx, db, "sam")
+    pg.goto(f"{origin}/")  # any page of theirs does it
+    assert pg.locator("body").get_attribute("data-viewer") == "sam"
+    assert _kept(pg) == ""
+    assert not pg.errors, pg.errors

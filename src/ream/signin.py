@@ -422,7 +422,11 @@ def install_gate(app: FastAPI, db: Database) -> None:
                     headers=_NO_STORE,
                 )
         request.state.ream_person = person
-        response = await call_next(request)
+        seen = people.VIEWER.set(person.id)
+        try:
+            response = await call_next(request)
+        finally:
+            people.VIEWER.reset(seen)
         # Never in a shared cache: the page is this person's. A response that is already
         # private (the icon, a thumbnail) keeps its own, longer policy.
         if "private" not in response.headers.get("cache-control", ""):

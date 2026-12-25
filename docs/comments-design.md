@@ -319,7 +319,8 @@ It replaces the pill above selected words, and the trip to the box in the panel.
 - **Its form is a copy of the panel's own,** so pictures, posting in place and failures are the same code. After Send the
   card closes and a line says "Sent to the agent."; the panel is not opened.
 - **Nothing typed is lost.** A click in the page, Escape, or another selection closes the card and keeps the words under
-  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload).
+  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload). Signing out
+  deletes them, and so does the first page somebody else opens there after signing in.
 - **Typing without a click.** With words selected the keyboard is in the page's frame, so the page's shim passes on the
   first keys (`artifact-comment-type`). The page is not trusted: at most four single characters, only into an open card
   nobody has typed in, only while the frame has the keyboard, and nothing is ever sent by it. While the keyboard is in the

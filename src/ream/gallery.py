@@ -1863,6 +1863,27 @@ function get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return n
 function drop(k){try{localStorage.removeItem(k)}catch(e){}}
 try{Object.keys(localStorage).forEach(function(k){
   if(k.indexOf(P)===0){var d=get(k);if(!d||!(Date.now()-d.t<30*DAY))drop(k)}})}catch(e){}
+// UNSENT WORDS ARE ONE PERSON'S. With sign-in on the page says who is signed in, and what this
+// browser holds for anybody else goes: choices carry their person in the key, the comments'
+// unfinished words (/comments.js, a tab's own) go by who last used the tab. Signing out
+// deletes all of it, in every open tab.
+var U="ream.comments.unsent:",WHO="ream.viewer",OUT="ream-signed-out",
+  viewer=document.body.getAttribute("data-viewer");
+function wipe(name,start,not){try{var s=window[name];Object.keys(s).forEach(function(k){
+  if(k.indexOf(start)===0&&!(not&&k.indexOf(not)===0))s.removeItem(k)})}catch(e){}}
+if(viewer){
+  wipe("localStorage",P,P+viewer+":");
+  try{if(sessionStorage.getItem(WHO)!==viewer){wipe("sessionStorage",U);sessionStorage.setItem(WHO,viewer)}}catch(e){}
+}
+function forget(){
+  document.querySelectorAll("form").forEach(function(f){HTMLFormElement.prototype.reset.call(f)});
+  document.dispatchEvent(new Event("ream-forget"));
+  wipe("localStorage",P);wipe("sessionStorage",U);wipe("sessionStorage",WHO);
+}
+document.addEventListener("submit",function(e){
+  if(e.target.getAttribute("action")!=="/signout")return;forget();
+  try{localStorage.setItem(OUT,String(Date.now()));localStorage.removeItem(OUT)}catch(x){}});
+window.addEventListener("storage",function(e){if(e.key===OUT&&e.newValue)forget()});
 // A remark's box is one line high and grows with its words. Enter is a new line in it: only
 // Send sends (or Ctrl+Enter). Measured again when its width changes, as when its question is
 // put in its place on the page.
@@ -1946,6 +1967,7 @@ document.querySelectorAll("form.choose").forEach(function(f){
   if(show()&&moved)say.textContent="This question was answered or has changed. Your mark is gone, your words are still here.";
   f.addEventListener("change",changed);
   f.addEventListener("input",changed);
+  f.addEventListener("reset",function(){setTimeout(show)});
   f.addEventListener("submit",function(e){
     if(sent){e.preventDefault();return}
     sent=true;
@@ -3985,6 +4007,8 @@ function putBy(){
   var p=pics(wf).slice();
   if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;if(p.length)last.hand=1;keep(last)}
   wi.value="";clearPics(wf);last=null}
+// Signed out, in this tab or another (/menus.js): nothing typed here is kept.
+document.addEventListener("ream-forget",function(){ds=[];if(!bar.hidden){wi.value="";shutCard()}drafted()});
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.
 shutCard=function(){if(bar.hidden)return false;bar.hidden=true;tellCard();if(!hc)lift(null);
@@ -6004,12 +6028,15 @@ def _shell(
     # every other page "<what it is> · Ream", and the foot says what it was.
     tab = "Ream" if title == "Ream" else f"{title} · Ream"
     foot = "" if bleed else '<footer class="foot">Ream</footer>'
+    # Whose unsent words this browser may keep (`_ASKS_JS`).
+    viewer = people.VIEWER.get()
+    whose = f' data-viewer="{escape(viewer)}"' if viewer else ""
     return (
         '<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(tab)}</title>"
         '<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">'
-        f"<style>{_css()}{logo.PAGE_CSS}</style></head><body>"
+        f"<style>{_css()}{logo.PAGE_CSS}</style></head><body{whose}>"
         f"{top}"
         # The controls are their OWN row beneath the title, as the reference
         # has it: a 48px title row, 16px, then a 32px row of controls. They
