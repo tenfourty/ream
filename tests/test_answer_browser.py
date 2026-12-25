@@ -131,8 +131,15 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
         other.goto(f"{origin}/a/{ident}")
         _open_settled(other)
         card = other.locator(f"#set-{row.id}")
+        card.get_by_text(f"This question was answered. {GONE}").wait_for(timeout=5000)
         assert card.locator("input[value=a]").is_checked()
         assert _form(other, row).count() == 0
+        for _ in range(2):  # and they are still there after another visit
+            assert card.locator(".nreply textarea").input_value() == "half a thou"
+            other.reload()
+            _open_settled(other)
+        assert "Your mark is gone" not in card.inner_text()
+        assert _answer(db, row) == ("a", "")
         assert not errors, errors
     finally:
         ctx.close()

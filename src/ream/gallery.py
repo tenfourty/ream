@@ -1884,6 +1884,17 @@ function arrived(d,f,was){return !!d.sent&&(d.l||"")===was&&
 // The box for a remark under an answer: its words are kept like an unsent choice.
 document.querySelectorAll(".nreply[data-draft]").forEach(function(f){
   var key=P+f.getAttribute("data-draft"),t=f.querySelector("textarea"),d=get(key),sent=false;
+  // An answer begun here when the question was answered elsewhere: its mark is gone, its words
+  // wait as a remark.
+  var from=key.replace(":remark:",":"),b=from!==key&&get(from),card=f.closest(".ask");
+  if(b){
+    var n=String(b.n||"").trim(),on=card&&card.querySelector('input[name="letter"]:checked');
+    function flat(x){return x.replace(/\\s+/g,"")}
+    drop(from);
+    if(n&&!d&&!(b.sent&&on&&on.value===b.l&&flat(card.textContent).indexOf(flat(n))>=0)){
+      d={n:b.n,t:Date.now()};try{localStorage.setItem(key,JSON.stringify(d))}catch(e){}
+      var p=document.createElement("p");p.className="unsent on";p.setAttribute("role","status");
+      p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}}
   function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
     try{localStorage.setItem(key,JSON.stringify({n:t.value,sent:sent?1:0,t:Date.now()}))}catch(e){}}
   if(d&&!arrived(d,f,""))t.value=String(d.n||"");else if(d)drop(key);
