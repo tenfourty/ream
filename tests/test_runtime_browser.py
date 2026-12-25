@@ -85,6 +85,9 @@ def served(db, monkeypatch):
 
 @pytest.fixture()
 def browser():
+    # A file that borrows this fixture and not this file's `pytestmark` still skips.
+    if thumbs.browser_path() is None:
+        pytest.skip("no headless browser: see this file's pytestmark")
     with sync_api.sync_playwright() as p:
         b = p.chromium.launch(
             executable_path=thumbs.browser_path(),

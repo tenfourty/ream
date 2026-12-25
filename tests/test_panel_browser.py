@@ -110,6 +110,9 @@ def _forward(origin):
 
 @pytest.fixture()
 def browser():
+    # A file that borrows this fixture and not this file's `pytestmark` still skips.
+    if thumbs.browser_path() is None:
+        pytest.skip("no headless browser: see this file's pytestmark")
     with sync_api.sync_playwright() as p:
         # CI's job container runs as root, where chromium refuses to start without
         # --no-sandbox (thumbs.py passes it for the same reason); a person's shell

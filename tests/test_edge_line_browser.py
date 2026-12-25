@@ -10,6 +10,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _frame_height_settled,
     _open_page,
     browser,
+    pytestmark,
     served,
 )
 from test_write_card_browser import _card, _mine, _select, _wait_for
