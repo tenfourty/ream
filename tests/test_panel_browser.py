@@ -223,13 +223,7 @@ def test_on_a_wide_window_the_panel_docks_in_place_and_is_remembered(
         same = _geometry(pg)
         assert same["open"] and same["entries"] == closed["entries"]
 
-        # Escape turns Comment off first, a second one closes the panel, with the address
-        # untouched.
-        pg.keyboard.press("Escape")
-        pg.wait_for_function(
-            "() => document.querySelector('.cbtn').getAttribute('aria-pressed') === 'false'"
-        )
-        assert _geometry(pg)["open"]
+        # Escape closes the panel, with the address untouched.
         pg.keyboard.press("Escape")
         pg.wait_for_function("() => !document.body.classList.contains('cpanel-open')")
         after = _geometry(pg)
@@ -497,7 +491,7 @@ def test_a_reply_being_typed_survives_and_full_screen_shows_the_card(
         shot = os.environ.get("REAM_HOVER_SHOT2")
         if shot:
             pg.screenshot(path=shot)
-        box = card.locator("input[name=body]")
+        box = card.locator("[name=body]")
         assert box.is_visible()
         box.type("half a thought")
         _point_at(pg, 5)
@@ -634,7 +628,7 @@ def test_the_card_replies_and_settles_in_place(browser, served, db):
             timeout=10000,
         )
         card = _rest_on(pg, 3)
-        box = card.locator("input[name=body]")
+        box = card.locator("[name=body]")
         box.click()
         box.type("A REPLY FROM THE CARD")
         box.press("Enter")
@@ -676,7 +670,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         pg.evaluate("() => { window.stayed = true }")
         card = _rest_on(pg, 3)
         assert "1 of 2" in card.inner_text()
-        card.locator("input[name=body]").fill("HALF A REPLY")
+        card.locator("[name=body]").fill("HALF A REPLY")
         _resolve_from_card(pg, db, ident, first.id)
         shown = (
             "t => { const c = document.querySelector('.hovercard');"
@@ -688,7 +682,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
 
         pg.locator(".ctoast button", has_text="Undo").click()
         pg.wait_for_function(shown, arg="FIRSTNOTE", timeout=8000)
-        assert pg.locator(".hovercard input[name=body]").input_value() == "HALF A REPLY"
+        assert pg.locator(".hovercard [name=body]").input_value() == "HALF A REPLY"
         assert not _resolved(db, ident, first.id)
         assert not pg.locator(".ctoast").count()
 
@@ -830,8 +824,8 @@ def test_a_mark_made_across_a_deletion_stores_the_live_words(browser, served, db
                      const s = getSelection(); s.removeAllRanges(); s.addRange(r);}"""
         )
         pg.locator(".wcard").wait_for(state="visible", timeout=5000)
-        pg.fill(".wcard input[name=body]", "a note on the words")
-        pg.press(".wcard input[name=body]", "Enter")
+        pg.fill(".wcard [name=body]", "a note on the words")
+        pg.press(".wcard [name=body]", "Enter")
         for _ in range(50):
             rows = [
                 c
@@ -861,91 +855,6 @@ def test_a_mark_made_across_a_deletion_stores_the_live_words(browser, served, db
             "() => [...CSS.highlights.get('ar-held')][0].toString()"
         )
         assert painted == "Paragraph 0: one sentence"
-        assert not errors, errors
-    finally:
-        ctx.close()
-
-
-CHART_PAGE = (
-    "<!doctype html><html><head><title>C</title></head><body>"
-    "<h2>Latency</h2><p>Before the chart comes a sentence.</p>"
-    '<figure id="chart" style="margin:20px 0;width:420px">'
-    '<svg width="400" height="160" viewBox="0 0 400 160">'
-    "<title>Latency by region</title>"
-    '<rect x="10" y="40" width="80" height="110" fill="#0f6f63"/>'
-    '<rect x="120" y="70" width="80" height="80" fill="#5ec9b8"/></svg>'
-    "<figcaption>Latency, p95</figcaption></figure>"
-    "<p>After the chart comes another sentence.</p></body></html>"
-)
-
-
-def test_with_comment_lit_pointing_at_a_chart_boxes_it_and_a_click_starts_a_comment_on_it(
-    browser, served, db
-):
-    """Press Comment, then point at a chart: a box is drawn round it by the page's
-    own shim (one host on the document element, closed shadow root), and a click
-    on it opens the composer on that element. The paragraph beside it gets no box,
-    and with Comment off nothing is drawn at all."""
-    origin, _ = served
-    page = store.publish(db, "seat", "Chart", CHART_PAGE)
-    ctx, pg, errors = _open_page(browser, origin, page.id, 1400)
-    try:
-        _frame_height_settled(pg)
-        frame = pg.frames[1]
-        host_state = """() => { const h = document.documentElement.lastElementChild;
-            return h && h.nodeName === 'AR-COMMENT-HOST'
-              ? getComputedStyle(h).display : 'none' }"""
-        assert frame.evaluate(host_state) == "none"
-        # Unlit: pointing at the chart draws nothing.
-        box = pg.locator("#artifact-frame").bounding_box()
-        pg.mouse.move(box["x"] + 200, box["y"] + 200)
-        pg.wait_for_timeout(300)
-        assert frame.evaluate(host_state) == "none", "unlit, nothing is drawn"
-        pg.click(".cbtn")
-        pg.wait_for_function("() => document.body.classList.contains('cmode-on')")
-        _frame_height_settled(pg)
-        pg.wait_for_timeout(300)
-        box = pg.locator("#artifact-frame").bounding_box()
-        rect = frame.evaluate(
-            """() => { const b = document.getElementById('chart').getBoundingClientRect();
-                      return {l: b.left, t: b.top, r: b.right, b: b.bottom} }"""
-        )
-        para = frame.evaluate(
-            """() => { const b = document.querySelectorAll('p')[0].getBoundingClientRect();
-                      return {x: b.left + 20, y: b.top + b.height / 2} }"""
-        )
-        pg.mouse.move(box["x"] + para["x"], box["y"] + para["y"])
-        pg.wait_for_timeout(300)
-        assert frame.evaluate(host_state) == "none", "text gets no button"
-        pg.mouse.move(box["x"] + rect["l"] + 120, box["y"] + rect["t"] + 90)
-        frame.wait_for_function(
-            "() => document.documentElement.lastElementChild.nodeName"
-            " === 'AR-COMMENT-HOST' && getComputedStyle("
-            "document.documentElement.lastElementChild).display === 'block'",
-            timeout=5000,
-        )
-        host = frame.evaluate(
-            """() => { const b = document.documentElement.lastElementChild
-                         .getBoundingClientRect();
-                      return {l: b.left, t: b.top, r: b.right, b: b.bottom,
-                              inbody: !!document.body.querySelector('ar-comment-host')} }"""
-        )
-        assert not host["inbody"], "the button is outside the page's own content"
-        assert rect["t"] - 2 <= host["t"] <= rect["t"] + 2
-        assert rect["r"] - 2 <= host["r"] <= rect["r"] + 2, "the box is round the chart"
-        # The page's own text is untouched by it.
-        assert "Comment" not in frame.evaluate("() => document.body.innerText")
-        # The box lets the click through to the chart itself.
-        pg.mouse.click(box["x"] + rect["l"] + 120, box["y"] + rect["t"] + 90)
-        card = pg.locator(".wcard")
-        card.wait_for(state="visible", timeout=5000)
-        assert "Latency" in card.locator(".wabout").inner_text()
-        anchor = json.loads(card.locator("input[name=anchor]").get_attribute("value"))
-        assert anchor["kind"] == "element" and anchor["id"] == "chart"
-        # The reader pointed at it in the page, so the box has the keyboard.
-        assert pg.evaluate(
-            "() => document.activeElement === document.querySelector('.wcard input[name=body]')"
-        )
         assert not errors, errors
     finally:
         ctx.close()
@@ -1232,146 +1141,6 @@ def test_the_connect_page_fits_a_phone_without_clipping_its_boxes(browser, serve
     assert got["scroll"] <= got["w"]
 
 
-def _retro_page():
-    """A long report as agents publish them: a title, a lead paragraph, a row of
-    stat cards, then sections with a table and a picture far down."""
-    cards = "".join(
-        f'<div class="card"><b>{n}</b><span>stat {n}</span></div>' for n in range(4)
-    )
-    filler = "".join(
-        f"<p>Filler paragraph {n}. " + "words " * 40 + "</p>" for n in range(12)
-    )
-    return (
-        "<!doctype html><html><head><title>Retro</title><style>"
-        ".card{padding:20px;border:1px solid #ccc}"
-        ".stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}"
-        "</style></head><body><div class='wrap' style='max-width:900px;margin:0 auto;padding:24px'>"
-        "<h1>Week 45 retro</h1>"
-        "<p class='lead'>The lead paragraph says how the week went.</p>"
-        f"<div class='stats'>{cards}</div>"
-        "<section><h2>Early</h2>" + filler + "</section>"
-        "<section><h2>Numbers</h2>"
-        "<table id='nums'><tr><th>Team</th><th>Score</th></tr>"
-        "<tr><td>Alpha</td><td>3</td></tr><tr><td>Beta</td><td>5</td></tr></table>"
-        + filler
-        + "<img id='pic' alt='A diagram' width='300' height='120' "
-        "src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'>"
-        + filler
-        + "</section></div>"
-        # The column is not the whole page: a tall footer outside it, so the
-        # shim's page-wide-wrapper test does not rule the column out.
-        "<footer style='height:3000px'>Footer</footer></body></html>"
-    )
-
-
-def test_the_comment_box_sits_round_the_thing_pointed_at_on_a_long_page(
-    browser, served, db
-):
-    """Owner, 9 Nov: the Comment pill showed at the top of the content column,
-    far from what he pointed at. A block that merely CONTAINS a table or a
-    picture (the card row's section, a page-wide wrapper) is not a chart, table
-    or picture: only the thing itself, or a small box around it, is offered
-    the button, and then the button is at its own corner, top of the page or
-    far down it."""
-    origin, _ = served
-    page = store.publish(db, "seat", "Retro", _retro_page())
-    ctx, pg, errors = _open_page(browser, origin, page.id, 1400)
-    try:
-        _frame_height_settled(pg)
-        frame = pg.frames[1]
-        shown = """() => { const h = document.documentElement.lastElementChild;
-            if (!h || h.nodeName !== 'AR-COMMENT-HOST') return null;
-            if (getComputedStyle(h).display === 'none') return null;
-            const b = h.getBoundingClientRect();
-            return {t: b.top, l: b.left, r: b.right, b: b.bottom} }"""
-        pg.click(".cbtn")
-        pg.wait_for_function("() => document.body.classList.contains('cmode-on')")
-        _frame_height_settled(pg)
-
-        def point_at(selector, dx=0.5, dy=0.5):
-            # The frame is as tall as the page, so it is the gallery that scrolls.
-            top = frame.evaluate(
-                "(s) => document.querySelector(s).getBoundingClientRect().top"
-                " + scrollY",
-                selector,
-            )
-            pg.evaluate(
-                "(y) => window.scrollTo(0, document.getElementById('artifact-frame')"
-                ".getBoundingClientRect().top + scrollY + y - 300)",
-                top,
-            )
-            pg.wait_for_timeout(200)
-            fb = pg.locator("#artifact-frame").bounding_box()
-            r = frame.evaluate(
-                """(s) => { const b = document.querySelector(s).getBoundingClientRect();
-                           return {l: b.left, t: b.top, w: b.width, h: b.height} }""",
-                selector,
-            )
-            pg.mouse.move(0, 0)
-            pg.wait_for_timeout(450)
-            pg.mouse.move(
-                fb["x"] + r["l"] + r["w"] * dx, fb["y"] + r["t"] + r["h"] * dy
-            )
-            pg.wait_for_timeout(450)
-            return r
-
-        # Text, the lead, and the stat cards: no button at all.
-        for sel in ("p.lead", ".stats .card", "h1", "section p"):
-            point_at(sel)
-            assert frame.evaluate(shown) is None, f"{sel} must get no button"
-        # Padding and gaps around blocks hit the column or a section, which only
-        # CONTAIN a table or picture.
-        for sel in (".wrap", "section"):
-            for dx, dy in ((0.5, 0.0), (0.5, 0.005), (0.001, 0.5), (0.999, 0.1)):
-                point_at(sel, dx, dy)
-                assert frame.evaluate(shown) is None, f"{sel} {dx},{dy}: no button"
-        # The table and the picture, far down: the button is at their corner.
-        for sel in ("#nums", "#pic"):
-            r = point_at(sel)
-            got = frame.evaluate(shown)
-            for _ in range(20):
-                if got:
-                    break
-                pg.wait_for_timeout(100)
-                got = frame.evaluate(shown)
-            assert got, sel
-            # At the corner of what was pointed at (a table's button may sit at
-            # the corner of the cell under the pointer): inside its box, never
-            # at the top of the column.
-            assert r["t"] - 1 <= got["t"] and got["b"] <= r["t"] + r["h"] + 1, (
-                sel,
-                r,
-                got,
-            )
-            assert r["l"] - 1 <= got["l"] and got["r"] <= r["l"] + r["w"] + 1, (
-                sel,
-                r,
-                got,
-            )
-        # Selecting words, at the top and far down: the bar is under the words.
-        for sel in ("p.lead", "section:last-of-type p:last-of-type"):
-            r = point_at(sel)
-            frame.evaluate(
-                """(s) => { const p = document.querySelector(s), g = document.createRange();
-                    g.selectNodeContents(p.firstChild);
-                    const x = getSelection(); x.removeAllRanges(); x.addRange(g);
-                    document.dispatchEvent(new Event('selectionchange')) }""",
-                sel,
-            )
-            fb = pg.locator("#artifact-frame").bounding_box()
-            line = fb["y"] + r["t"]
-            bar = None
-            for _ in range(30):  # the bar moves when the new selection arrives
-                bar = pg.locator(".wcard").bounding_box()
-                if bar and line - 60 <= bar["y"] <= line + r["h"] + 40:
-                    break
-                pg.wait_for_timeout(100)
-            assert bar and line - 60 <= bar["y"] <= line + r["h"] + 40, (sel, bar, line)
-        assert not errors, errors
-    finally:
-        ctx.close()
-
-
 def _marks_painted(frame, n):
     frame.wait_for_function(
         f"() => {{const h = CSS.highlights.get('ar-comment'); return (h ? h.size : 0) === {n}}}",
@@ -1423,7 +1192,7 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
         _marks_painted(frame, 1)
 
         # He starts typing a reply; then a second thread arrives from the agent.
-        pg.click(f"#thread-{root.id} input[name=body]")
+        pg.click(f"#thread-{root.id} [name=body]")
         pg.keyboard.type("half a rep")
         second = _agent_mark(
             db, ident, "AGENT-TWO", "Paragraph 9: a sentence that wraps", 10
@@ -1431,7 +1200,7 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
         pg.wait_for_selector(f"#thread-{second.id}", timeout=10000)
         assert pg.inner_text(".cbtn .cn") == "2"
         _marks_painted(frame, 2)
-        assert pg.input_value(f"#thread-{root.id} input[name=body]") == "half a rep"
+        assert pg.input_value(f"#thread-{root.id} [name=body]") == "half a rep"
 
         # A reply from the agent lands in the thread he is looking at.
         comments.add(

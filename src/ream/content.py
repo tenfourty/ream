@@ -311,20 +311,12 @@ DIFF_STYLE = (
 )
 
 
-PIN_JS = r"""// ELEMENT COMMENTS (pinned comments). The gallery's Comment control lights this
-// page's comment mode (`artifact-comment-mode` {on}, from the gallery's origin
-// only). While lit, pointing at a chart, table, table cell or picture draws a box
-// round it, and a click on it reports the element (`artifact-pin` {anchor, quote,
-// rect}); the gallery opens the composer on it and nothing is sent until he writes.
-// Links, controls and selections are never captured; Escape reports
-// `artifact-comment-off`. Unlit, nothing is drawn and no click is touched.
-// The box is ONE host element appended to the document element, outside the
-// page's own content, with a closed shadow root and its own styles: it never
-// changes the page's layout or text, is never in a quote, a path or a selection,
-// and the page's CSS cannot reach it. What leaves the page is capped evidence --
-// text 200, ids 128, 32 characters of words either side -- to the gallery's
-// origin only.
-var EP=[],rt=0,obH=null,obB=null,obC=null,obK=0,obT=0,obTouch=0,cmode=0;
+PIN_JS = r"""// ELEMENT COMMENTS (pinned comments): what a part of the page is, where a pin on
+// one is now, and the message that reports a pick (`artifact-pin` {anchor, quote, rect}).
+// The gallery opens its card on it and nothing is sent until the reader writes. How a part
+// is picked is EDGE_JS, below. What leaves the page is capped evidence -- text 200, ids 128,
+// 32 characters of words either side -- to the gallery's origin only.
+var EP=[],rt=0,obTouch=0;
 var TAGR=/^[a-z][a-z0-9-]{0,15}$/,BLK={IMG:1,SVG:1,CANVAS:1,VIDEO:1,PICTURE:1,IFRAME:1,OBJECT:1};
 var VIS=["table","figure","svg","img","canvas","picture","video"];
 function tn(e){return String(e&&e.nodeName||"").toLowerCase()}
@@ -442,8 +434,8 @@ function pinMsg(c){var q=etext(c,200),lb="",n=tn(c),an={kind:"element"},b,pre,su
   if(!an.id&&!an.heading&&!q)return null;
   return{type:"artifact-pin",anchor:an,quote:q,rect:crect(c)}}
 function pin(c){var m=pinMsg(c);if(m)parent.postMessage(m,__ORIGIN__)}
-// What the button is for: a chart, table or picture, or something inside or around
-// one. The element itself is chosen as a pick always was (the smallest block under
+// A chart, table or picture, or something inside or around one. The element itself is
+// chosen as a pick always was (the smallest block under
 // the pointer, an ancestor with an id preferred), then kept only if it is one.
 function visual(e){var i,v,a,n=String(e.nodeName).toUpperCase();
   for(i=0;i<VIS.length;i++){
@@ -455,45 +447,9 @@ function visual(e){var i,v,a,n=String(e.nodeName).toUpperCase();
     v=e.querySelector?e.querySelector(VIS[i]):null;
     if(v){a=area(v);if(a>0&&(area(e)<=a*3||e.getBoundingClientRect().height<=400))return 1}}
   return 0}
-function oname(e){var n=tn(e);
-  return n==="svg"||n==="canvas"?"chart":n==="img"||n==="picture"?"picture":n==="td"||n==="th"?"table cell":n}
 // Offered only where a comment can be kept: something to identify the spot by.
 function sayable(c){return !!(IDR.test(c.id||"")||etext(c,1)||elabel(c)||hdOf(c))}
-function obMake(){if(obH)return obH;
-  try{var h=document.createElement("ar-comment-host"),r=h.attachShadow({mode:"closed"}),
-      st=document.createElement("style"),b=document.createElement("div");
-    st.textContent="div{all:initial;pointer-events:none;display:block;box-sizing:border-box;width:100%;height:100%;"+
-      "border:2px solid #0f6f63;border-radius:4px;background:rgba(15,111,99,.10)}";
-    r.appendChild(st);r.appendChild(b);
-    h.style.cssText="display:none!important";
-    document.documentElement.appendChild(h);obH=h;obB=b;return h}catch(x){obH=null;return null}}
-function obHide(){clearTimeout(obT);obT=0;obC=null;obK=0;if(obH)obH.style.cssText="display:none!important"}
-// The box drawn round what is pointed at: fixed over the element, letting every
-// pointer event through to the page.
-function obPos(){try{if(!obC||!obH)return;
-  var r=obC.getBoundingClientRect(),d=document.documentElement,W=d.clientWidth||window.innerWidth||0,H=d.clientHeight||window.innerHeight||0;
-  if(!(r.width>0&&r.height>0)||r.bottom<=0||(H&&r.top>=H)||(W&&r.left>=W)){obH.style.cssText="display:none!important";return}
-  obH.style.cssText="all:initial!important;display:block!important;position:fixed!important;z-index:2147483647!important;"+
-    "pointer-events:none!important;top:"+Math.round(r.top)+"px!important;left:"+Math.round(r.left)+"px!important;"+
-    "width:"+Math.round(r.width)+"px!important;height:"+Math.round(r.height)+"px!important"}catch(x){}}
-function obShow(c,kb){clearTimeout(obT);obT=0;
-  if(!cmode||!c||!sayable(c)){obHide();return}
-  if(!obMake())return;
-  obC=c;obK=kb?1:0;obPos()}
-function obLook(){try{if(!cmode||obK)return;
-  var e=document.elementFromPoint(px,py),c;
-  if(e&&obH&&e===obH)return;
-  c=e?pickEl(e):null;
-  if(c&&visual(c)){if(c===obC)obPos();else obShow(c,0)}
-  else if(obC)obHide()}catch(x){}}
-// Comment is lit or not: only the gallery's word for it, from its own origin.
-addEventListener("message",function(m){try{
-  if(m.origin!==__ORIGIN__)return;var d=m.data;
-  if(!d||typeof d!=="object"||d.type!=="artifact-comment-mode")return;
-  cmode=d.on===true?1:0;if(!cmode)obHide()}catch(x){}});
-// While lit, a click on a chart, table, cell or picture starts a comment on it
-// (nothing is sent until he writes). A link, a control, a selection being made
-// and anything else is the page's own.
+// Links, controls and what the reader types into are the page's own.
 function ownClick(t){for(var e=t;e&&e.nodeType===1;e=e.parentNode){var n=String(e.nodeName).toUpperCase();
   if((n==="A"&&e.getAttribute&&e.getAttribute("href")!==null)||n==="BUTTON"||n==="INPUT"||n==="SELECT"||
      n==="TEXTAREA"||n==="SUMMARY"||n==="LABEL"||n==="AREA")return 1;
@@ -505,30 +461,17 @@ addEventListener("keydown",function(e){try{
   if(e.target&&e.target.nodeType===1&&ownClick(e.target))return;
   var s=getSelection();if(!s||s.isCollapsed||!String(s).trim())return;
   parent.postMessage({type:"artifact-comment-type",key:e.key},__ORIGIN__)}catch(x){}},true);
-addEventListener("click",function(e){try{
-  if(!cmode||!e||!e.target||e.target.nodeType!==1||ownClick(e.target))return;
-  var s=getSelection();if(s&&String(s).trim())return;
-  var c=pickEl(e.target);if(!c||!visual(c)||!sayable(c))return;
-  e.preventDefault();if(e.stopPropagation)e.stopPropagation();
-  obHide();pin(c)}catch(x){}},true);
-addEventListener("focusin",function(e){try{var t=e&&e.target,c;
-  if(!cmode||!t||t===obH||t.nodeType!==1)return;
-  c=t.matches&&t.matches(":focus-visible")?pickEl(t):null;
-  if(c&&visual(c))obShow(c,1);else if(obK)obHide()}catch(x){}},true);
-// Escape turns Comment off (the gallery hears it and unlights the control); Enter
-// or Space on a focused chart, table or picture starts a comment on it.
-addEventListener("keydown",function(e){try{
-  if(!cmode||!e)return;
-  if(e.key==="Escape"){obHide();parent.postMessage({type:"artifact-comment-off"},__ORIGIN__);return}
-  if((e.key==="Enter"||e.key===" ")&&obK&&obC&&e.target===obC){
-    e.preventDefault();var c=obC;obHide();pin(c)}}catch(x){}},true);
-addEventListener("scroll",obPos,true);
-addEventListener("resize",obPos);
-// Ctrl+Shift+M (Cmd+Shift+M): comment on the selection. The gallery owns the
-// selection bar, so the page only forwards the chord, type and nothing else.
+// Ctrl+Shift+M (Cmd+Shift+M): comment on the selection, or with none on the part that has
+// the keyboard (a chart or link the reader tabbed to). The gallery owns the card, so the
+// page forwards the chord, type and nothing else, or the part as a pick.
 addEventListener("keydown",function(e){try{
   if(!e||!(e.ctrlKey||e.metaKey)||!e.shiftKey||e.altKey||(e.key!=="M"&&e.key!=="m"&&e.code!=="KeyM"))return;
-  e.preventDefault();parent.postMessage({type:"artifact-comment-key"},__ORIGIN__)}catch(x){}},true);
+  e.preventDefault();var s=getSelection(),t=document.activeElement,b=null;
+  if(!(s&&String(s).trim())&&t&&t!==document.body&&t!==egH)b=egBlock(t);
+  if(b)pin(b);else parent.postMessage({type:"artifact-comment-key"},__ORIGIN__)}catch(x){}},true);
+// Escape while a card is open and the keyboard is here: the gallery closes it.
+addEventListener("keydown",function(e){try{
+  if(e&&e.key==="Escape"&&(egP||egOn))parent.postMessage({type:"artifact-comment-off"},__ORIGIN__)}catch(x){}},true);
 addEventListener("resize",function(){try{if(!EP.length)return;clearTimeout(rt);
   rt=setTimeout(function(){try{parent.postMessage({type:"artifact-pin-rects",rects:rectsOf()},__ORIGIN__)}catch(x){}},150)}catch(x){}});
 """
@@ -538,8 +481,10 @@ EDGE_JS = r"""// THE LINE AT THE EDGE (25 Dec 2026). Pointing at a paragraph, a 
 // part (the same `artifact-pin` as above, and nothing is sent until the reader writes). A
 // part with open comments keeps a line, with a number when there are several; pointing at
 // it or pressing it shows them. With a finger, a tap on a part starts the comment.
-// The lines are drawn like the box above: one host outside the page's content, a closed
-// shadow root, fixed, letting every pointer event through but on the lines themselves. The
+// The lines are in ONE host element appended to the document element, outside the page's own
+// content, with a closed shadow root and its own styles: they never change the page's layout
+// or text, are never in a quote, a path or a selection, and the page's CSS cannot reach
+// them. The host is fixed, letting every pointer event through but on the lines themselves. The
 // gallery says whether comments are offered here (`artifact-comment-mode` {offer, touch})
 // and what its card is open on (`artifact-comment-card` {write, read}).
 var egH=null,egR=null,egF=null,egK=null,egG=[],egB=null,egP=null,egOn=null,egO=0,egT=0,egQ=0,egD=null,egZ=0,egL=0;
@@ -666,7 +611,7 @@ addEventListener("pointerdown",function(e){egD=null;
     egD={t:e.target,x:e.clientX,y:e.clientY,at:Date.now(),s:!!String(getSelection()||"").trim()}},true);
 addEventListener("pointercancel",function(){egD=null},true);
 addEventListener("pointerup",function(e){try{var d=egD,b,was;egD=null;
-  if(!d||cmode||Math.abs(e.clientX-d.x)>9||Math.abs(e.clientY-d.y)>9||Date.now()-d.at>450)return;
+  if(!d||Math.abs(e.clientX-d.x)>9||Math.abs(e.clientY-d.y)>9||Date.now()-d.at>450)return;
   // The box may still have the keyboard, and the gallery lets nothing touch a card being
   // written in: this page takes the focus, as a click would, and reports a moment later.
   var on=!!hit();egZ=Date.now();was=egP;try{window.focus()}catch(x){}
@@ -1104,7 +1049,7 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         "return null}"
         'function out(){if(hv){hv=null;hk="";'
         f'parent.postMessage({{type:"artifact-mark-leave"}},{origin})}}}}'
-        "function look(){raf=0;obLook();egLook();try{var h=hit();if(!h){out();return}"
+        "function look(){raf=0;egLook();try{var h=hit();if(!h){out();return}"
         'var k=h.id+"|"+h.rect.top+"|"+h.rect.left;if(k===hk)return;hv=h.id;hk=k;'
         'parent.postMessage({type:"artifact-mark-hover",id:h.id,rect:h.rect},'
         f"{origin})}}catch(x){{}}}}"
@@ -1113,7 +1058,7 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         'addEventListener("pointermove",function(e){try{if(!at(e)||raf)return;obTouch=e.pointerType==="touch"?1:0;raf=1;'
         'if(typeof requestAnimationFrame==="function")requestAnimationFrame(look);else look()}catch(x){}});'
         'addEventListener("pointerdown",function(e){try{if(at(e)&&e.pointerType==="touch"){obTouch=1;look()}}catch(x){}});'
-        'addEventListener("pointerout",function(e){try{if(e&&!e.relatedTarget){out();if(obC&&!obK&&!obTouch&&!obT)obT=setTimeout(obHide,300)}}catch(x){}});'
+        'addEventListener("pointerout",function(e){try{if(e&&!e.relatedTarget){out()}}catch(x){}});'
         'addEventListener("scroll",function(){try{out();hk=""}catch(x){}});'
         # SHOW A MARK (clicking a comment in the gallery's panel). The gallery names
         # a mark by id (`artifact-mark-show`, from its origin only); the page

@@ -206,7 +206,7 @@ def test_on_a_phone_a_tap_on_a_part_starts_a_comment(browser, served, db, plan):
         assert _card(pg).is_hidden(), "the same part again: it closes"
         # Words being written: a tap on another part keeps them, and moves on.
         tap("#a")
-        _card(pg).locator("input[name=body]").tap()
+        _card(pg).locator("[name=body]").tap()
         pg.keyboard.type("half")
         tap("#b")
         assert "second one" in about.inner_text()
@@ -243,5 +243,120 @@ def test_on_a_phone_the_number_on_a_line_is_whole(browser, served, db, plan):
         assert len(hits) >= 16, hits
         assert hits[-1] < width - 1, (hits, width)
         assert not errors, errors
+    finally:
+        ctx.close()
+
+
+FAR = (
+    "<!doctype html><title>Far</title><style>body{max-width:30rem;margin:0 auto}</style>"
+    + "<p>Filler.</p>" * 60
+    + "<figure id=chart tabindex=0><svg width=400 height=160><title>Latency by region</title>"
+    "<rect x=10 y=40 width=80 height=110 fill=teal /></svg><figcaption>Latency</figcaption></figure>"
+    + "<p>Filler.</p>"
+    * 20
+)
+
+
+def test_a_chart_far_down_by_its_line_and_from_the_keyboard(browser, served, db):
+    origin, _ = served
+    page = store.publish(db, "seat", "Far", FAR)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _frame_height_settled(pg)
+        frame, card = pg.frames[1], _card(pg)
+        # The Comment control only opens and closes the panel; no mode, no steps to read.
+        pg.click(".cbtn")
+        assert pg.evaluate("document.body.classList.contains('cpanel-open')")
+        assert "How to comment" not in pg.locator("#comments").inner_text()
+        pg.click(".cbtn")
+        assert not pg.evaluate("document.body.classList.contains('cpanel-open')")
+        frame.evaluate("document.getElementById('chart').focus()")
+        pg.keyboard.press("Control+Shift+M")
+        card.wait_for(state="visible")
+        assert "Latency by region" in card.locator(".wabout").inner_text()
+        pg.keyboard.press("Escape")
+        card.wait_for(state="hidden")
+        b = _box(frame, "#chart")
+        pg.evaluate("y => window.scrollTo(0, y - 200)", b["y"])
+        _frame_height_settled(pg)
+        x, y, there = _line(pg, frame, "#chart")
+        assert there and 0 < y < 800
+        pg.mouse.click(x, y)
+        card.wait_for(state="visible")
+        # The box grows with its words; Shift+Enter is a new line and Enter sends.
+        low = card.locator("[name=body]").bounding_box()["height"]
+        for n in range(3):
+            pg.keyboard.type(f"line {n}")
+            pg.keyboard.press("Shift+Enter")
+        pg.keyboard.type("last")
+        assert card.locator("[name=body]").bounding_box()["height"] > low * 2
+        pg.keyboard.press("Enter")
+        row = _wait_for(pg, lambda: _mine(db, page.id))[0]
+        assert row.body == "line 0\nline 1\nline 2\nlast"
+        assert row.anchor["id"] == "chart"
+        # Sent, and the box is one line again.
+        pg.mouse.click(*_line(pg, frame, "#chart")[:2])
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_a_comment_opens_as_a_sheet_that_does_not_cover_its_part(
+    browser, served, db
+):
+    origin, _ = served
+    page = store.publish(db, "seat", "Far", FAR)
+    c = comments.add(
+        db,
+        artifact_id=page.id,
+        author="jeremy",
+        author_kind="human",
+        body="why so slow?",
+        quote="Latency",
+        anchor={"kind": "element", "id": "chart", "tag": "figure"},
+    )
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    try:
+        pg.goto(f"{origin}/a/{page.id}")
+        _frame_height_settled(pg)
+        pg.wait_for_timeout(300)
+        frame = pg.frames[1]
+        b = _box(frame, "#chart")
+        # The chart at the bottom of the window, where the sheet will be.
+        pg.evaluate("y => window.scrollTo(0, y - 560)", b["y"])
+        pg.wait_for_timeout(200)
+        f = pg.locator("#artifact-frame").bounding_box()
+        x = min(b["r"] + 8, 390 - 12)
+        assert frame.evaluate(HOST % (x, b["y"] + b["h"] / 2))
+        pg.touchscreen.tap(f["x"] + x, f["y"] + b["y"] + b["h"] / 2)
+        card = pg.locator(".hovercard")
+        card.wait_for(state="visible")
+        pg.wait_for_timeout(300)
+        sheet, f = card.bounding_box(), pg.locator("#artifact-frame").bounding_box()
+        assert card.get_attribute("data-mark-id") == c.id
+        assert sheet["x"] == 0 and sheet["width"] == 390
+        assert abs(sheet["y"] + sheet["height"] - 800) < 1
+        assert f["y"] + b["y"] + b["h"] <= sheet["y"], "the chart is above the sheet"
+        # Resolved from the sheet: Undo is in reach.
+        card.get_by_role("button", name="Resolve").tap()
+        toast = pg.locator(".ctoast")
+        toast.wait_for(state="visible")
+        assert pg.locator(".hovercard").count() == 0
+        # Writing, too: the part tapped stays in sight above the sheet.
+        pg.evaluate("y => window.scrollTo(0, y - 560)", b["y"])
+        pg.wait_for_timeout(200)
+        f = pg.locator("#artifact-frame").bounding_box()
+        pg.touchscreen.tap(f["x"] + 60, f["y"] + b["y"] + b["h"] / 2)
+        _card(pg).wait_for(state="visible")
+        pg.wait_for_timeout(300)
+        sheet, f = (
+            _card(pg).bounding_box(),
+            pg.locator("#artifact-frame").bounding_box(),
+        )
+        assert f["y"] + b["y"] + b["h"] <= sheet["y"]
     finally:
         ctx.close()

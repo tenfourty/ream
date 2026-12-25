@@ -74,7 +74,7 @@ def test_select_and_type_sends_a_comment_beside_the_words(browser, served, db, p
         assert abs(box["y"] - word["y"]) < 40, (box, word)
         assert _card(pg).locator(".send, button[type=submit]").is_disabled()
         pg.keyboard.type("why this one?", delay=40)
-        i = _card(pg).locator("input[name=body]")
+        i = _card(pg).locator("[name=body]")
         assert i.input_value() == "why this one?"
         assert _mine(db, plan.id) == []
         pg.keyboard.press("Enter")
@@ -99,7 +99,7 @@ def test_explain_goes_at_once_and_an_empty_comment_never(browser, served, db, pl
         _frame_height_settled(pg)
         _select(pg.frames[1], "#p1")
         _card(pg).wait_for(state="visible")
-        _card(pg).locator("input[name=body]").press("Enter")
+        _card(pg).locator("[name=body]").press("Enter")
         pg.wait_for_timeout(300)
         assert _mine(db, plan.id) == [] and _card(pg).is_visible()
         _card(pg).get_by_role("button", name="Explain").click()
@@ -120,7 +120,7 @@ def test_words_typed_and_left_are_kept_as_unfinished(browser, served, db, plan):
         frame = pg.frames[1]
         _select(frame, "#p1")
         _card(pg).wait_for(state="visible")
-        _card(pg).locator("input[name=body]").fill("half a th")
+        _card(pg).locator("[name=body]").fill("half a th")
         frame.locator("#p0").click()
         _card(pg).wait_for(state="hidden")
         pg.reload()
@@ -130,7 +130,7 @@ def test_words_typed_and_left_are_kept_as_unfinished(browser, served, db, plan):
         assert kept.count() == 1 and "half a th" in kept.inner_text()
         assert "Paragraph 1" in kept.inner_text()
         kept.click()
-        i = _card(pg).locator("input[name=body]")
+        i = _card(pg).locator("[name=body]")
         assert i.input_value() == "half a th" and pg.locator(".cdrafts").is_hidden()
         i.press("Escape")
         assert _card(pg).is_hidden() and pg.locator(".cdrafts button").count() == 1
@@ -168,7 +168,7 @@ def test_on_a_phone_the_card_is_a_sheet_at_the_bottom(browser, served, db, plan)
             "() => document.activeElement === document.querySelector('.wcard input')"
         )  # no keyboard over the words before it is asked for
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        _card(pg).locator("input[name=body]").tap()
+        _card(pg).locator("[name=body]").tap()
         pg.keyboard.type("from the train")
         _card(pg).get_by_role("button", name="Send").tap()
         row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
@@ -196,7 +196,7 @@ def test_a_page_can_neither_write_nor_send_a_comment(browser, served, db):
         _select(pg.frames[1], "#p1")
         _card(pg).wait_for(state="visible")
         pg.wait_for_timeout(600)
-        i = _card(pg).locator("input[name=body]")
+        i = _card(pg).locator("[name=body]")
         assert len(i.input_value()) <= 4
         i.fill("my own words")
         pg.wait_for_timeout(300)

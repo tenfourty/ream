@@ -2421,3 +2421,12 @@ imitate a line, but all it gets by that is an empty card.
 
 **Taps are read from the press and its release,** not from a click: an iPhone makes no click on plain words. The gallery lets
 nothing touch a card being written in, so the page takes the focus first and reports the tap a moment later.
+
+## Comment mode and "How to comment" are gone (25 Dec 2026)
+
+**Chosen:** the Comment control opens and closes the panel. Selecting words, pressing the line at a part's edge, or a tap on
+a phone is all it takes, so there is no mode to switch on and nothing to explain. This ends the lit mode of 9 Nov. From
+the keyboard, where the mode was one way to reach a chart, Ctrl+Shift+M now comments on the part that has the keyboard.
+
+**Also:** the box grows with its words, Enter sends (on a phone the button does, Enter being a new line there), and on a
+narrow window a comment is read in a sheet at the bottom, like the one it is written in.
