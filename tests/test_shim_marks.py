@@ -27,11 +27,11 @@ def test_the_selection_carries_its_heading_and_ids_and_marks_need_no_path():
     assert 'typeof m.anchor.path==="string"' not in source
 
 
-def test_the_gallery_offers_a_comment_and_three_requests_on_a_selection():
+def test_the_gallery_offers_only_a_plain_comment_on_a_selection():
     js = gallery._COMMENTS_JS
-    assert ('[["explain","Explain"],["shorten","Shorten"],["fix","Fix"]]') in js
-    assert '"Remove this"' not in js and '"Looks good"' not in js
-    assert 'field("kind"' in js
+    for button in ("Explain", "Shorten", "Fix", "Remove this", "Looks good"):
+        assert f'"{button}"' not in js, button
+    assert 'field("kind","comment")' in js
 
 
 def test_the_selection_bar_actually_hides():
