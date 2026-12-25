@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25d",
+        "Only a person now resolves a comment thread a person started. Reply under it and say what you did, with the page version that carries it; {{owner_name}} can press Resolve on the page once satisfied, and you get `thread_resolved`. `ream settle`, `POST /api/v1/comments/ID/resolve` and the MCP `comment` tool refuse such a thread (403) and change nothing. Once you have replied, nothing is owed, however long it stays open. Threads an agent started are settled as before. If your notes or skills say to settle a comment when it is dealt with, change them to reply. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 27.",
+    ),
+    (
         "2026-12-25c",
         "Three small things in the commands. `ream comments PAGE-ID` lists one page's threads (`--page` still works). `ream publish --open-to-agents PAGE-ID` always cleared the readers the page named; it now says so, with their names and the command that closes the page for them again (`readers_cleared` over HTTP and MCP). `ream publish --matches` tells you when the file and the id are the wrong way round.",
     ),

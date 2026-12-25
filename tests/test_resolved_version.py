@@ -55,7 +55,7 @@ def test_settling_records_the_version_live_then(db, page):
     assert root.resolved_version is None
     _publish(db, page, "two")
     _publish(db, page, "three")
-    settled = comments.resolve(db, root.id, by=SEAT, agent=SEAT)
+    settled = comments.resolve(db, root.id, by="jeremy")
     assert (settled.version_n, settled.resolved_version) == (1, 3)
 
 
@@ -69,7 +69,7 @@ def test_the_whole_thread_carries_it_and_a_later_version_does_not_move_it(db, pa
     root = _comment(db, page)
     _publish(db, page, "two")
     reply = _comment(db, page, thread_root=root.id, author_kind="agent", author=SEAT)
-    comments.resolve(db, reply.id, by=SEAT, agent=SEAT)
+    comments.resolve(db, reply.id, by="jeremy")
     _publish(db, page, "three")
     comments.resolve(db, root.id, by="jeremy")  # already settled: nothing moves
     assert {r.resolved_version for r in _rows(db, page).values()} == {2}
@@ -91,7 +91,7 @@ def test_each_page_has_its_own_version(db, page):
 
 
 def test_the_api_gives_it_as_an_extra_field(db, page):
-    root = _comment(db, page)
+    root = _comment(db, page, author_kind="agent", author=SEAT)
     _publish(db, page, "two")
     key, _ = keys.mint(db, SEAT)
     web = TestClient(create_gallery_app(db), base_url="https://testserver")

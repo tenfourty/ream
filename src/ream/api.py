@@ -1911,6 +1911,14 @@ def comment_resolve(db: Database, agent: str, comment_id: str) -> dict:
         return comments.resolve(db, comment_id, by=agent, agent=agent).__dict__
     except store.NotFound as exc:
         raise HTTPException(404, "no such comment") from exc
+    except comments.PersonsThread as exc:
+        raise HTTPException(
+            403,
+            "a person started this thread, so only a person can resolve it. Reply under "
+            "it and say what you did (`ream reply THREAD-ID`, or a comment with "
+            "thread_root); they resolve it when they are satisfied. Nothing else is "
+            "owed once you have replied.",
+        ) from exc
     except comments.ReplyOwed as exc:
         raise HTTPException(
             409,

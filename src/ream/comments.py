@@ -1681,6 +1681,10 @@ def _settled_summary(quote: str, body: str) -> str:
     return f"settled: {about[:160]}" if about else "settled"
 
 
+class PersonsThread(Exception):
+    """An agent tried to resolve a thread a person started: only a person resolves it."""
+
+
 def resolve(
     db: Database, comment_id: str, *, by: str, agent: str | None = None
 ) -> CommentRow:
@@ -1696,9 +1700,14 @@ def resolve(
     `agent=None` already means for writing: only the comment's existence is
     checked. This docstring used to predict that such a path "will need its own
     route in -- not this one, unchanged". It needed a parameter, not a route,
-    and it needed it the moment the gallery grew a Mark settled button -- every
+    and it needed it the moment the gallery grew a Resolve button -- every
     press 404'd, because no artifact is owned by "jeremy". Found by rendering
     the page, not by a test, which is its own small lesson.
+
+    ONLY A PERSON RESOLVES WHAT A PERSON WROTE: with `agent` set, an open thread whose
+    first message is a person's raises `PersonsThread` and nothing changes. The rule is
+    here, not in a route, so HTTP, MCP and the command cannot differ. A thread an agent
+    started is resolved as before, whoever replied in it.
 
     Idempotent: if the thread is already resolved, the row named by `comment_id` is
     returned exactly as it stands, and `resolved_at` does not move -- a second
@@ -1751,9 +1760,11 @@ def resolve(
             if gone is not None:  # a deleted root's words never leave in an event
                 root_body = ""
             if agent is not None:
-                root_kind = conn.execute(
-                    "select kind from comment where id = %s", (root_id,)
-                ).fetchone()[0]
+                root_kind, started_by = conn.execute(
+                    "select kind, author_kind from comment where id = %s", (root_id,)
+                ).fetchone()
+                if started_by == "human":
+                    raise PersonsThread()
                 if (
                     root_kind in ASK_KINDS
                     and not conn.execute(

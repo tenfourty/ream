@@ -634,7 +634,7 @@ def test_the_owning_seat_can_resolve_its_own(db):
 
 def test_the_gallery_resolves_for_jeremy_who_owns_nothing(db):
     """No artifact is owned by "jeremy", so an ownership-checking resolve can
-    never succeed for him. Every press of Mark settled would 404 -- which is
+    never succeed for him. Every press of Resolve would 404 -- which is
     exactly what happened, and was found by rendering the page rather than by
     a test."""
     keys.mint(db, agent="seat-a")
@@ -694,8 +694,8 @@ def test_reopening_an_open_thread_changes_nothing(db):
 def test_a_thread_can_be_settled_again_after_it_was_reopened(db):
     _page, root, _ = _resolved_thread(db)
     comments.reopen(db, root.id, agent=None)
-    again = comments.resolve(db, root.id, by="seat-a", agent="seat-a")
-    assert again.resolved_at is not None and again.resolved_by == "seat-a"
+    again = comments.resolve(db, root.id, by="jeremy", agent=None)
+    assert again.resolved_at is not None and again.resolved_by == "jeremy"
 
 
 def test_a_key_cannot_reopen_another_seats_thread_and_it_looks_like_no_comment(db):

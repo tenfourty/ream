@@ -1194,6 +1194,10 @@ body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
   border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);
   font:500 var(--text-sm)/1.25 var(--sans-system)}
 .newer button.ghost{background:var(--chip);color:var(--ink);border-color:var(--line)}
+/* Undo after Resolve or Delete: over the hover card, and on a phone above the comments
+   sheet (70vh, z-index 45), which would otherwise cover it. */
+.ctoast{z-index:75}
+@media (max-width:34rem){body.cpanel-open .ctoast{bottom:calc(70vh + .6rem)}}
 
 /* --- the list view ---------------------------------------------------------
    Measured off the reference's own list: a 12px/17px weight-500 muted heading
@@ -2985,7 +2989,7 @@ function sendMarks(){if(sent||!marks.length)return;sent=true;
 if(document.addEventListener)document.addEventListener("ream-marks",function(e){
   var m=e&&e.detail;if(!Array.isArray(m))return;
   marks=m.filter(function(x){return x&&typeof x.id==="string"});known=Object.create(null);
-  marks.forEach(function(x){known[x.id]=1});sent=true;sortPanel();resync();
+  marks.forEach(function(x){known[x.id]=1});sent=true;landed();sortPanel();resync();
   try{f.contentWindow.postMessage({type:"artifact-marks",marks:marks},o)}catch(x){}});
 function unplacedLine(ids,overflow){var p=document.getElementById("marks-unplaced");if(!p)return;
   var n=0,seen=Object.create(null);
@@ -3007,7 +3011,8 @@ window.addEventListener("message",function(e){try{
   if(!d||typeof d!=="object")return;
   if(d.type==="artifact-state")sendMarks();
   else if(d.type==="artifact-marks-placed"&&Array.isArray(d.unplaced)){
-    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();badges(d.rects)}
+    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();badges(d.rects);
+    if(back&&order.indexOf(back)>=0){var bk=back;back=null;go(bk)}}
 }catch(x){}});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
 // fragment: no navigation, no history entry, nothing laid over the page. The
@@ -3076,8 +3081,9 @@ if(P&&B&&B.classList){
 // It goes on `artifact-mark-leave` after a 250 ms grace (so the pointer can
 // reach it), on leaving the card, on scroll, and when the panel moves the
 // page. It does what the panel does for that thread (9 Nov 2026): the whole thread, a
-// reply box, Mark settled or Reopen (a plain POST to the panel's own form action, then
-// the panel is refreshed and the card redrawn from it), and Back and Forward. There is
+// reply box, Resolve or Reopen (a plain POST to the panel's own form action, then
+// the panel is refreshed; after Resolve the card goes to the next open comment, after
+// Reopen it is redrawn), and Back and Forward. There is
 // no Open: the panel is for scanning. A reply being written (the box has the cursor, or
 // text) is never thrown away by any of those -- on a phone, the keyboard coming up
 // scrolls the window -- so the card then goes only on Escape (which is the card's alone)
@@ -3104,6 +3110,22 @@ function grace(){clearTimeout(hg);hg=setTimeout(function(){hg=0;if(!busy())hide(
 // `artifact-mark-at` as pressing a comment), and once the scroll has settled asks
 // again for the rect and opens that mark's card.
 var order=[],nav=null,navT=0;
+// RESOLVING. `foc` is the thread whose button takes the keyboard once the refreshed panel is
+// in ("" for none left), `back` the one whose card opens again after an Undo, once the frame
+// has placed its mark, and `half` a reply that was half typed when its thread was resolved:
+// it comes back with the thread.
+var foc=null,back=null,half=Object.create(null);
+function next(id){var s=seq(),i=s.indexOf(id);if(i<0)return null;s=s.slice(i+1).concat(s.slice(0,i));return s.length?s[0]:null}
+function typed(id){var li=thread(id),i=li&&li.querySelector?li.querySelector("input[name=body]"):null;
+  var c=hc&&hid===id&&hc.querySelector?hc.querySelector("input[name=body]"):null;return (c&&c.value)||(i&&i.value)||""}
+// Which thread follows this one in the panel's own open list, for a press made there.
+function below(id){var ls=P&&P.querySelectorAll?P.querySelectorAll(".cpane-open li.thread"):[],ids=[];
+  for(var i=0;i<ls.length;i++)ids.push(ls[i].getAttribute("data-mark-id"));
+  var at=ids.indexOf(id);ids=ids.slice(at+1).concat(ids.slice(0,Math.max(0,at)));return at>=0&&ids.length?ids[0]:""}
+function landed(){if(foc!==null){var id=foc;foc=null;var li=id?thread(id):null,b=li&&li.querySelector?li.querySelector("form.cresolve button,form.creopen button"):null;
+    if(!b)b=document.querySelector("#ctab-open");if(b&&b.focus)b.focus({preventScroll:true})}
+  Object.keys(half).forEach(function(k){var li=thread(k),i=li&&li.querySelector?li.querySelector("input[name=body]"):null;
+    if(i){if(!i.value)i.value=half[k];delete half[k]}})}
 function isOpenThread(li){return !!li&&!(li.classList&&li.classList.contains("settled"))&&
   !(li.closest&&li.closest(".cpane-resolved"))}
 // THE PANEL IN PAGE ORDER. The server lists threads oldest first and cannot know where
@@ -3154,7 +3176,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   var row=document.createElement("div");row.className="hcact";
   function btn(t,fn){var b=document.createElement("button");b.type="button";b.textContent=t;
     b.addEventListener("click",function(){fn(b)});row.appendChild(b)}
-  if(li.querySelector("form.cresolve"))btn("Mark settled",function(b){act(id,"cresolve",b)});
+  if(li.querySelector("form.cresolve"))btn("Resolve",function(b){act(id,"cresolve",b)});
   if(li.querySelector("form.creopen"))btn("Reopen",function(b){act(id,"creopen",b)});
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
@@ -3170,21 +3192,27 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(y+ch>H-8)y=fr.top+t-ch-6;
   // Never past the frame's right edge: the docked panel is on the other side.
   c.style.left=Math.max(8,Math.min(x,Math.min(W,fr.left+FW)-cw-8))+"px";c.style.top=Math.max(8,Math.min(y,H-ch-8))+"px"}
-// SETTLING AND REOPENING FROM THE CARD: the panel's own form for that thread, posted with
-// fetch (its answer is a redirect, not read). The panel is then refreshed (`ream-refresh`,
-// answered by /live.js) and the card is redrawn from it once the new panel is in
-// (`resync`, run when the marks arrive). Any failure, or a page with no live loop, falls
-// back to what the panel's own form does: a plain submit.
+// RESOLVING AND REOPENING, from the card and from the panel: the panel's own form for that
+// thread, posted with fetch (its answer is a redirect, not read). The panel is then
+// refreshed (`ream-refresh`, answered by /live.js). After Resolve a toast offers Undo and the
+// next open comment comes up: its card when the press was on a card, its button when it was
+// in the panel; after the last one the card closes. After Reopen the card is redrawn once
+// the new panel is in (`resync`, run when the marks arrive). Any failure, or a page with no
+// live loop, falls back to what the panel's own form does: a plain submit.
 function plain(af){if(af&&af.submit)af.submit();else location.reload()}
 function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelector("form."+cls):null;
   if(!af)return;
   if(typeof fetch!=="function"){plain(af);return}
+  var card=!!hc&&hid===id,done=cls==="cresolve",to=done?(card?next(id):below(id)):id,tx=typed(id);
   if(b)b.disabled=true;
   fetch(af.action,{method:"POST",redirect:"manual",credentials:"same-origin"})
   .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
-    want=id;var ev={detail:{handled:false}};
-    try{ev=new CustomEvent("ream-refresh",{detail:{handled:false}});document.dispatchEvent(ev)}catch(x){}
-    if(!ev.detail||!ev.detail.handled)location.reload()})
+    if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
+    if(tx)half[id]=tx;
+    undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
+    if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
+    else if(!card)foc=to;
+    refreshPanel(null)})
   .catch(function(){if(b)b.disabled=false;want=null;plain(af)})}
 // The panel was swapped (an action here, a reply by the agent): redraw the open card from
 // it, keeping a reply being written. A card with a draft is left alone unless it asked
@@ -3422,15 +3450,15 @@ function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode)tt.parentNode.re
 function refreshPanel(tid){want=tid;var ev={detail:{handled:false}};
   try{ev=new CustomEvent("ream-refresh",{detail:{handled:false}});document.dispatchEvent(ev)}catch(x){}
   if(!ev.detail||!ev.detail.handled)location.reload()}
-function undoToast(cid,tid){dropToast();
+function undoToast(did,url,then){dropToast();
   var t=document.createElement("div");t.className="newer ctoast";t.setAttribute("role","status");
-  var s=document.createElement("span");s.textContent="Deleted \\u00b7";t.appendChild(s);
+  var s=document.createElement("span");s.textContent=did+" \\u00b7";t.appendChild(s);
   var u=document.createElement("button");u.type="button";u.textContent="Undo";
   u.addEventListener("click",function(){u.disabled=true;
-    fetch("/c/"+cid+"/restore",{method:"POST",headers:{Accept:"application/json"},credentials:"same-origin"})
-    .then(function(r){if(!r.ok)throw new Error("status");dropToast();refreshPanel(tid)})
+    fetch(url,{method:"POST",headers:{Accept:"application/json"},redirect:"manual",credentials:"same-origin"})
+    .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");dropToast();then()})
     .catch(function(){u.disabled=false;s.textContent="Could not undo \\u00b7"})});
-  t.appendChild(u);document.body.appendChild(t);tt=t;tm=setTimeout(dropToast,15000)}
+  t.appendChild(u);host().appendChild(t);tt=t;tm=setTimeout(dropToast,15000)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;if(!fm||!/(^|\\s)cdel(\\s|$)/.test(fm.className||"")||typeof fetch!=="function")return;
   var cid=(fm.getAttribute("action")||"").split("/")[2];if(!cid)return;
@@ -3438,8 +3466,13 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   var th=fm,tid=null;while(th&&!(th.getAttribute&&th.getAttribute("data-mark-id")))th=th.parentNode;
   if(th)tid=th.getAttribute("data-mark-id");
   fetch("/c/"+cid+"/delete",{method:"POST",headers:{Accept:"application/json"},credentials:"same-origin"})
-  .then(function(r){if(!r.ok)throw new Error("status");undoToast(cid,tid);refreshPanel(tid)})
+  .then(function(r){if(!r.ok)throw new Error("status");undoToast("Deleted","/c/"+cid+"/restore",function(){refreshPanel(tid)});refreshPanel(tid)})
   .catch(function(){location.reload()})});
+// Resolve and Reopen pressed in the panel stay in place too.
+if(document.addEventListener)document.addEventListener("submit",function(e){
+  var fm=e.target,m=/(^|\\s)(cresolve|creopen)(\\s|$)/.exec(fm&&fm.className||"");if(!m||typeof fetch!=="function")return;
+  var li=fm.closest?fm.closest("li.thread"):null,id=li?li.getAttribute("data-mark-id"):null;if(!id||!thread(id))return;
+  e.preventDefault();var b=fm.querySelector("button");if(b&&b.disabled)return;act(id,m[2],b)});
 if(!form)return;
 bar=document.createElement("div");bar.className="selbar";bar.hidden=true;
 // The pill's actions, [kind, label]. Comment opens the composer for his words; Explain,
@@ -4919,7 +4952,7 @@ def _render_comments(
     way" never becomes "gone" (it was a fold until 5 Nov 2026, with the same
     rule). Both lists are always in the markup; with scripts a class on the
     panel shows one, without them both show, each under its own label. A
-    resolved thread carries a Reopen button, the twin of Mark settled.
+    resolved thread carries a Reopen button, the twin of Resolve.
 
     Always renders the composer, even with nothing to show -- an empty section
     with a box is an invitation; an empty section with no box is a fault.
@@ -5040,7 +5073,7 @@ def _render_comments(
             if resolved
             else (
                 f'<form class="cresolve" method="post" action="/c/{escape(root.id)}/resolve">'
-                '<button type="submit">Mark settled</button></form>'
+                '<button type="submit">Resolve</button></form>'
             )
         )
         reply = (

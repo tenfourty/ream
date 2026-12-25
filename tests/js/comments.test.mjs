@@ -528,6 +528,7 @@ const hthreads = () => [threadLi("m1", { kind: "remove", note: "" }), threadLi("
                         threadLi("h1", { held: true, note: "Parked for later" })];
 const HOV = (id, rect = { top: 30, left: 10, width: 60, height: 18 }) => ({ type: "artifact-mark-hover", id, rect });
 const LEAVE = { type: "artifact-mark-leave" };
+const toastOf = (g) => g.docBody.children.find((c) => c.className === "newer ctoast");
 const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textContent === label);
 { const g = build({ marks: HMARKS, threads: hthreads() });
   g.send(HOV("m2")); g.clk.advance(149);
@@ -617,7 +618,7 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
   g.send(HOV("m2")); g.clk.advance(150);
   const [c] = g.card(), fm = c.querySelector("form.creply");
   ok(fm && fm.hidden !== true, "the card's reply box is showing without pressing anything");
-  ok(c.querySelector(".hcact").children.map((b) => b.textContent).join(" · ") === "Mark settled", "the card's actions are Mark settled alone: no Open");
+  ok(c.querySelector(".hcact").children.map((b) => b.textContent).join(" · ") === "Resolve", "the card's actions are Resolve alone: no Open");
   const box = c.querySelector("input[name=body]");
   g.doc.activeElement = box;
   g.send(HOV("m1")); g.clk.advance(1000);
@@ -932,7 +933,7 @@ const cardFor = (g, id) => { g.send(HOV(id)); g.clk.advance(150); return g.card(
   ok(n.count.textContent === "2 of 3", "N of M sits between them, and a mark with no thread in the panel (m9) is not counted");
   ok(!n.prev.disabled && !n.next.disabled, "both are live in the middle");
   ok(c.querySelector(".hchead") && c.querySelector(".hchead").children.includes(c.querySelector(".ckind")), "the arrows sit in the header beside the kind label");
-  ok(c.querySelector(".hcact").children.map((b) => b.textContent).join(" · ") === "Mark settled", "and the card's actions follow its thread");
+  ok(c.querySelector(".hcact").children.map((b) => b.textContent).join(" · ") === "Resolve", "and the card's actions follow its thread");
   const before = g.framePosts.length;
   n.next.on.click({});
   ok(g.card().length === 0, "Next closes this card");
@@ -1036,36 +1037,68 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
   g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];
   g.send(HOV("m2")); g.clk.advance(150);
   const [c] = g.card();
-  ok(btnOf(c, "Mark settled") && !btnOf(c, "Reopen"), "an open thread's card offers Mark settled");
-  btnOf(c, "Mark settled").on.click({}); await tick(); await tick();
+  ok(btnOf(c, "Resolve") && !btnOf(c, "Reopen"), "an open thread's card offers Resolve");
+  c.querySelector("input[name=body]").value = "half a reply";
+  g.framePosts.length = 0;
+  btnOf(c, "Resolve").on.click({}); await tick(); await tick();
   ok(fetches.length === 1 && fetches[0][0] === "/c/m2/resolve" && fetches[0][1].method === "POST" && fetches[0][1].redirect === "manual",
-     "Mark settled posts the panel's own resolve action, without following its redirect");
+     "Resolve posts the panel's own resolve action, without following its redirect");
   ok(g.dispatched.length === 1 && g.dispatched[0].type === "ream-refresh", "then the panel is asked to refresh");
-  ok(g.tlist.children[1].querySelector("form.cresolve").submitted === 0, "no plain form submit on success");
-  // The refreshed panel arrives: the thread is settled, its mark is gone, the card shows Reopen.
-  const settled = threadLi("m2", { note: "Say more", reply: false, reopen: true });
-  { const i = g.tlist.children.findIndex((l) => l.getAttribute("data-mark-id") === "m2"); g.tlist.children[i] = settled; settled.parentNode = g.tlist; }
-  g.docOn["ream-marks"].forEach((fn) => fn({ detail: [{ id: "m1", kind: "remove", quote: "the plan", anchor: SEL.anchor }] }));
-  const [c2] = g.card();
-  ok(g.card().length === 1 && c2 !== c && btnOf(c2, "Reopen") && !btnOf(c2, "Mark settled") && !c2.querySelector("form.creply"),
-     "once the new panel is in, the card is redrawn from it: Reopen, and no reply box");
-  btnOf(c2, "Reopen").on.click({}); await tick(); await tick();
-  ok(fetches.length === 2 && fetches[1][0] === "/c/m2/reopen", "Reopen posts the panel's reopen action");
-  { const i = g.tlist.children.findIndex((l) => l.getAttribute("data-mark-id") === "m2"); g.tlist.children[i] = threadLi("m2", { note: "Say more", settle: true }); g.tlist.children[i].parentNode = g.tlist; }
+  ok(g.tlist.children.find((l) => l.getAttribute("data-mark-id") === "m2").querySelector("form.cresolve").submitted === 0, "no plain form submit on success");
+  ok(g.card().length === 0 && g.framePosts.some(([m]) => m.type === "artifact-mark-show" && m.id === "h1"),
+     "the card goes, and the page is asked for the next open comment");
+  const t = toastOf(g);
+  ok(t && t.children[0].textContent === "Resolved \u00b7" && t.children[1].textContent === "Undo", "a toast says Resolved and offers Undo");
+  const swap = (li) => { const i = g.tlist.children.findIndex((l) => l.getAttribute("data-mark-id") === "m2"); g.tlist.children[i] = li; li.parentNode = g.tlist; };
+  swap(threadLi("m2", { note: "Say more", reply: false, reopen: true }));
+  g.docOn["ream-marks"].forEach((fn) => fn({ detail: JSON.parse(HMARKS).filter((m) => m.id !== "m2") }));
+  t.children[1].on.click({}); await tick(); await tick();
+  ok(fetches.length === 2 && fetches[1][0] === "/c/m2/reopen" && !toastOf(g), "Undo posts the reopen action and the toast goes");
+  swap(threadLi("m2", { note: "Say more", settle: true }));
   g.docOn["ream-marks"].forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
-  ok(g.card().length === 1 && btnOf(g.card()[0], "Mark settled") && g.card()[0].querySelector("form.creply"),
-     "and the card follows the reopened thread back"); }
+  ok(g.tlist.children.find((l) => l.getAttribute("data-mark-id") === "m2").querySelector("input[name=body]").value === "half a reply",
+     "the half-typed reply is back with it");
+  g.framePosts.length = 0;
+  g.send({ type: "artifact-marks-placed", placed: ["m1", "m2"], unplaced: [], order: ["m1", "m2"], rects: [] });
+  ok(g.framePosts.some(([m]) => m.type === "artifact-mark-show" && m.id === "m2"), "and once its mark is placed, its card is asked for again"); }
+{ // The last open comment: the card closes and nothing else opens.
+  const g = build({ marks: HMARKS, threads: [threadLi("m2", { note: "Say more", settle: true })], fetchImpl: () => Promise.resolve({ ok: false, type: "opaqueredirect", status: 0 }) });
+  g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];
+  g.send(HOV("m2")); g.clk.advance(150); g.framePosts.length = 0;
+  btnOf(g.card()[0], "Resolve").on.click({}); await tick(); await tick();
+  ok(g.card().length === 0 && !g.framePosts.some(([m]) => m.type === "artifact-mark-show"), "after the last open comment the card closes"); }
+{ // Reopen on a resolved thread's card (it was resolved under an open card): redrawn in place.
+  const g = build({ marks: HMARKS, threads: [threadLi("m2", { note: "Say more", reply: false, reopen: true })], fetchImpl: () => Promise.resolve({ ok: false, type: "opaqueredirect", status: 0 }) });
+  g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];
+  g.send(HOV("m2")); g.clk.advance(150);
+  btnOf(g.card()[0], "Reopen").on.click({}); await tick(); await tick();
+  const li = threadLi("m2", { note: "Say more", settle: true }); g.tlist.children[0] = li; li.parentNode = g.tlist;
+  g.docOn["ream-marks"].forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
+  ok(g.card().length === 1 && btnOf(g.card()[0], "Resolve") && !toastOf(g), "a reopened thread's card is redrawn with Resolve, and no toast"); }
+{ // Pressed in the panel: in place too, and the keyboard lands on the next thread's button.
+  const fetches = [];
+  const g = build({ marks: HMARKS, threads: [threadLi("m1", { settle: true }), threadLi("m2", { settle: true })],
+    fetchImpl: (url, o) => { fetches.push(url); return Promise.resolve({ ok: false, type: "opaqueredirect", status: 0 }); } });
+  g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];
+  const withButton = (li) => { const f = li.querySelector("form.cresolve"), b = el("button"); b.focused = 0; b.focus = () => { b.focused++; }; f.appendChild(b);
+    const q = li.querySelector; li.querySelector = (x) => (/^form\.cresolve button/.test(x) ? b : q.call(li, x)); return b; };
+  const b2 = withButton(g.tlist.children[1]);
+  const first = g.tlist.children[0], pf = first.querySelector("form.cresolve"); pf.closest = (sel) => (sel === "li.thread" ? first : null);
+  const ev = g.submit(pf); await tick(); await tick();
+  ok(ev.prevented && fetches[0] === "/c/m1/resolve" && toastOf(g), "Resolve in the panel posts in place and offers Undo");
+  g.tlist.children.shift(); g.docOn["ream-marks"].forEach((fn) => fn({ detail: JSON.parse(HMARKS).slice(1) }));
+  ok(b2.focused === 1, "and the next open thread's Resolve has the keyboard"); }
 { // No live loop to answer the refresh: the page reloads, which is what the panel's form did.
   let reloaded = 0; const g = build({ marks: HMARKS, threads: hthreads(), fetchImpl: () => Promise.resolve({ ok: true, status: 200 }) });
   g.location.reload = () => { reloaded++; };
   g.docOn["ream-refresh"] = [];
   g.send(HOV("m2")); g.clk.advance(150);
-  btnOf(g.card()[0], "Mark settled").on.click({}); await tick(); await tick();
+  btnOf(g.card()[0], "Resolve").on.click({}); await tick(); await tick();
   ok(reloaded === 1, "with nothing answering ream-refresh the page reloads"); }
 { // A failed post falls back to the panel's own form submit, and the button comes back.
   const g = build({ marks: HMARKS, threads: hthreads(), fetchImpl: () => Promise.reject(new Error("net")) });
   g.send(HOV("m2")); g.clk.advance(150);
-  const b = btnOf(g.card()[0], "Mark settled"); b.on.click({}); await tick(); await tick();
+  const b = btnOf(g.card()[0], "Resolve"); b.on.click({}); await tick(); await tick();
   ok(g.tlist.children[1].querySelector("form.cresolve").submitted === 1 && b.disabled === false,
      "a failed post falls back to the panel's form, so nothing is lost"); }
 { // A reply being written is kept when the panel refreshes under the card (an agent's reply, say).
@@ -1108,7 +1141,6 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
 // is posted with fetch; a toast offers Undo for about fifteen seconds; the panel is refreshed.
 const withDelete = (li, cid) => { const f = el("form"); f.className = "cdel"; f.setAttribute("action", "/c/" + cid + "/delete");
   li.querySelector(".cmt").appendChild(f); return f; };
-const toastOf = (g) => g.docBody.children.find((c) => c.className === "newer ctoast");
 { const fetches = [];
   const g = build({ marks: HMARKS, threads: hthreads(), fetchImpl: (url, o) => { fetches.push([url, o]); return Promise.resolve({ ok: true, status: 200 }); } });
   g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];

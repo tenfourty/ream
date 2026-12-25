@@ -308,7 +308,7 @@ def test_marks_for_page_are_open_roots_oldest_first(db):
         body="reply text",
         thread_root=first.id,
     )
-    comments.resolve(db, settled.id, by="jeremy", agent="seat")
+    comments.resolve(db, settled.id, by="jeremy", agent=None)
     marks = comments.marks_for_page(db, page.id)
     assert [m["id"] for m in marks] == [first.id, last.id]
     assert [m["kind"] for m in marks] == ["remove", "comment"]

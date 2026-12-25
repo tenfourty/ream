@@ -90,10 +90,25 @@ def _reply(db, page, root, author_kind, author, agent=None):
     )
 
 
+def _own_ask(db, page, kind):
+    """The same request from the page's own agent, on its own page."""
+    return comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="seat",
+        body="",
+        kind=kind,
+        quote=QUOTE,
+        anchor=RANGE,
+        agent="seat",
+    )
+
+
 @pytest.mark.parametrize("kind", ASK)
-def test_an_agent_cannot_settle_without_replying(db, kind):
+def test_an_agent_cannot_settle_its_own_request_without_replying(db, kind):
     page = _page(db)
-    root = _ask(db, page, kind)
+    root = _own_ask(db, page, kind)
     with pytest.raises(comments.ReplyOwed):
         comments.resolve(db, root.id, by="seat", agent="seat")
     # his own reply is not the agent's
@@ -111,25 +126,52 @@ def test_the_owner_may_settle_without_a_reply(db, kind):
     assert comments.resolve(db, root.id, by="jeremy", agent=None).resolved_at
 
 
-def test_a_plain_comment_may_still_be_settled_without_a_reply(db):
+@pytest.mark.parametrize("kind", ["comment", *ASK])
+def test_an_agent_cannot_resolve_what_a_person_started_replied_or_not(client, db, kind):
     page = _page(db)
-    root = _ask(db, page, "comment", "a remark")
-    assert comments.resolve(db, root.id, by="seat", agent="seat").resolved_at
-
-
-@pytest.mark.parametrize("kind", ASK)
-def test_settling_over_the_api_says_reply_first(client, db, kind):
-    page = _page(db)
-    root = _ask(db, page, kind)
+    root = _ask(db, page, kind, "a remark")
     token, _ = keys.mint(db, agent="seat")
     auth = {"Authorization": f"Bearer {token}"}
-    r = client.post(f"/api/v1/comments/{root.id}/resolve", headers=auth)
-    assert r.status_code == 409 and "reply first" in r.text
-    _reply(db, page, root, "agent", "seat", agent="seat")
-    assert (
-        client.post(f"/api/v1/comments/{root.id}/resolve", headers=auth).status_code
-        == 200
+    for replied in (False, True):
+        if replied:
+            _reply(db, page, root, "agent", "seat", agent="seat")
+        r = client.post(f"/api/v1/comments/{root.id}/resolve", headers=auth)
+        assert r.status_code == 403 and "Reply under it" in r.text
+        assert "a remark" not in r.text
+    # Naming a reply of its own does not get round it.
+    mine = _reply(db, page, root, "agent", "seat", agent="seat")
+    r = client.post(f"/api/v1/comments/{mine.id}/resolve", headers=auth)
+    assert r.status_code == 403
+    rows = comments.list_for_artifact(db, page.id, include_resolved=True)
+    assert [c.resolved_at for c in rows] == [None] * len(rows)
+    assert "thread_resolved" not in [e.kind for e in events.list_for_agent(db, "seat")]
+
+
+def test_an_agent_settling_what_the_person_resolved_already_changes_nothing(db):
+    page = _page(db)
+    root = _ask(db, page, "comment", "a remark")
+    done = comments.resolve(db, root.id, by="jeremy", agent=None)
+    again = comments.resolve(db, root.id, by="seat", agent="seat")
+    assert (again.resolved_at, again.resolved_by) == (done.resolved_at, "jeremy")
+
+
+def test_a_thread_an_agent_started_is_still_its_own_to_settle(client, db):
+    page = _page(db)
+    root = comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="seat",
+        body="note to self",
+        agent="seat",
     )
+    _reply(db, page, root, "human", "jeremy")
+    token, _ = keys.mint(db, agent="seat")
+    r = client.post(
+        f"/api/v1/comments/{root.id}/resolve",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 200 and r.json()["resolved_by"] == "seat"
 
 
 @pytest.mark.parametrize("kind", ASK)

@@ -87,21 +87,32 @@ def test_list_reply_and_settle_a_thread(db, live, key_file, page, capsys):
     assert _run(["comments"], path) == 0
     assert "NEEDS YOUR REPLY" in capsys.readouterr().out
 
-    assert _run(["settle", root.id], path) == 0
-    capsys.readouterr()
+    # his thread is his to resolve: the command says what to do instead, and nothing changes
+    assert _run(["comments"], path) == 0
+    assert "artifacts-decide settle" not in capsys.readouterr().out
+    assert _run(["settle", root.id], path) == 1
+    assert "Reply under it" in capsys.readouterr().err
+    comments.resolve(db, root.id, by="jeremy")
     assert _run(["comments"], path) == 0
     assert "no open comment threads" in capsys.readouterr().out
 
 
 def test_an_agent_can_reopen_a_thread_it_settled(live, key_file, db, page, capsys):
     path, _ = key_file
-    root = _he_comments(db, page, "why this order?")
+    root = comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="ops-seat",
+        body="a note",
+        agent="ops-seat",
+    )
     assert _run(["settle", root.id], path) == 0
     capsys.readouterr()
     assert _run(["reopen", root.id], path) == 0
     assert f"reopened {root.id}" in capsys.readouterr().out
     assert _run(["comments"], path) == 0
-    assert "NEEDS YOUR REPLY" in capsys.readouterr().out
+    assert root.id in capsys.readouterr().out
 
 
 def test_replying_to_a_thread_that_is_not_yours_is_refused(live, key_file, capsys):

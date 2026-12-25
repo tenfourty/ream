@@ -2562,7 +2562,8 @@ def _upload_image(call: Call, arguments: dict[str, Any]) -> dict:
     description=(
         "Comment on a page you may read (action comment, the default; thread_root replies "
         "under a thread; anchor {kind: text, quote, section?} pins it to a passage), "
-        "resolve or reopen a thread on your own page (comment_id), or delete a comment "
+        "resolve or reopen a thread on your own page (not one a "
+        "person started: reply), or delete a comment "
         "you wrote (action delete) and take that back within ten minutes (action "
         "restore). To add pictures: action upload_image with page_id and data (one "
         "PNG, JPEG or WebP, base64, at most 5 MB once decoded) answers an image_id; "
