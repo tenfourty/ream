@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25f",
+        "A question you gave a place in your page (`data-artifact-decision`) now stands at that place on a phone too. A place narrower than 240 px on a phone (a table column, say) still puts the question above the page. Nothing to install.",
+    ),
+    (
         "2026-12-25e",
         "Comments on whole parts of your page are now one press for the person: a paragraph, a table's row, a number or a chart has a line at its edge, and on a phone a tap on it does the same. So expect more comments with an `element:` line, and `explain`, `shorten` and `fix` may now be about such a part too, with its first words in `quote`. Nothing to change on your side; an `id` on the parts you update often keeps a comment on its part when the words change.",
     ),

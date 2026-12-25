@@ -660,50 +660,18 @@ body.cjs .cpanel[data-ctab="resolved"] .cgroup:not(:has(.cpane-resolved)){displa
 .since li{font-size:var(--text-md);line-height:1.5;color:var(--ink)}
 .since li + li{margin-top:var(--space-3)}
 
+.asks > .hint + .ask{margin-top:.8rem} /* one that came back from the page */
+.lostpress{margin:0 0 var(--space-5);color:var(--now);font-weight:600}
 .sheet .ask{position:absolute;margin:0;z-index:1;
   transform:translateZ(0);isolation:isolate}
 
-/* AND, below 56rem, the overlap does not happen in the first place.
-   translateZ(0) above is a MITIGATION: it asks the compositor for a separate
-   layer so the tap lands on the control instead of the iframe. It works, and
-   it can only ever be confirmed on a real iPhone, and a later layout change
-   can undo it without a single desktop browser noticing. ij8.82's acceptance
-   criterion asks for better than that -- "the fix does not depend on a z-index
-   that a later layout change can silently undo".
-
-   This is the structural half. Lifting a control onto the frame exists to put
-   it beside the part of the page it is about; below 56rem there is no beside,
-   so the lift buys nothing and costs the whole class of risk. gallery.js
-   therefore never lifts below this width, and this rule un-lifts anything that
-   already was -- a window narrowed, or a phone rotated back to portrait after
-   landscape put it over 896. An overlap that does not exist cannot lose a
-   hit-test, in any engine, and that is checkable without an iPhone.
-
-   56rem is 896px AT A 16px ROOT FONT SIZE, which is above every iPhone in
-   either orientation (852 is the widest in landscape) and above an iPad in
-   portrait (820); an iPad in landscape is 1180 and still lifts, with the
-   mitigation above covering it.
-
-   THAT EQUALITY IS NOT A CONSTANT, and reading it as one cost Jeremy two
-   answerable questions on 22 Sep 2026. gallery.js used to compare
-   `innerWidth>=896` against this `rem` breakpoint; at any root font size above
-   16px the two disagree over a whole band of window widths (Chrome's "Font
-   size: Large" is 20px, which puts this breakpoint at 1120px), and in that band
-   the script lifts a control that this rule immediately un-positions -- leaving
-   the block below the frame and a control-sized hole in the page where it
-   should have been. The script now asks `matchMedia("(min-width:56rem)")`, and
-   this query is its exact complement (55.99, not 56, so the boundary width
-   belongs to exactly one of them). Change one and you must change the other;
-   better, change neither without checking both.
-
-   `width` carries !important and the others do not, deliberately. gallery.js
-   writes top, left and width as INLINE styles, and an inline style beats a
-   stylesheet rule whatever its specificity -- so a plain `width:auto` here
-   would lose and the block would keep its lifted pixel width. `top` and `left`
-   need no such help: a static box ignores them. */
-@media (max-width:55.99rem){
-  .sheet .ask{position:static;margin:0 0 .8rem;width:auto !important}
-}
+/* translateZ(0) above asks the compositor for a separate layer, so that a press lands on
+   the control and not on the frame under it: on 20 Sep 2026 an iPhone painted the control
+   and gave the press to the page, which did nothing. From 21 Sep to 25 Dec no control was
+   lifted below 56rem at all, so a question stood above the page on a phone and not where
+   the page asks it. Now it is lifted there too, with a net that does not depend on this
+   rule: a press that reaches the page under a control is reported by the page's shim, and
+   gallery.js then puts the controls above the page and says so (`missed`). */
 
 
 /* MENUS: the title dropdown and the per-tile dots. Modelled on the claude.ai
@@ -1530,7 +1498,34 @@ document.querySelectorAll("[data-decision-id]").forEach(function(el){
   decisionEls.set(el.getAttribute("data-decision-id"),el);
 });
 function isNum(v){return typeof v==="number"&&isFinite(v)}
-var homes=new Map();var fits=true;
+var homes=new Map();var fits=true,slots=[];
+// A press on a control reached the page under it (`artifact-slot-press`): on this page the
+// controls stand above it from now on, and in this browser for a month.
+var LOST="ream-lost:"+location.pathname,lost=false;
+try{lost=Date.now()-(+localStorage.getItem(LOST)||0)<2592e6}catch(e){}
+function down(el){var h=homes.get(el);
+  if(h&&h!==sheet&&el.parentNode===sheet)h.appendChild(el);
+  el.style.top=el.style.left=el.style.width=""}
+// The page can send this whenever it likes, so it does one thing, once, and only for a
+// control that is on the screen: the controls go above the page, and the view goes along.
+// Moving the element keeps what is marked and typed in it.
+function missed(id){
+  var el=typeof id==="string"&&decisionEls.get(id);
+  if(lost||!el||el.parentNode!==sheet)return;
+  var top=el.getBoundingClientRect().top,had=document.activeElement;
+  if(top>window.innerHeight||top+el.offsetHeight<0)return;
+  lost=true;try{localStorage.setItem(LOST,String(Date.now()))}catch(e){}
+  if(!el.contains(had))had=null;
+  place();
+  for(var d=el;d;d=d.parentElement)if(d.tagName==="DETAILS")d.open=true;
+  var p=document.createElement("p"),f=el.querySelector("form");
+  p.className="lostpress";p.setAttribute("role","status");
+  p.textContent="Your press didn\u2019t arrive. Please press again.";
+  if(f)f.parentNode.insertBefore(p,f);else el.appendChild(p);
+  el.addEventListener("input",function(){p.remove()});
+  window.scrollBy(0,el.getBoundingClientRect().top-top);
+  if(had)had.focus({preventScroll:true});
+}
 var sized=false,wide=false,vp=false;
 function frameScroll(){try{iframe.setAttribute("scrolling",sized&&fits&&!wide&&!vp&&!document.fullscreenElement?"no":"auto")}catch(e){}}
 document.addEventListener("fullscreenchange",frameScroll);
@@ -1538,9 +1533,9 @@ function fitVp(){if(!vp)return;var b=document.querySelector(".bar.bleed"),bh=0;
   try{bh=b?b.getBoundingClientRect().height:0}catch(e){}
   if(!isNum(bh)||bh<0)bh=0;
   iframe.style.height=Math.max(200,Math.floor((window.innerHeight||0)-bh-(touchy()?96:0)))+"px"}
-function touchy(){try{if(window.matchMedia)return window.matchMedia("(pointer:coarse)").matches||!liftsHere()}catch(e){}return !liftsHere()}
+function touchy(){try{if(window.matchMedia)return window.matchMedia("(pointer:coarse)").matches||!roomy()}catch(e){}return !roomy()}
 window.addEventListener("resize",fitVp);
-function liftsHere(){try{if(window.matchMedia)return window.matchMedia("(min-width:56rem)").matches}catch(e){}return window.innerWidth>=896}
+function roomy(){try{if(window.matchMedia)return window.matchMedia("(min-width:56rem)").matches}catch(e){}return window.innerWidth>=896}
 function isStatic(el){try{return window.getComputedStyle(el).position==="static"}catch(e){return false}}
 var renewals=0;
 function renew(){
@@ -1598,6 +1593,7 @@ window.addEventListener("message",function(event){
     if(data&&data.type==="artifact-expired"){renew();return}
     if(data&&data.type==="artifact-view-renew"){viewPass();return}
     if(data&&data.type==="artifact-db-write"){dbWrite(data);return}
+    if(data&&data.type==="artifact-slot-press"){missed(data.id);return}
     if(!data||typeof data!=="object"||data.type!=="artifact-state")return;
     renewals=0;
     if((data.frame==="viewport")!==vp){vp=!vp;
@@ -1608,32 +1604,30 @@ window.addEventListener("message",function(event){
       if(data.height>=200){iframe.style.height=(fits?data.height:100000)+"px";sized=true}
       wide=data.wide===true;frameScroll();
     }
-    if(Array.isArray(data.slots)&&data.slots.length<=64){
+    if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
+  }catch(e){}
+});
+function place(){
       var seen=new Set();var sizes=[];
-      // The stylesheet's breakpoint, in the stylesheet's unit -- never a pixel
-      // number of our own. See the Python comment above this file's source.
-      // `fits` too: a slot coordinate points nowhere while the frame is clipped.
-      // Never onto a frame that scrolls itself: page coordinates move under it.
-      var lifting=fits&&!vp&&liftsHere();
-      if(!lifting)homes.forEach(function(h,e){
-        if(e.parentNode===sheet&&h!==sheet)h.appendChild(e);
-        e.style.top=e.style.left=e.style.width="";
-      });
-      if(lifting)data.slots.forEach(function(slot){
+      // `fits`: a slot coordinate points nowhere while the frame is clipped.
+      // Never onto a frame that scrolls itself: page coordinates move under it (`vp`, and
+      // on a narrow screen a page wider than the frame, which is swiped sideways in it).
+      var narrow=!roomy(),lifting=fits&&!vp&&!lost&&!(narrow&&wide);
+      if(!lifting)homes.forEach(function(h,e){down(e)});
+      if(lifting)slots.forEach(function(slot){
         if(!slot||typeof slot.id!=="string"||seen.has(slot.id))return;
         seen.add(slot.id);
         var el=decisionEls.get(slot.id);
         if(!el||!isNum(slot.top)||!isNum(slot.left)||!isNum(slot.width))return;
+        // Too narrow to read a question in (a column of a table on a phone).
+        if(narrow&&slot.width<240){down(el);return}
         if(!homes.has(el))homes.set(el,el.parentNode);
         if(el.parentNode!==sheet)sheet.appendChild(el);
         el.style.top=slot.top+"px";
         el.style.left=slot.left+"px";
         el.style.width=slot.width+"px";
         // Un-lifted by some rule anyway: put it back, report no size.
-        if(isStatic(el)){var hm=homes.get(el);
-          if(hm&&hm!==sheet){hm.appendChild(el);
-            el.style.top=el.style.left=el.style.width=""}
-          return}
+        if(isStatic(el)){down(el);return}
         var h=el.offsetHeight;if(isNum(h))sizes.push({id:slot.id,height:h});
       });
       // Tell the page how tall each control it asked for actually turned out,
@@ -1654,7 +1648,7 @@ window.addEventListener("message",function(event){
       // the page can say so at the empty place.
       var above=[];
       seen.clear();
-      data.slots.forEach(function(slot){
+      slots.forEach(function(slot){
         var el=slot&&typeof slot.id==="string"&&!seen.has(slot.id)&&decisionEls.get(slot.id);
         if(el&&el.parentNode!==sheet){seen.add(slot.id);above.push(slot.id)}
       });
@@ -1682,9 +1676,7 @@ window.addEventListener("message",function(event){
             sec.querySelector("[data-decision-id]") ? "" : "none";
         }
       });
-    }
-  }catch(e){}
-});
+}
 // The hello (the other half of the shim's reports). This file is `defer`red and
 // served `no-cache`, so on a slow fetch every size report the shim sends on the
 // page's load can arrive before the listener above exists, and

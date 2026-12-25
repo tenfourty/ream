@@ -2383,8 +2383,8 @@ knows when it has gone). A button in a chat still answers at once.
 ## A question stands on its page once (25 Dec 2026)
 
 **Chosen:** a question's card stands at the place the agent marked for it, or above the page, never both. The list at the
-top names only the questions that stand further down in the page, one line each, and is not there otherwise. On a phone,
-where no card is laid over the page, the empty place says "This question stands above the page." The cards above the page
+top names only the questions that stand further down in the page, one line each, and is not there otherwise. Where no
+card can be laid over the page, the empty place says "This question stands above the page." The cards above the page
 stand in the inbox's order: a review, then overdue, blocking, by, when-you-can, and those that wait on another question last.
 
 **The card says nothing of sessions, waits or Slack delivery.** Only the agent's own line about when it acts (`ream
@@ -2430,3 +2430,21 @@ the keyboard, where the mode was one way to reach a chart, Ctrl+Shift+M now comm
 
 **Also:** the box grows with its words, Enter sends (on a phone the button does, Enter being a new line there), and on a
 narrow window a comment is read in a sheet at the bottom, like the one it is written in.
+
+## A question stands at its place on a phone too (25 Dec 2026)
+
+**Chosen:** the card is laid over the place the agent marked for it at every width. Since 21 Sep it was not below 56rem,
+because an iPhone had painted the card and given the press to the page beneath it, which did nothing. The rule that asks
+the browser for a separate layer is still there. What is new is a net that does not depend on it: the page's own shim
+reports a touch that landed inside the room a card fills (no touch can, unless the browser lost the card), and the
+gallery then puts the cards above the page, on that page in that browser for a month, with "Your press didn't arrive.
+Please press again." The marked option and the typed remark move with the card.
+
+**The report comes from the page, which is not trusted.** So it does one thing, once, and only for a card that is on the
+screen: it puts the cards above the page and keeps this one in view. It never marks, sends or says anything of its own,
+and no words from the message are shown. It is remembered for that one page, so a page cannot change another.
+
+**Still above the page:** on a narrow screen, a place under 240px wide, and a page wider than its frame, which is swiped
+sideways inside it; everywhere, a page that asks for a window-high frame.
+
+**Not known:** whether today's iPhones still lose a press. No test here can show it; only a press on a real one can.

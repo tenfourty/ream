@@ -941,46 +941,33 @@ _PLACES = """() => {
 }"""
 
 
-def test_a_narrow_window_puts_the_question_above_a_frame_that_fills_the_rest(
-    browser, served, db
-):
-    """At 390px the question sits above the frame, the frame follows at once,
-    and no room is held open inside the frame where the question was lifted at
-    a wider width -- also when the window is narrowed AFTER the page loaded
-    (a phone turned to portrait), which used to leave the question at the foot
-    of the sheet under a blank frame."""
+def test_a_question_keeps_its_place_when_the_window_narrows(browser, served, db):
+    """On a phone as on a desktop, the question stands in the room the page keeps for it,
+    also when the window is narrowed after the page loaded."""
     origin, ident = served
     _with_a_question_slot(db, ident)
-
-    ctx, pg, errors = _open_page(browser, origin, ident, 390)
-    try:
-        pg.wait_for_timeout(1500)
-        fresh = pg.evaluate(_PLACES)
-    finally:
-        ctx.close()
-    assert not fresh["askInSheet"]
-    assert 0 <= fresh["sheetTop"] - fresh["askBottom"] < 120
-
-    ctx, pg, errors = _open_page(browser, origin, ident, 1400)
-    try:
-        pg.wait_for_function(
-            "() => !!document.querySelector('.sheet .ask')", timeout=10000
-        )  # lifted onto the frame, as on a desktop
-        pg.set_viewport_size({"width": 390, "height": 800})
-        pg.wait_for_function(
-            "() => !document.querySelector('.sheet .ask')", timeout=10000
-        )
-        pg.wait_for_timeout(500)
-        narrowed = pg.evaluate(_PLACES)
-        held = pg.frames[1].evaluate(
-            "() => document.querySelector('[data-artifact-decision]').style.minHeight"
-        )
-    finally:
-        ctx.close()
-    assert not narrowed["askInSheet"]
-    assert narrowed["askBottom"] <= narrowed["sheetTop"]
-    assert held in ("", "0px"), "the frame still holds room open for the question"
-    assert errors == []
+    fits = """() => { const a = document.querySelector('.sheet .ask');
+        return a && a.offsetHeight }"""
+    held = (
+        "() => parseFloat(document.querySelector('[data-artifact-decision]')"
+        ".style.minHeight)"
+    )
+    for first, then in ((390, 390), (1400, 390)):
+        ctx, pg, errors = _open_page(browser, origin, ident, first)
+        try:
+            pg.wait_for_function(
+                "() => !!document.querySelector('.sheet .ask')", timeout=10000
+            )
+            pg.set_viewport_size({"width": then, "height": 800})
+            pg.wait_for_timeout(700)
+            assert pg.evaluate(_PLACES)["askInSheet"]
+            assert abs(pg.evaluate(fits) - pg.frames[1].evaluate(held)) <= 1
+            assert pg.evaluate(
+                "() => document.documentElement.scrollWidth <= innerWidth"
+            )
+            assert errors == []
+        finally:
+            ctx.close()
 
 
 def test_a_page_that_asks_for_a_window_high_frame_gets_one_and_never_grows_it(

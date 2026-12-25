@@ -850,6 +850,22 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         'if(sa)sa.textContent=up.length?up.join("::before,")+'
         '"::before{content:\\"This question stands above the page.\\";display:block;'
         'opacity:.75;font-size:.875em}":""});'
+        # A LOST PRESS (25 Dec 2026). A control lies over its slot, so no press can reach
+        # the slot itself, unless the browser lost the control for the one below it, as an
+        # iPhone once did. Then say so, and the gallery puts the controls above the page.
+        # Touch only, a tap and not a swipe, and only inside the room a control fills.
+        'var pd=null;addEventListener("pointerdown",function(e){pd=null;'
+        "var t=e&&e.target,s=t&&t.closest?"
+        't.closest("[data-artifact-decision]"):null;'
+        'if(!s||e.pointerType==="mouse"||e.isPrimary===false)return;'
+        "var y=e.clientY-s.getBoundingClientRect().top;"
+        "if(y>=0&&y<=(parseFloat(s.style.minHeight)||0))"
+        "pd={s:s,x:e.clientX,y:e.clientY}},true);"
+        'addEventListener("pointerup",function(e){var p=pd;pd=null;'
+        "if(p&&Math.abs(e.clientX-p.x)<10&&Math.abs(e.clientY-p.y)<10)"
+        'parent.postMessage({type:"artifact-slot-press",'
+        'id:p.s.getAttribute("data-artifact-decision")},'
+        f"{origin})}},true);"
         # MARKS ON THE PAGE (page review step 1, homelab-ij8.108). The gallery
         # posts the open marks -- id, kind, quote and anchor, NEVER the note
         # (comments.marks_for_page) -- and each is painted where its text is

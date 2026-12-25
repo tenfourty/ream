@@ -673,7 +673,10 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     #
     # 10240 on 25 Dec 2026 (9472): a question stands once. About 630 bytes show the list's line
     # for a lifted question only, and tell the page which questions stand above it.
-    assert len(text.encode()) < 10240
+    #
+    # 11776 on 25 Dec 2026 (10240): questions stand at their place on a phone too. About 1200
+    # bytes notice a press the page got instead, put the cards above it, and say so.
+    assert len(text.encode()) < 11776
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text
