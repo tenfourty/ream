@@ -1901,13 +1901,39 @@ class PageComments:
     rows: list[CommentRow]
 
 
+class PagesRead(list):
+    """What `across_pages` answers: the pages, and the cursor for the older conversations
+    when there are any ("" when these are the last). `newest` is False for a lot from
+    further back."""
+
+    older: str = ""
+    newest: bool = True
+
+
+def _older_than(cursor: str) -> tuple[str, tuple]:
+    """The where-clause for the threads that come after `cursor`, or ("", ()) when it is not
+    one of ours: a cut-off address then shows the newest."""
+    at, _, ident = cursor.partition("|")
+    try:
+        moment = datetime.fromisoformat(at)
+    except ValueError:
+        return "", ()
+    if not ident or moment.tzinfo is None:
+        return "", ()
+    return (
+        " where (t.last_at < %s or (t.last_at = %s and t.id < %s))",
+        (moment, moment, ident),
+    )
+
+
 def across_pages(
     db: Database,
     *,
     include_resolved: bool = False,
-    limit: int = 500,
+    limit: int = 200,
+    older: str = "",
     read_clause: tuple[str, tuple] | None = None,
-) -> list[PageComments]:
+) -> PagesRead:
     """Every page's conversations, grouped by page, most recently active page
     first (homelab-ij8.18's "all pages" filter).
 
@@ -1915,6 +1941,12 @@ def across_pages(
     service: the PAGES come newest-active first, because this view answers
     "where is something being said", and the comments WITHIN a page come oldest
     first, because a conversation is read forwards.
+
+    THE NEWEST `limit` THREADS, by the last thing said in each, and each of them whole. The
+    limit was once 500 comments, oldest first, so past that the newest were the ones left out.
+    Counting comments would also cut a thread in two: a new reply to an old comment would
+    come without the comment and not be shown at all. `.older` of the answer is the cursor
+    for the next lot (keyset, so a comment written meanwhile moves nothing).
 
     Unscoped, unlike `list_for_agent`. This serves Jeremy's own gallery, which
     is his whole wall behind Authelia -- the scoping argument that applies to a
@@ -1929,9 +1961,8 @@ def across_pages(
     `read_clause` is a person's read predicate over `artifact` (`access.page_read_clause`; None
     for the owner, who reads everything): a page closed to that person is left out.
     """
-    sql = (
-        f"select {_COLUMNS}, artifact.title, artifact.archived_at from comment"  # noqa: S608 -- clause from the db layer, no caller input
-        " join artifact on artifact.id = comment.artifact_id"
+    source = (
+        " from comment join artifact on artifact.id = comment.artifact_id"  # noqa: S608 -- fixed constants
         f" where artifact.deleted_at is null and {_VISIBLE}"
         # A thread under his answer's note belongs to that decision's entry,
         # not to a page's conversations.
@@ -1940,14 +1971,28 @@ def across_pages(
     )
     params: tuple = ()
     if read_clause is not None:
-        sql += f" and {read_clause[0]}"
-        params = read_clause[1]
+        source += f" and {read_clause[0]}"
+        params = tuple(read_clause[1])
     if not include_resolved:
-        sql += f" and {_ROOT_RESOLVED_AT} is null"
-    sql += " order by comment.created_at asc, comment.id asc limit %s"
+        source += f" and {_ROOT_RESOLVED_AT} is null"
+    thread = "coalesce(comment.thread_root, comment.id)"
+    after, after_params = _older_than(older) if older else ("", ())
 
     with db.connect() as conn:
-        rows = conn.execute(sql, (*params, limit)).fetchall()
+        # One more than is shown, to know whether there are older ones.
+        threads = conn.execute(
+            f"select t.id, t.last_at from (select {thread} as id,"  # noqa: S608 -- clauses from the db layer, no caller input
+            f" max(comment.created_at) as last_at{source} group by {thread}) as t{after}"
+            " order by t.last_at desc, t.id desc limit %s",
+            (*params, *after_params, limit + 1),
+        ).fetchall()
+        shown = [row[0] for row in threads[:limit]]
+        rows = conn.execute(
+            f"select {_COLUMNS}, artifact.title, artifact.archived_at{source}"
+            f" and {thread} in {in_list(shown)}"
+            " order by comment.created_at asc, comment.id asc",
+            (*params, *shown),
+        ).fetchall()
     stated = _with_quote_state(db, [_row_to_comment(row) for row in rows])
     found = [
         (comment, row[-2], row[-1]) for comment, row in zip(stated, rows, strict=True)
@@ -1981,7 +2026,14 @@ def across_pages(
         )
         return (has_open, max(row.created_at for row in page.rows))
 
-    return sorted(grouped.values(), key=_rank, reverse=True)
+    out = PagesRead(sorted(grouped.values(), key=_rank, reverse=True))
+    out.newest = not after
+    if len(threads) > limit:
+        ident, last_at = threads[limit - 1]
+        out.older = (
+            f"{last_at if isinstance(last_at, str) else last_at.isoformat()}|{ident}"
+        )
+    return out
 
 
 def _settled_summary(quote: str, body: str) -> str:

@@ -9,6 +9,7 @@ Needs the system's headless browser, as test_panel_browser.py does (same fixture
 """
 
 import pytest
+from playwright.sync_api import expect
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
     _mark,
@@ -227,6 +228,39 @@ def test_on_a_phone_a_row_shows_the_comment_at_its_place(browser, served, db):
         assert "Because." in card.inner_text()
         assert not pg.locator("#cfind").is_visible(), "the list closed"
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_all_pages_leads_to_older_conversations_and_stays_there(browser, served, db):
+    """203 on this page: the newest 200, then the other three. The bar's number stays the
+    page's own, the search says it looked only in what is listed, and a comment made
+    meanwhile does not take the reader back to the newest."""
+    origin, ident = served
+    for n in range(203):
+        _say(db, ident, f"word{n:03d}")
+    ctx, pg, errors = _open_page(browser, origin, f"{ident}?comments=all", 1280)
+    try:
+        _panel(pg)
+        rows = pg.locator("#comments li.thread")
+        bar = pg.locator(".cbtn .cn")
+        assert rows.count() == 200 and bar.inner_text() == "203"
+        pg.locator("#cfind").fill("word001")
+        assert (
+            pg.inner_text("#comments .cnone")
+            == "No comment listed here has \u201cword001\u201d in it."
+        )
+        pg.get_by_role("link", name="Older ones").click()
+        pg.wait_for_url("**older=**")
+        pg.locator("#cfind").wait_for(state="visible", timeout=5000)
+        assert rows.count() == 3 and bar.inner_text() == "203"
+        _say(db, ident, "a new one")
+        expect(bar).to_have_text("204", timeout=8000)
+        assert rows.count() == 3 and "word001" in rows.nth(1).inner_text()
+        pg.get_by_role("link", name="Newest").click()
+        pg.get_by_text("a new one").first.wait_for(timeout=5000)
+        assert rows.count() == 200
         assert not errors, errors
     finally:
         ctx.close()

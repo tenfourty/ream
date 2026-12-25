@@ -680,6 +680,8 @@ details[open] > summary.cgh::after{content:"hide"}
 .cwas a{color:inherit}
 .cwas .all{display:block}
 .cwas .all + .all{margin-top:.4rem}
+.colder{margin:1rem .95rem;font-size:var(--text-md);color:var(--muted)}
+.colder a{color:var(--accent-ink);margin-right:.6rem}
 .cnone{margin:.4rem .95rem;color:var(--muted);font-size:var(--text-md)}
 .cgroup + .cgroup{margin-top:1.1rem}
 .cgroup > .cpage{margin-top:0}
@@ -3269,11 +3271,13 @@ function sift(){var w=find?find.value.trim().toLowerCase():"",any=0;
     if(w){if(d.was===undefined)d.was=d.open;d.open=true}else if(d.was!==undefined){d.open=d.was;delete d.was}});
   var no=P.querySelector(".cnone");
   if(w&&!any){if(!no){no=document.createElement("p");no.className="cnone";no.setAttribute("role","status");P.insertBefore(no,P.querySelector(".cfoot"))}
-    no.textContent="No comment has \u201c"+find.value.trim()+"\u201d in it."}
+    no.textContent="No comment "+(P.querySelector(".colder")?"listed here ":"")+"has \u201c"+find.value.trim()+"\u201d in it."}
   else if(no)no.remove();
   var em=P.querySelector(".cempty");if(em)em.hidden=!!w||!!P.querySelector("li.thread,li.cask")}
-function count(){var r=here(),c=document.querySelector(".cbtn");if(!r||!c)return;
-  var y=r.querySelectorAll(".cg-you .threads > li").length,n=y+r.querySelectorAll(".cg-sent .threads > li").length,s=c.querySelector(".cn");
+function count(){var r=here(),c=document.querySelector(".cbtn"),o=P.querySelector(".colder");if(!r&&!o||!c)return;
+  // Where not everything is listed the server says how many this page has; its questions are rows made here.
+  function num(q,k){return o?Number(o.getAttribute(k))+all(q+" .threads > li.cask").length:r.querySelectorAll(q+" .threads > li").length}
+  var y=num(".cg-you","data-you"),n=o?Number(o.getAttribute("data-open"))+all(".cg-you li.cask,.cg-sent li.cask").length:y+num(".cg-sent",""),s=c.querySelector(".cn");
   if(!n){if(s)s.remove();c.classList.remove("has");return}
   if(!s){s=document.createElement("span");c.appendChild(s)}
   c.classList.add("has");s.className=y?"cn you":"cn";s.textContent=y?y+" for you":String(n)}
@@ -4203,6 +4207,8 @@ function apply(d){
   mk.textContent=JSON.stringify(d.marks||[]);
   document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}));
   if(i&&i.setSelectionRange)i.setSelectionRange(at.a,at.b)}
+// With all pages listed the panel asks for the same lot again, the newest or an older one.
+var scope=/(^|[?&])comments=all/.test(location.search)?"&comments=all"+((/[?&]older=[^&]*/.exec(location.search)||[""])[0].replace("?","&")):"";
 function again(ms){clearTimeout(timer);timer=setTimeout(ask,ms)}
 // THE ONE HELD READ (1 Dec 2026): `/a/{id}/live` waits on the page's version and its
 // comments together and answers when either moves, so a tab holds one connection, not
@@ -4211,7 +4217,6 @@ function again(ms){clearTimeout(timer);timer=setTimeout(ask,ms)}
 function ask(w){
   if(busy||document.hidden)return;busy=true;var t0=Date.now();
   var wait=w===0?0:25,me=ctl=window.AbortController?new AbortController():null;
-  var scope=/(^|[?&])comments=all/.test(location.search)?"&comments=all":"";
   window.fetch(location.pathname+"/live?since="+told+"&wait="+wait+
       (HAS?"&csig="+encodeURIComponent(sig)+scope:""),
       {credentials:"same-origin",signal:me&&me.signal})
@@ -4232,8 +4237,7 @@ function ask(w){
 // that does not wait, applied the same way. `handled` tells it this loop is here to answer.
 document.addEventListener("ream-refresh",function(e){
   if(e&&e.detail)e.detail.handled=true;
-  window.fetch(location.pathname+"/comments-live?since=&wait=0"+
-      (/(^|[?&])comments=all/.test(location.search)?"&comments=all":""),{credentials:"same-origin"})
+  window.fetch(location.pathname+"/comments-live?since=&wait=0"+scope,{credentials:"same-origin"})
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){if(d&&typeof d.sig==="string"&&typeof d.panel==="string"){try{apply(d)}catch(x){}sig=d.sig}})
     .catch(function(){})});
@@ -5723,6 +5727,8 @@ def _render_comments(
         # Grouped by page, most recently active first, each group naming the
         # page it belongs to and linking to it -- a remark with no page is as
         # unreadable as the anchored comment with no quote was.
+        # Taken now, as `replies` is about to hold other pages'.
+        mine, for_me = len(open_roots), sum(1 for r in open_roots if waits(r))
         for page in everywhere:
             page_roots = [r for r in page.rows if r.thread_root is None]
             # REBUILT per page, never appended to. `replies` was already filled
@@ -5743,7 +5749,24 @@ def _render_comments(
                 + lists(page_open, page_settled, page.artifact_id)
                 + "</section>"
             )
-        if not everywhere:
+        further, older = everywhere.older, not everywhere.newest
+        if further or older:
+            here = f"/a/{ident}?comments=all"
+            out.append(
+                # This page's own numbers, for the bar: some of its rows are not listed.
+                f'<p class="colder" data-open="{mine}" data-you="{for_me}">'
+                + ("Older conversations. " if older else "")
+                + (f'<a href="{here}#comments">Newest</a> ' if older else "")
+                + (
+                    f"{'' if older else 'These are the newest conversations. '}"
+                    f'<a href="{here}&amp;older={quote(further)}#comments" rel="next">'
+                    "Older ones</a>"
+                    if further
+                    else "There are none before these."
+                )
+                + "</p>"
+            )
+        elif not everywhere:
             out.append(
                 '<p class="cempty">No conversations on any page yet. Open a page '
                 "and say something; the agent that published it will read it.</p>"
@@ -8765,6 +8788,7 @@ def gallery_router(db: Database) -> APIRouter:
         since: str = "",
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
         comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
+        comments_older: str = Query("", alias="older", max_length=100),
         person: people.Person = people.CURRENT,
     ) -> dict:
         """The comments panel as it is now, HELD until it is not what `since` says.
@@ -8800,7 +8824,9 @@ def gallery_router(db: Database) -> APIRouter:
                 _watchers.release()
         if since and sig == since:
             return {"same": True, "sig": sig}
-        return _comments_payload(artifact_id, row[0], comments_scope, sig, person)
+        return _comments_payload(
+            artifact_id, row[0], comments_scope, comments_older, sig, person
+        )
 
     @router.get("/a/{artifact_id}/live")
     def page_live(
@@ -8809,6 +8835,7 @@ def gallery_router(db: Database) -> APIRouter:
         csig: str | None = None,
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
         comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
+        comments_older: str = Query("", alias="older", max_length=100),
         person: people.Person = people.CURRENT,
     ) -> dict:
         """ONE held read for an open tab: the page's version AND its comments.
@@ -8867,13 +8894,16 @@ def gallery_router(db: Database) -> APIRouter:
             raise HTTPException(404, "no such page")
         return {
             **out,
-            **_comments_payload(artifact_id, drow[0], comments_scope, sig, person),
+            **_comments_payload(
+                artifact_id, drow[0], comments_scope, comments_older, sig, person
+            ),
         }
 
     def _comments_payload(
         artifact_id: str,
         comments_default,
         comments_scope: str,
+        comments_older: str,
         sig: str,
         person: people.Person,
     ) -> dict:
@@ -8882,6 +8912,7 @@ def gallery_router(db: Database) -> APIRouter:
             comments.across_pages(
                 db,
                 include_resolved=True,
+                older=comments_older,
                 read_clause=access.page_read_clause(person),
             )
             if comments_scope == "all"
@@ -8980,6 +9011,8 @@ def gallery_router(db: Database) -> APIRouter:
         # the drawer open across the round trip, and the result is a URL he can
         # keep, which a script-driven toggle would not be.
         comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
+        # With all pages listed: which lot of conversations (`comments.across_pages`).
+        comments_older: str = Query("", alias="older", max_length=100),
         # Round 2 and later open on what changed; "0" is his Hide changes.
         changes: str = Query("1", pattern="^(0|1)$"),
         # "Show marks" on the changed-since strip: the marks view (underline and strike-through)
@@ -9295,6 +9328,7 @@ def gallery_router(db: Database) -> APIRouter:
             comments.across_pages(
                 db,
                 include_resolved=True,
+                older=comments_older,
                 read_clause=access.page_read_clause(person),
             )
             if comments_scope == "all"

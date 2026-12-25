@@ -129,6 +129,12 @@ function build({ hidden = false, search = "", version = "3", comments = true } =
   ok(g.calls[0] === "/a/abc/live?since=3&wait=25&csig=s1&comments=all", "the scope he chose rides on the ask: " + g.calls[0]);
 }
 
+// 6b. and so is the older lot he paged to, or the first refresh would put the newest back
+{
+  const g = build({ search: "?comments=all&older=2026-12-01T10%3A00%3A00%2B00%3A00%7Cabc" });
+  ok(g.calls[0].endsWith("&comments=all&older=2026-12-01T10%3A00%3A00%2B00%3A00%7Cabc"), "the older lot is asked for again: " + g.calls[0]);
+}
+
 // 7. the card over a mark asks for the panel now (it settled or reopened a thread): answered at once, not held
 {
   const g = build();
