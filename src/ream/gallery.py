@@ -808,6 +808,11 @@ details[open] > summary.cgh::after{content:"hide"}
   border-width:1px 0 0;padding-bottom:calc(.6rem + env(safe-area-inset-bottom))}
 .wcard.wsheet [name=body]{font-size:1rem;min-height:2.6rem}
 .wcard.wsheet button{min-height:2.75rem;padding:0 .95rem;font-size:.95rem}
+/* On a touch screen the cross on a chosen picture stays small, so the picture can be seen;
+   what a finger can press is wider than what is drawn. */
+.wcard.wsheet .cpicx,body.ctouch .cpic .cpicx,body.ctouch .hovercard .creply .cpicx{box-sizing:border-box;
+  width:1.5rem;height:1.5rem;min-height:0;padding:0;font-size:1rem}
+.wcard.wsheet .cpicx::after,body.ctouch .cpicx::after{content:"";position:absolute;inset:-.3rem -.65rem -1rem}
 .cdrafts{margin:0 0 .9rem}
 .cdrafts[hidden]{display:none}
 .cdrafts p{margin:0 0 .3rem;color:var(--muted);font-size:.8rem}

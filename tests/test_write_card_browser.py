@@ -234,6 +234,36 @@ def test_a_page_can_neither_write_nor_send_a_comment(browser, served, db):
         ctx.close()
 
 
+def test_on_a_phone_the_cross_on_a_picture_leaves_the_picture_to_be_seen(
+    browser, served, db, plan
+):
+    origin, _ = served
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    try:
+        pg.goto(f"{origin}/a/{plan.id}")
+        _frame_height_settled(pg)
+        _select(pg.frames[1], "#p1")
+        card = _card(pg)
+        card.wait_for(state="visible")
+        _with_picture(card, "see this")
+        pic, x = card.locator(".cpic"), card.locator(".cpicx")
+        at, box = x.bounding_box(), pic.bounding_box()
+        assert at["width"] <= 26 and at["height"] <= 26, at
+        assert at["x"] + at["width"] / 2 > box["x"] + box["width"] * 0.75
+        # Small to look at, and still a finger wide to press.
+        pg.touchscreen.tap(
+            at["x"] + at["width"] / 2 - 18, at["y"] + at["height"] / 2 + 18
+        )
+        _until(pg, lambda: pic.count() == 0)
+        assert card.locator("[name=body]").input_value() == "see this"
+    finally:
+        ctx.close()
+
+
 def _slow_picture(ctx, outcomes):
     """The next picture uploads wait until the test calls what this returns; each then gets
     the next of `outcomes`: a status, None for the real server, or "gone": no connection."""
