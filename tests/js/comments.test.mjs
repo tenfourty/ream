@@ -61,8 +61,10 @@ function clock() {
 }
 const TPLS = new Map();
 function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefined, storage = true, hash = "", noPanel = false, threads = [], page = "abc", seed = null, touch = false, offer = true, commentsDefault = null, frameAttr = null } = {}) {
-  const framePosts = [];
-  const frameWin = { postMessage: (m, o) => framePosts.push([m, o]) };
+  // What the frame is told of the gallery's own state (is commenting offered, what is a card
+  // open on) goes in `states`; everything it is asked or given in `framePosts`.
+  const framePosts = [], states = [], STATE = ["artifact-comment-mode", "artifact-comment-card"];
+  const frameWin = { postMessage: (m, o) => (STATE.includes(m.type) ? states : framePosts).push([m, o]) };
   const frameOn = {};
   const iframe = { src: "https://abc.tenfourty.com/p/x/", contentWindow: frameWin,
                    getAttribute: (k) => (k === "data-frame" ? frameAttr : null),
@@ -154,7 +156,7 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const isOpen = () => docBody.classList.contains("cpanel-open");
   const card = () => docBody.children.filter((c) => c.className === "hovercard");
   const scroll = () => (listeners.scroll || []).concat(capture.scroll || []).forEach((fn) => fn({}));
-  return { scrolls, bar, buttons, wform, quick, field, iframe, session, form, body, location, send, click, framePosts, unplacedEl, reload, submit, extra, doc,
+  return { scrolls, bar, buttons, wform, quick, field, iframe, session, form, body, location, send, click, framePosts, states, unplacedEl, reload, submit, extra, doc,
            panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, tabBtns, sw, how, steps, setTouch, matchMedia, mqList };
 }
 const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
@@ -680,13 +682,12 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
 // ===== ELEMENT PINS (pinned comments) ========================================
 // A pick the frame reports (its corner Comment button, drawn by the page's own shim)
 // fills the composer; there is no pin mode, Pin button or C key here any more.
-// Numbered badges are drawn from the rectangles the shim reports. Everything the
+// Its line is drawn by the page's shim; the outline here, from the rectangles it reports. Everything the
 // page sends goes in through textContent and numbers; nothing from it is markup.
 const PIN = { type: "artifact-pin", quote: "Plan Price Pro $12 a month",
               anchor: { kind: "element", id: "plans", tag: "table", heading: "Costs", path: "body>table:nth-of-type(1)" },
               rect: { top: 60, left: 12, width: 300, height: 80, vt: 60, vl: 12 } };
 const outlineOf = (g) => g.docBody.children.find((c) => c.className === "pinout");
-const badgesOf = (g) => g.docBody.children.filter((c) => c.className === "pinbadge");
 
 // there is no pin mode left to turn on
 { ok(!/pinmodebtn|pinMode|pinOn|byHand|artifact-pin-(mode|toggle|exit|hover)/.test(src), "the gallery script has no pin mode: no button, state or message for it");
@@ -703,10 +704,10 @@ const badgesOf = (g) => g.docBody.children.filter((c) => c.className === "pinbad
   ok(g.cbtn.attrs["aria-pressed"] === "true" && g.docBody.classList.contains("cmode-on"), "and the control is lit");
   ok(g.bar.hidden === true, "and the selection bar goes");
   ok(g.how.hidden === false, "the how-to box shows while lit");
-  ok(g.framePosts.some(([m]) => m.type === "artifact-comment-mode" && m.on === true), "the frame is told the mode is on");
+  ok(g.states.some(([m]) => m.type === "artifact-comment-mode" && m.on === true), "the frame is told the mode is on");
   g.tap(g.cbtn);
   ok(!g.isOpen() && g.cbtn.attrs["aria-pressed"] === "false" && g.how.hidden === true, "pressing it again turns it off and closes the panel");
-  ok(g.framePosts.filter(([m]) => m.type === "artifact-comment-mode").pop()[0].on === false, "and the frame is told it is off"); }
+  ok(g.states.filter(([m]) => m.type === "artifact-comment-mode").pop()[0].on === false, "and the frame is told it is off"); }
 // Escape turns the mode off; the frame's own message does the same
 { const g = build();
   g.tap(g.cbtn); g.send({ type: "artifact-comment-off" });
@@ -842,7 +843,7 @@ const typing = (g) => !!g.wform.querySelector("input[name=body]").focused;
      && g.field("kind") === "comment", "the quote and the anchor go into its form, as a plain comment");
   const about = g.bar.querySelector(".wabout");
   ok(!g.bar.hidden && about.textContent === "Plan Price Pro $12 a month" && g.bar.classList.contains("wnamed"), "the spot is named above the box, as text");
-  ok(g.quick.hidden === true, "Explain, Shorten and Fix are for words");
+  ok(g.quick.hidden === false && g.buttons.shorten.hidden === true && !g.buttons.explain.hidden, "Explain and Fix are offered on a table, Shorten only on words");
   ok(!typing(g) && g.framePosts.length === 0, "the page can send any message, so a pick alone does not take the keyboard");
   const c = build(); c.doc.activeElement = c.iframe; c.send(PIN);
   ok(typing(c), "it does when the reader was in the page");
@@ -862,34 +863,20 @@ const typing = (g) => !!g.wform.querySelector("input[name=body]").focused;
   long.send({ ...PIN, quote: "w".repeat(900) });
   ok(long.field("quote").length === 200, "a long quote is cut at 200"); }
 
-// badges
+// spots: where the frame says the pins are, for the outline a thread shows when pointed at
 const EMARKS = JSON.stringify([
   { id: "t1", kind: "comment", quote: "some words", anchor: SEL.anchor },
   { id: "e1", kind: "comment", quote: "", anchor: { kind: "element", id: "plans" } },
   { id: "e2", kind: "comment", quote: "", anchor: { kind: "element", id: "chart" } }]);
 const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: ["t1", "e1", "e2"], unplaced: [], rects, ...extra });
-{ const g = build({ marks: EMARKS, threads: [threadLi("e1"), threadLi("e2")] });
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }, { id: "e2", top: 400, left: 20, width: 50, height: 50 }]));
-  const bs = badgesOf(g);
-  ok(bs.length === 2 && bs[0].textContent === "1" && bs[1].textContent === "2", "a numbered badge for each element pin, in order");
-  ok(bs[0].style.top === "250px" && bs[0].style.left === "30px", "at the element's corner, in page coordinates: " + JSON.stringify(bs[0].style));
-  const li = g.tlist.children[0];
-  ok(li.querySelector(".cpinno") && li.querySelector(".cpinno").textContent === "1", "and the same number in its thread");
-  g.send(placed([{ id: "e2", top: 410, left: 20, width: 50, height: 50 }]));
-  ok(badgesOf(g).length === 1 && badgesOf(g)[0].textContent === "2", "the next report replaces them (numbers stay with their pins)");
-  ok(g.tlist.children[1].querySelector(".cpinno").textContent === "2", "e2 keeps the number 2 in its thread");
-  g.send(placed([{ id: "t1", top: 1, left: 1, width: 1, height: 1 }, { id: "zz", top: 1, left: 1, width: 1, height: 1 },
-                 { id: "e1", top: "x", left: 1, width: 1, height: 1 }, null, { id: "e1", top: 1, left: 1, width: NaN, height: 1 }]));
-  ok(badgesOf(g).length === 0, "rects for text marks, unknown ids or non-numbers draw nothing");
-  g.send(placed(Array.from({ length: 500 }, () => ({ id: "e1", top: 1, left: 1, width: 1, height: 1 }))));
-  ok(badgesOf(g).length <= 200, "capped");
+{ const g = build({ marks: EMARKS, threads: [threadLi("e1")] }), t = g.tlist.children[0];
+  g.send(placed([null, { id: "e1", top: "x", left: 1, width: 1, height: 1 }, { id: "zz", top: 1, left: 1, width: 1, height: 1 }]));
+  g.panel.on.mouseover({ target: t });
+  ok(!outlineOf(g) || outlineOf(g).hidden, "a malformed rectangle or an unknown id outlines nothing");
   g.send({ type: "artifact-pin-rects", rects: [{ id: "e1", top: 130, left: 10, width: 300, height: 50 }] });
-  ok(badgesOf(g).length === 1 && badgesOf(g)[0].style.top === "280px", "a resize report moves them");
-  badgesOf(g)[0].on.click({});
-  ok(g.isOpen() && g.tlist.children[0].scrolled === true, "pressing a badge opens the panel at its thread");
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }], { placed: ["e1"] }), { origin: "https://evil.example" });
-  g.send({ type: "artifact-marks-placed", placed: [], unplaced: [] });
-  ok(badgesOf(g).length === 1 || badgesOf(g).length === 0, "a report with no rects is not an error"); }
+  g.panel.on.mouseover({ target: t });
+  ok(outlineOf(g).style.top === "280px", "a resize report moves it");
+  ok(g.docBody.children.every((c) => c.className !== "pinbadge"), "no numbered badge is laid over the page"); }
 { const g = build({ marks: EMARKS, threads: [threadLi("e1")] });
   g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }]));
   const t = g.tlist.children[0];
@@ -901,10 +888,28 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
   g.panel.on.focusin({ target: t });
   ok(outlineOf(g).hidden === false, "focus does the same");
 }
-{ const g = build({ marks: EMARKS, threads: [threadLi("e1")] });
-  g.doc.fullscreenElement = g.docBody;
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }]));
-  ok(badgesOf(g).length === 0, "no badges in full screen, where page offsets would point at nothing"); }
+// THE LINE AT THE EDGE: the frame draws it, the gallery says when and opens what it stands for
+{ const g = build({ marks: HMARKS, threads: hthreads() }), OPEN = (id, x = {}) => ({ ...HOV(id), type: "artifact-mark-open", ...x });
+  g.send({ type: "artifact-state" });
+  const mode = () => g.states.filter(([m]) => m.type === "artifact-comment-mode").pop()[0], card = () => g.states.filter(([m]) => m.type === "artifact-comment-card").pop()[0];
+  ok(mode().offer === true && mode().on === false && typeof mode().touch === "boolean", "the frame is told that commenting is offered, and how the page is touched");
+  g.sw.checked = false; g.sw.on.change();
+  ok(mode().offer === false, "and when the switch is turned off");
+  g.send(OPEN("nope")); g.send(OPEN("m1"), { origin: "https://evil.example" }); g.send(OPEN("m1", { rect: { top: "x" } }));
+  ok(g.card().length === 0, "an unknown mark, another origin or a malformed rect opens nothing");
+  g.send(OPEN("m1"));
+  ok(g.card().length === 1 && card().read === "m1", "a press on a line opens its card at once, and the frame hears which");
+  g.send({ type: "artifact-mark-leave" }); g.clk.advance(2000);
+  ok(g.card().length === 1, "and it stays when the pointer moves away");
+  g.send({ type: "artifact-comment-press", mark: true });
+  ok(g.card().length === 1, "a press on marked words is theirs");
+  g.send({ type: "artifact-comment-press" });
+  ok(g.card().length === 0 && card().read === null, "a press elsewhere closes it");
+  g.send(SEL); g.sw.checked = true; g.sw.on.change(); g.send(SEL);
+  ok(card().write.quote === "the plan" && !JSON.stringify(g.states).includes("Say more"), "the frame hears what is being written about, never a word of a comment");
+  g.send(HOV("m2")); g.clk.advance(500);
+  ok(g.card().length === 0 && !g.bar.hidden, "passing over a mark shows nothing while a comment is being written");
+  g.send(PIN); ok(card().write.anchor.id === "plans", "a part picked by its line"); }
 
 // A comment pressed in the panel takes the page to its anchor: the frame is told which
 // mark, and its answer scrolls this page there.
@@ -937,9 +942,6 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
 { const g = build({ frameAttr: "content" });
   g.send({ ...SEL, rect: { ...SEL.rect, top: 900, vt: 30, vl: 10 } });
   ok(g.bar.style.top === "648px", "(control) any other data-frame is the ordinary frame, placed by page offsets, kept in the window: " + g.bar.style.top); }
-{ const g = build({ marks: EMARKS, threads: [threadLi("e1")], frameAttr: "viewport" });
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }]));
-  ok(badgesOf(g).length === 0, "no pin badges on a window-high frame, where page offsets would point at nothing"); }
 { const g = build({ marks: EMARKS, threads: [threadLi("e1")], frameAttr: "viewport" });
   g.extra[".bar.bleed"] = { getBoundingClientRect: () => ({ height: 48 }) };
   const t = g.tlist.children[0];

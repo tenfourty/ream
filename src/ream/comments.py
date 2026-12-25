@@ -726,7 +726,7 @@ def add(
     exact quote, not by its own words), or `"explain"`, `"shorten"` or `"fix"` (a
     request to the page's agent about a passage; an empty body becomes the kind's
     `DEFAULT_BODY`). All of these require a
-    `range` anchor and a non-empty `quote`; without one there is nothing they are
+    `range` anchor (a request also takes an `element` one) and a non-empty `quote`; without one there is nothing they are
     marking, and `InvalidKind` is raised instead of storing a mark that points at
     the whole page. A reply (`thread_root` given) is always stored as `"comment"`,
     whatever `kind` was passed -- a thread is one conversation, and a reply cannot
@@ -792,8 +792,11 @@ def add(
         # when it is pinned to an exact quote: a whole-page "remove this" with no
         # quote does not say what to remove. A plain comment carries no such
         # requirement; it is free-form, exactly as before.
+        # A request (explain, shorten, fix) may also be about a part of the page picked
+        # by its line: a row, a paragraph, a chart. It too needs words to be named by.
+        spots = ("range", "element") if kind in ASK_KINDS else ("range",)
         if kind != "comment" and (
-            effective_anchor.get("kind") != "range" or not quote.strip()
+            effective_anchor.get("kind") not in spots or not quote.strip()
         ):
             raise InvalidKind()
         if effective_anchor.get("kind") == "quote" and not quote.strip():

@@ -823,19 +823,11 @@ body.cjs .cpanel[data-ctab="resolved"] .cgroup:not(:has(.cpane-resolved)){displa
 .cchordhint{position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);z-index:70;
   padding:var(--space-5) .8rem;border-radius:.5rem;background:var(--ink);color:var(--paper);font-size:var(--text-sm)}
 .cchordhint[hidden]{display:none}
-/* The outline over the frame while picking a spot, and the numbered badges at
-   pinned elements' corners: drawn here, over the page, never in it. The
-   outline lets the pointer through, so the frame keeps hearing it. */
+/* The outline over the frame of the spot a thread is about: drawn here, over the
+   page, never in it. It lets the pointer through, so the frame keeps hearing it. */
 .pinout{position:absolute;z-index:60;box-sizing:border-box;pointer-events:none;
   border:2px solid var(--accent);background:var(--pin-fill);border-radius:.25rem}
 .pinout[hidden]{display:none}
-.pinbadge{position:absolute;z-index:59;min-width:1.25rem;height:1.25rem;padding:0 var(--space-3);
-  border:0;border-radius:.65rem;background:var(--accent);color:var(--on-accent);
-  font:600 var(--text-2xs)/1.25rem var(--mono);text-align:center;cursor:pointer;
-  box-shadow:var(--shadow-pin)}
-.cpinno{display:inline-block;margin-right:var(--space-4);min-width:1.1rem;padding:0 var(--space-3);
-  border-radius:.6rem;background:var(--accent);color:var(--on-accent);
-  font:600 var(--text-2xs)/1.1rem var(--mono);text-align:center}
 .cspot{margin-right:var(--space-4);font-style:normal;font-weight:600}
 /* A HOVER CARD: the comment on marked text, beside it, drawn by the gallery
    (comments.js) from the panel's own thread. Tokens only, so it follows the
@@ -3127,7 +3119,7 @@ window.addEventListener("message",function(e){try{
   if(!d||typeof d!=="object")return;
   if(d.type==="artifact-state")sendMarks();
   else if(d.type==="artifact-marks-placed"&&Array.isArray(d.unplaced)){
-    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();badges(d.rects);
+    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();spots(d.rects);
     if(back&&order.indexOf(back)>=0){var bk=back;back=null;go(bk)}}
 }catch(x){}});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
@@ -3194,7 +3186,9 @@ if(P&&B&&B.classList){
 // an id that is not one of this page's marks is ignored; the rect must be four
 // finite numbers and is clamped into the frame, and the card into the window.
 // A flood cannot show a card that has not rested: a new id restarts the rest.
-// It goes on `artifact-mark-leave` after a 250 ms grace (so the pointer can
+// `artifact-mark-open` is a press on the line at the edge of a part with comments: the card
+// comes at once and stays until a press elsewhere, Escape or a scroll. It goes otherwise
+// on `artifact-mark-leave` after a 250 ms grace (so the pointer can
 // reach it), on leaving the card, on scroll, and when the panel moves the
 // page. It does what the panel does for that thread (9 Nov 2026): the whole thread, a
 // reply box, Resolve or Reopen (a plain POST to the panel's own form action, then
@@ -3206,7 +3200,7 @@ if(P&&B&&B.classList){
 // or a press outside it. A sent reply redraws the card from the thread as the server
 // returns it. In full screen it lives inside the full-screen element, the one part of
 // the page that is drawn.
-var hc=null,hid=null,hr=null,want=null,ht=0,hg=0,pend=null;
+var hc=null,hid=null,stay=false,hr=null,want=null,ht=0,hg=0,pend=null;
 // A PRESS ON THE CARD IS NEVER REDRAWN FROM UNDER THE FINGER (runcove-5t3oj.178): a click is a
 // press and a release on the same element, so a live swap of the panel (`resync`) that rebuilt
 // the card between the two lost the click. `pr` is true from a pointer press inside the card to
@@ -3218,8 +3212,13 @@ function busy(){var i=hc&&hc.querySelector?hc.querySelector("input[name=body]"):
 function thread(id){if(!P||!P.querySelectorAll)return null;var ls=P.querySelectorAll("li.thread");
   for(var i=0;i<ls.length;i++)if(ls[i].getAttribute("data-mark-id")===id)return ls[i];return null}
 function fin(v){return typeof v==="number"&&isFinite(v)}
-function hide(){clearTimeout(hg);hg=0;if(hc){drop(hc);hc=null;hid=null}pr=false;rs=false}
-function grace(){clearTimeout(hg);hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
+function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){drop(hc);hc=null;hid=null;tellCard()}pr=false;rs=false}
+// The frame is told what the cards are open on, so it can draw that part's line thicker.
+var told="";
+function tellCard(){var w=bar&&!bar.hidden&&last?{quote:last.quote,anchor:last.anchor}:null,
+    m={type:"artifact-comment-card",write:w,read:hid},k=JSON.stringify(m);
+  if(k===told||(!told&&!w&&!hid))return;told=k;try{f.contentWindow.postMessage(m,o)}catch(x){}}
+function grace(){clearTimeout(hg);if(stay)return;hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
 // BACK AND FORWARD. The frame lists the placed marks top to bottom (`order` on
 // `artifact-marks-placed`); the sequence is those still open in the panel. Going
 // to one closes this card, scrolls the page there (the same `artifact-mark-show` /
@@ -3297,7 +3296,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
   c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;
+  host().appendChild(c);hc=c;hid=id;tellCard();
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
@@ -3306,6 +3305,8 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
     l=Math.max(0,Math.min(r.left,FW)),t=Math.max(0,Math.min(r.top,FH)),
     h=Math.max(0,Math.min(r.height,200,FH-t)),x=fr.left+l,y=fr.top+t+h+6;
   if(y+ch>H-8)y=fr.top+t-ch-6;
+  // Opened from the line at a part's edge: beside it, where there is room.
+  if(fin(r.edge)&&r.edge>0&&fr.left+r.edge+cw+16<=Math.min(W,fr.left+FW)){x=fr.left+r.edge+6;y=fr.top+t-8}
   // Never past the frame's right edge: the docked panel is on the other side.
   c.style.left=Math.max(8,Math.min(x,Math.min(W,fr.left+FW)-cw-8))+"px";c.style.top=Math.max(8,Math.min(y,H-ch-8))+"px"}
 // RESOLVING AND REOPENING, from the card and from the panel: the panel's own form for that
@@ -3342,11 +3343,16 @@ function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
-  if(d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||nav)return;
+  var op=d.type==="artifact-mark-open";
+  if(!op&&d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||nav)return;
+  // Nothing is shown over a comment being written because the pointer passed a mark.
+  if(!op&&d.type==="artifact-mark-hover"&&bar&&!bar.hidden)return;
   if(d.type==="artifact-mark-leave"){clearTimeout(ht);ht=0;pend=null;if(hc)grace();return}
   if(typeof d.id!=="string"||!known[d.id])return;
   var q=d.rect;if(!q||typeof q!=="object"||!fin(q.top)||!fin(q.left)||!fin(q.width)||!fin(q.height))return;
-  clearTimeout(hg);hg=0;q={top:q.top,left:q.left,width:q.width,height:q.height};
+  clearTimeout(hg);hg=0;q={top:q.top,left:q.left,width:q.width,height:q.height,edge:d.edge};
+  if(op){clearTimeout(ht);ht=0;pend=null;if(bar&&mineNow())return;if(shutCard)shutCard();
+    if(!hc||hid!==d.id)show(d.id,q,document.activeElement===f);stay=true;return}
   if(hc&&hid===d.id)return;
   if(pend&&pend.id===d.id){pend.r=q;return}
   hide();pend={id:d.id,r:q};clearTimeout(ht);
@@ -3648,20 +3654,23 @@ function drafted(){
     dbox.appendChild(b)})}
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.
-shutCard=function(){if(bar.hidden)return false;bar.hidden=true;
+shutCard=function(){if(bar.hidden)return false;bar.hidden=true;tellCard();
   if(wf.dataset&&wf.dataset.busy)return true;
   var t=wi.value.trim(),p=pics(wf).slice();
   if(last&&t){last.text=wi.value;last.p=p;ds.push(last);drafted()}
   wi.value="";clearPics(wf);last=null;return true};
 function card(w,fo){
   if(wf.dataset&&wf.dataset.busy)return;
-  shutCard();last=w;held2=null;
+  shutCard();if(!busy())hide();last=w;held2=null;
   field("quote",w.quote);field("anchor",JSON.stringify(w.anchor));field("kind","comment");
   about.textContent=w.name||w.quote;bar.classList.toggle("wnamed",!!(w.el||w.kept));
-  quick.hidden=!!w.el;wi.value=w.text||"";
+  // A request needs words to name what it is about, and only words can be shortened.
+  quick.hidden=!w.quote.trim();
+  quick.children[1].hidden=!!w.el&&/^(svg|img|canvas|picture|video|figure|table)$/.test(String(w.anchor.tag||""));
+  wi.value=w.text||"";
   wi.placeholder=w.el||w.kept||touch?"Comment":"Just type to comment";
   (w.p||[]).forEach(function(x){pics(wf).push(x)});w.p=null;paint(wf);
-  bar.hidden=false;wsync();put();if(fo&&wi.focus)wi.focus({preventScroll:true})}
+  bar.hidden=false;wsync();put();tellCard();if(fo&&wi.focus)wi.focus({preventScroll:true})}
 // Beside the text where there is room, else under the words, or over them near the bottom of
 // the window. Where the frame scrolls itself the words are where the frame shows them (vt/vl).
 function put(){var w=last;if(!w||bar.hidden||!rectOk(w.rect))return;
@@ -3682,7 +3691,7 @@ window.addEventListener("resize",put);
 // trackpad gets the pointer layout, a touchscreen laptop included. Kept current.
 var touch=false,mq=null;
 try{mq=window.matchMedia?window.matchMedia("(pointer: coarse), (hover: none)"):null}catch(x){}
-function touchNow(){touch=!!(mq&&mq.matches);if(B&&B.classList)B.classList.toggle("ctouch",touch);steps()}
+function touchNow(){touch=!!(mq&&mq.matches);if(B&&B.classList)B.classList.toggle("ctouch",touch);steps();tellFrame()}
 if(mq){if(mq.addEventListener)mq.addEventListener("change",touchNow);else if(mq.addListener)mq.addListener(touchNow)}
 // OFFER COMMENTS WHEN I SELECT TEXT: on unless he turned it off, remembered here. A page its
 // agent published with comments "off" starts with it off (data-comments-default on the
@@ -3712,7 +3721,7 @@ function steps(){var how=document.getElementById("chow");if(!how)return;
   how.hidden=!lit}
 if(sw){sw.checked=offer;sw.addEventListener("change",function(){
   chooseHere(!!sw.checked);
-  if(!offer)shutCard();steps()})}
+  if(!offer)shutCard();steps();tellFrame()})}
 window.addEventListener("message",function(e){
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object"||d.type!=="artifact-selection")return;
@@ -3747,15 +3756,14 @@ document.addEventListener("keydown",function(e){try{
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(d&&typeof d==="object"&&d.type==="artifact-comment-key")chord()}catch(x){}});
-// ELEMENT PINS (pinned comments). A chart, table or picture shows a Comment button
-// in its corner, drawn by the page's own shim; pressing it reports the element
-// (`artifact-pin`), which opens the writing card on it, as selected words do. Pins
-// already made get a numbered badge at the element's corner, from the rectangles
-// the frame reports, and a thread hovered outlines its spot (an outline drawn HERE
-// over the frame). Nothing the page sends is markup: it arrives as text and numbers,
+// ELEMENT PINS (pinned comments). A part of the page has a line at its edge, drawn by
+// the page's own shim; pressing it reports the element (`artifact-pin`), which opens
+// the writing card on it, as selected words do. Parts already commented on keep their
+// line, and a thread hovered outlines its spot (an outline drawn HERE over the frame,
+// from the rectangles the frame reports). Nothing the page sends is markup: it arrives as text and numbers,
 // is checked, and is drawn with textContent and style. The page can send any
 // message, so a pick it reports opens the card and nothing more.
-var po=null,pbs=[],prects=Object.create(null);
+var po=null,prects=Object.create(null);
 function outline(r){
   if(!r){if(po)po.hidden=true;return}
   if(!po){po=document.createElement("div");po.className="pinout";po.hidden=true;host().appendChild(po)}
@@ -3772,28 +3780,11 @@ function takePin(d){
   if(js.length>4000)return;
   var q=d.quote.slice(0,200);
   if(!mineNow())card({quote:q,anchor:a,rect:d.rect,el:1,
-    name:q||(typeof a.tag==="string"&&a.tag?a.tag:"element")},fromPage())}
-// Badges: the numbers are the element pins' order among this page's marks, the
-// same number written into each thread so the two can be matched by eye.
-function badges(rs){
-  if(!bar)return;
-  pbs.forEach(drop);pbs=[];prects=Object.create(null);
+    name:q||(typeof a.tag==="string"&&a.tag?a.tag:"element")},fromPage()&&!touch)}
+function spots(rs){
+  if(!bar)return;prects=Object.create(null);
   if(!Array.isArray(rs)||own())return;
-  var n=0,nums=Object.create(null),fr=f.getBoundingClientRect();
-  marks.forEach(function(m){if(m&&typeof m.id==="string"&&m.anchor&&m.anchor.kind==="element")nums[m.id]=++n});
-  rs.slice(0,200).forEach(function(r){
-    if(!rectOk(r)||typeof r.id!=="string"||!nums[r.id])return;
-    prects[r.id]=r;
-    var b=document.createElement("button");b.type="button";b.className="pinbadge";
-    b.textContent=String(nums[r.id]);b.setAttribute("aria-label","Pinned comment "+nums[r.id]);
-    b.style.top=(fr.top+window.scrollY+r.top)+"px";b.style.left=(fr.left+window.scrollX+r.left)+"px";
-    b.addEventListener("click",function(){panel(true);tab("open");var t=thread(r.id);
-      if(t&&t.scrollIntoView)t.scrollIntoView({block:"nearest"})});
-    document.body.appendChild(b);pbs.push(b);
-    var t=thread(r.id);
-    if(t){var no=t.querySelector(".cpinno");
-      if(!no){no=document.createElement("span");no.className="cpinno";t.insertBefore(no,t.firstChild)}
-      no.textContent=String(nums[r.id])}})}
+  rs.slice(0,200).forEach(function(r){if(rectOk(r)&&typeof r.id==="string"&&known[r.id])prects[r.id]=r})}
 // A thread hovered or focused outlines its spot on the page.
 function spot(e,on){try{var li=e.target&&e.target.closest?e.target.closest(".thread"):null,
   id=li?li.getAttribute("data-mark-id"):null;outline(on&&id&&prects[id]?prects[id]:null)}catch(x){}}
@@ -3856,7 +3847,7 @@ window.addEventListener("message",function(e){try{
 // click on it starts a comment (`artifact-pin`); nothing is sent until he writes. The
 // frame is told on every change and again whenever it loads. Without scripts the
 // control is a link to the panel, as before.
-function tellFrame(){try{f.contentWindow.postMessage({type:"artifact-comment-mode",on:lit},o)}catch(e){}}
+function tellFrame(){try{f.contentWindow.postMessage({type:"artifact-comment-mode",on:lit,offer:offer,touch:touch},o)}catch(e){}}
 function setLit(on){lit=!!on;if(B&&B.classList)B.classList.toggle("cmode-on",lit);
   var c=document.querySelector(".cbtn");
   if(c){c.setAttribute("aria-pressed",lit?"true":"false");if(lit)c.setAttribute("role","button")}
@@ -3876,15 +3867,15 @@ escHook=function(){
   return false};
 (function(){var c=document.querySelector(".cbtn");if(c)c.setAttribute("aria-pressed","false")})();
 touchNow();drafted();
-document.addEventListener("fullscreenchange",function(){drop(po);po=null;pbs.forEach(drop);pbs=[]});
+document.addEventListener("fullscreenchange",function(){drop(po);po=null});
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
-  if(d.type==="artifact-pin-rects")badges(d.rects);
+  if(d.type==="artifact-pin-rects")spots(d.rects);
   else if(d.type==="artifact-pin")takePin(d);
-  else if(d.type==="artifact-state"){if(lit)tellFrame()}
+  else if(d.type==="artifact-state"){told="";tellFrame();tellCard()}
   else if(d.type==="artifact-comment-off"){shutCard();if(lit)setLit(false)}
-  else if(d.type==="artifact-comment-press"){if(!mineNow())shutCard()}
+  else if(d.type==="artifact-comment-press"){if(!mineNow())shutCard();if(d.mark!==true&&!busy())hide()}
   else if(d.type==="artifact-comment-type")typedKey(d);
 }catch(x){}});
 })();

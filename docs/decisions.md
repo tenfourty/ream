@@ -2409,3 +2409,15 @@ that is open and empty; it can neither send them nor touch words the reader type
 
 **Not chosen:** a second draft store on the server. Unfinished words are the reader's own, not yet said to anyone, so they
 stay in the browser tab.
+
+## A line at the edge of each part (25 Dec 2026)
+
+**Chosen:** pointing at a paragraph, a row, a number or a chart shows a line at its edge, and pressing it starts a comment on
+that part. A part with comments keeps its line. On a phone a tap on the part does it. It replaces the numbered badges.
+
+**Why the page draws it, not the gallery:** only the page knows what is under the pointer and where its parts are as it
+scrolls or changes. Drawn outside the page's body, in a closed shadow root, it changes nothing an anchor counts. A page could
+imitate a line, but all it gets by that is an empty card.
+
+**Taps are read from the press and its release,** not from a click: an iPhone makes no click on plain words. The gallery lets
+nothing touch a card being written in, so the page takes the focus first and reports the tap a moment later.

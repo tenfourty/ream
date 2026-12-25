@@ -290,6 +290,23 @@ This section supersedes "Comment on page" and the per-element corner button abov
 - **Touch layout** is chosen by `matchMedia("(pointer: coarse), (hover: none)")`, not by
   screen size.
 
+## The line at the edge (25 Dec 2026)
+
+It replaces the numbered badges on pinned elements, and is the way to comment on a part without selecting its words.
+
+- **Pointing at a part** (a paragraph, heading, list item, table row, chart, picture, or a number with its label) shows a
+  faint line with a bubble at its right edge. A press opens the writing card on that part (`artifact-pin`, an `element` anchor).
+- **A part with open comments keeps a line,** with a count for several. Pointing at it shows the first; a press keeps the card
+  until a press elsewhere, and the next press goes to the next comment. The part a card is open on has a thicker line.
+- **With a finger, a tap on a part** opens the card on it. A second tap closes it, a tap on another part moves there. Links,
+  controls, anything with a pressable cursor or role, and questions and forms are left to the page.
+- **The page draws the lines** (`EDGE_JS` in `content.py`): one `<ar-edge-host>` outside the body, a closed shadow root,
+  nothing written into the page's own markup. The gallery tells it whether commenting is offered and how the page is touched
+  (`artifact-comment-mode` {on, offer, touch}) and what a card is open on (`artifact-comment-card` {write, read}): ids, the
+  quote and the anchor, never a word of a comment. The page can ask for a card to be opened; it cannot write in one or send.
+- **Explain, Shorten and Fix** may now have an `element` anchor with a quote. Shorten is not offered on a chart, picture or table.
+- "Offer comments when I select text" switches this off too, as does a page published with comments off.
+
 ## The writing card (25 Dec 2026)
 
 It replaces the pill above selected words, and the trip to the box in the panel.
