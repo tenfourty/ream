@@ -60,6 +60,42 @@ def test_only_that_questions_answer_ends_it(
     assert "Which one?" not in out and "a remark" not in out
 
 
+def test_a_remark_that_asks_back_ends_it_until_it_is_replied_to(
+    db, live, key_file, page, capsys, on_first_listen
+):
+    """A remark without an option leaves the question open: an agent that slept on would
+    never hear that the person waits for it."""
+    one, other = _ask(db, page, "Which one?"), _ask(db, page, "How often?")
+
+    def remark(decision_id, body):
+        return comments.add(
+            db,
+            artifact_id=page.id,
+            author_kind="human",
+            author=settings.owner_id(),
+            body=body,
+            anchor={"kind": "decision", "decision_id": decision_id},
+        )
+
+    remark(other, "elsewhere")
+    on_first_listen(lambda: remark(one, "what does it cost?"))
+    assert _wait(key_file, one, "--timeout", "40s") == 7
+    out = capsys.readouterr().out
+    assert "what does it cost?" in out and f'ream reply-note {one} "..."' in out
+    assert "elsewhere" not in out
+    assert _wait(key_file, one, "--json", "--timeout", "5s") == 7, "still owed"
+    (thread,) = json.loads(capsys.readouterr().out)["threads"]
+    assert thread["decision_id"] == one
+    assert (
+        decide.main(["--key-file", str(key_file[0]), "reply-note", one, "4 euros"]) == 0
+    )
+    capsys.readouterr()
+    assert _wait(key_file, one, "--timeout", "1s") == 3
+    _answer(db, one)
+    assert _wait(key_file, one, "--timeout", "5s") == 0
+    assert "(b) no" in capsys.readouterr().out
+
+
 def test_an_answer_already_there_is_printed_at_once_even_when_acknowledged(
     db, live, key_file, page, capsys
 ):
