@@ -918,23 +918,35 @@ def _key_reach(db: Database, agent: str) -> reach.Reach:
 
 
 def open_questions(
-    db: Database, agent: str, scope: str, include_set_aside: bool = False
+    db: Database,
+    agent: str,
+    scope: str,
+    include_set_aside: bool = False,
+    include_answered: bool = False,
 ) -> list[dict]:
     """Open questions in the order his inbox shows them, the whole ranked list
     (`GET /questions` pages it; the MCP `questions` tool reads it too). `scope="all"`
-    needs `decisions:read-all` and is refused with 403 without it."""
+    needs `decisions:read-all` and is refused with 403 without it.
+
+    `include_answered` adds the answered ones after the open ones, newest answer first (over
+    HTTP that is `GET /decisions?include_answered=true`). Without it an agent on MCP could
+    read an answer in its feed and nowhere the question it answers."""
     if scope == "all":
         if not grants.has(db, agent, grants.READ_ALL_DECISIONS):
             raise HTTPException(
                 403,
                 f"this key authenticates as seat '{agent}', which does not "
-                "have decisions:read-all. Check GET /api/v1/me — you may be "
+                "have decisions:read-all: without scope=all you get your own. "
+                "Expected more? Check GET /api/v1/me — you may be "
                 "using a different seat's key file than you intended.",
             )
         found = [
             (r.decision, r.agent, r.artifact_title)
             for r in decisions.across_seats(
-                db, limit=_ALL_OPEN, include_set_aside=include_set_aside
+                db,
+                limit=_ALL_OPEN,
+                include_set_aside=include_set_aside,
+                include_answered=include_answered,
             )
         ]
     else:
@@ -984,6 +996,7 @@ def open_questions(
                 limit=_ALL_OPEN,
                 kind="question",
                 include_set_aside=include_set_aside,
+                include_answered=include_answered,
                 any_agent=every,
                 person=person,
             )
@@ -992,7 +1005,7 @@ def open_questions(
     found = [f for f in found if f[0].kind == "question"]
     ranked = [
         (
-            (d.set_aside, bool(d.held_by), inbox.key(d, now)),
+            _question_order(d, now),
             {
                 **decisions.public(d),
                 "agent": who,
@@ -1009,9 +1022,21 @@ def open_questions(
         # answer until the home settles it.
         for waiting in (True, False):
             for c in readside.open_copies(db, _ALL_OPEN, waiting_on_him=waiting):
-                ranked.append(((False, False, inbox.key(c, now)), _slack_view(c, now)))
+                ranked.append((_question_order(c, now), _slack_view(c, now)))
     ranked.sort(key=lambda r: r[0])
     return [view for _, view in ranked]
+
+
+def _question_order(d, now: datetime) -> tuple:
+    """Open questions first, in the inbox's order (set-aside ones last, held ones after the
+    ready ones); then the answered ones, newest answer first. `d` is a question asked here or
+    the partner's (`readside`), which is listed only while it is open."""
+    if not isinstance(d, decisions.DecisionRow):
+        return (0, False, False, inbox.key(d, now))
+    answered = inbox.moment(d.answered_at)
+    if answered is not None:
+        return (1, -answered.timestamp(), d.id)
+    return (0, d.set_aside, bool(d.held_by), inbox.key(d, now))
 
 
 _CHECKS_BUSY = (
@@ -4324,7 +4349,8 @@ def agent_router(
                 raise HTTPException(
                     403,
                     f"this key authenticates as seat '{agent}', which does not "
-                    "have decisions:read-all. Check GET /api/v1/me — you may be "
+                    "have decisions:read-all: without scope=all you get your own. "
+                    "Expected more? Check GET /api/v1/me — you may be "
                     "using a different seat's key file than you intended.",
                 )
             # The grant now covers what he SAID, not only that he was asked
@@ -4719,7 +4745,8 @@ def agent_router(
             raise HTTPException(
                 403,
                 f"this key authenticates as seat '{agent}', which does not "
-                "have decisions:read-all. Check GET /api/v1/me — you may be "
+                "have decisions:read-all: without scope=all you get your own. "
+                "Expected more? Check GET /api/v1/me — you may be "
                 "using a different seat's key file than you intended.",
             )
         return [

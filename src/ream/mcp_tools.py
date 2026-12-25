@@ -1109,6 +1109,32 @@ def _comment_image(call: Call, arguments: dict[str, Any]) -> ToolOutput:
 # --- questions ------------------------------------------------------------------------
 
 
+# What to do next, said where a session stands that has to find out what was decided: a small
+# model given that task read the open list, reported "no answer yet" and stopped.
+_NEXT_QUESTIONS = (
+    "A question with no answer yet is open: wait_for_answer holds until the person "
+    "answers. One you do not see here may be answered: questions with include_answered "
+    "true lists it with its answer."
+)
+# The note on an answer is the person's own words only when the person gave it on the page or
+# in Slack; one a relay wrote down is its recorder's (as `ream answers` prints them).
+_OWN_WORDS = (None, "page", "slack")
+
+
+def _question_writer(obj: dict, key: str):
+    if key != "answer_note":
+        return obj.get("agent") or None
+    if obj.get("answer_source") not in _OWN_WORDS:
+        return obj.get("recorded_by") or _UNKNOWN_WRITER
+    by = obj.get("answered_by")
+    return OWNER if by == settings.owner_id() else by or _UNKNOWN_WRITER
+
+
+# The letter the person chose. The option's own letter and the recommended one stay fenced:
+# an agent chose those.
+_QUESTION = {**_REAM, "answer": matches(r"[a-z]")}
+
+
 @tool(
     "questions",
     title="Open questions",
@@ -1116,9 +1142,10 @@ def _comment_image(call: Call, arguments: dict[str, Any]) -> ToolOutput:
         "Open questions waiting on the person, in inbox order: the ones you asked (scope "
         "mine), or every office's (scope all, needs decisions:read-all); the owner's "
         "signed-in app gets those on every page the owner can read, another person's "
-        "app those it asked and those addressed to that person, on pages they can read. Not "
-        "for answers: an answered "
-        "question leaves this list; its answer is in whats_new."
+        "app those it asked and those addressed to that person, on pages they can read. "
+        "include_answered adds the answered ones, each with its answer and the person's "
+        "note: how to find out what was decided earlier. Not for waiting: use "
+        "wait_for_answer."
     ),
     read_only=True,
     destructive=False,
@@ -1127,11 +1154,12 @@ def _comment_image(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     # (the asker published it). A Slack question's asking office is free text: under
     # `agent` it stays bare only while it is one plain token.
     fences=Fences(
-        ream=_REAM,
-        writer=_by("agent"),
+        ream=_QUESTION,
+        writer=lambda obj, key: _question_writer(obj, key),
         what={
             "question": "a question",
             "context": "its context",
+            "answer_note": "the note on an answer",
             "label": "an option",
             "preview": "an option's preview",
         },
@@ -1139,23 +1167,46 @@ def _comment_image(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     input_schema=_schema(
         {
             "scope": {"type": "string", "enum": ["mine", "all"]},
+            "include_answered": {"type": "boolean"},
             "include_set_aside": {"type": "boolean"},
             "limit": LIMIT,
         }
     ),
+    next_step=_NEXT_QUESTIONS,
 )
 def _questions(call: Call, arguments: dict[str, Any]) -> dict:
     scope = _choice(arguments, "scope", ("mine", "all"))
     include_set_aside = _bool(arguments, "include_set_aside")
+    include_answered = _bool(arguments, "include_answered")
     limit = _int(arguments, "limit", 100, 1, MAX_LIMIT)
-    views = jsonable_encoder(
-        api.open_questions(call.db, call.agent, scope, include_set_aside)
+    views = api.open_questions(
+        call.db, call.agent, scope, include_set_aside, include_answered
     )
     views = views[:limit] if (truncated := len(views) > limit) else views
-    return {"questions": views, "truncated": truncated}
+    # Given an answer here, the agent has it, as one that read it in whats_new has.
+    decisions.acknowledge_shown(
+        call.db,
+        call.agent,
+        [
+            (v["id"], v["answered_at"])
+            for v in views
+            if v.get("answered_at") and not v.get("acknowledged_at")
+        ],
+        session=call.session,
+    )
+    for view in views:
+        if view.get("answer_note"):
+            view["answer_note"] = text.strip_controls(view["answer_note"])
+    return {"questions": jsonable_encoder(views), "truncated": truncated}
 
 
 # --- whats_new ------------------------------------------------------------------------
+
+
+_NEXT_FIRST_LOOK = (
+    "This was this key's first look, so it starts from now: anything older is not in it. "
+    "whats_new with since 0 reads from the start."
+)
 
 
 def _seen(call: Call) -> int | None:
@@ -1210,6 +1261,31 @@ def _save_seen(call: Call, seq: int) -> None:
             " updated_at = excluded.updated_at",
             (call.key.id, seq, datetime.now(UTC)),
         )
+
+
+def _with_questions(db, rows: list[dict]) -> list[dict]:
+    """Each answer with the `question` it answers. The summary holds the letter and the
+    option alone, and the question has left the open list by then, so a session that did not
+    ask it itself could not tell what had been decided."""
+    ids = sorted(
+        {r["ref_id"] for r in rows if r["kind"] == "decision_answered"} - {None}
+    )
+    if not ids:
+        return rows
+    marks = ", ".join(["%s"] * len(ids))
+    with db.connect() as conn:
+        asked = dict(
+            conn.execute(
+                f"select id, question from decision where id in ({marks})",  # noqa: S608 -- only placeholders are interpolated
+                tuple(ids),
+            ).fetchall()
+        )
+    return [
+        {**r, "question": asked[r["ref_id"]]}
+        if r["kind"] == "decision_answered" and r["ref_id"] in asked
+        else r
+        for r in rows
+    ]
 
 
 def _event_writer(obj: dict, key: str):
@@ -1275,8 +1351,9 @@ def _with_page_agent(db, rows: list[dict]) -> list[dict]:
         "Answers, comments and changes on your pages since this key last asked, oldest "
         "first; Ream remembers where you got to (a key that never looked starts from "
         "now, or from its first ask, comment or wait; an app from when it was "
-        "connected); since (an event number) reads further back. Never waits: call it "
-        "again, or use wait_for_answer. Not for the questions still open: use questions."
+        "connected); since (an event number, 0 for the start) reads further back. An "
+        "answer comes with its question. Never waits: call it again, or use "
+        "wait_for_answer. Not for the questions still open: use questions."
     ),
     read_only=True,
     destructive=False,
@@ -1284,7 +1361,11 @@ def _with_page_agent(db, rows: list[dict]) -> list[dict]:
     fences=Fences(
         ream=_REAM,
         writer=lambda obj, key: _event_writer(obj, key),
-        what={"summary": "an event's summary", "note": "an event's note"},
+        what={
+            "summary": "an event's summary",
+            "note": "an event's note",
+            "question": "the question it answers",
+        },
     ),
     input_schema=_schema(
         {
@@ -1296,6 +1377,7 @@ def _with_page_agent(db, rows: list[dict]) -> list[dict]:
             "limit": LIMIT,
         }
     ),
+    next_alternatives=(_NEXT_FIRST_LOOK,),
 )
 def _whats_new(call: Call, arguments: dict[str, Any]) -> dict:
     since = _int(arguments, "since", None, 0, 2**63 - 1)
@@ -1306,9 +1388,11 @@ def _whats_new(call: Call, arguments: dict[str, Any]) -> dict:
     # asks whether anyone collects this agent's answers, and an MCP client that calls
     # this does. Never a hold: this tool never waits.
     events.note_read(call.db, call.agent, call.session)
+    first_look = False
     if since is None:
         saved = _seen(call)
         # A key that has never looked starts from now, not from its whole history.
+        first_look = saved is None
         since = pre if saved is None else saved
     # whats_new is where watching arrives: the one feed that asks for the watched kinds.
     rows = events.list_for_agent(
@@ -1327,12 +1411,15 @@ def _whats_new(call: Call, arguments: dict[str, Any]) -> dict:
         }
         for row in rows
     ]
-    return {
-        "events": jsonable_encoder(_with_page_agent(call.db, out)),
+    answer = {
+        "events": jsonable_encoder(
+            _with_questions(call.db, _with_page_agent(call.db, out))
+        ),
         "since": since,
         "cursor": cursor,
         "more": len(rows) >= limit,
     }
+    return ToolOutput(answer, next=_NEXT_FIRST_LOOK) if first_look else answer
 
 
 # --- wait_for_answer ------------------------------------------------------------------
@@ -1414,7 +1501,11 @@ def _gone(call: Call) -> bool:
     fences=Fences(
         ream=_REAM,
         writer=lambda obj, key: _event_writer(obj, key),
-        what={"summary": "an event's summary", "note": "an event's note"},
+        what={
+            "summary": "an event's summary",
+            "note": "an event's note",
+            "question": "the question it answers",
+        },
     ),
     input_schema=_schema(
         {
@@ -1505,7 +1596,9 @@ def _wait_for_answer(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     ]
     return ToolOutput(
         {
-            "events": jsonable_encoder(_with_page_agent(call.db, out)),
+            "events": jsonable_encoder(
+                _with_questions(call.db, _with_page_agent(call.db, out))
+            ),
             "since": since,
             "cursor": cursor,
             "more": len(rows) >= limit,

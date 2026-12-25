@@ -485,7 +485,7 @@ def _read_key_fd(number: int) -> str:
     machine that holds the age recipient extracts ONE entry and hands it
     straight here:
 
-        artifacts-publish --key-fd 3 page.html 3< <(sops -d --extract ... FILE)
+        ream publish --key-fd 3 page.html 3< <(sops -d --extract ... FILE)
 
     A DESCRIPTOR RATHER THAN A TEMPORARY FILE, which was my first proposal and
     the operator's improvement on it: with no file there is nothing to shred,
@@ -1108,9 +1108,9 @@ def _patch(
     how to recover, which is cheap now that the body can be fetched in one
     command:
 
-        artifacts-publish --fetch <id> page.html   # what is there now
+        ream publish --fetch <id> page.html   # what is there now
         ...re-apply your change...
-        artifacts-publish page.html --update <id>
+        ream publish page.html --update <id>
 
     This only bites where two writers share a page, which is where the service
     is heading -- a board an arc's lead and its workers all update.
@@ -1143,9 +1143,9 @@ def _patch(
             f"{artifact_id} changed while you were writing it -- somebody else "
             "published a version after you last read it. Your update was NOT "
             "applied, and nothing was overwritten.\n"
-            f"  artifacts-publish --fetch {artifact_id} page.html\n"
+            f"  ream publish --fetch {artifact_id} page.html\n"
             "  ...re-apply your change to that file...\n"
-            f"  artifacts-publish page.html --update {artifact_id}"
+            f"  ream publish page.html --update {artifact_id}"
         ) from exc
 
 
@@ -1182,9 +1182,9 @@ def _update(
                 f"{why} -- it is at"
                 f" version {current.get('current_version')} now. Your update was NOT"
                 " applied, and nothing was overwritten.\n"
-                f"  artifacts-publish --fetch {artifact_id} page.html\n"
+                f"  ream publish --fetch {artifact_id} page.html\n"
                 "  ...see what changed and re-apply your change...\n"
-                f"  artifacts-publish page.html --update {artifact_id}"
+                f"  ream publish page.html --update {artifact_id}"
             )
     return _patch(
         file_path,
@@ -1284,7 +1284,7 @@ def _touch(args, key: str) -> int:
         raise Conflict(
             f"{why} -- it was NOT"
             " vouched for. Look at it before you vouch for it again:\n"
-            f"  artifacts-publish --fetch {args.touch} page.html"
+            f"  ream publish --fetch {args.touch} page.html"
         ) from exc
     print(
         json.dumps(
@@ -1521,6 +1521,7 @@ def _say_answered(asked: list[str], answer: dict) -> None:
         print(
             f"{n} comment{'s show' if n > 1 else ' shows'} what changed: "
             + ", ".join(str(i) for i in answer["answered"])
+            + " (that is your reply there: no need for `ream reply` too)"
         )
     else:
         print("the page did not change, so nothing was said under the comment")
@@ -1547,7 +1548,7 @@ def _update_section(args, key: str) -> dict:
             raise
         raise Conflict(
             f"{exc.detail} -- your section update was NOT applied.\n"
-            f"  artifacts-publish --fetch {args.update} --section {args.section}"
+            f"  ream publish --fetch {args.update} --section {args.section}"
             " part.html\n"
             "  ...re-apply your change, then update with the new --if-section"
         ) from exc
@@ -1566,9 +1567,7 @@ def _matches(artifact_id: str, file_path: str | None, key: str) -> int:
     whitespace is still "differs", and says so in words.
     """
     if not file_path:
-        raise UsageError(
-            "--matches needs a FILE: artifacts-publish --matches ID page.html"
-        )
+        raise UsageError("--matches needs a FILE: ream publish --matches ID page.html")
     if not Path(file_path).is_file():
         if Path(artifact_id).is_file():
             raise UsageError(
@@ -1616,7 +1615,7 @@ def _preview(file_path: str | None, out: str, width: int, key: str) -> int:
     """
     if not file_path:
         raise UsageError(
-            "--preview needs a FILE: artifacts-publish page.html --preview shot.png"
+            "--preview needs a FILE: ream publish page.html --preview shot.png"
         )
     body = pathlib.Path(file_path).read_text(encoding="utf-8")
     got = _request(
@@ -2936,7 +2935,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             print(
-                f"binned; recoverable for thirty days: artifacts-publish --restore {args.delete}",
+                f"binned; recoverable for thirty days: ream publish --restore {args.delete}",
                 file=sys.stderr,
             )
             return 0
@@ -2981,7 +2980,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.at_version is not None and not args.fetch:
             raise UsageError(
                 "--at-version only means something with --fetch: "
-                "artifacts-publish --fetch <id> --at-version 3 old.html"
+                "ream publish --fetch <id> --at-version 3 old.html"
             )
         if args.matches:
             return _matches(args.matches, args.file, key)
@@ -3144,7 +3143,7 @@ def main(argv: list[str] | None = None) -> int:
             _report_render(published["id"], key)
             return 0
         print(
-            "usage: artifacts-publish FILE --title TITLE --comments on|off"
+            "usage: ream publish FILE --title TITLE --comments on|off"
             " [--folder SLUG [--folder-title NAME]] [--closed-to-agents]"
             " [--readers A,B] [--db FILE|JSON]"
             " | FILE --update ID [--title TITLE] [--folder SLUG | --no-folder]"
@@ -4517,6 +4516,12 @@ def data_run() -> None:
     plugin_cli.load_or_exit()
     news.announce()
     sys.exit(data_main())
+
+
+def pages_run() -> None:
+    """`ream pages [--all] [--folder SLUG]`: the publish tool's --list, with its other flags."""
+    sys.argv = ["ream pages", "--list", *sys.argv[1:]]
+    run()
 
 
 def changes_run() -> None:

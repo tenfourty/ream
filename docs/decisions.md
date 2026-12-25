@@ -2544,3 +2544,19 @@ agent puts to another. The check looks for the ways a question is put to the rea
 "Decisions for you", "shall we ...?", lettered options) and leaves out one that names somebody else, has a link beside it, or
 is already on the page to press. It then spoke on 8 of the 87. It misses some, on purpose: a warning that is often wrong is
 soon not read.
+
+## Small agents try Ream without a guide (25 Dec 2026)
+
+**Chosen:** what a command or a tool says at the moment it is used has to be enough. Three tasks (put up a page with a
+question, deal with two comments, find out what was decided) were given to agents that knew nothing of Ream and had only
+its command or its MCP tools. Where one stumbled, the words or the answer at that spot changed, not a guide:
+
+- An answer over MCP came without its question, and an answered question could not be listed, so an agent reported "option b"
+  and could not say of what. `questions` takes `include_answered`, and an answer's event carries the question.
+- `list_pages` said `open_questions: 0` for a page with an open question: only the bin ever counted them. It counts now, and
+  says null where it did not count.
+- The command told agents of another install about the house's owner by name. It takes that name only when it talks to the
+  house's own Ream; elsewhere it says "the owner", they.
+- The first help named the verbs for comments and for finding a page only in a list of twenty, or not at all.
+
+An option's own letter stays fenced over MCP although that is noisy: an agent chose it.

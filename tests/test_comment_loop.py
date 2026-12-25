@@ -54,7 +54,7 @@ def test_his_comment_wakes_the_waiter(
     assert "NEEDS YOUR REPLY" in out
     assert "HE SAID: can you make the second chart bigger?" in out
     assert 'on: "the plan"' in out
-    assert "artifacts-decide reply" in out
+    assert "ream reply" in out
 
 
 def test_answers_only_ignores_comments(db, live, key_file, page, capsys, brief_holds):
@@ -242,4 +242,4 @@ def test_reply_note_round_trip_and_the_hint(db, live, key_file, page, capsys):
     assert _run(["comments"], path) == 0
     out = capsys.readouterr().out
     assert f"under his answer on decision {ask.id}" in out
-    assert f'artifacts-decide reply-note {ask.id} "..."' in out
+    assert f'ream reply-note {ask.id} "..."' in out

@@ -2669,6 +2669,28 @@ def acknowledge_read(
                 _acknowledge(conn, agent, decision_id, session=session)
 
 
+def acknowledge_shown(
+    db: Database, agent: str, shown, *, session: str | None = None
+) -> None:
+    """Acknowledge the answers a listing just gave `agent` in full: `shown` is
+    `(question id, answered_at as its row says it)` of each (the MCP `questions` with `include_answered`). As
+    `acknowledge_read`, only `agent`'s own questions, and only while the answer shown is
+    still the current one."""
+    for decision_id, answered_at in shown:
+        with db.connect() as conn, conn.transaction():
+            due = conn.execute(
+                "select decision.answered_at from decision"  # noqa: S608 -- _ASKER is a fixed constant, not caller input
+                " join artifact on artifact.id = decision.artifact_id"
+                f" where decision.id = %s and {_ASKER} = %s"
+                " and decision.kind <> 'form'"
+                " and decision.acknowledged_at is null"
+                + conn.for_update(" of decision"),
+                (decision_id, agent),
+            ).fetchone()
+            if due and due[0] and due[0].isoformat() == answered_at:
+                _acknowledge(conn, agent, decision_id, session=session)
+
+
 # How long an answer may sit uncollected before it is worth saying so. Ten
 # minutes is chosen to be far longer than any healthy round trip -- a held
 # request returns within a second of an answer, and the agent acknowledges as

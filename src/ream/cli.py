@@ -20,6 +20,7 @@ from ream import plugin_cli, selfupdate  # first: it records the real argv
 _OTHER = {
     "publish": ("ream.client", "run"),
     "changes": ("ream.client", "changes_run"),
+    "pages": ("ream.client", "pages_run"),
     "admin": ("ream.admin", "main"),
     "republish": ("ream.republish", "main"),
     "connect": ("ream.connect_cli", "run"),
@@ -66,8 +67,17 @@ _HELP = """usage: ream [GLOBAL FLAGS] VERB [ARGS ...]
 One command for Ream. Each verb runs the program of the same job and passes the rest of
 the command line on unchanged, so `ream VERB --help` shows that program's own help.
 
-  publish        publish or update a page             (artifacts-publish)
-  changes        which parts of a page a round changed (artifacts-publish --changes)
+  publish        publish a page, or update one (--update ID); --fetch ID reads it back
+  pages          your pages: id, title, address (--all: every page you may read)
+  comments       what people wrote on your pages, and what still needs your reply
+  reply          answer a comment
+  ask            put a question on a page, to be answered there with one press
+  wait           wait until a question is answered (by its id, or --page ID)
+  answers        one page's questions, with the answers given
+  list           new answers and open questions, on all your pages
+  ack            say that you have taken an answer
+
+  changes        which parts of a page a round changed
   screenshot     save a PNG of a page you can read, as a reader sees it
   pdf            save a PDF of a page you can read, as a reader sees it
   stats          how often your own page was read, and by whom
@@ -79,8 +89,6 @@ the command line on unchanged, so `ream VERB --help` shows that program's own he
   links          the owner's links to a live page; withdraw one (--withdraw ID)
   db             read and write the database behind a page (get, list, query, batch, set)
   data           replace or read a named data set behind a page (set, get)
-  ask            put a question on a page             (artifacts-decide ask)
-  wait           wait for an answer                   (artifacts-decide wait)
   {decide_rest}
   admin          keys, scopes, renames, backups       (artifacts-admin)
   republish      republish a seat's pages             (artifacts-republish)
@@ -93,7 +101,9 @@ The old `artifacts-*` commands keep working.
 
 
 def _help() -> str:
-    rest = [v for v in DECIDE_VERBS if v not in ("ask", "wait")]
+    # The everyday ones have a line of their own: named only in the list below, an agent that
+    # had to deal with comments or find its page guessed at verbs instead.
+    rest = [v for v in DECIDE_VERBS if f"\n  {v} " not in _HELP]
     lines = ", ".join(rest)
     # Plug-in verbs, when any is installed; with none the section is empty and the text is
     # exactly what it was before plug-ins.
@@ -103,9 +113,7 @@ def _help() -> str:
         if extra
         else ""
     )
-    return _HELP.format(
-        decide_rest=f"also (artifacts-decide): {lines}", plugin_section=section
-    )
+    return _HELP.format(decide_rest=f"also: {lines}", plugin_section=section)
 
 
 # The global flags of `artifacts-decide` that take a value; they may come before the verb.

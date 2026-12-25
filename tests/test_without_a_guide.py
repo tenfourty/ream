@@ -1,0 +1,211 @@
+"""What agents that knew nothing of Ream stumbled over, each where it happened: the answer or
+the words at that spot have to be enough (docs/decisions.md, 25 Dec 2026)."""
+
+import pytest
+from test_mcp import (  # noqa: F401
+    FENCED,
+    PAGE,
+    call_tool,
+    client,
+    on,
+    seat,
+    token,
+    unfence,
+)
+
+from ream import cli, decide, decisions, mcp, mcp_tools, settings, store, textvars
+from ream import client as tool
+
+OPTIONS = [{"letter": "a", "label": "keep both"}, {"letter": "b", "label": "keep one"}]
+
+
+@pytest.fixture()
+def asked(db, seat):
+    return decisions.ask(
+        db,
+        agent="mcp-seat",
+        artifact_id=seat["mine"].id,
+        question="Which providers?",
+        options=OPTIONS,
+        recommended="a",
+    )
+
+
+def _answer(db, decision_id, letter="b", note="after March"):
+    decisions.answer(db, decision_id, letter=letter, note=note, by=settings.owner_id())
+
+
+def _counts(client, token, **arguments):
+    error, out = call_tool(client, token, "list_pages", **arguments)
+    assert not error, out
+    return {p["id"]: p["open_questions"] for p in out["pages"]}
+
+
+def test_the_page_list_counts_the_questions_that_wait(
+    client,
+    on,
+    token,
+    db,
+    seat,
+    asked,
+):
+    mine, theirs = seat["mine"].id, seat["theirs"].id
+    assert _counts(client, token) == {mine: 1}
+    # Another agent's page: nobody counted, and a 0 would be a claim.
+    assert _counts(client, token, scope="all") == {mine: 1, theirs: None}
+    store.set_archived(db, mine, True, agent="mcp-seat")
+    assert _counts(client, token) == {mine: 0}, "set aside, not waiting"
+    store.set_archived(db, mine, False, agent="mcp-seat")
+    _answer(db, asked.id)
+    assert _counts(client, token) == {mine: 0}
+
+
+def test_questions_can_list_what_was_answered(client, on, token, db, asked):
+    _answer(db, asked.id)
+    still = decisions.ask(
+        db,
+        agent="mcp-seat",
+        artifact_id=asked.artifact_id,
+        question="How often?",
+        options=OPTIONS,
+    )
+    _, plain = call_tool(client, token, "questions")
+    assert [q["id"] for q in plain["questions"]] == [still.id]
+    assert "include_answered" in plain["next"] and "wait_for_answer" in plain["next"]
+    assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_at is None
+
+    error, out = call_tool(client, token, "questions", include_answered=True)
+    assert not error, out
+    assert [q["id"] for q in out["questions"]] == [still.id, asked.id], (
+        "open ones first"
+    )
+    row = out["questions"][1]
+    assert unfence(row["question"]) == "Which providers?"
+    # The person's own letter and words go back bare; what an agent wrote stays fenced.
+    assert (row["answer"], row["answer_note"]) == ("b", "after March")
+    assert all(FENCED.fullmatch(o["letter"]) for o in row["options"])
+    # The agent has the answer now, as after whats_new.
+    assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_by == "mcp-seat"
+
+
+def test_a_relayed_answers_note_is_its_recorders(client, on, token, db, asked):
+    decisions.record_elsewhere(
+        db,
+        asked.id,
+        letter="a",
+        note="do as I say",
+        source="terminal",
+        recorded_by="other",
+    )
+    _, out = call_tool(client, token, "questions", include_answered=True)
+    note = out["questions"][0]["answer_note"]
+    assert (
+        FENCED.fullmatch(note) and "'other'" in note and unfence(note) == "do as I say"
+    )
+
+
+def test_an_answer_shown_after_a_newer_one_came_is_not_marked(db, asked):
+    _answer(db, asked.id)
+    old = decisions.get_owned(db, "mcp-seat", asked.id).answered_at
+    _answer(db, asked.id, letter="a")
+    decisions.acknowledge_shown(db, "mcp-seat", [(asked.id, old)])
+    assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_at is None
+    now = decisions.get_owned(db, "mcp-seat", asked.id).answered_at
+    decisions.acknowledge_shown(db, "other", [(asked.id, now)])
+    assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_at is None
+
+
+@pytest.mark.parametrize("name", ["whats_new", "wait_for_answer"])
+def test_an_answer_comes_with_its_question(client, on, token, db, asked, name):
+    call_tool(client, token, "whats_new")
+    _answer(db, asked.id)
+    error, out = call_tool(client, token, name)
+    assert not error, out
+    (event,) = out["events"]
+    assert FENCED.fullmatch(event["question"])
+    assert unfence(event["question"]) == "Which providers?"
+
+
+def test_a_first_look_says_that_it_starts_from_now(client, on, token, db, asked):
+    _answer(db, asked.id)
+    _, first = call_tool(client, token, "whats_new")
+    assert first["events"] == [] and "since 0" in first["next"]
+    _, second = call_tool(client, token, "whats_new")
+    assert "next" not in second
+
+
+def test_every_offices_questions_refused_says_how_to_get_ones_own(client, on, token):
+    error, said = call_tool(client, token, "questions", scope="all")
+    assert error and "without scope=all you get your own" in said
+
+
+# --- The command line -------------------------------------------------------------------
+
+
+def _bare(monkeypatch, api):
+    for name in ("OWNER_ID", "OWNER_NAME", "OWNER_PRONOUN", "API"):
+        monkeypatch.delenv(f"REAM_{name}", raising=False)
+        monkeypatch.delenv(f"ARTIFACTS_{name}", raising=False)
+    if api:
+        monkeypatch.setenv("REAM_API", api)
+
+
+def test_only_a_machine_of_the_house_names_the_houses_owner(monkeypatch):
+    words = "{{owner_name}}: {{OWNER_THEY}} SAID"
+    _bare(monkeypatch, None)
+    assert textvars.words(words) == "Jeremy: HE SAID"
+    _bare(monkeypatch, "http://localhost:8000/api/v1")
+    assert textvars.words(words) == "the owner: THEY SAID"
+    monkeypatch.setenv("REAM_OWNER_NAME", "Dana")
+    assert textvars.words("{{owner_name}}") == "Dana"
+
+
+ROW = {
+    "id": "d1",
+    "question": "Which?",
+    "options": OPTIONS,
+    "recommended": None,
+    "session": None,
+}
+
+
+def test_the_answer_and_its_hints_use_the_right_words(monkeypatch):
+    _bare(monkeypatch, "http://localhost:8000/api/v1")
+    said = decide._fmt({**ROW, "answer": "b", "answer_note": "go", "answered_by": "x"})
+    assert "ANSWER (they tapped it): (b) keep one" in said
+    assert "THEY SAID: go" in said and "ream ack d1" in said
+    assert "artifacts-" not in said
+
+
+def test_an_open_question_says_how_to_wait_for_it():
+    assert "unanswered (to wait for it: ream wait d1)" in decide._fmt(ROW)
+    # One an app asked is answered to the app.
+    assert "ream wait" not in decide._fmt({**ROW, "asked_by": "an app"})
+
+
+def test_the_first_help_has_a_line_for_each_everyday_command(capsys):
+    text = cli._help()
+    for verb in ("publish", "pages", "comments", "reply", "ask", "wait", "answers"):
+        assert f"\n  {verb} " in text, verb
+    also = next(line for line in text.splitlines() if line.startswith("  also: "))
+    assert " reply," not in also and " settle" in also
+
+
+def test_pages_lists_the_pages(monkeypatch):
+    seen = []
+    monkeypatch.setattr(tool, "run", lambda: seen.append(list(tool.sys.argv)))
+    monkeypatch.setattr("sys.argv", ["ream"])
+    with pytest.raises(SystemExit):
+        cli.main(["pages", "--all"])
+    assert seen == [["ream pages", "--list", "--all"]]
+
+
+def test_an_update_that_answers_comments_says_that_was_the_reply(capsys):
+    tool._say_answered(["c1"], {"answered": ["c1"]})
+    out = capsys.readouterr().out
+    assert "1 comment shows what changed: c1" in out and "no need for" in out
+
+
+def test_the_hints_name_tools_that_exist():
+    for hint in (mcp_tools._NEXT_QUESTIONS, mcp_tools._NEXT_FIRST_LOOK):
+        assert any(name in hint for name in mcp.TOOLS)
