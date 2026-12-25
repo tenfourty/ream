@@ -180,12 +180,21 @@ def _agent_name(value: str, obj: dict) -> bool:
     return obj.get("home") != "partner" and re.fullmatch(_AGENT_NAME, value) is not None
 
 
-def _agent_read(value: str, _obj: dict) -> bool:
-    """`agent_read` is one of Ream's two fixed sentences about who can read a page (the owner's
-    name in the closed one is a setting, read now)."""
+def _agent_read(value: str, obj: dict) -> bool:
+    """`agent_read` is one of Ream's own sentences about who can read a page: the owner's name in
+    it is a setting, read now, and the readers it names are the `readers` beside it, each an
+    agent's name."""
+    names = obj.get("readers")
+    if not (
+        isinstance(names, list)
+        and all(isinstance(n, str) and _agent_name(n, obj) for n in names)
+    ):
+        names = []
     return value in (
         textvars.agent_read_words(True),
         textvars.agent_read_words(False),
+        textvars.agent_read_words(False, readers=None),
+        textvars.agent_read_words(False, readers=names),
     )
 
 

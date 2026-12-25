@@ -43,7 +43,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -281,13 +281,30 @@ def words(text: str) -> str:
 
 _AGENTS_CAN_READ = "other agents can read this page"
 _AGENTS_CANNOT_READ = "only {{owner_name}} and you can read this page"
+_READERS_CAN_READ = "only {{owner_name}}, you and its readers (%s) can read this page"
+_WRITER_CANNOT_TELL = (
+    "only {{owner_name}}, its agent and any readers it names can read this page"
+)
 
 
-def agent_read_words(can_read: bool, *, client: bool = False) -> str:
-    """Whether other agents can read a page, in the words every publish and update answers with
+def agent_read_words(
+    can_read: bool, *, readers: Sequence[str] | None = (), client: bool = False
+) -> str:
+    """Who can read a page, in the words every publish and update answers with
     (12 Nov 2026: a page is open to agents by default, and a worker took "my seat" to mean
-    private). `client` for a command-line tool's own words, as `render`'s."""
-    return render(_AGENTS_CAN_READ if can_read else _AGENTS_CANNOT_READ, client=client)
+    private). `readers`: the agents a closed page names (an update never changes them, and a
+    publisher told "only he and you" took them for dropped); None when the caller may change the
+    page but not see who may read it (an app, on another agent's page). `client` for a
+    command-line tool's own words, as `render`'s."""
+    if can_read:
+        return render(_AGENTS_CAN_READ, client=client)
+    if readers is None:
+        return render(_WRITER_CANNOT_TELL, client=client)
+    if not readers:
+        return render(_AGENTS_CANNOT_READ, client=client)
+    # The names go in after rendering: they are names, never a template.
+    before, after = render(_READERS_CAN_READ, client=client).split("%s")
+    return before + ", ".join(readers) + after
 
 
 def names_in(text: str) -> set[str]:

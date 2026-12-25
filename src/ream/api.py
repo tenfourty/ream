@@ -1124,13 +1124,17 @@ _COMMENTS_REQUIRED = {
 }
 
 
-def _saying_who_reads(result: dict) -> dict:
-    """`result` plus `agent_read`: whether other agents can read the page, in plain words, beside
-    the `agents_can_read` flag. Every publish and update says it (12 Nov 2026), because a page is
-    open to agents by default and a publisher cannot see that from the outside."""
+def _saying_who_reads(db: Database, agent: str, result: dict) -> dict:
+    """`result` plus `agent_read`: who can read the page, in plain words, beside the
+    `agents_can_read` flag. Every publish and update says it (12 Nov 2026), because a page is
+    open to agents by default and a publisher cannot see that from the outside. A closed page
+    that names readers says their names, and `readers` lists them, to its own agent only."""
+    can_read = bool(result["agents_can_read"])
+    names = [] if can_read else store.list_readers(db, result["id"], agent=agent)
     return {
         **result,
-        "agent_read": textvars.agent_read_words(bool(result["agents_can_read"])),
+        **({"readers": names} if names else {}),
+        "agent_read": textvars.agent_read_words(can_read, readers=names),
     }
 
 
@@ -1194,6 +1198,8 @@ def publish_page(
         thumbs.render_in_background(db, published.id, published.version, body)
         partchanges.in_background(db, published.id, published.version)
         return _saying_who_reads(
+            db,
+            agent,
             {
                 **published.__dict__,
                 "comments": payload.comments,
@@ -1206,7 +1212,7 @@ def publish_page(
                     else {}
                 ),
                 **_echo_db(db, published.id, payload),
-            }
+            },
         )
     except dbrules.RulesError as exc:
         raise _bad_db_rules(exc) from exc
@@ -1306,11 +1312,13 @@ def update_page(
             thumbs.render_in_background(db, published.id, published.version, body)
             partchanges.in_background(db, published.id, published.version)
         return _saying_who_reads(
+            db,
+            agent,
             {
                 **published.__dict__,
                 "warnings": page_warnings(db, published.id, body),
                 **_echo_db(db, published.id, payload),
-            }
+            },
         )
     except dbrules.RulesError as exc:
         raise _bad_db_rules(exc) from exc
@@ -1393,10 +1401,12 @@ def restore_version_page(
             thumbs.render_in_background(db, published.id, published.version, body)
             partchanges.in_background(db, published.id, published.version)
         return _saying_who_reads(
+            db,
+            agent,
             {
                 **published.__dict__,
                 "warnings": page_warnings(db, published.id, body),
-            }
+            },
         )
     except store.RestoreLive as exc:
         raise HTTPException(
@@ -1493,7 +1503,9 @@ def update_page_edits(
         thumbs.render_in_background(db, published.id, published.version, body)
         partchanges.in_background(db, published.id, published.version)
     return _saying_who_reads(
-        {**published.__dict__, "warnings": page_warnings(db, published.id, body)}
+        db,
+        agent,
+        {**published.__dict__, "warnings": page_warnings(db, published.id, body)},
     )
 
 
@@ -1532,6 +1544,8 @@ def update_page_section(
         thumbs.render_in_background(db, published.id, published.version, result.body)
         partchanges.in_background(db, published.id, published.version)
     return _saying_who_reads(
+        db,
+        agent,
         {
             # The page's id, so a reader (and the MCP fence) knows which page page_url is.
             "id": published.id,
@@ -1545,7 +1559,7 @@ def update_page_section(
             "bytes": published.bytes,
             "agents_can_read": published.agents_can_read,
             "warnings": page_warnings(db, published.id, result.body),
-        }
+        },
     )
 
 
@@ -1679,7 +1693,7 @@ def duplicate_page(db: Database, agent: str, artifact_id: str) -> dict:
         raise HTTPException(404, "no such page") from exc
     thumbs.render_in_background(db, published.id, published.version, body)
     partchanges.in_background(db, published.id, published.version)
-    return _saying_who_reads(published.__dict__)
+    return _saying_who_reads(db, agent, published.__dict__)
 
 
 def rename_page(db: Database, agent: str, artifact_id: str, title: str) -> dict:

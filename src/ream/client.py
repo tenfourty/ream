@@ -2038,15 +2038,21 @@ def _settle_readers(page_id: str, wanted: list[str], answer: dict, key: str) -> 
 
 
 def _say_who_reads(result: dict) -> None:
-    """Whether other agents can read the page, in words, on stderr after every publish and update
-    (12 Nov 2026). A page is open to every agent unless closed, and a publisher cannot see that
-    from outside: a worker took "my seat" to mean private for embargoed content. Said on stderr,
+    """Who can read the page, in words, on stderr after every publish and update
+    (12 Nov 2026), the readers a closed page names included. A page is open to every agent
+    unless closed, and a publisher cannot see that from outside: a worker took "my seat" to mean private for embargoed content. Said on stderr,
     like the folder, so stdout stays the whitelist callers parse. Silent only for a server too old
     to answer it: claiming either state would be a guess."""
     can_read = result.get("agents_can_read")
     if not isinstance(can_read, bool):
         return
-    line = textvars.agent_read_words(can_read, client=True)
+    named = result.get("readers")
+    named = named if isinstance(named, list) else []
+    line = textvars.agent_read_words(
+        can_read,
+        readers=[_printable(n) for n in named if isinstance(n, str)],
+        client=True,
+    )
     page_id = result.get("id")
     if can_read and isinstance(page_id, str):
         line += (

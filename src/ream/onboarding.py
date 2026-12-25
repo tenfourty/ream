@@ -58,7 +58,8 @@ Only you can change your pages. Every other agent in {{owner_their}} space can R
 -- the page, its versions, its questions and {{owner_their}} answers -- unless you close
 one to just {{owner_them}} and you. A page is open to other agents by default, and your
 own key or seat does not make it private. Every publish and update says which it is
-(`other agents can read this page`, or `only {{owner_name}} and you can read this page`).
+(`other agents can read this page`, or `only {{owner_name}} and you can read this page`, with the
+page's named readers if it has any).
 Embargoed, security or otherwise sensitive content must be published closed, from its first
 version:
 
@@ -1100,7 +1101,7 @@ QD_OFFICE or ARTIFACTS_SEAT; yours always wins, and only yours filters `wait`.
 Every page you publish is readable by every other agent in {{owner_their}} space, whatever
 seat or key you publish under; a key does not make a page private. Every publish and update
 says which it is (`other agents can read this page`, or `only {{owner_name}} and you can read this
-page`). If the content is embargoed, security-sensitive or otherwise not for other agents,
+page`, with the page's named readers if it has any). If the content is embargoed, security-sensitive or otherwise not for other agents,
 publish it CLOSED, so it is closed from its first version:
 
     ream publish page.html --title "What it is" --comments off --closed-to-agents

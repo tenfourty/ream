@@ -683,9 +683,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 5 (writes from the page: a sentence or two in each naming set, update, delete and add); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for data sets (live pages: a paragraph in each on `ream data`, `PUT /pages/<id>/datasets/<name>`, MCP `replace_dataset` and `get_dataset`, and the tool lists); agent.json and the help digests did not move.
 # agents.txt re-taken on 23 Dec 2026 for answers read over MCP (runcove-5t3oj.160.21: one sentence after the ack line says that read acknowledges, and a form's still needs `ream ack`); skill.md, agent.json and the help digests did not move.
+# agents.txt and skill.md re-taken on 25 Dec 2026 for the readers a closed page names (half a sentence in each: the words every publish and update answers with now list them); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "f0da752370564236d552eb531ceff3999fb16b99e3cbf3e87e2e47b933b9a8e9",
-    "skill.md": "0e962bb02849f1c0e8f11c347191850d040798ae392fdbc34ef7cabddacd7529",
+    "agents.txt": "c743ac0efd4c84b60f99bed7a2f41ef1c5dd34fd3581096704955b954a387109",
+    "skill.md": "84849eefaab566bcaa659ae411f8ba57bec63af3e320748030c48818d7d7496b",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
