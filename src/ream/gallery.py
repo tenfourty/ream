@@ -6411,6 +6411,7 @@ def _answer_form(
     hidden: str = "",
     remark_alone: bool = False,
     noted: str = "",
+    typed: dict | None = None,
 ) -> str:
     """The one form every question is answered with: mark an option, add a remark, Send.
 
@@ -6420,9 +6421,20 @@ def _answer_form(
     question stays open. `draft` names the unsent choice `_ASKS_JS` keeps in this browser: the
     person, the question and, for a review, its round. `noted` is the remark the server holds:
     a draft that was sent is dropped only when it is that one, so a failed save loses nothing.
+    `typed` is an answer that did not count ({"answer", "text"}): marked and written again,
+    and not sent.
     """
     state = "" if remark_alone else "required"
-    rows = "".join(_option(o, recommended, chosen, state) for o in options)
+    typed = typed or {}
+    rows = "".join(
+        _option(
+            o,
+            recommended,
+            chosen,
+            f"{state}{' checked' if o['letter'] == typed.get('answer') else ''}".strip(),
+        )
+        for o in options
+    )
     said = "" if chosen else "Nothing is sent until you press Send."
     return (
         f'<form class="choose" method="post" action="{escape(action)}"'
@@ -6432,7 +6444,7 @@ def _answer_form(
         f'<div class="opts" role="radiogroup" aria-label="{escape(question)}">'
         f"{rows}</div>"
         '<div class="sendrow"><textarea name="note" rows="1" placeholder="Remark (optional)"'
-        ' aria-label="Remark (optional)"></textarea>'
+        f' aria-label="Remark (optional)">{escape(typed.get("text") or "")}</textarea>'
         '<button type="submit" class="send">Send</button></div>'
         f'<p class="unsent" role="status">{said}</p></form>'
     )
@@ -6535,6 +6547,10 @@ def _slack_head(copy, label: str = "Question") -> str:
     )
 
 
+# Never "you may not": the hub does not say why, and it may only have been too late.
+_NOT_COUNTED = "This answer did not count. What you chose and wrote is still here."
+
+
 def _render_slack_question(copy, now: datetime, person: str = "") -> str:
     meta = " &middot; ".join(_question_meta(copy, now))
     ctx = f'<p class="qctx">{escape(copy.context)}</p>' if copy.context else ""
@@ -6545,7 +6561,10 @@ def _render_slack_question(copy, now: datetime, person: str = "") -> str:
         draft=f"{person}:pq:{copy.qid}",
         recommended=copy.recommended,
         hidden='<input type="hidden" name="next" value="inbox">',
+        typed=(back := hubpage.not_counted(copy)),
     )
+    if back:
+        ctx += f'<p class="qsent">{_NOT_COUNTED}</p>'
     return (
         f'<li class="ask" id="i-{escape(copy.id)}">{_slack_head(copy)}'
         f'<p class="q">{escape(copy.title)}</p>{ctx}'
@@ -6630,6 +6649,8 @@ def _hub_said(copy, copies: list, now: datetime) -> str:
                 f"confirmed it yet. If it stays like this, answer in {_hub_thread(copy)}."
             )
         return f"Sent. The question in {partner_} closes in a moment.{change}"
+    if hubpage.not_counted(copy):
+        return f"{_NOT_COUNTED} The question is also in {_hub_thread(copy)}."
     if copy.remarks:
         return "Your remark is with the agent. The question is still open."
     return (
@@ -6690,11 +6711,14 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
     if c.state == "withdrawn":
         return "ask off", said
     to = f'<input type="hidden" name="page" value="{escape(page_id)}">'
+    back = hubpage.not_counted(c)
     talk = "".join(
         '<li class="cmt human"><span class="cwho">You</span>'
-        f'<span class="cwhen">{escape(_when(str(r.get("at") or "")))}</span>'
-        f"<p>{escape(r['text'])}</p></li>"
+        f'<span class="cwhen">{escape(_when(str(r.get("at") or "")))}'
+        f"{', with an answer that did not count' if r.get('counted') is False else ''}"
+        f"</span><p>{escape(r['text'])}</p></li>"
         for r in c.remarks
+        if r["text"].strip() and r is not back
     )
     if talk:
         talk = f'<div class="nthread"><ul class="bubbles">{talk}</ul></div>'
@@ -6722,6 +6746,7 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         recommended=c.recommended,
         remark_alone=True,
         hidden=to,
+        typed=back,
     )
     return "ask", f"{ctx}{said}{talk}{form}"
 

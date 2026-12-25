@@ -3,6 +3,7 @@ for whom, what an answer or a remark there sends, and what the card says of it a
 
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,7 +22,7 @@ from test_partner_inbound import (  # noqa: F401 -- fixtures and senders
 from test_partner_inbound import app as hub_app  # noqa: F401 -- fixture
 from test_plugin_read_side import copy, plugin, world  # noqa: F401 -- fixtures
 
-from ream import decisions, hubpage, keys, partner, readside, settings, store
+from ream import decisions, gallery, hubpage, keys, partner, readside, settings, store
 
 BODY = (
     "<!doctype html><title>Backups</title><h1>Off-site backups</h1><p id=key>The key</p>"
@@ -447,6 +448,45 @@ def test_a_plugin_may_hold_the_questions(world, db, paper):
     assert hubpage.questions(db, paper.id, "other") == []
     readside.remark_here(db, "x1", text="hm", person_id="jeremy")
     assert said == [("x1", "hm", "jeremy")]
+
+
+def test_an_answer_that_did_not_count_is_back_in_the_form(world, paper):
+    """The hub said no at once. The page says so and nothing of why; the choice and the words
+    are in the form again; and what the hub then says of the question takes its place."""
+
+    def card(**kw):
+        c = copy("qd:x1", page_id=paper.id, place="key", asking_office="warpgate", **kw)
+        ((_, text),) = gallery._hub_cards([c], paper.id, datetime.now(UTC), "jeremy")
+        return c, text
+
+    said = [
+        {"text": "first <b>", "at": "2026-12-25T09:00:00+00:00", "answer": None},
+        {"text": "why <i>", "at": "2026-12-25T09:01:00+00:00", "answer": "b"},
+    ]
+    said[1]["counted"] = False
+    c, text = card(remarks=tuple(said))
+    assert "This answer did not count." in text and "may not" not in text
+    assert 'value="b" checked>' in text and text.count(" checked") == 1
+    assert ">why &lt;i&gt;</textarea>" in text and text.count("why &lt;i&gt;") == 1
+    assert "first &lt;b&gt;" in text, "what was said before stays above"
+    assert "your answer" not in text and "data-done" not in text
+    assert hubpage.state_of(c).endswith(" back"), "an open tab hears of it"
+    inbox_ = gallery._render_slack_question(c, datetime.now(UTC), "jeremy")
+    assert (
+        "This answer did not count." in inbox_
+        and 'value="b" required checked' in inbox_
+    )
+
+    # A remark after it, and it is a question like any other with a remark.
+    _, text = card(remarks=(*said, {"text": "ok", "at": "", "answer": None}))
+    assert "This answer did not count." not in text and " checked" not in text
+    assert "with an answer that did not count" in text
+    # The hub tells how it really stands: answered by somebody else, or withdrawn.
+    _, text = card(remarks=tuple(said), state="answered", answer="a", answered_by="Ada")
+    assert "Ada answered in" in text and "This answer did not count." not in text
+    assert "with an answer that did not count" in text, "the words are not lost"
+    _, text = card(remarks=tuple(said), state="withdrawn", reason="Not needed.")
+    assert "Withdrawn by the agent" in text and "did not count" not in text
 
 
 def test_the_columns_travel_with_a_handover(db, hub, paper):

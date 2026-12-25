@@ -2652,3 +2652,8 @@ the way to ask, not sent on quietly, because the hub wants things Ream's own for
 would be refused is worse than none, so without a session it is not there.
 
 **Not chosen:** showing it in the page's own frame. A page's script could then read the question or press the answer.
+
+**When the hub says at once that an answer did not count** (`applied: false` in its reply): the card says so, never why, and
+the choice and the remark are back in the form. It may only have come too late, so nothing is claimed of the question until
+the hub's own event says how it stands. No such field means not known, and the card goes on waiting. Only a plug-in that
+holds the bridge reads the reply; core's own sender does not, and there the card says after a while that nothing was confirmed.

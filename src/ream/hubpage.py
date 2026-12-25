@@ -155,8 +155,19 @@ def late(copy: readside.Copy, now: datetime) -> bool:
     return now - (sent if sent.tzinfo else sent.replace(tzinfo=UTC)) > CONFIRMED_WITHIN
 
 
+def not_counted(copy: readside.Copy) -> dict | None:
+    """The answer given here that the hub said did not count, while the question is still one
+    to answer as far as is known here: {"answer", "text"}, what to put back into the form.
+    None once anything else was said, or the hub told how the question stands."""
+    if copy.state != "open" or copy.pending_answer or not copy.remarks:
+        return None
+    last = copy.remarks[-1]
+    return last if last.get("counted") is False else None
+
+
 def state_of(copy: readside.Copy) -> str:
     return (
         f"{copy.source} {copy.version} {copy.state} {copy.pending_answer or ''}"
         f" {len(copy.remarks)}{' late' if late(copy, datetime.now(UTC)) else ''}"
+        f"{' back' if not_counted(copy) else ''}"
     )

@@ -69,7 +69,8 @@ class Copy:
     created_at: datetime
     # Since API 1.6; a plug-in that builds a Copy without them shows its question in the inbox
     # only. The page and place it names, what the person wrote under it ({"text", "at",
-    # "answer"}), where the home says it was answered, why it was withdrawn, its last change.
+    # "answer"}; with "counted": False for an answer the home said did not count, its words
+    # possibly empty), where the home says it was answered, why it was withdrawn, its last change.
     page_id: str | None = None
     place: str | None = None
     remarks: tuple = ()
