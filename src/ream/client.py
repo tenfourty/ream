@@ -1547,6 +1547,13 @@ def _matches(artifact_id: str, file_path: str | None, key: str) -> int:
         raise UsageError(
             "--matches needs a FILE: artifacts-publish --matches ID page.html"
         )
+    if not Path(file_path).is_file():
+        if Path(artifact_id).is_file():
+            raise UsageError(
+                "--matches takes the page's id first, then the file: "
+                f"{prog_name('artifacts-publish')} --matches {file_path} {artifact_id}"
+            )
+        raise UsageError(f"no such file: {file_path}")
     if _is_markdown(file_path):
         # Rendered under the page's own name, which may not be its # heading:
         # otherwise a page published with --title always "differs".
@@ -2038,15 +2045,21 @@ def _settle_readers(page_id: str, wanted: list[str], answer: dict, key: str) -> 
 
 
 def _say_who_reads(result: dict) -> None:
-    """Whether other agents can read the page, in words, on stderr after every publish and update
-    (12 Nov 2026). A page is open to every agent unless closed, and a publisher cannot see that
-    from outside: a worker took "my seat" to mean private for embargoed content. Said on stderr,
+    """Who can read the page, in words, on stderr after every publish and update
+    (12 Nov 2026), the readers a closed page names included. A page is open to every agent
+    unless closed, and a publisher cannot see that from outside: a worker took "my seat" to mean private for embargoed content. Said on stderr,
     like the folder, so stdout stays the whitelist callers parse. Silent only for a server too old
     to answer it: claiming either state would be a guess."""
     can_read = result.get("agents_can_read")
     if not isinstance(can_read, bool):
         return
-    line = textvars.agent_read_words(can_read, client=True)
+    named = result.get("readers")
+    named = named if isinstance(named, list) else []
+    line = textvars.agent_read_words(
+        can_read,
+        readers=[_printable(n) for n in named if isinstance(n, str)],
+        client=True,
+    )
     page_id = result.get("id")
     if can_read and isinstance(page_id, str):
         line += (
@@ -2075,6 +2088,22 @@ def _print_shelf(result: dict) -> None:
                 if field in result
             }
         )
+    )
+
+
+def _say_readers_cleared(result: dict) -> None:
+    """Opening a page to every agent clears the readers it named, for good: their names, and the
+    way back, on stderr. Silent when it named none, and for a server too old to say."""
+    cleared = result.get("readers_cleared")
+    if not isinstance(cleared, list) or not cleared:
+        return
+    names = [_printable(n) for n in cleared if isinstance(n, str)]
+    print(
+        f"every agent can read this page now, and that cleared its named readers"
+        f" ({', '.join(names)}). To close it again for them only:"
+        f" ream readers {_printable(str(result.get('id')))}"
+        f" --set {','.join(names)}",
+        file=sys.stderr,
     )
 
 
@@ -2453,7 +2482,8 @@ def build_parser() -> argparse.ArgumentParser:
     shelf.add_argument(
         "--open-to-agents",
         metavar="ID",
-        help="let every agent in {{owner_their}} space read it again",
+        help="let every agent in {{owner_their}} space read it again; clears the readers"
+        " it names (`ream readers`)",
     )
     shelf.add_argument(
         "--versions",
@@ -2861,7 +2891,9 @@ def main(argv: list[str] | None = None) -> int:
         for flag, route, payload in _SHELF_ACTIONS:
             artifact_id = getattr(args, flag)
             if artifact_id:
-                _print_shelf(_shelf(route, artifact_id, key, payload))
+                done = _shelf(route, artifact_id, key, payload)
+                _print_shelf(done)
+                _say_readers_cleared(done)
                 return 0
         # The bin, which the gallery has always had and agents did not
         # (homelab-ij8.93): two seats hand-rolled a DELETE with their key.

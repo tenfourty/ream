@@ -2568,6 +2568,12 @@ def build_parser() -> argparse.ArgumentParser:
         " whether a republish left the spot current, edited (with a `now:` line"
         " for what stands there) or OUTDATED",
     )
+    threads.add_argument(
+        "artifact",
+        nargs="?",
+        metavar="ARTIFACT-ID",
+        help="only this page (the same as --page)",
+    )
     threads.add_argument("--page", metavar="ARTIFACT-ID", help="only this page")
     threads.add_argument(
         "--outdated",
@@ -2955,6 +2961,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"released {args.review}: {args.reason}")
             return 0
         if args.cmd == "comments":
+            if args.artifact and args.page and args.artifact != args.page:
+                raise UsageError("comments lists one page: name it once")
+            args.page = args.page or args.artifact
             found = _open_threads(
                 key, base, args.page, _office_of(declared_session(args.session))
             )

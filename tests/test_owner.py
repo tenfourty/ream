@@ -683,9 +683,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 21 Dec 2026 for live pages slice 3 step 5 (writes from the page: a sentence or two in each naming set, update, delete and add); agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 21 Dec 2026 for data sets (live pages: a paragraph in each on `ream data`, `PUT /pages/<id>/datasets/<name>`, MCP `replace_dataset` and `get_dataset`, and the tool lists); agent.json and the help digests did not move.
 # agents.txt re-taken on 23 Dec 2026 for answers read over MCP (runcove-5t3oj.160.21: one sentence after the ack line says that read acknowledges, and a form's still needs `ream ack`); skill.md, agent.json and the help digests did not move.
+# agents.txt and skill.md re-taken on 25 Dec 2026 for the readers a closed page names (half a sentence in each: the words every publish and update answers with now list them); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "f0da752370564236d552eb531ceff3999fb16b99e3cbf3e87e2e47b933b9a8e9",
-    "skill.md": "0e962bb02849f1c0e8f11c347191850d040798ae392fdbc34ef7cabddacd7529",
+    "agents.txt": "d409f0f9ec5dfea6dcddfbf9028c99a29377daa22de8edafeb25a99a81aa9f9c",
+    "skill.md": "84849eefaab566bcaa659ae411f8ba57bec63af3e320748030c48818d7d7496b",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -729,8 +730,8 @@ FOOTER = "<footer>Published from BABA through the homelab artifacts service.</fo
 NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these never move
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
-    "artifacts-publish": "4aef49c41175d054a7ed3ee0d4f983c62c0a5ab03b07d81036058b2fdbdc2b2e",
-    "artifacts-decide": "a7a939eab0034a5c65c5898227b143ee438c3d2a2b8cffe41782a2a53fb9c6ae",
+    "artifacts-publish": "b35542edb6461c82d8dbd45678ee4a9e415786cea24217ff96f5864476903bf9",
+    "artifacts-decide": "441b1ecba7765fdddb381419d8272393c0d7d9faa15484b929d384922b97f2d3",
 }
 
 
