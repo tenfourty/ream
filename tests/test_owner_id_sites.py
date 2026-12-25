@@ -34,7 +34,7 @@ KINDS = {REQUEST, PAGE_OWNER, SEED}
 # wrote (an author or actor field compared with the owner, `mcp.comment_image_label`,
 # `mcp_tools._comment_writer`/`_event_writer`, `partner.answered_body`, `oidc.owner_login`,
 # `folders.his`) or record an answer that came in from outside as the owner's
-# (`partner_in.*`, `readside.answer_here`); none of them asks whose agent a page belongs to.
+# (`partner_in.*`, `readside._ask_plugins`); none of them asks whose agent a page belongs to.
 # (file, enclosing function) -> (kind, number of calls)
 SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("admin.py", "cmd_list_apps"): (SEED, 1),
@@ -73,7 +73,11 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("mcp_tools.py", "_question_writer"): (PAGE_OWNER, 1),
     ("partner_in.py", "_apply_artifacts"): (PAGE_OWNER, 1),
     ("partner_in.py", "answer_here"): (PAGE_OWNER, 3),
-    ("readside.py", "answer_here"): (PAGE_OWNER, 2),
+    # A remark from a page to the hub: the owner's, like an answer that goes there.
+    ("partner_in.py", "remark_here"): (PAGE_OWNER, 1),
+    ("partner.py", "remark_body"): (PAGE_OWNER, 1),
+    # An answer or a remark for a plug-in's question: who is it recorded for.
+    ("readside.py", "_ask_plugins"): (PAGE_OWNER, 1),
     ("gallery.py", "_bubble"): (REQUEST, 1),
     # Attribute reads, not calls.
     ("folders.py", "his"): (
