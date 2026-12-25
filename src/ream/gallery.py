@@ -3417,6 +3417,7 @@ function paint(fm){var s=fm.querySelector?fm.querySelector(".cpics"):null;if(!s)
     b.addEventListener("click",function(){var l=pics(fm),j=l.indexOf(p);if(j>=0)l.splice(j,1);say(fm,"");paint(fm)});
     w.appendChild(t);w.appendChild(b);s.appendChild(w)})}
 function add(fm,files){
+  if(fm.dataset&&fm.dataset.busy)return;
   var l=pics(fm),over=false,odd=false,big=false;
   Array.prototype.forEach.call(files||[],function(f){
     if(!f||String(f.type||"").indexOf("image/")!==0){odd=true;return}
@@ -3506,7 +3507,10 @@ if(document.addEventListener){
     var fm=formOf(e.target);if(!fm||!e.dataTransfer||!e.dataTransfer.files||!e.dataTransfer.files.length)return;
     e.preventDefault();add(fm,e.dataTransfer.files)})}
 function controls(fm){return fm.querySelectorAll?fm.querySelectorAll("button,input[type=submit]"):[]}
+// On its way the form takes nothing more: what is typed or attached then could not be told from
+// what is being sent, and would go with it.
 function setBusy(fm,on){fm.dataset.busy=on?"1":"";
+  var b=fm.querySelector?fm.querySelector("[name=body]"):null;if(b)b.readOnly=on;
   Array.prototype.forEach.call(controls(fm),function(c){c.disabled=on})}
 function drop(x){if(x&&x.parentNode&&x.parentNode.removeChild)x.parentNode.removeChild(x)}
 function place(fm,html,root){
@@ -3514,7 +3518,7 @@ function place(fm,html,root){
   var li=t.content&&t.content.firstElementChild;if(!li)throw new Error("no thread");
   var old=fm.closest?fm.closest("li.thread"):null,hx=fm.closest?fm.closest(".hovercard"):null;
   var hid2=null,hr2=null;
-  if(hx){hid2=hx.getAttribute("data-mark-id");hr2=hx===hc?hr:null;old=thread(hid2);hide();if(!old)throw new Error("gone")}
+  if(hx){hid2=hx.getAttribute("data-mark-id");hr2=hx===hc?hr:null;old=thread(hid2);if(hx===hc)hide();if(!old)throw new Error("gone")}
   if(old&&old.parentNode){old.parentNode.replaceChild(li,old);
     // A reply sent from the card: the card is drawn again from the thread as it now is.
     if(hr2&&hid2){show(hid2,hr2);var ni=hc&&hc.querySelector("[name=body]");if(ni&&!touch&&ni.focus)ni.focus()}
@@ -3543,6 +3547,19 @@ function fail(fm){setBusy(fm,false);
       if(a&&b)b.value=a.value;pf.submit();return}
     fm.hidden=true;document.body.appendChild(fm)}
   fm.submit()}
+// A send with pictures that did not work: the words and the pictures stay, and it says why. If
+// its card has been closed meanwhile they go where they can be found: a new comment's to
+// "Unfinished", a reply's to the panel's own copy of that thread.
+function refused(fm,why,plain){setBusy(fm,false);
+  var no="Not sent. "+(why?why+" ":"");
+  var hx=fm.closest?fm.closest(".hovercard"):null;
+  if(fm===wf&&bar.hidden){putBy();hint(no+"It is under Unfinished in the comments.",9000);return}
+  if(hx&&hx!==hc){var li=thread(hx.getAttribute("data-mark-id")),pf=li&&li.querySelector("form.creply"),
+      a=fm.querySelector("[name=body]"),b=pf&&pf.querySelector("[name=body]");
+    if(a&&b&&!pf.dataset.busy){b.value=(b.value.trim()?b.value+"\\n":"")+a.value;grow(b);
+      pics(fm).forEach(function(p){pics(pf).push(p)});paint(pf);
+      hint(no+"Your reply is in the comments.",9000);fm=pf}}
+  say(fm,why||plain)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;
   if(!fm||!/(^|\\s)(cnew|creply)(\\s|$)/.test(fm.className||"")||typeof fetch!=="function"||typeof FormData!=="function")return;
@@ -3575,10 +3592,12 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
       // Once the server has said 201 the comment IS saved: never post it again.
       if(saved){location.reload();return}
       if(ids.length){mine.forEach(function(p){p.id=null});
-        say(fm,(err&&err.say)||"The comment was not sent. Your pictures are still here.");setBusy(fm,false);return}
+        refused(fm,err&&err.say,"The comment was not sent. Your pictures are still here.");return}
       fail(fm)})}
   if(!mine.length){go([]);return}
-  upload(fm,mine).then(go,function(err){say(fm,(err&&err.message)||"The picture was not sent.");setBusy(fm,false)})});
+  upload(fm,mine).then(go,function(err){
+    // A TypeError is the connection's; its words are the browser's own, not for a reader.
+    refused(fm,err&&!(err instanceof TypeError)&&err.message,"The picture was not sent.")})});
 // DELETING YOUR OWN COMMENT: the Delete form in a bubble (the panel's, or the card's copy of
 // it) is posted with fetch, then the panel is refreshed like a settle; a toast offers Undo
 // for a few seconds (the server allows ten minutes). Any failure falls back to a plain submit.
@@ -3641,15 +3660,17 @@ wi.addEventListener("input",wsync);
 quick.addEventListener("click",function(e){
   var b=e.target&&e.target.closest?e.target.closest("button"):null;if(!b||!b.dataset.kind||!last)return;
   field("kind",b.dataset.kind);if(wf.requestSubmit)wf.requestSubmit();else wf.submit()});
-function hint(t){var h=document.querySelector(".cchordhint");
+function hint(t,ms){var h=document.querySelector(".cchordhint");
   if(!h){h=document.createElement("div");h.className="cchordhint";h.setAttribute("role","status")}
-  host().appendChild(h);h.textContent=t;h.hidden=false;clearTimeout(hint.t);hint.t=setTimeout(function(){h.hidden=true},3000)}
+  host().appendChild(h);h.textContent=t;h.hidden=false;clearTimeout(hint.t);hint.t=setTimeout(function(){h.hidden=true},ms||3000)}
+function onWay(){if(!wf.dataset||!wf.dataset.busy)return false;
+  if(bar.hidden)hint("Your last comment is still being sent.");return true}
 // UNFINISHED: words typed in a card that was closed are kept in this tab, listed at the top
 // of the panel, and pressing one opens its card again. Pictures only until a reload.
 var UK="ream.comments.unsent:"+K.slice(K.indexOf(":")+1),ds=[],dbox=null;
 try{ds=JSON.parse(window.sessionStorage.getItem(UK)||"[]");if(!Array.isArray(ds))ds=[]}catch(x){ds=[]}
 function drafted(){
-  try{window.sessionStorage.setItem(UK,JSON.stringify(ds.map(function(d){
+  try{window.sessionStorage.setItem(UK,JSON.stringify(ds.filter(function(d){return String(d.text||"").trim()}).map(function(d){
     return{quote:d.quote,anchor:d.anchor,rect:d.rect,edge:d.edge,el:d.el,name:d.name,text:d.text}})))}catch(x){}
   if(!P)return;
   if(!dbox){if(!ds.length)return;dbox=document.createElement("div");dbox.className="cdrafts";
@@ -3659,21 +3680,23 @@ function drafted(){
   ds.forEach(function(d){var b=document.createElement("button"),q=document.createElement("span");
     b.type="button";q.textContent=String(d.name||d.quote||"");b.appendChild(q);
     var t=document.createElement("b");t.textContent=String(d.text||"");b.appendChild(t);
-    b.addEventListener("click",function(){var i=ds.indexOf(d);if(i<0)return;ds.splice(i,1);drafted();
+    b.addEventListener("click",function(){var i=ds.indexOf(d);if(i<0||onWay())return;ds.splice(i,1);drafted();
       if((window.innerWidth||0)<896)panel(false);
       d.kept=1;if(rectOk(d.rect)&&!own()){var y=f.getBoundingClientRect().top+d.rect.top;
         if(y<56||y>(window.innerHeight||0)*.8)window.scrollTo({top:Math.max(0,y+window.scrollY-(window.innerHeight||0)*.28)})}
       card(d,true)});
     dbox.appendChild(b)})}
+function putBy(){
+  var p=pics(wf).slice();
+  if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;ds.push(last);drafted()}
+  wi.value="";clearPics(wf);last=null}
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.
 shutCard=function(){if(bar.hidden)return false;bar.hidden=true;tellCard();if(!hc)lift(null);
   if(wf.dataset&&wf.dataset.busy)return true;
-  var t=wi.value.trim(),p=pics(wf).slice();
-  if(last&&t){last.text=wi.value;last.p=p;ds.push(last);drafted()}
-  wi.value="";clearPics(wf);last=null;return true};
+  putBy();return true};
 function card(w,fo){
-  if(wf.dataset&&wf.dataset.busy)return;
+  if(onWay())return;
   shutCard();if(!busy())hide();last=w;held2=null;
   field("quote",w.quote);field("anchor",JSON.stringify(w.anchor));field("kind","comment");
   about.textContent=w.name||w.quote;bar.classList.toggle("wnamed",!!(w.el||w.kept));
@@ -3741,7 +3764,7 @@ window.addEventListener("message",function(e){
 // keyboard. The page can say this too, so at most four characters are taken, only into an
 // open card nobody has typed in, and nothing is sent; from then on the box has the keyboard.
 function typedKey(d){var k=d.key,w=last;
-  if(!w||!w.sel||bar.hidden||typeof k!=="string"||k.length!==1||k<"!"||(w.k=(w.k||0)+1)>4)return;
+  if(!w||!w.sel||bar.hidden||wi.readOnly||typeof k!=="string"||k.length!==1||k<"!"||(w.k=(w.k||0)+1)>4)return;
   if(w.at?Date.now()-w.at>400:wi.value||!fromPage())return;
   if(!w.at)w.at=Date.now();
   wi.value+=k;wi.placeholder="Comment";wsync();wi.focus({preventScroll:true})}
