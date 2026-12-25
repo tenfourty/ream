@@ -3620,6 +3620,7 @@ function show1(fm){var s=fm.querySelector?fm.querySelector(".cpics"):null;if(!s)
       t.setAttribute("role","img");t.setAttribute("aria-label",p.file.name||"Picture")}
     else{t=document.createElement("span");t.className="cpicname";t.textContent=p.file.name||"Picture"}
     var b=document.createElement("button");b.type="button";b.className="cpicx";
+    b.disabled=!!(fm.dataset&&fm.dataset.busy);
     b.setAttribute("aria-label","Remove picture");b.textContent="\u00d7";
     b.addEventListener("click",function(){var l=pics(fm),j=l.indexOf(p);if(j>=0)l.splice(j,1);say(fm,"");paint(fm)});
     w.appendChild(t);w.appendChild(b);s.appendChild(w)})}
@@ -3632,6 +3633,7 @@ function add(fm,files){
     if(f.size>MAXF){big=true;return}
     var p={file:f,bmp:null,id:null,ready:null};l.push(p);
     p.ready=decode(fm,p)});
+  var id=root(fm);if(id&&l.length)place0(id,reply(id));
   say(fm,big?"A picture over 25 MB is too large to attach (5 MB at most).":over?"Four pictures at most on one comment.":odd?"Only pictures can be attached.":"");paint(fm)}
 // The size a picture declares, read from its first megabyte (PNG, JPEG, WebP); null when
 // it cannot be told. A file is decoded only once this is known, and then at no more than
@@ -5346,12 +5348,13 @@ def _before_after(was: str, now: str) -> str:
     """The words that went and the words that came, marked in one line and escaped. Two
     passages that share little are shown whole, one after the other."""
     old, new = was.split()[:400], now.split()[:400]
-    # Comparing takes up to the square of the length, so only what differs is compared.
+    # Comparing takes up to the square of the length, so only what differs is compared, and
+    # a passage that only grew or only shrank needs no comparing.
     n = min(len(old), len(new))
     head = next((i for i in range(n) if old[i] != new[i]), n)
     tail = next((i for i in range(n - head) if old[-1 - i] != new[-1 - i]), n - head)
     left, right = old[head : len(old) - tail], new[head : len(new) - tail]
-    if max(len(left), len(right)) > 120:
+    if left and right and max(len(left), len(right)) > 120:
         return _whole(old, new)
     same = head + tail
     out = [escape(" ".join(old[:head]))] if head else []

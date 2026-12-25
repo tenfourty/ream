@@ -8,6 +8,7 @@ Needs the system's headless browser, as test_panel_browser.py does (same fixture
 import re
 
 import pytest
+from test_comment_images import png
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
     _frame_height_settled,
@@ -233,6 +234,60 @@ def test_a_picture_stays_with_its_words_when_the_card_closes(browser, served, db
         assert card.locator(".cpic").count() == 0 and row.locator(".cpic").count() == 0
         last = comments.list_for_artifact(db, ident, include_resolved=True)[-1]
         assert last.body == "see this" and len(last.images) == 1
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+PNG = {"name": "a.png", "mimeType": "image/png"}
+
+
+@pytest.mark.parametrize("where", ["list", "card"])
+def test_a_picture_without_words_keeps_its_passage(browser, served, db, where):
+    """Its thread goes away: the picture waits under Unfinished with the words it was about,
+    not in the box for the whole page."""
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        at = _row(pg, root) if where == "list" else _card_at(pg)
+        at.locator("input.cfile").set_input_files({**PNG, "buffer": png(20, 20)})
+        at.locator(".cpic").wait_for()
+        # A thread is gone once nothing in it is left.
+        old = _question(db, ident, root)
+        comments.delete(db, old.id, author_kind="agent", author="seat")
+        comments.delete(db, root.id, author_kind="human", author="jeremy")
+        pg.locator(".cchordhint", has_text="under Unfinished").wait_for(timeout=40000)
+        assert pg.locator("#comment-new .cpic").count() == 0
+        if where == "card":
+            pg.locator(".cbtn").click()
+        kept = pg.locator(".cdrafts button")
+        assert kept.count() == 1 and root.quote[:20] in kept.inner_text()
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_picture_on_its_way_cannot_be_taken_off(browser, served, db):
+    """Not from the row, nor from a card opened again meanwhile: it is sent all the same."""
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        held = _held(pg, ident)
+        card = _card_at(pg)
+        _with_picture(card, "see this")
+        _send(card)
+        _until(pg, lambda: held)
+        pg.keyboard.press("Escape")
+        assert _row(pg, root).locator(".cpicx").is_disabled()
+        pg.locator(".cbtn").click()
+        card = _card_at(pg)
+        assert card.locator(".cpicx").is_disabled()
+        held[0].abort()
+        card.locator(".cpics-say", has_text="Not sent.").wait_for(timeout=5000)
+        card.locator(".cpicx").click()  # not sent, so it can go again
+        assert card.locator(".cpic").count() == 0
         assert not errors, errors
     finally:
         ctx.close()

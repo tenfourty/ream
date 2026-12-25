@@ -729,6 +729,17 @@ def test_before_and_after_are_escaped_and_whole_when_little_is_shared():
     )
 
 
+def test_a_passage_that_only_grew_or_shrank_is_not_crossed_out():
+    short, more = "Where should the key live?", " ".join(["more"] * 150)
+    assert gallery._before_after(short, f"{short} {more}") == (
+        f"{short} <ins>{more}</ins>"
+    )
+    long, less = " ".join(["words"] * 200), " ".join(["less"] * 130)
+    assert gallery._before_after(f"{long} {less}", long) == f"{long} <del>{less}</del>"
+    # Both sides long and different: still not compared word by word.
+    assert gallery._before_after(more, long).startswith('<del class="all">')
+
+
 def test_an_outdated_element_pin_keeps_its_quote(db, page):
     _pin(db, page, _el(id="plans", tag="table"), "Plan Price Pro $12 a month")
     _republish(db, page, NO_TABLE)
