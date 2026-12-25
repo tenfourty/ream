@@ -332,6 +332,11 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
     const sent = r.calls[4][1].body.fields.filter((x) => x[0] === "image").map((x) => x[1]);
     ok(r.calls[4][0] === "/c/abc" && sent.join() === "img1,img2,img3,img4", "the comment names the staged ids in order in repeated image fields: " + sent);
     ok(r.f.submitted === 0 && r.btn.disabled === false, "no native submit, and the form is usable again"); }
+  // The server gives the same bytes the same id, and refuses a comment that names one twice.
+  { const r = rig((url) => Promise.resolve(url.endsWith("/image") ? { status: 201, json: async () => ({ image_id: "same" }) } : OKRESP([])));
+    r.choose([pic("a"), pic("a")]); r.g.submit(r.f); for (let i = 0; i < 8; i++) await tick();
+    const last = r.calls[r.calls.length - 1], sent = last[1].body.fields.filter((x) => x[0] === "image").map((x) => x[1]);
+    ok(last[0] === "/c/abc" && sent.join() === "same", "the same picture chosen twice goes along once: " + sent); }
   { const r = rig(() => Promise.resolve({ status: 422, json: async () => ({ detail: { field: "image", detail: "send PNG, JPEG or WebP" } }) }));
     r.choose([pic("a")]); r.g.submit(r.f); await tick(); await tick(); await tick(); await tick();
     ok(r.calls.length === 1 && r.sayEl.textContent === "Not sent. Send PNG, JPEG or WebP.", "a refused picture is said on the form: " + r.sayEl.textContent);

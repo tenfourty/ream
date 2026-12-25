@@ -3781,7 +3781,7 @@ async function upload(fm,list){
       if(r.status!==201)throw new Error(await refusal(r));
       var j=await r.json();if(!j||typeof j.image_id!=="string")throw new Error("The picture was not accepted.");
       p.id=j.image_id}
-    ids.push(p.id)}
+    if(ids.indexOf(p.id)<0)ids.push(p.id)}
   return ids}
 try{if(document.documentElement&&document.documentElement.classList&&typeof Promise==="function"&&typeof FormData==="function"&&typeof fetch==="function")
   document.documentElement.classList.add("cpics-on")}catch(x){}
