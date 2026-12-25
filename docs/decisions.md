@@ -2495,6 +2495,21 @@ the note is where a reader looks for what the person said.
 about a version that was not written. The comments are checked before anything is published. The words before and after are read
 after the commit, because reading a page may wait for a scan slot; where they cannot be told, only the version is named.
 
+## All pages shows the newest conversations and leads to the older ones (25 Dec 2026)
+
+It read 500 comments, oldest first, so on a gallery with more than that the newest were missing, and
+nothing said so. Now it reads the 200 conversations in which something was said last, each of them
+whole, and a line under the list leads to the 200 before them.
+
+**Conversations are counted, not comments.** Cutting after so many comments parts a thread: a new
+reply to an old comment would arrive without the comment and not be shown at all.
+
+**The address holds the place** (`?comments=all&older=…`, the last thread shown, not a page number), so
+a comment written meanwhile moves nothing, and the panel that refreshes itself asks for the same lot.
+
+**The search stays in the browser** and looks only in what is listed; when that is not everything, it says so.
+One page's own list is not cut and needs none of this.
+
 ## A reply being written is one record, and a mark belongs to one question (25 Dec 2026)
 
 A reply shows in two places: in the card beside the words and in its row of the list. Each had
