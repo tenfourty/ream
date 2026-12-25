@@ -13,6 +13,7 @@ treated as if it had contributed nothing, so a page still renders.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 from collections.abc import Callable
@@ -254,17 +255,38 @@ def count_waiting(db: Database, limit: int = 500) -> int:
     return total
 
 
-def answer_here(db: Database, qid: str, *, letter: str, note: str = "") -> Copy:
+def _takes_person(fn: Callable) -> bool:
+    """Whether a contributor's `answer` has a `person_id` argument (API 1.6)."""
+    try:
+        given = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "person_id" or p.kind is p.VAR_KEYWORD for p in given)
+
+
+def answer_here(
+    db: Database,
+    qid: str,
+    *,
+    letter: str,
+    note: str = "",
+    person_id: str | None = None,
+) -> Copy:
     """He answers a copy in the gallery. Core's own copies first; a question core does
     not hold goes to each contributor in turn, which raises `store.NotFound` for one that is
     not its own. `decisions.InvalidAnswer` and the store's refusals pass through from
     whoever owns the question; any other fault in a contributor (or a result that is not a `Copy`) is counted and
-    raises `AnswerFailed`, which the gallery answers 503: an outage never reads as 404."""
+    raises `AnswerFailed`, which the gallery answers 503: an outage never reads as 404.
+
+    `person_id` is who was signed in for this press, or None (`people.verified_id`). A plug-in
+    whose `answer` has no such argument is called without it and sends no id."""
 
     from ream import partner_in  # here, not at the top: partner_in imports this module
 
     try:
-        return partner_in.answer_here(db, qid, letter=letter, note=note)
+        return partner_in.answer_here(
+            db, qid, letter=letter, note=note, person_id=person_id
+        )
     except store.NotFound:
         pass
     # Core does not hold it. Before any plug-in sees the note, run core's own note gates
@@ -283,7 +305,8 @@ def answer_here(db: Database, qid: str, *, letter: str, note: str = "") -> Copy:
         if c.answer is None:
             continue
         try:
-            got = c.answer(db, qid, letter=letter, note=note)
+            who = {"person_id": person_id} if _takes_person(c.answer) else {}
+            got = c.answer(db, qid, letter=letter, note=note, **who)
         except store.NotFound:
             continue  # not this plug-in's: the next may own it
         except _PASS:

@@ -71,6 +71,13 @@ def current(request: Request) -> Person:
 CURRENT = Depends(current)
 
 
+def verified_id(person: Person | None) -> str | None:
+    """The person's id, only when they were signed in to Ream itself for this very request
+    (`current` gave a Person with the session it came in on). With gallery sign-in off everyone
+    the proxy lets in counts as the owner: nobody is verified, so None, never the owner's id."""
+    return person.id if person is not None and person.session else None
+
+
 def require_owner(person: Person = CURRENT) -> Person:
     """The route is the owner's alone (machines, keys, page ownership). Answers 404, as for a
     page that is not there, to anyone else; today `current` never returns anyone else."""

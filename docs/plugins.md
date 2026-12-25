@@ -78,11 +78,11 @@ error names the plug-in and, for an exception, only its **type**, never its text
 
 ## API versioning
 
-`ream.plugin_api.API_VERSION` is `(1, 5)`; `api.version` is the same tuple (1.1 added the
+`ream.plugin_api.API_VERSION` is `(1, 6)`; `api.version` is the same tuple (1.1 added the
 optional `timeout` of `api.scanner`; 1.2 added `api.sink(..., stage=)`, `api.schema`,
 `api.on_start` and `api.on_stop`; 1.3 added `api.read_side`; 1.4 added its `delivered`
 argument; 1.5 lets one plug-in register the `slack` answer source and mount a route on the partner
-inbound host, see the bridge section below; all optional: a 1.0 or 1.1 plug-in runs unchanged). A plug-in declares
+inbound host, see the bridge section below; 1.6 passes `person_id` to a read side's `answer` that has the argument; all optional: a 1.0 or 1.1 plug-in runs unchanged). A plug-in declares
 `REQUIRES_API = "1"` as module data of the module that holds `register`; the core compares the
 major number and refuses a mismatch (the server stops; a tool skips or exits as above). A plug-in
 that declares nothing is not checked. Minor releases only add registrations or optional
@@ -257,7 +257,7 @@ least one), once per plug-in, keyword only:
 |---|---|---|
 | `open_copies` | `fn(db, limit, waiting_on_him=True)` | list of `ream.readside.Copy` (`ream.partner_in.Copy` still works); `waiting_on_him=False` asks only for those he has already answered here (pending) |
 | `settled_copies` | `fn(db, since, limit)` | copies answered since `since` |
-| `answer` | `fn(db, qid, letter=, note=)` | the `Copy` after he answers it in the gallery; `store.NotFound` for one that is not yours. `qid` is `Copy.qid`: a `qd:` source with the prefix stripped, any other source whole |
+| `answer` | `fn(db, qid, letter=, note=, person_id=)` | the `Copy` after he answers it in the gallery; `person_id` (1.6, passed only when the function has the argument) is who was signed in to Ream for that press, or `None`: pass it to `partner.answered_body`, never another id in its place; `store.NotFound` for one that is not yours. `qid` is `Copy.qid`: a `qd:` source with the prefix stripped, any other source whole |
 | `enabled` | `fn()` | whether your bridge runs here (feeds `bridge.enabled` in the listening state) |
 | `outbox_status` | `fn(db)` | a small dict of counts and codes; shown in `sinks.status()["read_side_outbox"]` and by `artifacts-admin outbox` where plug-ins are loaded (the admin shell does not load them today) |
 | `delivered` (1.4) | `fn(db, decision_ids)` | `{id: bool}` for each of these questions (home here) your outbox holds an `asked` for: `True` once it went out. The listening state's "sent to the partner" reads it beside core's own outbox, any `True` wins; a wrong shape or a raise is counted and ignored |

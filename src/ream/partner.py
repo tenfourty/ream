@@ -315,10 +315,15 @@ def answered_body(
     answer_source: str,
     recorded_by: str | None = None,
     said_at: datetime | None = None,
+    person_id: str | None = None,
 ) -> dict:
     """He answered on the page (`answer_source` 'page', verified by artifacts),
     or a seat recorded words he gave elsewhere (verified_by 'agent': artifacts
-    saw only the seat's word, named in `recorded_by`)."""
+    saw only the seat's word, named in `recorded_by`).
+
+    `answered_by.id` is `person_id`, and only for a press on the page: who was signed in to
+    Ream for that press (`people.verified_id`). It is left out, never guessed from the owner
+    or the name, when nobody was: the partner may act on the id and must not act on a name."""
     current = settings.current()
     name = current.owner_name if answered_by == current.owner_id else answered_by
     verified = {"page": "artifacts", "slack": "quarterdeck"}.get(answer_source, "agent")
@@ -329,6 +334,8 @@ def answered_body(
         "answered_at": _iso(answered_at),
         "answer_source": answer_source,
     }
+    if person_id is not None and answer_source == "page" and recorded_by is None:
+        body["answered_by"]["id"] = person_id
     if recorded_by is not None:
         body["recorded_by"] = recorded_by
     if said_at is not None:

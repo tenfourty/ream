@@ -899,12 +899,20 @@ def count_waiting(db: Database) -> int:
         ).fetchone()[0]
 
 
-def answer_here(db: Database, qid: str, *, letter: str, note: str = "") -> Copy:
+def answer_here(
+    db: Database,
+    qid: str,
+    *,
+    letter: str,
+    note: str = "",
+    person_id: str | None = None,
+) -> Copy:
     """He answers a Slack-home question in artifacts. The answer is PENDING: the
     home settles the question and artifacts only says what he chose. The event
     that carries it goes out with `source: "qd:<id>"` and OUR version counter for
     this copy (`out_version`), which is its own number space: the home's versions
-    are the home's, and ours are never compared with them. Raises
+    are the home's, and ours are never compared with them. `person_id` is who was signed
+    in for this press (`people.verified_id`), or None. Raises
     `store.NotFound` for a copy that is not there or not open, and
     `decisions.InvalidAnswer` for a letter that is not an option."""
     if not _ID.fullmatch(qid):
@@ -951,6 +959,7 @@ def answer_here(db: Database, qid: str, *, letter: str, note: str = "") -> Copy:
                 answered_by=settings.owner_id(),
                 answered_at=now,
                 answer_source="page",
+                person_id=person_id,
             ),
             at=now,
         )

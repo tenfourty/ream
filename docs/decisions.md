@@ -2623,3 +2623,15 @@ the partner's to decide.
 **Chosen:** where the page marks a place for a question, its card stays there after it is answered, with its options off and the
 box for a remark, on a phone too. Its line in the list at the end says "It stands at its place in the page." A page that
 marks no place for it has it in the list, as before.
+
+## An answer says who gave it only when they were signed in to Ream (25 Dec 2026)
+
+**Chosen:** the `answered` event to a chat partner carries `answered_by.id`, the person's id in Ream, for a press on a page or
+in the inbox by somebody with a live Ream session, and leaves it out otherwise. The partner then acts on the id alone.
+
+**Why not send the owner's id always:** with gallery sign-in off, whoever the proxy lets in counts as the owner. An id sent
+then would vouch for a check nobody made, and the partner may start work on the strength of it. **Why not the name:** it is
+text to show, a person can change it, and two people can share one.
+
+**In order:** the id goes out first (an older partner ignores it), then the partner requires it, in the same step in which
+sign-in is switched on. A plug-in whose read side takes no `person_id` (before API 1.6) sends none: refused, never guessed.

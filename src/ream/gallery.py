@@ -10989,14 +10989,20 @@ def gallery_router(db: Database) -> APIRouter:
         letter: str = Form(...),
         note: str = Form(""),
         _guard: None = Depends(_same_origin_write),
-        _person: people.Person = people.REQUIRE_OWNER,
+        person: people.Person = people.REQUIRE_OWNER,
     ):
         """He answers a question whose home is the partner. The answer is
         recorded as PENDING and sent to the home; it settles when the home says
         so (partner_in.answer_here)."""
         note = note.replace("\r\n", "\n")
         try:
-            readside.answer_here(db, question_id, letter=letter, note=note)
+            readside.answer_here(
+                db,
+                question_id,
+                letter=letter,
+                note=note,
+                person_id=people.verified_id(person),
+            )
         except store.BodyTooLarge as exc:
             raise HTTPException(413, f"{exc.field} exceeds the size limit") from exc
         except store.InvalidText as exc:

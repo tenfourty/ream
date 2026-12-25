@@ -85,8 +85,8 @@ def _answered_events(db):
     return n
 
 
-def test_api_is_1_5():
-    assert plugin_api.API_VERSION == (1, 5)
+def test_api_is_1_6():
+    assert plugin_api.API_VERSION == (1, 6)
 
 
 def test_a_plugin_may_register_slack_and_reword_it(world):

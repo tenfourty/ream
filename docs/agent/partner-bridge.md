@@ -47,7 +47,7 @@ thread replies under a question are a later slice.
 | kind | sent when | `body` |
 |---|---|---|
 | `asked` | an agent asks a question | `asking_office, title, options [{letter,text}], recommended, context, link (page#q-<id>), topic {id,title}, depends_on, replaces, urgency, blocked_on, needed_by, for` |
-| `answered` | he answers on the page (a changed answer is a new event); an agent records an answer given elsewhere | `answer, note, answered_by {name, verified_by}, answered_at, answer_source`, plus `recorded_by` and `said_at` for a relayed answer |
+| `answered` | he answers on the page (a changed answer is a new event); an agent records an answer given elsewhere | `answer, note, answered_by {id?, name, verified_by}, answered_at, answer_source`, plus `recorded_by` and `said_at` for a relayed answer |
 | `withdrawn` | a question is closed with no answer: an agent closes it, a replace, or the 30-day purge of a binned page | `reason` |
 | `set_aside` | an open question's page is archived or binned (the question is parked, not closed) | `{"reason": str}` |
 | `reopened` | the page is unarchived or restored and is now neither archived nor binned (the parked question is live again, same id) | `{"reason": str}` |
@@ -55,6 +55,12 @@ thread replies under a question are a later slice.
 
 `answered_by.verified_by` is `artifacts` for his own tap on the page, `quarterdeck` for a press in Slack it vouched for, and `agent` for a
 relay: artifacts saw only a seat's word, and `recorded_by` names the seat.
+
+`answered_by.id` (25 Dec 2026) is the person's id in Ream (`^[a-z0-9][a-z0-9-]{0,62}$`, tied to the login's issuer and
+subject, never made from the name shown). It is there **only** when that person was signed in to Ream itself for that press
+(`REAM_GALLERY_SIGN_IN=on`, `people.verified_id`), and never on a relay. With sign-in off everyone the proxy lets in counts
+as the owner, so nobody is verified and the field is missing. A partner that acts on who answered acts on the id, and
+treats an answer without one as not given by anybody it can name.
 
 `asking_office` is the **artifacts agent name** of the key that asked (`artifacts-maintainer`,
 `homelab-maintainer`, `runcove-pmo`, …), not an office id: artifacts does not know the
