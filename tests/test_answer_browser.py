@@ -15,7 +15,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     served,
 )
 
-from ream import decisions, store, thumbs
+from ream import comments, decisions, store, thumbs
 
 pytestmark = [
     pytest.mark.skipif(
@@ -80,7 +80,7 @@ def test_a_press_marks_and_send_sends_both(browser, served, db):
         assert form.locator(".send").is_enabled()
         _said(pg, row, "(b) is not sent yet.")
         form.locator("label.opt").nth(2).click()
-        form.locator("input[name=note]").fill("keep a printed copy too")
+        form.locator("[name=note]").fill("keep a printed copy too")
         _said(pg, row, "(c) and your remark are not sent yet.")
         assert _answer(db, row) == (None, "")
         with pg.expect_navigation():
@@ -102,7 +102,7 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
     try:
         form = _form(pg, row)
         form.locator("label.opt").nth(1).click()
-        form.locator("input[name=note]").fill("half a thou")
+        form.locator("[name=note]").fill("half a thou")
         pg.goto(f"{origin}/")
         other = ctx.new_page()  # a link from a chat opens a new tab
         for path in (f"/a/{ident}", "/inbox"):
@@ -110,8 +110,7 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
             _said(other, row, "(b) and your remark are not sent yet.")
             assert _form(other, row).locator("input[value=b]").is_checked()
             assert (
-                _form(other, row).locator("input[name=note]").input_value()
-                == "half a thou"
+                _form(other, row).locator("[name=note]").input_value() == "half a thou"
             )
         assert _answer(db, row) == (None, "")
         # Answered elsewhere meanwhile: the old draft must not come back over it.
@@ -119,7 +118,7 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
         other.goto(f"{origin}/a/{ident}")
         _open_settled(other)
         assert _form(other, row).locator("input[value=a]").is_checked()
-        assert _form(other, row).locator("input[name=note]").input_value() == ""
+        assert _form(other, row).locator("[name=note]").input_value() == ""
         assert not errors, errors
     finally:
         ctx.close()
@@ -153,6 +152,63 @@ def test_the_keyboard_marks_by_arrow_and_letter_and_sends_with_ctrl_enter(
         ctx.close()
 
 
+def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served, db):
+    """The same box under an open question and under the replies to an answered one."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+
+    def write(box, first, second):
+        one = box.bounding_box()["height"]
+        box.fill(first)
+        box.press("Enter")
+        box.press_sequentially(second)
+        assert box.input_value() == f"{first}\n{second}"
+        assert box.bounding_box()["height"] > one + 10
+        assert box.evaluate("e => e.scrollHeight <= e.clientHeight")
+
+    try:
+        form = _form(pg, row)
+        box = form.locator("[name=note]")
+        write(box, "keep a copy", "and tell Ann")
+        assert _answer(db, row) == (None, ""), "Enter alone sends nothing"
+        # Kept over a reload, and as high as its words again.
+        pg.reload()
+        assert box.input_value() == "keep a copy\nand tell Ann"
+        pg.wait_for_function(
+            "q => {const e = document.querySelector(q);"
+            " return e.scrollHeight <= e.clientHeight && e.clientHeight > 45}",
+            arg=f'form[data-draft$="{row.id}"] [name=note]',
+        )
+        form.locator("label.opt").first.click()
+        box.focus()
+        with pg.expect_navigation():
+            box.press("Control+Enter")
+        assert _answer(db, row) == ("a", "keep a copy\nand tell Ann")
+        comments.add(
+            db,
+            artifact_id=ident,
+            body="Told Ann.",
+            author="seat",
+            author_kind="agent",
+            anchor={"kind": "decision", "decision_id": row.id},
+        )
+        pg.goto(f"{origin}/a/{ident}#note-{row.id}")
+        more = pg.locator(f"#note-{row.id} .nreply [name=body]")
+        more.evaluate(
+            "e => {for (let p = e; p; p = p.parentElement) if (p.tagName === 'DETAILS')"
+            " p.open = true}"
+        )
+        write(more, "one more thing", "and another")
+        with pg.expect_navigation():
+            more.press("Control+Enter")
+        thread = comments.note_threads(db, ident)[row.id]
+        assert thread[-1].body == "one more thing\nand another"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_with_scripts_off_nothing_is_sent_until_an_option_is_marked(
     browser, served, db
 ):
@@ -161,8 +217,8 @@ def test_with_scripts_off_nothing_is_sent_until_an_option_is_marked(
     ctx, pg, _ = _open_page(browser, origin, ident, 1280, js=False)
     try:
         form = _form(pg, row)
-        form.locator("input[name=note]").fill("no option marked")
-        form.locator("input[name=note]").press("Enter")
+        form.locator("[name=note]").fill("no option marked")
+        form.get_by_role("button", name="Send").click()
         pg.wait_for_timeout(300)
         assert _answer(db, row) == (None, "")
         form.locator("label.opt").nth(1).click()
@@ -257,7 +313,7 @@ def test_a_press_the_page_got_instead_puts_the_question_above_it(browser, served
         pg.wait_for_function(LIFTED)
         form = _form(pg, row)
         form.locator("label.opt").nth(1).tap()
-        form.locator("input[name=note]").fill("half a rem")
+        form.locator("[name=note]").fill("half a rem")
         pg.add_style_tag(content=".sheet .ask,.sheet .ask *{pointer-events:none}")
         send = form.locator(".send").bounding_box()
         pg.touchscreen.tap(send["x"] + 20, send["y"] + 10)
@@ -265,7 +321,7 @@ def test_a_press_the_page_got_instead_puts_the_question_above_it(browser, served
         said = pg.locator(".lostpress")
         assert said.inner_text() == LOST and said.count() == 1
         assert form.locator("input[value=b]").is_checked()
-        assert form.locator("input[name=note]").input_value() == "half a rem"
+        assert form.locator("[name=note]").input_value() == "half a rem"
         card = pg.locator(f"#q-{row.id}").bounding_box()
         assert 48 <= card["y"] and card["y"] + card["height"] <= 800, card
         assert _answer(db, row)[0] is None
@@ -304,9 +360,9 @@ def test_a_page_cannot_do_more_than_put_the_question_above_it(browser, served, d
         form = _form(pg, row)
         form.locator("label.opt").nth(1).tap()
         assert pg.locator(".lostpress").count() == 0  # gone once an option is marked
-        form.locator("input[name=note]").tap()
+        form.locator("[name=note]").tap()
         pg.keyboard.type("slowly typed", delay=30)
-        assert form.locator("input[name=note]").input_value() == "slowly typed"
+        assert form.locator("[name=note]").input_value() == "slowly typed"
         y = pg.evaluate("scrollY")
         pg.wait_for_timeout(400)
         assert pg.evaluate("scrollY") == y and pg.locator(".lostpress").count() == 0

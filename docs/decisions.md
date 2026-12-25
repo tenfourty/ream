@@ -2422,6 +2422,17 @@ imitate a line, but all it gets by that is an empty card.
 **Taps are read from the press and its release,** not from a click: an iPhone makes no click on plain words. The gallery lets
 nothing touch a card being written in, so the page takes the focus first and reports the tap a moment later.
 
+## What a line says: amber, dashed, dotted (25 Dec 2026)
+
+A line and its marked words are amber where an agent wrote last in the thread, because the thread
+then waits for the person; every other comment is green, no longer yellow, so amber stands out.
+The page is told who wrote last (`yours` on a mark), never what was written. A comment begun
+and not sent has a dashed line: the page is told its place, never its words. A comment held in a
+review, whose line was dashed until now, has a dotted one, like the underline of its words.
+
+The remark under a question is now the same growing box as every other. Enter is a new line in it
+and Ctrl+Enter sends.
+
 ## Comment mode and "How to comment" are gone (25 Dec 2026)
 
 **Chosen:** the Comment control opens and closes the panel. Selecting words, pressing the line at a part's edge, or a tap on

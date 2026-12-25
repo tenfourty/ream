@@ -481,13 +481,16 @@ EDGE_JS = r"""// THE LINE AT THE EDGE (25 Dec 2026). Pointing at a paragraph, a 
 // part (the same `artifact-pin` as above, and nothing is sent until the reader writes). A
 // part with open comments keeps a line, with a number when there are several; pointing at
 // it or pressing it shows them. With a finger, a tap on a part starts the comment.
+// The line is amber where an agent wrote last, so the thread waits for the person; dotted
+// where every comment is held in a review; dashed where there is only a comment begun and not
+// sent (`artifact-comment-drafts`: its place, never its words).
 // The lines are in ONE host element appended to the document element, outside the page's own
 // content, with a closed shadow root and its own styles: they never change the page's layout
 // or text, are never in a quote, a path or a selection, and the page's CSS cannot reach
 // them. The host is fixed, letting every pointer event through but on the lines themselves. The
 // gallery says whether comments are offered here (`artifact-comment-mode` {offer, touch})
 // and what its card is open on (`artifact-comment-card` {write, read}).
-var egH=null,egR=null,egF=null,egK=null,egG=[],egB=null,egP=null,egOn=null,egO=0,egT=0,egQ=0,egD=null,egZ=0,egL=0;
+var egH=null,egR=null,egF=null,egK=null,egG=[],egB=null,egP=null,egOn=null,egO=0,egT=0,egQ=0,egD=null,egZ=0,egL=0,egS={held:{},yours:{}},egU=[];
 var EGT={P:1,LI:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,BLOCKQUOTE:1,PRE:1,DT:1,DD:1,FIGCAPTION:1};
 function egBox(e){var r=e.getBoundingClientRect();return r&&(r.width>0||r.height>0)?r:null}
 function egHas(e){var c=e.firstChild;
@@ -523,7 +526,9 @@ function egMake(){if(egH)return egR;
       "span.k::before,.on::before{left:7px;width:5px}"+
       ".f{width:34px}.f::before{background:rgba(127,127,127,.65)}.f svg{position:absolute;left:16px;top:2px;width:15px;height:15px;fill:#808080}"+
       ".f:hover::before{background:#14907f}.f:hover svg{fill:#14907f}"+
-      ".held::before{background:repeating-linear-gradient(#808080 0 4px,transparent 4px 8px)}"+
+      ".yours::before{background:#b86e12}.yours b{background:#96590c}"+
+      ".held::before{background:radial-gradient(circle,#808080 1.4px,transparent 1.7px) 0 0/100% 6px}"+
+      ".draft::before{background:repeating-linear-gradient(#808080 0 4px,transparent 4px 8px)}"+
       "button b{all:initial;position:absolute;left:14px;top:0;min-width:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;"+
       "background:#0f6f63;color:#fff;font:600 11px/16px system-ui,sans-serif;text-align:center;cursor:pointer}"+
       ".tight b{left:auto;right:4px;top:-17px}button:focus-visible{outline:2px solid #14907f;outline-offset:1px}";
@@ -557,27 +562,31 @@ function egDraw(){egQ=0;try{
   for(i=0;i<egG.length;i++){g=egG[i];t=1e9;b=-1e9;
     for(j=0;j<g.at.length;j++){r=egBox(g.at[j]);if(r){t=Math.min(t,r.top);b=Math.max(b,r.top+r.height)}}
     egAt(g.n,g.part,t,b);
-    g.n.className=(g.held?"held":"")+(egOn&&g.ids.indexOf(egOn)>=0?" on":"")+(g.n.egT?" tight":"")}
+    g.n.className=(g.draft?"draft":g.held?"held":g.yours?"yours":"")+(egOn&&g.ids.indexOf(egOn)>=0?" on":"")+(g.n.egT?" tight":"")}
   if(egF&&!egB)egF.hidden=true;else if(egB&&(r=egBox(egB)))egAt(egF,egB,r.top,r.top+r.height);
   if(egK&&!egP)egK.hidden=true;else if(egP&&egMake()&&(r=egBox(egP)))egAt(egK,egPart(egP),r.top,r.top+r.height)}catch(x){}}
 function egSoon(){if(egQ||!egH)return;egQ=1;
   if(typeof requestAnimationFrame==="function")requestAnimationFrame(egDraw);else egDraw()}
-function egSay(type,id,n){var m=mkAt(id),q=m&&(m.r?(m.r.getClientRects()[0]||m.r.getBoundingClientRect()):m.e.getBoundingClientRect());
+function egSay(type,id,n){var m=mkAt(id),q;
+  if(!m&&typeof id==="number"&&egU[id])m=egU[id].startContainer?{r:egU[id]}:{e:egU[id]};
+  q=m&&(m.r?(m.r.getClientRects()[0]||m.r.getBoundingClientRect()):m.e.getBoundingClientRect());
   if(q)parent.postMessage({type:type,id:id,edge:n.egX,rect:{top:q.top,left:q.left,width:q.width,height:q.height}},__ORIGIN__)}
-// The open comments, one line for each part of the page that has any.
-function egMarks(held){try{
+// The open comments and the unfinished ones, one line for each part of the page that has any.
+// An unfinished one is known by its number in the gallery's list.
+function egMarks(s){try{if(s)egS=s;var held=egS.held;
   egG.forEach(function(g){if(g.n.parentNode)g.n.parentNode.removeChild(g.n)});egG=[];
   var l=MR.map(function(x){return{id:x.id,at:x.r}}).concat(EP.map(function(x){return{id:x.id,at:x.e}}));
+  egU.forEach(function(r,i){if(r)l.push({id:i,at:r,d:1})});
   if(!l.length||!egMake()){egDraw();return}
   l.forEach(function(x){var p=egPart(x.at),i,g=null;if(!p)return;
     for(i=0;i<egG.length;i++)if(egG[i].part===p)g=egG[i];
-    if(!g){g={part:p,ids:[],at:[],held:1,k:-1,n:document.createElement("button")};egG.push(g)}
-    g.ids.push(x.id);g.at.push(x.at);if(!held[x.id])g.held=0});
+    if(!g){g={part:p,ids:[],at:[],held:1,draft:1,yours:0,k:-1,n:document.createElement("button")};egG.push(g)}
+    g.ids.push(x.id);g.at.push(x.at);if(!x.d){g.draft=0;if(!held[x.id])g.held=0;if(egS.yours[x.id])g.yours=1}});
   egG.forEach(function(g){var n=g.n,c=g.ids.length;n.type="button";
-    n.setAttribute("aria-label",c>1?c+" comments here":"Comment here");
+    n.setAttribute("aria-label",g.draft?"Unfinished comment here":(c>1?c+" comments here":"Comment here")+(g.yours?", the agent wrote last":""));
     if(c>1){var b=document.createElement("b");b.textContent=String(c);n.appendChild(b)}
-    n.addEventListener("click",function(){try{g.k=(g.k+1)%c;egSay("artifact-mark-open",g.ids[g.k],n)}catch(x){}});
-    n.addEventListener("pointerenter",function(e){try{if(e.pointerType!=="touch"&&g.ids.indexOf(egOn)<0){g.k=-1;egSay("artifact-mark-hover",g.ids[0],n)}}catch(x){}});
+    n.addEventListener("click",function(){try{g.k=(g.k+1)%c;var x=g.ids[g.k];egSay(typeof x==="number"?"artifact-draft-open":"artifact-mark-open",x,n)}catch(x){}});
+    n.addEventListener("pointerenter",function(e){try{if(e.pointerType!=="touch"&&!g.draft&&g.ids.indexOf(egOn)<0){g.k=-1;egSay("artifact-mark-hover",g.ids[0],n)}}catch(x){}});
     n.addEventListener("pointerleave",function(e){try{if(e.pointerType!=="touch")parent.postMessage({type:"artifact-mark-leave"},__ORIGIN__)}catch(x){}});
     egR.appendChild(n)});
   egDraw()}catch(x){}}
@@ -594,6 +603,11 @@ addEventListener("pointerout",function(e){try{if(e&&!e.relatedTarget&&egB&&!egL)
 addEventListener("message",function(m){try{
   if(m.origin!==__ORIGIN__)return;var d=m.data,w;if(!d||typeof d!=="object")return;
   if(d.type==="artifact-comment-mode"){egO=d.offer===true?1:0;egT=d.touch===true?1:0;if(!egO||egT)egHov(null);return}
+  if(d.type==="artifact-comment-drafts"){if(!Array.isArray(d.drafts))return;
+    egU=d.drafts.slice(0,20).map(function(w){try{
+      return w&&typeof w.quote==="string"&&w.anchor&&typeof w.anchor==="object"?
+        (w.anchor.kind==="element"?placeEl(w,{v:null}):place(w,{v:null})):null}catch(x){return null}});
+    egMarks();return}
   if(d.type!=="artifact-comment-card")return;
   w=d.write;egP=null;egOn=typeof d.read==="string"?d.read:null;
   if(w&&typeof w==="object"&&typeof w.quote==="string"&&w.anchor&&typeof w.anchor==="object")
@@ -974,7 +988,8 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         "return null;"
         "try{return place(m,{v:null})}catch(x){return null}}}"
         "function paint(list){var G={comment:new Highlight(),remove:new Highlight(),"
-        "looks_good:new Highlight()},held=new Highlight(),placed=[],unplaced=[],ix={v:null},hr=[],er=[];"
+        "looks_good:new Highlight()},held=new Highlight(),yours=new Highlight(),"
+        "placed=[],unplaced=[],ix={v:null},hr=[],er=[];"
         # Only the first 200 are ever placed or painted -- a real cost, worth
         # capping. Past that, a mark with a usable id is still reported
         # unplaced rather than vanishing: the gallery's list of open marks and
@@ -992,16 +1007,20 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         # otherwise pick Object and throw on .add().
         # A held mark arrives with kind "" (the page never learns the kind)
         # and is drawn dotted, in a highlight of its own.
-        "var g=m.held===true?held:Object.prototype.hasOwnProperty.call(G,m.kind)?G[m.kind]:G.comment;"
+        # Plain words an agent answered last are amber; a request keeps its own look.
+        'var g=m.held===true?held:m.yours===true&&m.kind==="comment"?yours:Object.prototype.hasOwnProperty.call(G,m.kind)?G[m.kind]:G.comment;'
         # An element pin paints nothing here: it has a line at its edge (EDGE_JS), and
         # the gallery outlines it from the rectangle reported below.
         "if(pe){placed.push(m.id);er.push({id:m.id,e:pe})}"
         "else if(r){g.add(r);placed.push(m.id);hr.push({id:m.id,r:r})}else unplaced.push(m.id)});"
-        "MR=hr;EP=er;var hm={};list.forEach(function(m){if(m&&m.held===true)hm[m.id]=1});egMarks(hm);"
+        "MR=hr;EP=er;var hm={held:{},yours:{}};list.forEach(function(m){if(!m)return;"
+        "if(m.held===true)hm.held[m.id]=1;if(m.yours===true)hm.yours[m.id]=1});egMarks(hm);"
         'CSS.highlights.set("ar-comment",G.comment);CSS.highlights.set("ar-remove",G.remove);'
         'CSS.highlights.set("ar-good",G.looks_good);CSS.highlights.set("ar-held",held);'
+        'CSS.highlights.set("ar-yours",yours);'
         'if(!document.getElementById("ar-mark-style")){var st=document.createElement("style");'
-        'st.id="ar-mark-style";st.textContent="::highlight(ar-comment){background:rgba(217,164,0,.28)}"'
+        'st.id="ar-mark-style";st.textContent="::highlight(ar-comment){background:rgba(20,144,127,.2)}"'
+        '+"::highlight(ar-yours){background:rgba(217,140,30,.3)}"'
         '+"::highlight(ar-remove){background:rgba(192,57,43,.22);text-decoration:line-through}"'
         '+"::highlight(ar-good){background:rgba(46,157,87,.22)}"'
         '+"::highlight(ar-held){text-decoration:underline dotted}";'

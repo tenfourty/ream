@@ -337,9 +337,10 @@ main{display:block}
   color:var(--ink);font-weight:400}
 .ask .tag{font:.68rem/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
   opacity:.8;margin-left:var(--space-45);white-space:nowrap}
-.ask input[name=note]{font:inherit;font-size:.9rem;flex:1 1 11rem;min-width:8rem;
+.ask [name=note]{font:inherit;font-size:.9rem;flex:1 1 11rem;min-width:8rem;
   padding:.42rem var(--space-6);border:1px solid var(--line);border-radius:.45rem;
   background:var(--paper);color:var(--ink)}
+body.ctouch .ask [name=note],body.ctouch .nreply textarea{font-size:1rem}
 .ask .answered{margin:0 0 var(--space-7);font-size:.9rem;color:var(--ok);
   display:flex;gap:var(--space-4);align-items:baseline;flex-wrap:wrap}
 .ask .answered b{font-weight:600}
@@ -585,12 +586,13 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cmt p{margin:.15rem 0 0;font-size:var(--text-md);line-height:1.55;color:var(--ink);
   white-space:pre-wrap;overflow-wrap:anywhere}
 .cnew,.creply,.nreply{display:flex;gap:var(--space-4);margin:var(--space-5) 0 0}
-.cnew input,.creply input,.nreply input,.cnew textarea,.creply textarea{box-sizing:border-box;flex:1 1 auto;min-width:0;padding:var(--space-4) var(--space-6);
+.cnew input,.creply input,.nreply textarea,.cnew textarea,.creply textarea{box-sizing:border-box;flex:1 1 auto;min-width:0;padding:var(--space-4) var(--space-6);
   border:1px solid var(--line);border-radius:.45rem;background:var(--paper);
   color:var(--ink);font:var(--text-md)/1.4 var(--sans-short)}
 /* The box is one line high and grows with what is written in it (grow() in /comments.js). */
-.cnew textarea,.creply textarea{resize:none;max-height:9rem;overflow-y:auto}
-.cnew > button,.creply > button{align-self:flex-start}
+.cnew textarea,.creply textarea,.nreply textarea,.sendrow textarea{resize:none;max-height:9rem;overflow-y:auto}
+.sendrow > button{align-self:flex-end}
+.cnew > button,.creply > button,.nreply > button{align-self:flex-start}
 .cnew button,.creply button,.nreply button,.cresolve button{padding:var(--space-4) var(--space-7);cursor:pointer;
   border:1px solid var(--line);border-radius:.45rem;background:var(--chip);
   color:var(--ink);font:var(--text-sm)/1.4 var(--sans-short)}
@@ -1776,10 +1778,24 @@ function get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return n
 function drop(k){try{localStorage.removeItem(k)}catch(e){}}
 try{Object.keys(localStorage).forEach(function(k){
   if(k.indexOf(P)===0){var d=get(k);if(!d||!(Date.now()-d.t<30*DAY))drop(k)}})}catch(e){}
+// A remark's box is one line high and grows with its words. Enter is a new line in it: only
+// Send sends (or Ctrl+Enter). Measured again when its width changes, as when its question is
+// put in its place on the page.
+function box(t){return t&&t.tagName==="TEXTAREA"&&(t.name==="note"||!!t.closest(".nreply"))}
+function grow(t){t.style.height="";var h=t.scrollHeight+t.offsetHeight-t.clientHeight;
+  if(t.value&&h>t.offsetHeight)t.style.height=h+"px"}
+var wide=typeof ResizeObserver==="function"?new ResizeObserver(function(es){es.forEach(function(e){
+  var t=e.target;if(t.reamW!==t.offsetWidth){t.reamW=t.offsetWidth;grow(t)}})}):null;
+function boxes(){document.querySelectorAll(".sendrow textarea,.nreply textarea").forEach(function(t){
+  if(t.reamBox)return;t.reamBox=true;grow(t);if(wide)wide.observe(t)})}
+document.addEventListener("input",function(e){if(box(e.target))grow(e.target)});
+document.addEventListener("keydown",function(e){var t=e.target;
+  if(e.key!=="Enter"||!(e.ctrlKey||e.metaKey)||e.isComposing||e.defaultPrevented||!box(t))return;
+  e.preventDefault();t.form.requestSubmit()});
 document.querySelectorAll("form.choose").forEach(function(f){
   var key=P+f.getAttribute("data-draft"),was=f.getAttribute("data-answer")||"";
   var radios=Array.prototype.slice.call(f.querySelectorAll('input[name="letter"]'));
-  var note=f.querySelector('input[name="note"]'),send=f.querySelector(".send"),say=f.querySelector(".unsent");
+  var note=f.querySelector('[name="note"]'),send=f.querySelector(".send"),say=f.querySelector(".unsent");
   var idle=say.textContent,sent=false;
   function marked(){var r=radios.filter(function(x){return x.checked})[0];return r?r.value:""}
   function show(){
@@ -1820,6 +1836,7 @@ document.querySelectorAll("form.choose").forEach(function(f){
     if(r){e.preventDefault();mark(r)}
   });
 });
+boxes();
 })();
 """
 
@@ -3669,7 +3686,16 @@ function onWay(){if(!wf.dataset||!wf.dataset.busy)return false;
 // of the panel, and pressing one opens its card again. Pictures only until a reload.
 var UK="ream.comments.unsent:"+K.slice(K.indexOf(":")+1),ds=[],dbox=null;
 try{ds=JSON.parse(window.sessionStorage.getItem(UK)||"[]");if(!Array.isArray(ds))ds=[]}catch(x){ds=[]}
-function drafted(){
+// The frame draws a dashed line where they are: it is told the place, never the words.
+var dtold=0;
+function tellDrafts(){if(!ds.length&&!dtold)return;dtold=1;try{f.contentWindow.postMessage({type:"artifact-comment-drafts",
+  drafts:ds.slice(0,20).map(function(d){return{quote:d.quote,anchor:d.anchor}})},o)}catch(x){}}
+function resume(d){var i=ds.indexOf(d);if(i<0||onWay())return;ds.splice(i,1);drafted();
+  if((window.innerWidth||0)<896)panel(false);
+  d.kept=1;if(rectOk(d.rect)&&!own()){var y=f.getBoundingClientRect().top+d.rect.top;
+    if(y<56||y>(window.innerHeight||0)*.8)window.scrollTo({top:Math.max(0,y+window.scrollY-(window.innerHeight||0)*.28)})}
+  card(d,true)}
+function drafted(){tellDrafts();
   try{window.sessionStorage.setItem(UK,JSON.stringify(ds.filter(function(d){return String(d.text||"").trim()}).map(function(d){
     return{quote:d.quote,anchor:d.anchor,rect:d.rect,edge:d.edge,el:d.el,name:d.name,text:d.text}})))}catch(x){}
   if(!P)return;
@@ -3680,11 +3706,7 @@ function drafted(){
   ds.forEach(function(d){var b=document.createElement("button"),q=document.createElement("span");
     b.type="button";q.textContent=String(d.name||d.quote||"");b.appendChild(q);
     var t=document.createElement("b");t.textContent=String(d.text||"");b.appendChild(t);
-    b.addEventListener("click",function(){var i=ds.indexOf(d);if(i<0||onWay())return;ds.splice(i,1);drafted();
-      if((window.innerWidth||0)<896)panel(false);
-      d.kept=1;if(rectOk(d.rect)&&!own()){var y=f.getBoundingClientRect().top+d.rect.top;
-        if(y<56||y>(window.innerHeight||0)*.8)window.scrollTo({top:Math.max(0,y+window.scrollY-(window.innerHeight||0)*.28)})}
-      card(d,true)});
+    b.addEventListener("click",function(){resume(d)});
     dbox.appendChild(b)})}
 function putBy(){
   var p=pics(wf).slice();
@@ -3888,7 +3910,10 @@ window.addEventListener("message",function(e){try{
   if(!d||typeof d!=="object")return;
   if(d.type==="artifact-pin-rects")spots(d.rects);
   else if(d.type==="artifact-pin")takePin(d);
-  else if(d.type==="artifact-state"){told="";tellFrame();tellCard()}
+  else if(d.type==="artifact-state"){told="";tellFrame();tellCard();tellDrafts()}
+  // The dashed line was pressed: that comment again, where the frame says its words are now.
+  else if(d.type==="artifact-draft-open"){var w=num(d.id)&&ds[d.id];if(!w||mineNow())return;
+    if(rectOk(d.rect)){w.rect=d.rect;w.edge=d.edge}resume(w)}
   else if(d.type==="artifact-comment-off"){if(!mineNow()&&!shutCard()&&!busy())hide()}
   else if(d.type==="artifact-comment-press"){if(!mineNow())shutCard();if(d.mark!==true&&!busy())hide()}
   else if(d.type==="artifact-comment-type")typedKey(d);
@@ -5893,8 +5918,8 @@ def _answer_form(
         f' data-answer="{escape(chosen or "")}">{hidden}'
         f'<div class="opts" role="radiogroup" aria-label="{escape(question)}">'
         f"{rows}</div>"
-        '<div class="sendrow"><input name="note" placeholder="Remark (optional)"'
-        ' aria-label="Remark (optional)">'
+        '<div class="sendrow"><textarea name="note" rows="1" placeholder="Remark (optional)"'
+        ' aria-label="Remark (optional)"></textarea>'
         '<button type="submit" class="send">Send</button></div>'
         f'<p class="unsent" role="status">{said}</p></form>'
     )
@@ -6199,7 +6224,8 @@ def _render_decisions(
         form = (
             f'<form class="nreply" method="post" action="/c/{escape(row.artifact_id)}">'
             f'<input type="hidden" name="thread_root" value="{escape(root)}">'
-            f'<input name="body" placeholder="Reply" aria-label="Reply under {under}">'
+            f'<textarea name="body" rows="1" placeholder="Reply" aria-label="Reply under {under}">'
+            "</textarea>"
             '<button type="submit">Send</button></form>'
         )
         html = (
@@ -10211,6 +10237,7 @@ def gallery_router(db: Database) -> APIRouter:
         # The round the form was drawn for. A form with none was drawn before
         # rounds existed, when every review was in round 1; a question's form
         # has none either, and a question ignores it.
+        note = note.replace("\r\n", "\n")
         access.require_row_read(db, person, "decision", decision_id)
         try:
             asked_round = int(round_field) if round_field else 1
@@ -10296,6 +10323,7 @@ def gallery_router(db: Database) -> APIRouter:
         """He answers a question whose home is the partner. The answer is
         recorded as PENDING and sent to the home; it settles when the home says
         so (partner_in.answer_here)."""
+        note = note.replace("\r\n", "\n")
         try:
             readside.answer_here(db, question_id, letter=letter, note=note)
         except store.BodyTooLarge as exc:

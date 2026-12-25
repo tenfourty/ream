@@ -1505,10 +1505,22 @@ def marks_for_page(db: Database, artifact_id: str) -> list[dict]:
     point anchor has no text to paint.
 
     A held mark's quote is still visible to page scripts, because the dotted
-    underline needs it; its note and its kind are not (kind is sent as "")."""
+    underline needs it; its note and its kind are not (kind is sent as "").
+
+    `yours` says that an agent wrote last in the thread, so it waits for the person: its
+    line and its words are drawn amber. Who wrote last, never what."""
     with db.connect() as conn:
+        last = dict(
+            conn.execute(
+                "select thread_root, author_kind from comment"
+                " where artifact_id = %s and thread_root is not null"
+                " and withdrawn_at is null and deleted_at is null"
+                " order by created_at asc, id asc",
+                (artifact_id,),
+            ).fetchall()
+        )
         rows = conn.execute(
-            "select id, kind, quote, anchor, held from comment"  # noqa: S608 -- fixed constant
+            "select id, kind, quote, anchor, held, author_kind from comment"  # noqa: S608 -- fixed constant
             " where artifact_id = %s and thread_root is null"
             " and resolved_at is null and withdrawn_at is null"
             f" and {_STILL_SHOWN}"
@@ -1523,6 +1535,7 @@ def marks_for_page(db: Database, artifact_id: str) -> list[dict]:
             "quote": r[2],
             "anchor": r[3],
             "held": r[4],
+            "yours": last.get(r[0], r[5]) == "agent",
         }
         for r in rows
     ]
