@@ -74,7 +74,9 @@ def test_a_press_marks_and_send_sends_both(browser, served, db):
     try:
         form = _form(pg, row)
         _said(pg, row, IDLE)
+        assert form.locator(".send").is_disabled()
         form.locator("label.opt").nth(1).click()
+        assert form.locator(".send").is_enabled()
         _said(pg, row, "(b) is not sent yet.")
         form.locator("label.opt").nth(2).click()
         form.locator("input[name=note]").fill("keep a printed copy too")

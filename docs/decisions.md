@@ -2369,7 +2369,7 @@ person); a third state "answered, waiting for you" (the last message already say
 The options are radio buttons and Send is the form's only submit button, so it works with scripts off, and nothing can be
 sent with no option marked. An unsent choice is kept in that browser (`localStorage`, 30 days, per person, question and
 review round), says that it is not sent yet, and goes when the question is answered in any other way. An answered question
-opens with its answer marked, and Send is off until something is changed.
+opens with its answer marked. Send is grey until an option is marked, and there until something is changed.
 
 **Why:** a press used to send at once: there was no time for a remark, and a slip was an answer. Enter in the remark sent
 whichever option came first.

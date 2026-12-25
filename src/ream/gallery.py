@@ -1749,7 +1749,7 @@ document.querySelectorAll(".mlink input").forEach(function(i){
 # The answer forms' script (`_answer_form`), served with the menus' one because a question can
 # stand on a page and in the inbox. Everything works without it; it adds: the unsent choice
 # is kept in this browser and said to be unsent, a letter marks its option, Ctrl/Cmd+Enter
-# sends, and Enter on an option marks it instead of sending.
+# sends, Enter on an option marks it instead of sending, and Send is grey until one is marked.
 # A draft goes when the answer on the server is no longer the one it was made against (sent
 # from here, given in Slack, relayed by an agent), and after 30 days.
 _ASKS_JS = """(function(){
@@ -1771,7 +1771,7 @@ document.querySelectorAll("form.choose").forEach(function(f){
       n?"Your remark is not sent yet."+(l?"":" Mark an option first."):"";
     if(say.textContent!==(text||idle))say.textContent=text||idle;
     say.classList.toggle("on",!!text);
-    send.disabled=!!was&&!text;
+    send.disabled=!l||!!was&&!text;
     return !!text;
   }
   function changed(){
