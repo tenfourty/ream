@@ -182,6 +182,65 @@ def test_the_card_at_the_words_answers_too(browser, served, db):
         ctx.close()
 
 
+def test_the_card_has_a_cross_and_keeps_what_was_half_done(browser, served, db):
+    origin, ident = served
+    root = _asked(db, ident, 2)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        pg.locator(".cbtn").click()
+        pg.locator(f"#thread-{root.id} .crow").click()
+        card = pg.locator(".hovercard")
+        send = card.locator("form.creply > button[type=submit]")
+        green = "e => getComputedStyle(e).backgroundColor"
+        before = send.evaluate(green)
+        card.locator("label.opt").nth(1).click()
+        card.locator("[name=body]").fill("Not on Friday")
+        assert send.evaluate(green) != before, (
+            "Send shows that there is something to send"
+        )
+        card.get_by_role("button", name="Close").click()
+        assert not card.count()
+        assert "Not sent yet" in pg.locator(f"#thread-{root.id} .clast").text_content()
+        pg.locator(".cbtn").click()
+        pg.locator(f"#thread-{root.id} .crow").click()
+        assert card.locator("input:checked").get_attribute("value") == "b"
+        assert card.locator("[name=body]").input_value() == "Not on Friday"
+        send.click()
+        card.locator(".bubbles").get_by_text("(b) All day. Not on Friday").wait_for(
+            timeout=10000
+        )
+        assert card.locator("[name=body]").input_value() == ""
+        assert _said(db, ident) == [("b", "Not on Friday")]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_thread_stands_once_when_the_refresh_comes_before_the_answer(
+    browser, served, db
+):
+    """The panel is drawn anew while a reply is on its way, so its form is in the old
+    panel: the thread that comes back takes the new one's place, never a second."""
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        held = []
+        pg.route(f"**/c/{ident}", lambda r: held.append((r, r.fetch(max_redirects=0))))
+        row = _row(pg, root)
+        row.locator("label.opt").nth(1).click()
+        row.locator("form.creply > button[type=submit]").click()
+        row.locator(".bubbles").get_by_text("(b) All day").wait_for(timeout=40000)
+        (route, answer) = held[0]
+        route.fulfill(response=answer)
+        pg.wait_for_timeout(500)
+        assert pg.locator(f"#thread-{root.id}").count() == 1
+        assert _said(db, ident) == [("b", "")]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_on_a_phone_it_all_fits(browser, served, db):
     origin, ident = served
     root = _asked(db, ident)

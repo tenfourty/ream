@@ -615,6 +615,10 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .creply .opt input{flex:none;width:auto;min-width:0;padding:0}
 .creply > .unsent{order:1;margin:0}
 .creply button:disabled{opacity:.55;cursor:default}
+/* Send is green as soon as there is something to send. */
+.creply:has([name=body]:not(:placeholder-shown)) > button[type=submit],
+.creply:has(.opt input:checked) > button[type=submit]{background:var(--accent);color:var(--on-accent);
+  border-color:var(--accent);font-weight:600}
 .cattach{display:none;flex:1 1 100%;flex-wrap:wrap;align-items:center;gap:var(--space-4)}
 .cpics-on .cattach{display:flex}
 .cattach .cattachbtn{background:var(--chip);color:var(--ink);border-color:var(--line)}
@@ -836,6 +840,15 @@ details[open] > summary.cgh::after{content:"hide"}
 .hovercard .ckind{display:block;margin:0 0 var(--space-3);color:var(--muted)}
 .hovercard .hchead{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);margin:0 0 var(--space-3)}
 .hovercard .hchead .ckind{margin:0}
+.hovercard .hchead .cst{font:400 var(--text-sm) var(--sans-short);text-transform:none}
+.hovercard .hchead .cyours{color:var(--now);font-weight:600}
+.hcx{flex:none;width:1.75rem;height:1.75rem;margin:0 -.35rem 0 0;padding:0;cursor:pointer;border:0;border-radius:.4rem;
+  background:none;color:var(--ink);font:400 1.15rem/1 var(--sans-short)}
+.hcx:hover{background:var(--chip-hover)}
+.hcx:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+body.ctouch .hcx{width:2.5rem;height:2.5rem;margin-right:-.6rem}
+.hcnav + .hcx{margin-left:0}
+.hcnav{margin-left:auto}
 .hcnav{display:flex;align-items:center;gap:var(--space-3);color:var(--muted);font:500 var(--text-xs) var(--mono)}
 .hcnav button{width:1.5rem;height:1.5rem;padding:0;cursor:pointer;border:1px solid var(--line);
   border-radius:.4rem;background:var(--card);color:var(--ink);font:600 .8rem/1 var(--sans-short)}
@@ -3204,6 +3217,9 @@ function here(){return P.querySelector('.cgroup[data-page="'+P.getAttribute("dat
 function file(li){var r=here();if(!r)return false;
   var g=r.querySelector(li.classList.contains("settled")?".cpane-resolved":li.classList.contains("yours")?".cg-you":".cg-sent"),
     ul=g&&g.querySelector("ul.threads");
+  // A refresh may have brought the same thread while this answer was on its way.
+  var id=li.getAttribute("data-mark-id");
+  if(id)all("li.thread").forEach(function(x){if(x!==li&&x.getAttribute("data-mark-id")===id)drop(x)});
   if(!ul)return false;if(li.parentNode!==ul)ul.appendChild(li);return true}
 function asked(){var r=here(),seen=Object.create(null);if(!r)return;
   all("li.cask").forEach(function(li){if(document.activeElement&&li.contains(document.activeElement))seen.focus=li.getAttribute("data-ask");li.remove()});
@@ -3360,7 +3376,13 @@ if(document.addEventListener){
     e.preventDefault();var b=t.form.querySelector("button[type=submit]");
     if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length&&!pick(t.form.parentNode)))return;
     if(t.form.requestSubmit)t.form.requestSubmit(b||undefined);else t.form.submit()})}
-function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){drop(hc);hc=null;hid=null;tellCard();lift(null)}pr=false;rs=false}
+// Half-written words and a mark outlive the card: they go to the list's copy of the thread
+// (whose row then says "Not sent yet") and come back with the next card.
+function carry(from,to){var a=from&&from.querySelector?from.querySelector("[name=body]"):null,b=to&&to.querySelector?to.querySelector("[name=body]"):null;
+  if(!a||!b||a.value===b.value&&pick(from)===pick(to))return;
+  b.value=a.value;grow(b);var l=pick(from);radios(to).forEach(function(r){r.checked=r.value===l});
+  try{b.dispatchEvent(new Event("input",{bubbles:true}))}catch(x){}}
+function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){carry(hc,thread(hid));drop(hc);hc=null;hid=null;tellCard();lift(null)}pr=false;rs=false}
 // The frame is told what the cards are open on, so it can draw that part's line thicker.
 var told="";
 function tellCard(){var w=bar&&!bar.hidden&&last?{quote:last.quote,anchor:last.anchor}:null,
@@ -3425,7 +3447,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   c.setAttribute("aria-label","Comment");c.setAttribute("data-mark-id",id);
   var k=li.querySelector(".ckind"),lab=document.createElement("span");
   var sl=li.querySelector(".cstate"),yo=li.classList&&li.classList.contains("yours");
-  lab.className=k?k.className:yo?"ckind cyours":"ckind";lab.textContent=k?k.textContent:sl?sl.textContent:"Comment";
+  lab.className=k?k.className:yo?"ckind cst cyours":"ckind cst";lab.textContent=k?k.textContent:sl?sl.textContent:"Comment";
   var hd=document.createElement("div");hd.className="hchead";hd.appendChild(lab);c.appendChild(hd);
   var sq=seq(),ix=sq.indexOf(id);
   if(ix>=0){var nv=document.createElement("span");nv.className="hcnav";
@@ -3436,6 +3458,9 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
     arrow("\\u2039","Previous comment",ix-1);
     var cnt=document.createElement("span");cnt.className="hccount";cnt.textContent=(ix+1)+" of "+sq.length;nv.appendChild(cnt);
     arrow("\\u203a","Next comment",ix+1);hd.appendChild(nv)}
+  var xb=document.createElement("button");xb.type="button";xb.className="hcx";xb.textContent="\\u00d7";
+  xb.setAttribute("aria-label","Close");hd.appendChild(xb);
+  xb.addEventListener("click",function(){hide();var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})});
   var bu=li.querySelector(".bubbles");if(bu)c.appendChild(bu.cloneNode(true));
   var cw=li.querySelector(".cbody > .cwas");if(cw)c.appendChild(cw.cloneNode(true));
   var rf=li.querySelector("form.creply");if(rf)c.appendChild(rf.cloneNode(true));
@@ -3447,7 +3472,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
   c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;tellCard();asks(rf&&c.querySelector("form.creply"));
+  host().appendChild(c);hc=c;hid=id;tellCard();carry(li,c);asks(rf&&c.querySelector("form.creply"));
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
