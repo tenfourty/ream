@@ -1761,10 +1761,15 @@ def agents_can_read_page(
     db: Database, agent: str, artifact_id: str, can_read: bool
 ) -> dict:
     """POST /pages/{id}/agents, for the route and the MCP `organise_page` tool (open_to_agents,
-    close_to_agents). "Not yours" answers as "no such page"."""
+    close_to_agents). "Not yours" answers as "no such page". Opening a page clears the readers it
+    named, so the answer lists them in `readers_cleared`: the list is kept nowhere else."""
+    cleared = store.list_readers(db, artifact_id, agent=agent) if can_read else None
     if not store.set_agents_can_read(db, artifact_id, can_read, agent=agent):
         raise HTTPException(404, "no such page")
-    return store.get_owned(db, agent, artifact_id).__dict__
+    return {
+        **store.get_owned(db, agent, artifact_id).__dict__,
+        **({"readers_cleared": cleared} if cleared else {}),
+    }
 
 
 def readers_of_page(db: Database, agent: str, artifact_id: str) -> dict:

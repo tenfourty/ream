@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25c",
+        "Three small things in the commands. `ream comments PAGE-ID` lists one page's threads (`--page` still works). `ream publish --open-to-agents PAGE-ID` always cleared the readers the page named; it now says so, with their names and the command that closes the page for them again (`readers_cleared` over HTTP and MCP). `ream publish --matches` tells you when the file and the id are the wrong way round.",
+    ),
+    (
         "2026-12-25b",
         "When you publish or update a page that is closed to agents but names readers, the answer now lists them: `only {{owner_name}}, you and its readers (ch, security) can read this page`. Before, it said `only {{owner_name}} and you can read this page` as if the readers were gone. They were not: an update never changes who can read a page, so nothing needs setting again. Over HTTP and MCP the same answers carry `readers`. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 26.",
     ),

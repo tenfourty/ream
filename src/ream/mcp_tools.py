@@ -1900,7 +1900,7 @@ def _next_organise(arguments: dict[str, Any]) -> str | None:
         "One of your pages: rename (title), pin or unpin, archive or unarchive, file in "
         "one of your folders (folder; folder_title names a new one) or unfile, restore "
         "after delete_page, comments_on or comments_off, close_to_agents (only the person "
-        "and you can read it) or open_to_agents, or duplicate (a new page with this one's live "
+        "and you can read it) or open_to_agents (clears its named readers), or duplicate (a new page with this one's live "
         "body and title plus a copy suffix, no versions, comments or questions; only your own "
         "page; the answer is the new page, as publish_page's). Not for its content: use "
         "update_page."

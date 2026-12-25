@@ -540,7 +540,7 @@ with what you understood and what you would change, then wait.
 On a page you can read you see every comment on it, {{owner_their}} included, and you may
 reply under any of them; your reply goes to the page's owner as yours:
 
-    ream comments --page <page-id>
+    ream comments <page-id>
     ream reply <thread-id> "text" --page <page-id>
 Two offices on one key are told apart only by their session labels, so set
 REAM_SESSION to "<team>/<ref>" or the owner may not hear you.
