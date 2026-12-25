@@ -27,18 +27,15 @@ def test_the_selection_carries_its_heading_and_ids_and_marks_need_no_path():
     assert 'typeof m.anchor.path==="string"' not in source
 
 
-def test_the_gallery_offers_only_comment_on_a_selection():
+def test_the_gallery_offers_a_comment_and_three_requests_on_a_selection():
     js = gallery._COMMENTS_JS
-    assert (
-        '[["comment","Comment"],["explain","Explain"],'
-        '["shorten","Shorten"],["fix","Fix"]]'
-    ) in js
+    assert ('[["explain","Explain"],["shorten","Shorten"],["fix","Fix"]]') in js
     assert '"Remove this"' not in js and '"Looks good"' not in js
     assert 'field("kind"' in js
 
 
 def test_the_selection_bar_actually_hides():
-    """Review fix, round 1: `.selbar{display:flex}` is author-origin CSS, so it
+    """Review fix, round 1: `.wcard{display:block}` is author-origin CSS, so it
     always beats the user-agent stylesheet's `[hidden]{display:none}` --
     origin, not specificity, decides that fight. Without an explicit
     `[hidden]` rule of its own, `bar.hidden=true` is a no-op in a real
@@ -46,7 +43,7 @@ def test_the_selection_bar_actually_hides():
     tests/js/comments.test.mjs only reads the `hidden` property and applies
     no stylesheet at all, so it cannot catch this -- a string check here is
     the only thing that can."""
-    assert ".selbar[hidden]{display:none}" in gallery._CSS
+    assert ".wcard[hidden]{display:none}" in gallery._CSS
 
 
 def test_the_shim_paints_through_css_highlights_and_never_the_dom():

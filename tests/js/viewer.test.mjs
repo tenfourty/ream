@@ -25,7 +25,8 @@ const ok = (c, m) => { c ? passes++ : (fails++, console.log("FAIL: " + m)); if (
 
 function el(attrs = {}, offsetHeight = 88) {
   return { style: {}, parentNode: null, _attrs: attrs, offsetHeight,
-           getAttribute(k) { return this._attrs[k] ?? null; } };
+           getAttribute(k) { return this._attrs[k] ?? null; },
+           hasAttribute(k) { return k in this._attrs; } };
 }
 
 // `innerWidth` defaults to a desktop width because every case written before
@@ -387,85 +388,51 @@ navigatorStub = {};
 //     requirement. Asserted in tests/test_gallery.py against the served HTML,
 //     because it is a fact about the markup rather than about this file.
 
-// 20. NARROW SCREEN: the control is never lifted onto the frame at all.
+// 20. NARROW SCREEN: the control stands at its place there too (25 Dec 2026).
 //
-//     ij8.82, Jeremy on his iPhone 20 Sep: "no feedback, nothing changed it was
-//     like my tap wasn't accepted", with the buttons plainly visible. WebKit
-//     composites an iframe separately and an overlay above it can lose HIT-
-//     TESTING while still painting correctly, so the tap went to the sandboxed
-//     page underneath, which does nothing. The first fix asked the compositor
-//     for a separate layer (transform:translateZ(0)); it works, and it can only
-//     ever be confirmed on a real iPhone, and a later layout change can undo it
-//     with every desktop browser still passing.
-//
-//     This is the structural half, and the reason it is worth having: an
-//     overlap that never happens cannot lose a hit-test in ANY engine, which
-//     makes it checkable here, in node, with no phone involved.
+//     On 20 Sep an iPhone painted a lifted control and gave the tap to the page beneath
+//     it, and from 21 Sep nothing was lifted on a narrow screen. Now it is, and a tap the
+//     page gets instead is reported and puts the controls above the page: that half needs
+//     a real layout and is driven in tests/test_answer_browser.py.
 {
   for (const w of [390, 852, 895]) {
-    // `media` is what the stylesheet's own (min-width:56rem) query answers at
-    // this width with a 16px root font; the script asks that, not the number.
     const g = build(w, { media: false });
     g.send(good({ source: g.iframe.contentWindow }));
-    ok(g.d1.parentNode === g.home, `at ${w}px the control is not moved onto the frame`);
-    ok(g.d1.style.top === undefined, `at ${w}px it is not positioned over the frame`);
+    ok(g.d1.parentNode === g.sheet, `at ${w}px the control is at its place`);
+    ok(g.d1.style.top === "40px" && g.d1.style.width === "300px", `at ${w}px it takes the place's box`);
   }
-  const g = build(896);
-  g.send(good({ source: g.iframe.contentWindow }));
-  ok(g.d1.parentNode === g.sheet, "at 896px -- the boundary -- it lifts as before");
 }
-// 21. and the page is told to reserve nothing, or it holds a gap for a control
-//     that is staying exactly where the server rendered it.
+// 21. but not in a place too narrow to read it in, nor on a page the reader swipes sideways
+//     inside its frame; and the page is then told to reserve nothing.
 {
-  const g = build(390);
-  g.send(good({ source: g.iframe.contentWindow }));
-  const sizes = g.posted.filter(([m]) => m.type === "artifact-slot-sizes");
-  ok(sizes.length === 1, "the page is still told, rather than left guessing");
-  ok(JSON.stringify(sizes[0][0].sizes) === "[]", "and told to reserve nothing");
-  ok(g.iframe.style.height === "1200px", "the frame is still sized -- only the lift is skipped");
-}
-// 22. the heading above the frame must NOT be hidden when nothing was lifted.
-//     Hiding it is right when every question has moved onto the page; here
-//     none has, so hiding it would strand the only copy of the control.
-{
-  const g = build(390);
-  g.send(good({ source: g.iframe.contentWindow }));
-  ok(g.asks.style.display === "", "\"Waiting on you\" stays visible on a phone");
+  const at = (over) => {
+    const g = build(390, { media: false }), m = good({ source: g.iframe.contentWindow });
+    Object.assign(m.data, over); g.send(m); return g;
+  };
+  const slot = (width) => ({ slots: [{ id: "dec1", top: 40, left: 10, width }] });
+  for (const [g, why] of [[at(slot(239)), "a column 239px wide"], [at({ wide: true }), "a page wider than its frame"]]) {
+    ok(g.d1.parentNode === g.home && g.d1.style.top === undefined || g.d1.style.top === "", `not on ${why}`);
+    ok(JSON.stringify(g.posted[0][0].sizes) === "[]", "and the page reserves nothing");
+    ok(JSON.stringify(g.posted[0][0].above) === '["dec1"]', "and says where the question is");
+    ok(g.iframe.style.height === "1200px", "the frame is still sized -- only the lift is skipped");
+    ok(g.asks.style.display === "", "\"Waiting on you\" stays visible");
+  }
+  ok(at(slot(240)).d1.parentNode.width === undefined && at(slot(240)).d1.style.width === "240px", "240px is enough");
 }
 
 
-// 12. THE BREAKPOINT IS ASKED IN THE STYLESHEET'S UNIT (22 Sep 2026).
-// The stylesheet un-lifts below 56rem; the script used to compare 896 PIXELS.
-// At a 20px root font size 56rem is 1120px, so a 1000px-wide window lifted a
-// control that the stylesheet immediately forced back to position:static --
-// the block fell out below the framed page and the size reported for it left a
-// control-sized hole where the control should have been. Jeremy read that hole
-// as a question with no buttons, twice, on the operator's board.
+// 12. THE BREAKPOINT IS ASKED IN REM (22 Sep 2026), never in pixels alone: at a 20px root
+// font size 56rem is 1120px. It decides what counts as narrow, here with a 200px column.
 {
-  const g = build(1000, { media: false });
-  g.send(good({ source: g.iframe.contentWindow }));
-  ok(g.d1.parentNode === g.home,
-     "does not lift when the stylesheet's own query says narrow, whatever innerWidth says");
-  ok(g.posted.length === 1 && JSON.stringify(g.posted[0][0].sizes) === "[]",
-     "and reserves no room in the page for a control it did not place");
-  ok(g.queried.some((q) => q.indexOf("56rem") !== -1),
-     "asks the breakpoint in rem, the unit the stylesheet is written in");
-}
-{
-  // The other direction: a narrow pixel width but a query that says wide (a
-  // small root font size). The pixel number must not veto the stylesheet.
-  const g = build(400, { media: true });
-  g.send(good({ source: g.iframe.contentWindow }));
-  ok(g.d1.parentNode === g.sheet, "lifts when the stylesheet's query says wide, at any pixel width");
-}
-{
-  // No matchMedia at all: the pixel fallback still works, unchanged.
-  const g = build(1280, { media: null });
-  g.send(good({ source: g.iframe.contentWindow }));
-  ok(g.d1.parentNode === g.sheet, "falls back to innerWidth where matchMedia is absent");
-  const narrow = build(500, { media: null });
-  narrow.send(good({ source: narrow.iframe.contentWindow }));
-  ok(narrow.d1.parentNode === narrow.home, "and still refuses below 896 on that fallback");
+  const col = (g) => { const m = good({ source: g.iframe.contentWindow }); m.data.slots[0].width = 200; g.send(m); return g; };
+  const g = col(build(1000, { media: false }));
+  ok(g.d1.parentNode === g.home, "narrow when the query says so, whatever innerWidth says");
+  ok(g.queried.some((q) => q.indexOf("56rem") !== -1), "asks the breakpoint in rem");
+  const w = col(build(400, { media: true }));
+  ok(w.d1.parentNode === w.sheet, "wide when the query says so, at any pixel width");
+  const old = col(build(1280, { media: null })), small = col(build(500, { media: null }));
+  ok(old.d1.parentNode === old.sheet && small.d1.parentNode === small.home,
+     "falls back to innerWidth where matchMedia is absent");
 }
 // 13. THE NET UNDER IT: if some rule un-lifts the block anyway, put it back and
 // reserve nothing. A visible control in the wrong place beats an invisible one,

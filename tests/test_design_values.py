@@ -79,13 +79,6 @@ def test_no_comment_text_is_left_outside_a_comment():
         assert "`" not in bare
 
 
-def test_the_narrow_screen_rule_for_a_lifted_question_stands_alone():
-    bare = re.sub(r"/\*.*?\*/", "", gallery._RULES, flags=re.DOTALL)
-    before, after = bare.split("@media (max-width:55.99rem){", 1)
-    assert before.rstrip().endswith("}"), "something not a rule sits before it"
-    assert after.lstrip().startswith(".sheet .ask{position:static;")
-
-
 def test_since_and_the_connect_box_have_a_defined_ground():
     assert re.search(r"\.since\{[^}]*background:var\(--paper\)", gallery._RULES)
     assert "background:var(--well)" in gallery._CONNECT_CSS

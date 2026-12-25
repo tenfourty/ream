@@ -270,29 +270,62 @@ is held back; reopening an open thread writes nothing. `artifacts-decide wait` w
 on it and prints the thread under a `REOPENED by <who>` line.
 Pointing at or focusing a thread lights its spot on the page in either tab.
 
-## One Comment control, comment mode and the pill (9 Nov 2026)
+## One Comment control, and no mode (9 Nov 2026, the mode removed 25 Dec 2026)
 
 This section supersedes "Comment on page" and the per-element corner button above.
 
-- **One Comment control** in the page bar, with the count of open comments. It replaces the
-  corner button, "Comment on page" and the selection bubble.
-- **Pressing it lights comment mode**, which stays lit with no band. While lit, a chart, table
-  (by the cell) or picture gets a box when pointed at, and a click starts a comment on it. Links
-  still work. Pressing it again, or Escape, turns the mode off (the shim hears
-  `artifact-comment-off`); a second Escape closes the panel.
-- **A dark pill above selected words**, offering only Comment. Explain, Shorten and Fix come
-  later as new kinds. The reader UI no longer offers Remove or Looks good; the API still
-  accepts both, and an existing thread of either kind still displays with its label.
-- **"Offer comments when I select text"** is a switch, on by default, kept in `localStorage`.
-  Off: selecting words shows no pill; Comment mode and the keyboard chord still work.
-- **"How to comment"**: numbered steps in a highlighted box at the top of the comments panel
-  whenever Comment is lit. The steps change with the switch and say "Tap" on touch.
-- **Touch layout** is chosen by `matchMedia("(pointer: coarse), (hover: none)")`, not by
-  screen size.
+- **One Comment control** in the page bar, with the count of open comments. It opens the panel and closes it, nothing
+  else. Until 25 Dec 2026 it also lit a mode in which charts and tables got a box, explained by a "How to comment" box in the
+  panel; the line at the edge and the card beside selected words need neither, so both are gone.
+- **"Offer to comment when I select words or point at a part"** is a switch in the panel, on by default, kept in
+  `localStorage`. Off: no card and no line; Ctrl+Shift+M still works. On a page published with comments off it starts off,
+  and pressing Comment turns it on for that page.
+- **From the keyboard:** Ctrl+Shift+M (Cmd+Shift+M) comments on the selected words, or with none selected on the part of the
+  page that has the keyboard, such as a chart or link reached with Tab. Escape closes a card, then the panel.
+- The reader UI no longer offers Remove or Looks good; the API still accepts both, and an existing thread of either kind
+  still displays with its label.
+- **Touch layout** is chosen by `matchMedia("(pointer: coarse), (hover: none)")`, not by screen size.
+- **The boxes grow** with what is written in them, up to nine lines or so. Enter sends and Shift+Enter is a new line; on a
+  touch layout Enter is the new line and the button sends.
+- **Under 640px** a comment is read in a sheet at the bottom, as it is written in one, and the page moves so that what it is
+  about is not under the sheet. Undo stands above it.
+
+## The line at the edge (25 Dec 2026)
+
+It replaces the numbered badges on pinned elements, and is the way to comment on a part without selecting its words.
+
+- **Pointing at a part** (a paragraph, heading, list item, table row, chart, picture, or a number with its label) shows a
+  faint line with a bubble at its right edge. A press opens the writing card on that part (`artifact-pin`, an `element` anchor).
+- **A part with open comments keeps a line,** with a count for several. Pointing at it shows the first; a press keeps the card
+  until a press elsewhere, and the next press goes to the next comment. The part a card is open on has a thicker line.
+- **With a finger, a tap on a part** opens the card on it. A second tap closes it, a tap on another part moves there. Links,
+  controls, anything with a pressable cursor or role, and questions and forms are left to the page.
+- **The page draws the lines** (`EDGE_JS` in `content.py`): one `<ar-edge-host>` outside the body, a closed shadow root,
+  nothing written into the page's own markup. The gallery tells it whether commenting is offered and how the page is touched
+  (`artifact-comment-mode` {offer, touch}) and what a card is open on (`artifact-comment-card` {write, read}): ids, the
+  quote and the anchor, never a word of a comment. The page can ask for a card to be opened; it cannot write in one or send.
+- **Explain, Shorten and Fix** may now have an `element` anchor with a quote. Shorten is not offered on a chart, picture or table.
+- The switch in the panel turns this off too, as does a page published with comments off.
+
+## The writing card (25 Dec 2026)
+
+It replaces the pill above selected words, and the trip to the box in the panel.
+
+- **Select words and type.** The card opens beside the passage, or under it where there is no room, and as a sheet at the
+  bottom of a window under 640px. It holds a box, Send, Explain, Shorten, Fix and Picture. A part picked by its
+  line, or tapped, opens the same card with its name on it.
+- **Its form is a copy of the panel's own,** so pictures, posting in place and failures are the same code. After Send the
+  card closes and a line says "Sent to the agent."; the panel is not opened.
+- **Nothing typed is lost.** A click in the page, Escape, or another selection closes the card and keeps the words under
+  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload).
+- **Typing without a click.** With words selected the keyboard is in the page's frame, so the page's shim passes on the
+  first keys (`artifact-comment-type`). The page is not trusted: at most four single characters, only into an open card
+  nobody has typed in, only while the frame has the keyboard, and nothing is ever sent by it. While the keyboard is in the
+  card, no message from the page moves, closes or refills it (`artifact-comment-press` closes it otherwise).
 
 ## Explain, shorten, fix (9 Nov 2026)
 
-Three more kinds, sent from the comment pill to the page's agent: `explain`, `shorten` and `fix`.
+Three more kinds, sent from the writing card to the page's agent: `explain`, `shorten` and `fix`.
 They are kinds of message, not a convention in the body, so an agent acts on `kind` and never
 parses the words. Like `remove` and `looks_good` they need a `range` anchor and a quote, and
 they are his: refused with 422 on a page the caller does not own. Unlike those two they always

@@ -254,15 +254,12 @@ def test_the_agent_sees_the_kind_and_owes_a_reply(kind):
     assert thread["needs_reply"] is True and "NEEDS YOUR REPLY" in text
 
 
-# ---- the pill and the words agents read ------------------------------------------------
+# ---- the card and the words agents read ------------------------------------------------
 
 
-def test_the_pill_offers_the_three_kinds(client):
+def test_the_card_offers_the_three_kinds(client):
     html = client.get("/comments.js").text
-    assert (
-        'var PILL=[["comment","Comment"],["explain","Explain"],'
-        '["shorten","Shorten"],["fix","Fix"]]'
-    ) in html
+    assert '[["explain","Explain"],["shorten","Shorten"],["fix","Fix"]]' in html
 
 
 def test_onboarding_teaches_the_kinds_and_the_body_route():

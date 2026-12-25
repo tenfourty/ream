@@ -73,7 +73,7 @@ def test_the_gallery_never_moves_focus_for_a_pick_the_page_reports():
     source = Path(gallery.__file__).read_text(encoding="utf-8")
     assert (
         "i.focus()"
-        not in source[source.index("function takePin") : source.index("// Badges:")]
+        not in source[source.index("function takePin") : source.index("function spots")]
     )
 
 
@@ -577,8 +577,7 @@ def test_the_gallery_script_draws_pins_with_text_content_only():
     block = js[js.index("// ELEMENT PINS") : js.index("// Full screen:")]
     assert "innerHTML" not in block and "insertAdjacentHTML" not in block
     assert "textContent" in block
-    for rule in (".pinout", ".pinbadge"):
-        assert rule in gallery._CSS
+    assert ".pinout" in gallery._CSS and ".pinbadge" not in gallery._CSS
 
 
 def test_the_page_bar_has_one_comment_control_that_works_without_scripts():

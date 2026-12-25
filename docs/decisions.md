@@ -2383,8 +2383,8 @@ knows when it has gone). A button in a chat still answers at once.
 ## A question stands on its page once (25 Dec 2026)
 
 **Chosen:** a question's card stands at the place the agent marked for it, or above the page, never both. The list at the
-top names only the questions that stand further down in the page, one line each, and is not there otherwise. On a phone,
-where no card is laid over the page, the empty place says "This question stands above the page." The cards above the page
+top names only the questions that stand further down in the page, one line each, and is not there otherwise. Where no
+card can be laid over the page, the empty place says "This question stands above the page." The cards above the page
 stand in the inbox's order: a review, then overdue, blocking, by, when-you-can, and those that wait on another question last.
 
 **The card says nothing of sessions, waits or Slack delivery.** Only the agent's own line about when it acts (`ream
@@ -2396,3 +2396,55 @@ machinery they cannot act on, and an answer a minute old was already called "not
 
 **Not chosen:** a button at the empty place on a phone that scrolls to the question: the page would be able to move the
 gallery around it.
+
+## Comments are written beside the words (25 Dec 2026)
+
+**Chosen:** selecting words opens a card beside them with a box to write in. Typing goes straight into it, Enter sends, and
+the panel stays as it was. Words typed and left are kept under "Unfinished". This replaces the pill of 9 Nov and the box in
+the panel, which took the reader away from the passage and needed two presses before the first letter.
+
+**Why the first keys come from the page:** taking the keyboard when words are selected would break copying them. So the
+card opens without it, and the page's shim passes on the first keys. That lets a page put up to four characters into a card
+that is open and empty; it can neither send them nor touch words the reader typed.
+
+**Not chosen:** a second draft store on the server. Unfinished words are the reader's own, not yet said to anyone, so they
+stay in the browser tab.
+
+## A line at the edge of each part (25 Dec 2026)
+
+**Chosen:** pointing at a paragraph, a row, a number or a chart shows a line at its edge, and pressing it starts a comment on
+that part. A part with comments keeps its line. On a phone a tap on the part does it. It replaces the numbered badges.
+
+**Why the page draws it, not the gallery:** only the page knows what is under the pointer and where its parts are as it
+scrolls or changes. Drawn outside the page's body, in a closed shadow root, it changes nothing an anchor counts. A page could
+imitate a line, but all it gets by that is an empty card.
+
+**Taps are read from the press and its release,** not from a click: an iPhone makes no click on plain words. The gallery lets
+nothing touch a card being written in, so the page takes the focus first and reports the tap a moment later.
+
+## Comment mode and "How to comment" are gone (25 Dec 2026)
+
+**Chosen:** the Comment control opens and closes the panel. Selecting words, pressing the line at a part's edge, or a tap on
+a phone is all it takes, so there is no mode to switch on and nothing to explain. This ends the lit mode of 9 Nov. From
+the keyboard, where the mode was one way to reach a chart, Ctrl+Shift+M now comments on the part that has the keyboard.
+
+**Also:** the box grows with its words, Enter sends (on a phone the button does, Enter being a new line there), and on a
+narrow window a comment is read in a sheet at the bottom, like the one it is written in.
+
+## A question stands at its place on a phone too (25 Dec 2026)
+
+**Chosen:** the card is laid over the place the agent marked for it at every width. Since 21 Sep it was not below 56rem,
+because an iPhone had painted the card and given the press to the page beneath it, which did nothing. The rule that asks
+the browser for a separate layer is still there. What is new is a net that does not depend on it: the page's own shim
+reports a touch that landed inside the room a card fills (no touch can, unless the browser lost the card), and the
+gallery then puts the cards above the page, on that page in that browser for a month, with "Your press didn't arrive.
+Please press again." The marked option and the typed remark move with the card.
+
+**The report comes from the page, which is not trusted.** So it does one thing, once, and only for a card that is on the
+screen: it puts the cards above the page and keeps this one in view. It never marks, sends or says anything of its own,
+and no words from the message are shown. It is remembered for that one page, so a page cannot change another.
+
+**Still above the page:** on a narrow screen, a place under 240px wide, and a page wider than its frame, which is swiped
+sideways inside it; everywhere, a page that asks for a window-high frame.
+
+**Not known:** whether today's iPhones still lose a press. No test here can show it; only a press on a real one can.

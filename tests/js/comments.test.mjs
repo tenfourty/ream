@@ -33,6 +33,7 @@ function el(tag) {
            scrollIntoView() { this.scrolled = true; },
            cloneNode(deep) { const n = el(this.tag);
              for (const k of ["className", "textContent", "name", "type", "value", "action"]) n[k] = this[k];
+             n.requestSubmit = () => { n.submits = (n.submits || 0) + 1; };
              n.attrs = { ...this.attrs }; if (deep) this.children.forEach((c) => n.appendChild(c.cloneNode(true))); return n; },
            // "tag", ".cls", "tag.cls" or "input[name=x]", over descendants.
            querySelectorAll(sel) { const out = [];
@@ -60,8 +61,10 @@ function clock() {
 }
 const TPLS = new Map();
 function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefined, storage = true, hash = "", noPanel = false, threads = [], page = "abc", seed = null, touch = false, offer = true, commentsDefault = null, frameAttr = null } = {}) {
-  const framePosts = [];
-  const frameWin = { postMessage: (m, o) => framePosts.push([m, o]) };
+  // What the frame is told of the gallery's own state (is commenting offered, what is a card
+  // open on) goes in `states`; everything it is asked or given in `framePosts`.
+  const framePosts = [], states = [], STATE = ["artifact-comment-mode", "artifact-comment-card"];
+  const frameWin = { postMessage: (m, o) => (STATE.includes(m.type) ? states : framePosts).push([m, o]) };
   const frameOn = {};
   const iframe = { src: "https://abc.tenfourty.com/p/x/", contentWindow: frameWin,
                    getAttribute: (k) => (k === "data-frame" ? frameAttr : null),
@@ -72,11 +75,12 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const marksEl = marks === null ? null : { textContent: marks };
   const unplacedEl = el("p"); unplacedEl.hidden = true;
   const body = el("input"); body.name = "body";
-  const form = el("form");
+  const form = el("form"); form.className = "cnew";
+  form.appendChild(body); form.appendChild(el("button"));
   form.submits = 0;
   form.requestSubmit = () => { form.submits++; };
   form.querySelector = (q) => {
-    if (q === "input[name=body]") return body;
+    if (q === "[name=body]") return body;
     if (q === ".cquote") return form.children.find((c) => c.className === "cquote") || null;
     const m = q.match(/input\[name=(\w+)\]/);
     return m ? form.children.find((c) => c.name === m[1]) || null : null;
@@ -101,11 +105,8 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const cbtn = el("a"); cbtn.className = "cbtn";
   const byId = { "artifact-frame": iframe, "artifact-marks": marksEl, "marks-unplaced": unplacedEl, comments: noPanel ? null : panel };
   const pagebtn = el("a"); pagebtn.className = "pagecbtn";
-  // The select-text switch and the how-to box with its three steps.
+  // The select-text switch.
   const sw = el("input"); sw.id = "coffer"; sw.checked = true; byId.coffer = sw;
-  const how = el("div"); how.id = "chow"; how.hidden = true;
-  const steps = [el("li"), el("li"), el("li")]; steps.forEach((li) => how.appendChild(li));
-  how.querySelectorAll = (q) => (q === "li" ? steps : []); byId.chow = how;
   const docOn = {}, extra = { ".cbtn": cbtn }, dispatched = [];
   const doc = { getElementById: (id) => byId[id] || null,
                 createElement: (t) => { const n = el(t); if (t === "template") Object.defineProperty(n, "innerHTML", { set(h) { n.content = { firstElementChild: TPLS.get(h) || { html: h, getAttribute: () => null } }; } }); return n; },
@@ -117,12 +118,13 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const store = new Map(seed || (stored === undefined ? [] : [["ream.comments.open:" + page, stored]]));
   const localStorage = storage ? { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) }
     : { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
+  const session = new Map(), sessionStorage = { getItem: (k) => (session.has(k) ? session.get(k) : null), setItem: (k, v) => session.set(k, String(v)) };
   const history = { entries: 0, replaced: [], pushState() { this.entries++; }, replaceState(s, t, u) { this.replaced.push(u); } };
   const mqList = [];
   const matchMedia = (q) => ({ get matches() { return /pointer/.test(q) ? touch : 1000 >= 896; }, media: q, addEventListener: (t, fn) => mqList.push(fn) });
   const setTouch = (v) => { touch = v; mqList.forEach((fn) => fn({})); };
   const scrolls = [];
-  const win = { matchMedia, scrollTo: (o) => scrolls.push(o), scrollX: 0, scrollY: 50, innerWidth: 1000, innerHeight: 700, localStorage, history,
+  const win = { matchMedia, scrollTo: (o) => scrolls.push(o), scrollX: 0, scrollY: 50, innerWidth: 1000, innerHeight: 700, localStorage, sessionStorage, history,
                 addEventListener: (t, f, c) => (((c ? capture : listeners)[t] ||= []).push(f)) };
   const location = { hash, pathname: "/a/" + page, search: "" };
   const FD = function (f) { this.form = f; this.fields = []; };
@@ -130,12 +132,13 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const clk = clock();
   new Function("document", "window", "location", "URL", "fetch", "FormData", "setTimeout", "clearTimeout", src)(
     doc, win, location, URL, fetchImpl || undefined, FD, clk.setTimeout, clk.clearTimeout);
-  const bar = docBody.children.find((c) => c.className === "selbar");
-  const buttons = {};
-  if (bar) bar.children.forEach((b) => { if (b.tag === "button") buttons[b.dataset.kind] = b; });
+  const bar = docBody.children.find((c) => c.className === "wcard");
+  const buttons = {}, wform = bar && bar.querySelector("form"), quick = bar && bar.querySelector(".wquick");
+  if (quick) quick.children.forEach((b) => { buttons[b.dataset.kind] = b; });
+  const field = (n) => { const x = wform && wform.querySelector(`input[name=${n}]`); return x ? x.value : undefined; };
   const send = (data, { source = frameWin, origin = "https://abc.tenfourty.com" } = {}) =>
     (listeners.message || []).forEach((fn) => fn({ source, origin, data }));
-  const click = (kind) => bar.on.click({ target: buttons[kind] });
+  const click = (kind) => quick.on.click({ target: buttons[kind] });
   const reload = () => (frameOn.load || []).forEach((fn) => fn({}));
   const submit = (fm, e = {}) => { const ev = { target: fm, prevented: false, preventDefault() { ev.prevented = true; }, ...e };
     (docOn.submit || []).forEach((fn) => fn(ev)); return ev; };
@@ -150,32 +153,32 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const isOpen = () => docBody.classList.contains("cpanel-open");
   const card = () => docBody.children.filter((c) => c.className === "hovercard");
   const scroll = () => (listeners.scroll || []).concat(capture.scroll || []).forEach((fn) => fn({}));
-  return { scrolls, bar, buttons, form, body, location, send, click, framePosts, unplacedEl, reload, submit, extra, doc,
-           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, tabBtns, sw, how, steps, setTouch, matchMedia, mqList };
+  return { scrolls, bar, buttons, wform, quick, field, iframe, session, form, body, location, send, click, framePosts, states, unplacedEl, reload, submit, extra, doc,
+           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, tabBtns, sw, setTouch, matchMedia, mqList };
 }
-const SEL = { type: "artifact-selection", quote: "the plan",
+const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
               anchor: { kind: "range", path: "body>p:nth-of-type(1)", start: 4, end: 12 },
               rect: { top: 30, left: 10, width: 60, height: 18 } };
 
 { const g = build();
-  ok(g.bar && g.bar.hidden === true, "a hidden action bar exists");
-  ok(Object.keys(g.buttons).join() === "comment,explain,shorten,fix", "offering Comment, Explain, Shorten and Fix");
+  ok(g.bar && g.bar.hidden === true, "a hidden writing card exists");
+  ok(Object.keys(g.buttons).join() === "explain,shorten,fix", "offering Explain, Shorten and Fix");
+  ok(g.wform && g.wform !== g.form && g.wform.className === "cnew", "with its own copy of the panel's form");
   g.send(SEL);
+  const text = g.wform.querySelector("[name=body]"), send = g.wform.querySelector("button");
   ok(g.bar.hidden === false, "a selection shows it");
-  ok(g.bar.style.top === "145px" && g.bar.style.left === "15px", "above the selection, in page coordinates");
-  g.click("comment");
-  const quote = g.form.children.find((c) => c.name === "quote");
-  const anchor = g.form.children.find((c) => c.name === "anchor");
-  const kind = g.form.children.find((c) => c.name === "kind");
-  ok(quote && quote.value === "the plan", "the quote goes into the form");
-  ok(anchor && JSON.parse(anchor.value).kind === "range", "and the anchor");
-  ok(kind && kind.value === "comment", "and the kind");
-  ok(g.form.children.find((c) => c.className === "cquote").textContent === "the plan", "the quote is shown, as text");
-  ok(g.isOpen() && g.location.hash === "" && g.body.focused, "the panel opens, by class, with the cursor in the box");
-  ok(g.history.entries === 0 && g.history.replaced.length === 0, "and without touching the history");
-  ok(g.body.placeholder === "Comment on the selected text", "asking for a comment");
-  ok(g.bar.hidden === true, "and the bar goes");
-  ok(g.form.submits === 0, "a comment is never auto-submitted"); }
+  ok(g.bar.style.top === "208px" && g.bar.style.left === "30px", "under the words, in page coordinates: " + g.bar.style.top + " " + g.bar.style.left);
+  ok(g.field("quote") === "the plan" && JSON.parse(g.field("anchor")).kind === "range" && g.field("kind") === "comment", "its form holds the quote, the anchor and the kind");
+  ok(!text.focused && !g.isOpen() && g.history.entries === 0, "nothing takes the keyboard, and the panel stays as it is");
+  ok(send.disabled === true, "Send waits for words");
+  text.value = "why?"; text.on.input({}); ok(send.disabled === false, "and is on once there are some");
+  g.click("explain");
+  ok(g.field("kind") === "explain" && g.wform.submits === 1, "Explain sends at once, as its own kind");
+  g.wform.querySelector("input[name=kind]").value = "comment"; text.value = " ";
+  g.submit(g.wform, {}); ok(g.wform.dataset.busy !== "1", "an empty comment is never sent"); }
+{ const g = build();                                  // beside the text where there is room
+  g.send({ ...SEL, edge: 300 });
+  ok(g.bar.style.left === "346px" && g.bar.style.top === "172px", "beside the passage's own block: " + g.bar.style.left + " " + g.bar.style.top); }
 { const g = build();
   g.send(SEL, { origin: "https://evil.example" });
   g.send(SEL, { source: {} });
@@ -187,8 +190,8 @@ const SEL = { type: "artifact-selection", quote: "the plan",
   ok(g.bar.hidden === true, "a malformed rect is ignored"); }
 { const g = build();
   g.send(SEL);
-  g.bar.on.click({ target: g.bar });
-  ok(g.form.children.find((c) => c.name === "kind") === undefined, "a click that hits no button does nothing"); }
+  g.quick.on.click({ target: g.quick });
+  ok(!g.wform.submits, "a click that hits no button does nothing"); }
 
 // Marks on the page (page review step 1, Task 5): the embedded marks go into
 // the frame once the page says it is there, once per load, only to the frame's
@@ -421,8 +424,8 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
 { const g = build();
   g.tap(g.cbtn); g.key("Enter");
   ok(g.isOpen(), "a key other than Escape leaves it open");
-  g.key("Escape");
-  ok(g.isOpen() && g.cbtn.attrs["aria-pressed"] === "false", "Escape turns Comment off first and leaves the panel");
+  g.send(SEL); g.key("Escape");
+  ok(g.isOpen() && g.bar.hidden, "Escape closes the writing card first and leaves the panel");
   g.key("Escape");
   ok(!g.isOpen() && g.store.get("ream.comments.open:abc") === "0", "a second Escape closes it, and that is remembered");
   g.extra[".dlg:target,details.menu[open]"] = el("div");
@@ -556,7 +559,7 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
 { const g = build({ marks: HMARKS, threads: hthreads() });
   g.send(HOV("m2")); g.clk.advance(150);
   const [c] = g.card();
-  const mine = c.querySelector("input[name=body]"), panelBox = g.tlist.children[1].querySelector("input[name=body]");
+  const mine = c.querySelector("[name=body]"), panelBox = g.tlist.children[1].querySelector("[name=body]");
   ok(mine && mine !== panelBox && !g.isOpen(), "the card's reply box is its own copy, and the panel need not be open");
   mine.focused = true; g.doc.activeElement = mine;
   g.send(LEAVE); g.clk.advance(1000);
@@ -605,7 +608,7 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
   g.send(HOV("m2")); g.clk.advance(150);
   const [c] = g.card(), fm = c.querySelector("form.creply");
   fm.querySelectorAll = () => []; fm.submit = () => { fm.submitted = true; };
-  c.querySelector("input[name=body]").value = "Sure";
+  c.querySelector("[name=body]").value = "Sure";
   g.submit(fm); await tick(); await tick(); await tick();
   ok(g.tlist.children.length === 3 && g.tlist.children[1].html === "<li>t</li>", "a reply sent from the card replaces the panel's thread, not a new one");
   ok(g.card().length === 0 && !fm.submitted, "and the card is put away"); }
@@ -619,7 +622,7 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
   const [c] = g.card(), fm = c.querySelector("form.creply");
   ok(fm && fm.hidden !== true, "the card's reply box is showing without pressing anything");
   ok(c.querySelector(".hcact").children.map((b) => b.textContent).join(" · ") === "Resolve", "the card's actions are Resolve alone: no Open");
-  const box = c.querySelector("input[name=body]");
+  const box = c.querySelector("[name=body]");
   g.doc.activeElement = box;
   g.send(HOV("m1")); g.clk.advance(1000);
   ok(g.card().length === 1 && g.card()[0] === c, "a reply being typed survives hovering another mark");
@@ -640,7 +643,7 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
   g.press(el("div"));
   ok(g.card().length === 0, "a press outside the card closes it (a phone's tap)");
   g.send(HOV("m2")); g.clk.advance(150);
-  const [c] = g.card(), box = c.querySelector("input[name=body]");
+  const [c] = g.card(), box = c.querySelector("[name=body]");
   box.value = "typed"; g.press(el("div"));
   ok(g.card().length === 0, "even with a reply typed: a tap outside is a choice to leave"); }
 { let rejectIt; const g = build({ marks: HMARKS, threads: hthreads(), fetchImpl: () => new Promise((_, rej) => { rejectIt = rej; }) });
@@ -648,11 +651,11 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
   const [c] = g.card(), fm = c.querySelector("form.creply");
   fm.submitted = 0; fm.submit = () => { fm.submitted++; };
   const pf = g.tlist.children[1].querySelector("form.creply"); pf.submitted = 0; pf.submit = () => { pf.submitted++; };
-  c.querySelector("input[name=body]").value = "Keep this";
+  c.querySelector("[name=body]").value = "Keep this";
   g.submit(fm); g.key("Escape");
   ok(g.card().length === 0, "the card can go while its reply is in flight");
   rejectIt(new Error("net")); await tick(); await tick(); await tick();
-  ok(pf.submitted === 1 && pf.querySelector("input[name=body]").value === "Keep this" && fm.submitted === 0,
+  ok(pf.submitted === 1 && pf.querySelector("[name=body]").value === "Keep this" && fm.submitted === 0,
      "a failed send from a card that is gone falls back through the panel's copy, text and all"); }
 { const g = build({ marks: HMARKS, threads: hthreads() });
   g.send(HOV("m2", { top: 30, left: 1e9, width: 10, height: 18 })); g.clk.advance(150);
@@ -666,96 +669,78 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
   ok(fs.children.filter((c) => c.className === "hovercard").length === 0, "leaving or entering full screen puts it away");
   ok(g.bar.parentNode === fs, "the selection bar moves into the full-screen element too");
   g.send({ ...SEL, rect: { ...SEL.rect, top: 900, vt: 30, vl: 10 } });
-  ok(g.bar.hidden === false && g.bar.style.position === "fixed" && g.bar.style.top === "95px" && g.bar.style.left === "15px",
-     "and sits above the selection as the frame shows it, since the frame scrolls itself there");
+  ok(g.bar.hidden === false && g.bar.style.position === "fixed" && g.bar.style.top === "158px" && g.bar.style.left === "30px",
+     "and sits under the words as the frame shows them, since the frame scrolls itself there: " + g.bar.style.top);
   g.doc.fullscreenElement = null; g.fsChange();
   ok(g.bar.parentNode === g.docBody && g.bar.hidden === true, "back in the page when full screen ends");
   g.send(SEL);
-  ok(g.bar.style.position === "" && g.bar.style.top === "145px", "placed in page coordinates again"); }
+  ok(g.bar.style.position === "" && g.bar.style.top === "208px", "placed in page coordinates again"); }
 
 // ===== ELEMENT PINS (pinned comments) ========================================
 // A pick the frame reports (its corner Comment button, drawn by the page's own shim)
 // fills the composer; there is no pin mode, Pin button or C key here any more.
-// Numbered badges are drawn from the rectangles the shim reports. Everything the
+// Its line is drawn by the page's shim; the outline here, from the rectangles it reports. Everything the
 // page sends goes in through textContent and numbers; nothing from it is markup.
 const PIN = { type: "artifact-pin", quote: "Plan Price Pro $12 a month",
               anchor: { kind: "element", id: "plans", tag: "table", heading: "Costs", path: "body>table:nth-of-type(1)" },
               rect: { top: 60, left: 12, width: 300, height: 80, vt: 60, vl: 12 } };
 const outlineOf = (g) => g.docBody.children.find((c) => c.className === "pinout");
-const badgesOf = (g) => g.docBody.children.filter((c) => c.className === "pinbadge");
 
 // there is no pin mode left to turn on
 { ok(!/pinmodebtn|pinMode|pinOn|byHand|artifact-pin-(mode|toggle|exit|hover)/.test(src), "the gallery script has no pin mode: no button, state or message for it");
   const g = build();
   ok(g.extra[".pinmodebtn"] === undefined, "the page bar has no Pin button to find"); }
 
-// THE COMMENT CONTROL: one control lights comment mode and opens the panel
+// THE COMMENT CONTROL: it opens the panel and closes it, and there is no mode to be in
 { const g = build();
   g.panel.setAttribute("data-ctab", "resolved");
   g.send(SEL);
   const ev = g.tap(g.cbtn);
   ok(ev.prevented, "the link's jump is replaced by the script");
-  ok(g.isOpen() && g.panel.getAttribute("data-ctab") === "open", "the panel opens on the Open tab");
-  ok(g.cbtn.attrs["aria-pressed"] === "true" && g.docBody.classList.contains("cmode-on"), "and the control is lit");
-  ok(g.body.placeholder === "Comment on this page", "with its own placeholder");
-  ok(g.bar.hidden === true, "and the selection bar goes");
-  ok(g.how.hidden === false, "the how-to box shows while lit");
-  ok(g.framePosts.some(([m]) => m.type === "artifact-comment-mode" && m.on === true), "the frame is told the mode is on");
+  ok(g.isOpen() && g.panel.getAttribute("data-ctab") === "open" && g.cbtn.attrs["aria-expanded"] === "true", "the panel opens on the Open tab");
+  ok(g.bar.hidden === true, "and the writing card goes");
   g.tap(g.cbtn);
-  ok(!g.isOpen() && g.cbtn.attrs["aria-pressed"] === "false" && g.how.hidden === true, "pressing it again turns it off and closes the panel");
-  ok(g.framePosts.filter(([m]) => m.type === "artifact-comment-mode").pop()[0].on === false, "and the frame is told it is off"); }
-// Escape turns the mode off; the frame's own message does the same
-{ const g = build();
-  g.tap(g.cbtn); g.send({ type: "artifact-comment-off" });
-  ok(g.cbtn.attrs["aria-pressed"] === "false" && g.isOpen(), "artifact-comment-off turns Comment off and leaves the panel");
-  const bad = build(); bad.tap(bad.cbtn); bad.send({ type: "artifact-comment-off" }, { origin: "https://evil.example" });
-  ok(bad.cbtn.attrs["aria-pressed"] === "true", "from another origin it is ignored");
-  const h = build(); h.tap(h.cbtn); h.send(SEL);
-  h.key("Escape");
-  ok(h.cbtn.attrs["aria-pressed"] === "true", "Escape takes the pill first and keeps Comment lit"); }
+  ok(!g.isOpen() && g.cbtn.attrs["aria-expanded"] === "false", "pressing it again closes the panel");
+  ok(!/cmode|aria-pressed","true|chow/.test(src.slice(0, src.indexOf("// Full screen:"))), "there is no comment mode and no box of steps in the script"); }
+// Escape pressed in the page: the frame says so, and what is open closes
+{ const g = build(); g.send(SEL);
+  g.send({ type: "artifact-comment-off" }, { origin: "https://evil.example" }); ok(!g.bar.hidden, "from another origin it is ignored");
+  g.send({ type: "artifact-comment-off" }); ok(g.bar.hidden, "the writing card closes"); }
 // THE SELECT-TEXT SWITCH: on by default, remembered
 { const g = build();
   ok(g.sw.checked === true, "the switch starts on");
-  g.send(SEL); ok(g.bar.hidden === false, "so a selection offers the pill");
+  g.send(SEL); ok(g.bar.hidden === false, "so a selection offers the card");
   g.sw.checked = false; g.sw.on.change();
-  ok(g.store.get("ream.comments.offer") === "0" && g.bar.hidden === true, "turning it off is remembered and drops the pill");
+  ok(g.store.get("ream.comments.offer") === "0" && g.bar.hidden === true, "turning it off is remembered and closes the card");
   g.send(SEL); ok(g.bar.hidden === true, "and a selection then shows none");
   g.sw.checked = true; g.sw.on.change();
   ok(g.store.get("ream.comments.offer") === "1", "turning it on is remembered too");
   const h = build({ seed: [["ream.comments.offer", "0"]] });
   ok(h.sw.checked === false, "a stored off is read back");
-  h.send(SEL); ok(h.bar.hidden === true, "and no pill is offered");
+  h.send(SEL); ok(h.bar.hidden === true, "and no card is offered");
   const d = build({ storage: false });
   ok(d.sw.checked === true, "with storage denied it stays on"); }
 // A PAGE PUBLISHED WITH COMMENTS "off" starts with the switch off; his choice for that page wins
 { const g = build({ commentsDefault: "off" });
   ok(g.sw.checked === false, "an off page starts with the switch off");
-  g.send(SEL); ok(g.bar.hidden === true, "and a selection shows no pill");
+  g.send(SEL); ok(g.bar.hidden === true, "and a selection shows no card");
   const on = build({ commentsDefault: "on" });
   ok(on.sw.checked === true, "a page marked on starts with the switch on");
   const h = build({ commentsDefault: "off", seed: [["ream.comments.offer:abc", "1"]] });
   ok(h.sw.checked === true, "his stored choice for the page beats the page's off");
-  h.send(SEL); ok(h.bar.hidden === false, "so the pill is offered");
+  h.send(SEL); ok(h.bar.hidden === false, "so the card is offered");
   const k = build({ commentsDefault: "off", seed: [["ream.comments.offer:abc", "0"]] });
   ok(k.sw.checked === false, "a stored off for the page keeps it off");
   const m = build({ commentsDefault: "off" });
   m.tap(m.cbtn);
   ok(m.sw.checked === true && m.store.get("ream.comments.offer:abc") === "1", "pressing Comment on an off page turns commenting on for that page");
   ok(m.store.get("ream.comments.offer") === undefined, "and does not touch his global choice");
-  m.send(SEL); ok(m.bar.hidden === false, "the pill is then offered");
+  m.send(SEL); ok(m.bar.hidden === false, "the card is then offered");
   const n = build({ commentsDefault: "off" });
   n.sw.checked = true; n.sw.on.change();
   ok(n.store.get("ream.comments.offer:abc") === "1" && n.store.get("ream.comments.offer") === undefined, "the switch on an off page is remembered for that page only");
   const q = build({ seed: [["ream.comments.offer", "0"]] });
   q.send(SEL); ok(q.bar.hidden === true, "the global switch still governs a page that is on"); }
-// THE HOW-TO STEPS follow the switch and the touch rule
-{ const g = build();
-  g.tap(g.cbtn);
-  ok(/^Click a chart/.test(g.steps[0].textContent) && /pill/.test(g.steps[1].textContent), "with the switch on and a mouse: Click, and the pill step");
-  g.sw.checked = false; g.sw.on.change();
-  ok(/off/.test(g.steps[1].textContent) && !/pill/.test(g.steps[1].textContent), "with the switch off the second step says so");
-  const t = build({ touch: true }); t.tap(t.cbtn);
-  ok(/^Tap a chart/.test(t.steps[0].textContent), "on touch the first step says Tap"); }
 // THE TOUCH RULE: the main pointer, not the screen size
 { const g = build({ touch: true });
   ok(g.docBody.classList.contains("ctouch"), "a coarse or hover-less main pointer gets the touch layout");
@@ -766,34 +751,65 @@ const badgesOf = (g) => g.docBody.children.filter((c) => c.className === "pinbad
 
 // CTRL+SHIFT+M
 const CHORD = { key: "M", ctrlKey: true, shiftKey: true };
-{ const g = build();
-  g.send(SEL);
-  let focused = 0; g.body.focus = () => focused++;
-  const ev = g.key("M", { ...CHORD, preventDefault() {} });
-  ok(g.form.querySelector(".cquote").textContent === "the plan" && g.body.placeholder === "Comment on the selected text" && focused === 1 && g.isOpen(),
-     "with words selected the chord does what the bar's Comment button does");
-  const h = build(); h.send(SEL);
-  h.send({ type: "artifact-comment-key" });
-  ok(h.form.querySelector(".cquote") && h.isOpen(), "and so does the frame forwarding it");
+const typing = (g) => !!g.wform.querySelector("[name=body]").focused;
+{ const g = build(); g.send(SEL);
+  g.key("M", { ...CHORD, preventDefault() {} });
+  ok(typing(g) && !g.bar.hidden, "with words selected the chord puts the keyboard in the card");
+  const h = build(); h.send(SEL); h.send({ type: "artifact-comment-key" });
+  ok(typing(h), "and so does the frame forwarding it");
+  const off = build({ seed: [["ream.comments.offer", "0"]] }); off.send(SEL);
+  ok(off.bar.hidden, "(control) no card where selecting words offers none");
+  off.key("M", { ...CHORD, preventDefault() {} });
+  ok(!off.bar.hidden && typing(off) && off.field("quote") === "the plan", "where the chord opens it");
   const bad = build(); bad.send(SEL);
   bad.send({ type: "artifact-comment-key" }, { origin: "https://evil.example" });
   bad.send({ type: "artifact-comment-key" }, { source: {} });
-  ok(!bad.form.querySelector(".cquote"), "a forward from another origin or window is ignored");
-  const m = build(); m.send(SEL);
-  m.key("m", { metaKey: true, shiftKey: true });
-  ok(m.form.querySelector(".cquote"), "Cmd+Shift+M on a Mac");
-  const n = build();
-  n.key("M", CHORD); n.send({ type: "artifact-comment-key" });
-  ok(!n.form.querySelector(".cquote") && !n.isOpen() && n.docBody.children.some((c) => c.className === "cchordhint"),
+  ok(!typing(bad), "a forward from another origin or window is ignored");
+  const m = build(); m.send(SEL); m.key("m", { metaKey: true, shiftKey: true });
+  ok(typing(m), "Cmd+Shift+M on a Mac");
+  const n = build(); n.key("M", CHORD); n.send({ type: "artifact-comment-key" });
+  ok(n.bar.hidden && !n.isOpen() && n.docBody.children.some((c) => c.className === "cchordhint"),
      "with nothing selected: a hint, and nothing else happens");
   const o2 = build(); o2.send(SEL);
   for (const k of ["m", "M"]) o2.key(k, {}); o2.key("M", { shiftKey: true }); o2.key("m", { ctrlKey: true }); o2.key("M", { ...CHORD, altKey: true });
-  ok(!o2.form.querySelector(".cquote"), "no single letter and no other modifier mix"); }
+  ok(!typing(o2), "no single letter and no other modifier mix"); }
+
+// JUST TYPE: the first keys come from the page, which has the keyboard and is not trusted
+{ const t = (g) => g.wform.querySelector("[name=body]"), k = (key) => ({ type: "artifact-comment-type", key });
+  const g = build(); g.send(SEL); g.doc.activeElement = g.iframe;
+  g.send(k("h")); g.send(k("i"));
+  ok(t(g).value === "hi" && t(g).focused, "the keys go in the box and the box takes the keyboard");
+  for (const x of ["a", "b", "c", "d"]) g.send(k(x));
+  ok(t(g).value === "hiab", "four at most");
+  const h = build(); h.send(SEL); h.doc.activeElement = h.iframe;
+  for (const x of ["ab", "", " ", "\n", 7, null, {}]) h.send(k(x));
+  ok(t(h).value === "" && !t(h).focused, "only a single visible character");
+  const el2 = build(); el2.send(SEL); el2.doc.activeElement = el2.body;
+  el2.send(k("x")); ok(t(el2).value === "" && !t(el2).focused, "nothing while the reader is typing somewhere else");
+  const no = build(); no.doc.activeElement = no.iframe; no.send(k("x"));
+  ok(no.bar.hidden && t(no).value === "", "and nothing with no card open");
+  const w = build(); w.send(SEL); t(w).value = "mine"; w.doc.activeElement = w.iframe; w.send(k("x"));
+  ok(t(w).value === "mine", "nor into words already typed"); }
+
+// UNFINISHED: a card closed with words in it keeps them; while it has the keyboard the page cannot close it
+{ const g = build(), t = g.wform.querySelector("[name=body]");
+  g.send(SEL); t.value = "half"; g.doc.activeElement = t;
+  g.send({ type: "artifact-comment-press" }); g.send(PIN); g.send({ type: "artifact-selection", quote: "" });
+  ok(!g.bar.hidden && t.value === "half" && g.field("quote") === "the plan", "nothing the page says touches a card being written in");
+  g.doc.activeElement = g.iframe; g.send({ type: "artifact-comment-press" });
+  const box = g.panel.children.find((c) => c.className === "cdrafts"), row = box && box.children.find((c) => c.tag === "button");
+  ok(g.bar.hidden && t.value === "" && row && text(row) === "the planhalf", "a press in the page closes it and lists what was typed");
+  const kept = JSON.parse([...g.session.values()][0]);
+  ok(kept.length === 1 && kept[0].text === "half" && kept[0].quote === "the plan", "for this tab only");
+  row.on.click({});
+  ok(!g.bar.hidden && t.value === "half" && box.hidden && g.session.get([...g.session.keys()][0]) === "[]", "pressing it opens the card again");
+  const e = build(); e.send(SEL); e.send({ type: "artifact-comment-press" });
+  ok(e.bar.hidden && !e.panel.children.some((c) => c.className === "cdrafts"), "an empty card leaves nothing behind"); }
 
 // no single-letter key: C does nothing, here or from the frame
 { const g = build();
   g.key("c", { target: { nodeName: "BODY" } }); g.key("C", { target: { nodeName: "BODY" } });
-  ok(g.framePosts.length === 0 && !g.isOpen() && !g.form.querySelector(".cquote"), "the bare C key does nothing");
+  ok(g.framePosts.length === 0 && !g.isOpen() && g.bar.hidden, "the bare C key does nothing");
   g.send({ type: "artifact-pin-toggle" }); g.send({ type: "artifact-pin-exit" });
   g.send({ type: "artifact-pin-hover", rect: { top: 20, left: 8, width: 100, height: 30 }, tag: "p" });
   ok(g.framePosts.length === 0 && (!outlineOf(g) || outlineOf(g).hidden), "pin-mode messages from the frame are ignored: nothing is sent back, nothing outlined");
@@ -801,63 +817,47 @@ const CHORD = { key: "M", ctrlKey: true, shiftKey: true };
   g.key("Escape");
   ok(!g.isOpen(), "Escape closes the panel as it always did"); }
 
-// a pick fills the composer
+// a pick opens the card on the element
 { const g = build({ threads: [] });
   g.send(PIN);
-  const field = (n) => g.form.children.find((c) => c.name === n);
-  ok(field("quote") && field("quote").value === "Plan Price Pro $12 a month", "the quote goes into the form");
-  ok(field("anchor") && JSON.parse(field("anchor").value).id === "plans" && JSON.parse(field("anchor").value).kind === "element", "and the anchor");
-  ok(field("kind") && field("kind").value === "comment", "as a plain comment");
-  const q = g.form.children.find((c) => c.className === "cquote");
-  ok(q && q.textContent === "Plan Price Pro $12 a month", "the spot is quoted above the box, as text");
-  ok(g.isOpen() && /pinned/i.test(g.body.placeholder), "the panel opens on the composer");
-  ok(g.body.focused !== true, "the page can send any message, so a pick it reports is shown, never typed into");
-  ok(g.framePosts.length === 0 && g.bar.hidden === true, "nothing is sent back to the frame, and the selection bar is not also offered");
+  ok(g.field("quote") === "Plan Price Pro $12 a month" && JSON.parse(g.field("anchor")).id === "plans" && JSON.parse(g.field("anchor")).kind === "element"
+     && g.field("kind") === "comment", "the quote and the anchor go into its form, as a plain comment");
+  const about = g.bar.querySelector(".wabout");
+  ok(!g.bar.hidden && about.textContent === "Plan Price Pro $12 a month" && g.bar.classList.contains("wnamed"), "the spot is named above the box, as text");
+  ok(g.quick.hidden === false && g.buttons.shorten.hidden === true && !g.buttons.explain.hidden, "Explain and Fix are offered on a table, Shorten only on words");
+  ok(!typing(g) && g.framePosts.length === 0, "the page can send any message, so a pick alone does not take the keyboard");
+  const c = build(); c.doc.activeElement = c.iframe; c.send(PIN);
+  ok(typing(c), "it does when the reader was in the page");
   const x = build();
   x.send(PIN, { origin: "https://evil.example" }); x.send(PIN, { source: {} });
-  ok(!x.form.children.find((c) => c.name === "anchor"), "a pick from another origin or window is ignored"); }
+  ok(x.bar.hidden, "a pick from another origin or window is ignored"); }
 { const g = build();
   g.send({ ...PIN, quote: "", anchor: { kind: "element", tag: "img", ordinal: 2, heading: "Costs" } });
-  const q = g.form.children.find((c) => c.className === "cquote");
-  ok(q && q.textContent === "img", "an element with no words is named by its tag");
+  ok(g.bar.querySelector(".wabout").textContent === "img", "an element with no words is named by its tag");
   const h = build();
   for (const bad of [{ ...PIN, anchor: { kind: "range", path: "p" } }, { ...PIN, anchor: null }, { ...PIN, quote: 5 },
                      { ...PIN, rect: null }, { ...PIN, anchor: { kind: "element", pad: "x".repeat(5000) } }]) {
     h.send(bad);
-    ok(!h.form.children.find((c) => c.name === "anchor"), "a malformed pick fills nothing: " + JSON.stringify(bad).slice(0, 50));
+    ok(h.bar.hidden, "a malformed pick opens nothing: " + JSON.stringify(bad).slice(0, 50));
   }
   const long = build();
   long.send({ ...PIN, quote: "w".repeat(900) });
-  ok(long.form.children.find((c) => c.name === "quote").value.length === 200, "a long quote is cut at 200"); }
+  ok(long.field("quote").length === 200, "a long quote is cut at 200"); }
 
-// badges
+// spots: where the frame says the pins are, for the outline a thread shows when pointed at
 const EMARKS = JSON.stringify([
   { id: "t1", kind: "comment", quote: "some words", anchor: SEL.anchor },
   { id: "e1", kind: "comment", quote: "", anchor: { kind: "element", id: "plans" } },
   { id: "e2", kind: "comment", quote: "", anchor: { kind: "element", id: "chart" } }]);
 const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: ["t1", "e1", "e2"], unplaced: [], rects, ...extra });
-{ const g = build({ marks: EMARKS, threads: [threadLi("e1"), threadLi("e2")] });
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }, { id: "e2", top: 400, left: 20, width: 50, height: 50 }]));
-  const bs = badgesOf(g);
-  ok(bs.length === 2 && bs[0].textContent === "1" && bs[1].textContent === "2", "a numbered badge for each element pin, in order");
-  ok(bs[0].style.top === "250px" && bs[0].style.left === "30px", "at the element's corner, in page coordinates: " + JSON.stringify(bs[0].style));
-  const li = g.tlist.children[0];
-  ok(li.querySelector(".cpinno") && li.querySelector(".cpinno").textContent === "1", "and the same number in its thread");
-  g.send(placed([{ id: "e2", top: 410, left: 20, width: 50, height: 50 }]));
-  ok(badgesOf(g).length === 1 && badgesOf(g)[0].textContent === "2", "the next report replaces them (numbers stay with their pins)");
-  ok(g.tlist.children[1].querySelector(".cpinno").textContent === "2", "e2 keeps the number 2 in its thread");
-  g.send(placed([{ id: "t1", top: 1, left: 1, width: 1, height: 1 }, { id: "zz", top: 1, left: 1, width: 1, height: 1 },
-                 { id: "e1", top: "x", left: 1, width: 1, height: 1 }, null, { id: "e1", top: 1, left: 1, width: NaN, height: 1 }]));
-  ok(badgesOf(g).length === 0, "rects for text marks, unknown ids or non-numbers draw nothing");
-  g.send(placed(Array.from({ length: 500 }, () => ({ id: "e1", top: 1, left: 1, width: 1, height: 1 }))));
-  ok(badgesOf(g).length <= 200, "capped");
+{ const g = build({ marks: EMARKS, threads: [threadLi("e1")] }), t = g.tlist.children[0];
+  g.send(placed([null, { id: "e1", top: "x", left: 1, width: 1, height: 1 }, { id: "zz", top: 1, left: 1, width: 1, height: 1 }]));
+  g.panel.on.mouseover({ target: t });
+  ok(!outlineOf(g) || outlineOf(g).hidden, "a malformed rectangle or an unknown id outlines nothing");
   g.send({ type: "artifact-pin-rects", rects: [{ id: "e1", top: 130, left: 10, width: 300, height: 50 }] });
-  ok(badgesOf(g).length === 1 && badgesOf(g)[0].style.top === "280px", "a resize report moves them");
-  badgesOf(g)[0].on.click({});
-  ok(g.isOpen() && g.tlist.children[0].scrolled === true, "pressing a badge opens the panel at its thread");
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }], { placed: ["e1"] }), { origin: "https://evil.example" });
-  g.send({ type: "artifact-marks-placed", placed: [], unplaced: [] });
-  ok(badgesOf(g).length === 1 || badgesOf(g).length === 0, "a report with no rects is not an error"); }
+  g.panel.on.mouseover({ target: t });
+  ok(outlineOf(g).style.top === "280px", "a resize report moves it");
+  ok(g.docBody.children.every((c) => c.className !== "pinbadge"), "no numbered badge is laid over the page"); }
 { const g = build({ marks: EMARKS, threads: [threadLi("e1")] });
   g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }]));
   const t = g.tlist.children[0];
@@ -869,10 +869,28 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
   g.panel.on.focusin({ target: t });
   ok(outlineOf(g).hidden === false, "focus does the same");
 }
-{ const g = build({ marks: EMARKS, threads: [threadLi("e1")] });
-  g.doc.fullscreenElement = g.docBody;
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }]));
-  ok(badgesOf(g).length === 0, "no badges in full screen, where page offsets would point at nothing"); }
+// THE LINE AT THE EDGE: the frame draws it, the gallery says when and opens what it stands for
+{ const g = build({ marks: HMARKS, threads: hthreads() }), OPEN = (id, x = {}) => ({ ...HOV(id), type: "artifact-mark-open", ...x });
+  g.send({ type: "artifact-state" });
+  const mode = () => g.states.filter(([m]) => m.type === "artifact-comment-mode").pop()[0], card = () => g.states.filter(([m]) => m.type === "artifact-comment-card").pop()[0];
+  ok(mode().offer === true && !("on" in mode()) && typeof mode().touch === "boolean", "the frame is told that commenting is offered, and how the page is touched");
+  g.sw.checked = false; g.sw.on.change();
+  ok(mode().offer === false, "and when the switch is turned off");
+  g.send(OPEN("nope")); g.send(OPEN("m1"), { origin: "https://evil.example" }); g.send(OPEN("m1", { rect: { top: "x" } }));
+  ok(g.card().length === 0, "an unknown mark, another origin or a malformed rect opens nothing");
+  g.send(OPEN("m1"));
+  ok(g.card().length === 1 && card().read === "m1", "a press on a line opens its card at once, and the frame hears which");
+  g.send({ type: "artifact-mark-leave" }); g.clk.advance(2000);
+  ok(g.card().length === 1, "and it stays when the pointer moves away");
+  g.send({ type: "artifact-comment-press", mark: true });
+  ok(g.card().length === 1, "a press on marked words is theirs");
+  g.send({ type: "artifact-comment-press" });
+  ok(g.card().length === 0 && card().read === null, "a press elsewhere closes it");
+  g.send(SEL); g.sw.checked = true; g.sw.on.change(); g.send(SEL);
+  ok(card().write.quote === "the plan" && !JSON.stringify(g.states).includes("Say more"), "the frame hears what is being written about, never a word of a comment");
+  g.send(HOV("m2")); g.clk.advance(500);
+  ok(g.card().length === 0 && !g.bar.hidden, "passing over a mark shows nothing while a comment is being written");
+  g.send(PIN); ok(card().write.anchor.id === "plans", "a part picked by its line"); }
 
 // A comment pressed in the panel takes the page to its anchor: the frame is told which
 // mark, and its answer scrolls this page there.
@@ -899,15 +917,12 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
 // comment only brings the frame up under the bar.
 { const g = build({ frameAttr: "viewport" });
   g.send({ ...SEL, rect: { ...SEL.rect, top: 900, vt: 30, vl: 10 } });
-  ok(g.bar.hidden === false && g.bar.style.position === "" && g.bar.style.top === "145px" && g.bar.style.left === "15px",
-     "a window-high frame puts the pill by where the frame shows the words, in page coordinates: " + g.bar.style.top + " " + g.bar.style.left);
+  ok(g.bar.hidden === false && g.bar.style.position === "" && g.bar.style.top === "208px" && g.bar.style.left === "30px",
+     "a window-high frame puts the card by where the frame shows the words, in page coordinates: " + g.bar.style.top + " " + g.bar.style.left);
 }
 { const g = build({ frameAttr: "content" });
   g.send({ ...SEL, rect: { ...SEL.rect, top: 900, vt: 30, vl: 10 } });
-  ok(g.bar.style.top === "1015px", "(control) any other data-frame is the ordinary frame, placed by page offsets: " + g.bar.style.top); }
-{ const g = build({ marks: EMARKS, threads: [threadLi("e1")], frameAttr: "viewport" });
-  g.send(placed([{ id: "e1", top: 100, left: 10, width: 300, height: 50 }]));
-  ok(badgesOf(g).length === 0, "no pin badges on a window-high frame, where page offsets would point at nothing"); }
+  ok(g.bar.style.top === "648px", "(control) any other data-frame is the ordinary frame, placed by page offsets, kept in the window: " + g.bar.style.top); }
 { const g = build({ marks: EMARKS, threads: [threadLi("e1")], frameAttr: "viewport" });
   g.extra[".bar.bleed"] = { getBoundingClientRect: () => ({ height: 48 }) };
   const t = g.tlist.children[0];
@@ -1022,7 +1037,7 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
       marks: [{ id: "m2", kind: "comment", quote: "the rest", anchor: SEL.anchor }] }) }); } });
   const repl = REAL("m2", { note: "Say more", settle: true });
   g.send(HOV("m2")); g.clk.advance(150);
-  const [c] = g.card(), fm = c.querySelector("form.creply"), box = c.querySelector("input[name=body]");
+  const [c] = g.card(), fm = c.querySelector("form.creply"), box = c.querySelector("[name=body]");
   box.value = "Here is my answer";
   g.submit(fm); await tick(); await tick(); await tick();
   ok(fetches.length === 1 && fetches[0][0] === "/c/abc" && fetches[0][1].method === "POST" && fetches[0][1].credentials === "same-origin",
@@ -1038,7 +1053,7 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
   g.send(HOV("m2")); g.clk.advance(150);
   const [c] = g.card();
   ok(btnOf(c, "Resolve") && !btnOf(c, "Reopen"), "an open thread's card offers Resolve");
-  c.querySelector("input[name=body]").value = "half a reply";
+  c.querySelector("[name=body]").value = "half a reply";
   g.framePosts.length = 0;
   btnOf(c, "Resolve").on.click({}); await tick(); await tick();
   ok(fetches.length === 1 && fetches[0][0] === "/c/m2/resolve" && fetches[0][1].method === "POST" && fetches[0][1].redirect === "manual",
@@ -1056,7 +1071,7 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
   ok(fetches.length === 2 && fetches[1][0] === "/c/m2/reopen" && !toastOf(g), "Undo posts the reopen action and the toast goes");
   swap(threadLi("m2", { note: "Say more", settle: true }));
   g.docOn["ream-marks"].forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
-  ok(g.tlist.children.find((l) => l.getAttribute("data-mark-id") === "m2").querySelector("input[name=body]").value === "half a reply",
+  ok(g.tlist.children.find((l) => l.getAttribute("data-mark-id") === "m2").querySelector("[name=body]").value === "half a reply",
      "the half-typed reply is back with it");
   g.framePosts.length = 0;
   g.send({ type: "artifact-marks-placed", placed: ["m1", "m2"], unplaced: [], order: ["m1", "m2"], rects: [] });
@@ -1104,9 +1119,9 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
 { // A reply being written is kept when the panel refreshes under the card (an agent's reply, say).
   const g = build({ marks: HMARKS, threads: hthreads() });
   g.send(HOV("m2")); g.clk.advance(150);
-  const [c] = g.card(), box = c.querySelector("input[name=body]"); box.value = "half";
+  const [c] = g.card(), box = c.querySelector("[name=body]"); box.value = "half";
   g.docOn["ream-marks"].forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
-  ok(g.card()[0] === c && c.querySelector("input[name=body]").value === "half", "a refresh does not redraw a card with a reply in progress");
+  ok(g.card()[0] === c && c.querySelector("[name=body]").value === "half", "a refresh does not redraw a card with a reply in progress");
   box.value = "";
   g.docOn["ream-marks"].forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
   ok(g.card().length === 1 && g.card()[0] !== c, "an idle card is redrawn from the refreshed panel"); }

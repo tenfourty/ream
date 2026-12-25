@@ -30,6 +30,7 @@ function cmp(a, b) {
   return o.indexOf(a) < o.indexOf(b) ? 4 : 2;
 }
 function T(v) { return { nodeType: 3, nodeValue: v, parentNode: null, get parentElement() { return this.parentNode; },
+                         get nextSibling() { const k = this.parentNode ? this.parentNode.childNodes : []; return k[k.indexOf(this) + 1] || null; },
                          compareDocumentPosition(o) { return cmp(this, o); } }; }
 function E(tag, ...kids) {
   const e = { nodeType: 1, nodeName: tag.toUpperCase(), tagName: tag.toUpperCase(), childNodes: [], parentNode: null,
@@ -54,13 +55,16 @@ function E(tag, ...kids) {
               // Only for the shim's height report, which the `load` in case 11 also fires.
               getBoundingClientRect() { return this.rect || { top: 0, left: 0, width: 0, height: 0, bottom: 0 }; },
               appendChild(c) { this.childNodes.push(c); c.parentNode = this; return c; },
+              removeChild(c) { this.childNodes = this.childNodes.filter((x) => x !== c); c.parentNode = null; return c; },
+              get firstChild() { return this.childNodes[0] || null; },
+              get nextSibling() { const k = this.parentNode ? this.parentNode.childNodes : []; return k[k.indexOf(this) + 1] || null; },
               // What the comment button's host needs: listeners, attributes, focus and a closed shadow root.
               ls: {},
               addEventListener(t, fn) { (this.ls[t] ||= []).push(fn); },
               setAttribute(k, v) { this.attrs[k] = String(v); },
               focus() { FOCUSED = this; },
               matches(sel) { return sel === ":focus-visible" && !!this.fv; },
-              attachShadow(o) { this.shadow = { mode: o.mode, childNodes: [], appendChild(c) { this.childNodes.push(c); c.parentNode = this; return c; } }; return this.shadow; } };
+              attachShadow(o) { this.shadow = { mode: o.mode, childNodes: [], appendChild(c) { this.childNodes.push(c); c.parentNode = this; return c; }, removeChild(c) { this.childNodes = this.childNodes.filter((x) => x !== c); c.parentNode = null; return c; } }; return this.shadow; } };
   Object.defineProperty(e, "textContent", {
     get() { return texts(e).map((t) => t.nodeValue).join(""); },
     set(v) { e.childNodes = [T(v)]; e.childNodes[0].parentNode = e; } });
@@ -563,7 +567,7 @@ const mark = (over = {}) => ({ id: "m1", kind: "remove", quote: QUOTE,
 // ===== ELEMENT PINS (pinned comments, slice 2) ===============================
 // A pin on a chart, an image, a table or a paragraph. Placed by id, then by
 // heading + tag + ordinal, then by its quote, then by an image's label; never
-// painted into the page (the gallery draws the badge from the rect reported).
+// painted into the page (it has a line at its edge; the gallery outlines it from the rect reported).
 const rectOf = (top, left, width, height) => ({ top, left, width, height, bottom: top + height, right: left + width });
 const el = (tag, id, attrs, ...kids) => { const e = E(tag, ...kids); if (id) e.id = id; Object.assign(e.attrs, attrs || {}); return e; };
 const ev = (extra = {}) => { const e = { prevented: 0, stopped: 0, preventDefault() { e.prevented++; }, stopPropagation() { e.stopped++; },
@@ -656,93 +660,97 @@ const elMark = (over = {}) => ({ id: "e1", kind: "comment", quote: "", anchor: {
   ok(g.reports()[0][0].placed.length === 0, "and place nothing");
 }
 
-// 24. COMMENT MODE: lit by the gallery (and only by it), a box is drawn round a chart,
-// table, cell or picture that is pointed at, and a click on it reports the pick. Unlit,
-// nothing is drawn and no click is touched. One host element outside the page's content.
+// 24. THE LINE AT THE EDGE. The gallery says whether comments are offered; then the part of the
+// page pointed at gets a faint line at its edge, and a press on the line reports the part. One
+// host element outside the page's content; the page's own clicks are never touched.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const hostOf = (g) => g.doc.documentElement.childNodes.find((n) => n.nodeName === "AR-COMMENT-HOST");
-const shown = (g) => !!hostOf(g) && !/display:none/.test(hostOf(g).style.cssText);
+const hostOf = (g) => g.doc.documentElement.childNodes.find((n) => n.nodeName === "AR-EDGE-HOST");
+const faint = (g) => hostOf(g) && hostOf(g).shadow.childNodes.find((n) => n.className === "f");
+const shown = (g) => !!faint(g) && !faint(g).hidden;
 const hover = (g, x = 30, y = 25, pointerType = "mouse") => { g.fire("pointermove", { clientX: x, clientY: y, pointerType }); g.flush(); };
 const pins = (g) => g.posted.filter(([m]) => m && m.type === "artifact-pin");
-const lit = (g, on = true) => g.raw({ type: "artifact-comment-mode", on });
+const offered = (g, offer = true, touch = false) => g.raw({ type: "artifact-comment-mode", offer, touch });
+const pressLine = (g) => faint(g).ls.click.forEach((fn) => fn({}));
 const clickAt = (g, x, y, extra = {}) => { const c = ev({ target: g.doc.elementFromPoint(x, y), ...extra }); g.fire("click", c); return c; };
-const pickWith = (g, x, y) => { lit(g); hover(g, x, y); clickAt(g, x, y); return pins(g).at(-1); };
+const pickWith = (g, x, y) => { offered(g); hover(g, x, y); pressLine(g); return pins(g).at(-1); };
 const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentElement.clientHeight = 600; return g; };
 {
   const chart = el("svg", "revenue", { "aria-label": "Revenue by quarter" });
   chart.rect = rectOf(20, 10, 300, 150);
   const p = el("p", "intro", {}, "Hello there");
   p.rect = rectOf(200, 8, 300, 30);
-  let target = p;
+  let target = chart;
   const body = E("body", E("h2", "Costs"), chart, p);
+  body.rect = rectOf(0, 0, 800, 600);
   const g = sized(build(body, {}, { hit: () => target }));
-  target = chart; hover(g, 30, 30);
-  ok(!hostOf(g), "Comment off: pointing at a chart draws nothing and adds nothing to the page");
-  const c0 = clickAt(g, 30, 30);
-  ok(c0.prevented === 0 && c0.stopped === 0 && pins(g).length === 0, "and a click is the page's own: nothing swallowed, nothing posted");
-  lit(g);
-  target = p; hover(g);
-  ok(!hostOf(g) && pins(g).length === 0, "lit: pointing at a paragraph draws nothing; text is commented on by selecting it");
-  const cp = clickAt(g, 30, 205);
-  ok(cp.prevented === 0 && pins(g).length === 0, "and clicking a paragraph is the page's own");
-  target = chart; hover(g, 30, 30);
-  ok(shown(g) && hostOf(g).parentNode === g.doc.documentElement, "lit: pointing at a chart draws the box, on the document element");
+  hover(g, 30, 30);
+  ok(!hostOf(g), "comments not offered: pointing at a chart draws nothing and adds nothing to the page");
+  offered(g, "yes"); hover(g, 30, 30);
+  ok(!shown(g), "only a true offers them");
+  offered(g); hover(g, 30, 30);
+  ok(shown(g) && hostOf(g).parentNode === g.doc.documentElement, "offered: a line, on the document element");
   ok(!body.children.includes(hostOf(g)) && hostOf(g).childNodes.length === 0, "not in the page's body, and no light-tree text for any walk to find");
   ok(hostOf(g).shadow.mode === "closed", "its shadow root is closed, so the page cannot reach into it");
-  const css = hostOf(g).style.cssText;
-  ok(/position:fixed/.test(css) && /top:20px/.test(css) && /left:10px/.test(css) && /width:300px/.test(css) && /height:150px/.test(css) && /pointer-events:none/.test(css), "round the chart, in viewport terms, letting the pointer through: " + css);
-  ok(hostOf(g).shadow.childNodes[0].nodeName === "STYLE" && /all:initial/.test(hostOf(g).shadow.childNodes[0].textContent), "with styles of its own inside the shadow root, cut off from the page's CSS");
+  ok(/position:fixed/.test(hostOf(g).style.cssText) && /pointer-events:none/.test(hostOf(g).style.cssText), "the host lets the pointer through");
+  const at = faint(g).style;
+  ok(at.left === "308px" && at.top === "20px" && at.height === "150px", "at the chart's right edge, as tall as the chart: " + JSON.stringify(at));
   chart.rect = rectOf(60, 10, 300, 150);
-  g.fire("scroll", {});
-  ok(/top:60px/.test(hostOf(g).style.cssText), "it follows the chart when the frame scrolls");
+  g.fire("scroll", {}); g.flush();
+  ok(at.top === "60px", "it follows the chart when the frame scrolls");
   const c = clickAt(g, 30, 30);
-  ok(c.prevented === 1 && c.stopped === 1, "a click on the chart is taken, so the page does not also act on it");
-  ok(pins(g).length === 1 && pins(g)[0][1] === GALLERY, "and reports a pin, to the gallery only");
+  ok(c.prevented === 0 && c.stopped === 0 && pins(g).length === 0, "a click on the chart itself is the page's own");
+  pressLine(g);
+  ok(pins(g).length === 1 && pins(g)[0][1] === GALLERY, "a press on the line reports a pin, to the gallery only");
   const m = pins(g)[0][0];
   ok(m.anchor.kind === "element" && m.anchor.id === "revenue" && m.anchor.tag === "svg" && m.anchor.label === "Revenue by quarter" && m.quote === "Revenue by quarter", "the anchor a pick always produced: " + JSON.stringify(m.anchor));
-  ok(!shown(g), "the box goes once it is used");
-  target = chart; hover(g, 30, 70);
-  ok(shown(g), "pointing at it again draws it again");
+  ok(!shown(g), "the line goes once it is used");
   target = p; hover(g, 30, 205);
-  ok(!shown(g), "moving off to text takes the box away");
-  target = chart; hover(g, 30, 70);
-  lit(g, false);
-  ok(!shown(g), "turning Comment off takes it away");
-  const c2 = clickAt(g, 30, 70);
-  ok(c2.prevented === 0 && pins(g).length === 1, "and the page's clicks are its own again");
-  lit(g, "yes"); hover(g, 30, 70);
-  ok(!shown(g), "only a true on lights the mode");
+  ok(shown(g) && at.top === "200px", "a paragraph has one too");
+  target = body; hover(g, 306, 210);
+  ok(shown(g), "it stays while the pointer is level with the part, on its way to the line");
+  hover(g, 306, 400);
+  ok(!shown(g), "and goes when it leaves");
+  target = p; hover(g, 30, 205); offered(g, false);
+  ok(!shown(g), "no longer offered: it goes");
+  offered(g, true, true); hover(g, 30, 205, "touch");
+  ok(!shown(g), "with a finger there is no pointing");
+  offered(g); g.setSelection({ toString: () => "some words", rangeCount: 1 }); hover(g, 30, 205);
+  ok(!shown(g), "nor while words are selected");
 }
-// links, controls and selections are never captured, even over a chart or a table
+// a tap: read from the press and its release; links, controls, swipes and selections are the page's
 {
-  const a = el("a", "", { href: "https://example.com/x" }, "details");
-  const t = el("table", "plans", {}, E("tr", E("td", a)));
-  t.rect = rectOf(100, 10, 300, 50);
-  const g = sized(build(E("body", E("p", "x"), t), {}, { hit: () => a }));
-  lit(g);
-  const c = clickAt(g, 30, 105);
-  ok(c.prevented === 0 && c.stopped === 0 && pins(g).length === 0, "a link inside a table keeps working: the click is not captured");
-  const bare = el("a", "", {}, "anchor only"), t2 = el("table", "t2", {}, E("tr", E("td", bare)));
-  t2.rect = rectOf(100, 10, 300, 50);
-  const g2 = sized(build(E("body", t2), {}, { hit: () => bare }));
-  lit(g2);
-  ok(clickAt(g2, 30, 105) && pins(g2).length === 1, "an anchor with no href is not a link: it is part of the table");
-  const btn = el("button", "", {}, "go"), t3 = el("table", "t3", {}, E("tr", E("td", btn)));
-  t3.rect = rectOf(100, 10, 300, 50);
-  const g3 = sized(build(E("body", t3), {}, { hit: () => btn }));
-  lit(g3);
-  const cb = clickAt(g3, 30, 105);
-  ok(cb.prevented === 0 && pins(g3).length === 0, "a button inside a table is the page's own too");
-  const t4 = el("table", "t4", {}, E("tr", E("td", "Pro")));
-  t4.rect = rectOf(100, 10, 300, 50);
-  const g4 = sized(build(E("body", t4), {}, { hit: () => t4 }));
-  lit(g4);
-  g4.setSelection({ toString: () => "some words", rangeCount: 1 });
-  const cs = clickAt(g4, 30, 105);
-  ok(cs.prevented === 0 && pins(g4).length === 0, "words being selected are left alone: no pin while a selection stands");
-  g4.setSelection(null);
-  clickAt(g4, 30, 105);
-  ok(pins(g4).length === 1, "and with nothing selected the same click starts a comment");
+  const a = el("a", "", { href: "https://example.com/x" }, "details"), btn = el("button", "", {}, "go"), role = el("p", "", { role: "button" }, "press"), p = el("p", "one", {}, "Some words"), q = el("p", "two", {}, "Others");
+  [a, btn, role, p, q].forEach((e, i) => { e.rect = rectOf(100 + 40 * i, 10, 300, 30); });
+  const body = E("body", a, btn, role, p, q); body.rect = rectOf(0, 0, 800, 600);
+  const g = sized(build(body)), presses = () => g.posted.filter(([m]) => m.type === "artifact-comment-press").length;
+  const tap = (t, dx = 0) => { const e = { target: t, clientX: 20, clientY: 110, pointerType: "touch" }; g.fire("pointerdown", e); g.fire("pointerup", { ...e, clientX: 20 + dx }); g.fire("click", ev({ target: t })); return sleep(80); };
+  await tap(p); ok(pins(g).length === 0, "not offered: a tap starts nothing");
+  offered(g, true, true);
+  await tap(a); await tap(btn); await tap(role); ok(pins(g).length === 0, "a link, a button and what has a button's role keep their tap");
+  await tap(p, 40); ok(pins(g).length === 0, "a swipe is no tap");
+  g.setSelection({ toString: () => "some words", rangeCount: 1 }); await tap(p); ok(pins(g).length === 0, "nor is letting go of selected words");
+  g.setSelection(null);
+  const before = presses(); await tap(p);
+  ok(pins(g).length === 1 && pins(g)[0][0].anchor.id === "one" && presses() === before + 1, "a tap on a paragraph starts a comment on it, and is told once, not again by its click");
+  g.raw({ type: "artifact-comment-card", write: { quote: "Some words", anchor: { kind: "element", id: "one" } }, read: null });
+  await tap(p); ok(pins(g).length === 1, "a second tap there only closes the card");
+  await tap(q); ok(pins(g).length === 2, "a tap on another part moves to it");
+}
+// parts with comments keep a line; pressing it names them one after the other
+{
+  const p = el("p", "one", {}, "First words and last words"), t = el("tr", "row", {}, E("td", "Ann")), table = E("table", t);
+  p.rect = rectOf(10, 10, 300, 30); t.rect = rectOf(100, 10, 300, 20); table.rect = rectOf(80, 10, 320, 60);
+  const body = E("body", p, table); body.rect = rectOf(0, 0, 800, 600);
+  const g = sized(build(body)), lines = () => hostOf(g).shadow.childNodes.filter((n) => n.nodeName === "BUTTON" && n.className !== "f");
+  g.send([mark({ id: "a", quote: "First words", anchor: { path: "nope" } }), mark({ id: "b", quote: "last words", anchor: { path: "nope" } }), elMark({ id: "c", anchor: { id: "row" } })]);
+  ok(lines().length === 2 && lines()[0].textContent === "2" && lines()[1].textContent === "", "one line for each part, with a count where there are several");
+  ok(lines()[1].style.left === "328px", "a row's line is at its table's edge: " + lines()[1].style.left);
+  const press = (n) => { n.ls.click.forEach((fn) => fn({})); return g.posted.at(-1)[0]; };
+  ok(press(lines()[0]).id === "a" && press(lines()[0]).id === "b" && press(lines()[0]).id === "a", "each press goes to the next comment there");
+  ok(press(lines()[1]).type === "artifact-mark-open" && press(lines()[1]).id === "c", "as an open, by id");
+  g.raw({ type: "artifact-comment-card", write: null, read: "c" });
+  ok(/\bon\b/.test(lines()[1].className) && !/\bon\b/.test(lines()[0].className), "the one being read is drawn thicker");
+  g.send([]); ok(lines().length === 0, "resolved: the lines go");
 }
 {
   const t = el("table", "plans", {}, E("tr", E("td", "Pro")));
@@ -751,41 +759,36 @@ const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentEl
   g.raw({ type: "artifact-pin-mode", on: true });
   const c = clickAt(g, 30, 105);
   ok(c.prevented === 0 && pins(g).length === 0, "the old pin-mode message still does nothing");
-  for (const k of ["c", "C", "Escape", "ArrowUp", "ArrowDown"]) g.fire("keydown", ev({ key: k, target: E("p") }));
-  ok(g.posted.length === 0, "unlit, no single-letter key, Escape or arrow says anything to the gallery");
+  for (const k of ["c", "C", "Escape", "ArrowUp", "ArrowDown", "Enter"]) g.fire("keydown", ev({ key: k, target: E("p") }));
+  ok(g.posted.map((p) => p[0].type).join() === "artifact-comment-press", "a click says it was one and nothing about where; no single-letter key, Escape or arrow says anything");
+  // JUST TYPE: with words selected a plain key goes to the gallery, which has the box for it
+  g.posted.length = 0;
+  g.setSelection({ rangeCount: 1, isCollapsed: false, toString: () => "Pro", getRangeAt: () => null });
+  const typed = () => g.posted.filter((p) => p[0].type === "artifact-comment-type").map((p) => p[0].key).join("");
+  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }]) g.fire("keydown", ev({ key: "c", target: E("p"), ...more }));
+  for (const k of [" ", "Enter", "Tab"]) g.fire("keydown", ev({ key: k, target: E("p") }));
+  g.fire("keydown", ev({ key: "c", target: E("input") }));
+  ok(typed() === "", "not a shortcut (copying still works), a space, a named key, or a key in the page's own field");
+  g.fire("keydown", ev({ key: "w", target: E("p") }));
+  ok(typed() === "w", "a plain letter is passed on");
   ok(!/artifact-pin-(mode|toggle|exit|hover)|crosshair/.test(src), "the old pin-mode messages and the cursor style are not in the shim");
 }
 
-// 29. the keyboard, while lit: a focused chart, table or picture is boxed; Enter starts a
-// comment on it; Escape turns Comment off and says so
+// 29. the keyboard: Ctrl+Shift+M on a part that has it comments on that part; Escape closes a card
 {
   const fig = el("figure", "fig", { tabindex: "0" }, E("figcaption", "Latency"));
   fig.rect = rectOf(10, 10, 300, 120);
-  const link = el("a", "", {}, "a link"); link.rect = rectOf(300, 10, 40, 10);
-  const g = sized(build(E("body", fig, link), {}, { hit: () => null }));
-  fig.fv = true; g.fire("focusin", { target: fig });
-  ok(!shown(g), "unlit: keyboard focus on a figure draws nothing");
-  lit(g);
-  fig.fv = false; g.fire("focusin", { target: fig });
-  ok(!shown(g), "focus that came from a mouse click (not focus-visible) shows nothing");
-  fig.fv = true; g.fire("focusin", { target: fig });
-  ok(shown(g), "lit: keyboard focus on a figure draws its box");
-  const tab = ev({ key: "Tab", target: fig }); g.fire("keydown", tab);
-  ok(tab.prevented === 0, "Tab is the page's own");
-  const o = ev({ key: "Enter", target: link }); g.fire("keydown", o);
-  ok(o.prevented === 0 && pins(g).length === 0, "Enter on anything else is the page's own");
+  const body = E("body", fig); body.rect = rectOf(0, 0, 800, 600);
+  const g = sized(build(body, {}, { hit: () => null })), offs = () => g.posted.filter(([m]) => m.type === "artifact-comment-off");
+  g.doc.activeElement = fig;
   const en = ev({ key: "Enter", target: fig }); g.fire("keydown", en);
-  ok(en.prevented === 1 && pins(g).length === 1 && pins(g)[0][0].anchor.id === "fig", "Enter on the focused figure reports the same pin");
-  ok(!shown(g), "and the box goes");
-  g.fire("focusin", { target: fig });
-  g.fire("focusin", { target: Object.assign(E("p"), { fv: true }) });
-  ok(!shown(g), "focus moving to text takes the box away");
-  g.fire("focusin", { target: fig });
-  const before = g.posted.length;
+  ok(en.prevented === 0 && pins(g).length === 0, "Enter is the page's own");
+  g.fire("keydown", ev({ key: "M", target: fig, ctrlKey: true, shiftKey: true }));
+  ok(pins(g).length === 1 && pins(g)[0][0].anchor.id === "fig" && !g.posted.some(([m]) => m.type === "artifact-comment-key"), "the chord on a focused figure reports it as a pin");
+  g.fire("keydown", ev({ key: "Escape", target: fig })); ok(offs().length === 0, "Escape with no card open is the page's own");
+  g.raw({ type: "artifact-comment-card", write: { quote: "Latency", anchor: { kind: "element", id: "fig" } }, read: null });
   g.fire("keydown", ev({ key: "Escape", target: fig }));
-  const off = g.posted.slice(before).filter(([m]) => m.type === "artifact-comment-off");
-  ok(off.length === 1 && off[0][1] === GALLERY && Object.keys(off[0][0]).length === 1 && !shown(g), "Escape tells the gallery Comment is off, with only its type, and puts the box away");
-  ok(g.posted.filter(([m]) => m.type === "artifact-comment-key").length === 0, "no chord was needed");
+  ok(offs().length === 1 && offs()[0][1] === GALLERY && Object.keys(offs()[0][0]).length === 1, "with one open it is told, with only its type");
 }
 // 25. what a pin carries: capped evidence, in the charset the service accepts
 {
@@ -825,7 +828,7 @@ const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentEl
   ok(m1.quote === "Revenue, 2026" && m1.anchor.label === "Revenue, 2026" && m1.anchor.ordinal === 2, "an image with no alt text takes its figure's caption: " + JSON.stringify(m1.anchor));
 }
 
-// 27. a table cell: its row and its column, left out when they cannot be told
+// 27. a table's row; in a very tall row the cell, with its row and its column, left out when they cannot be told
 {
   const th1 = E("th", "Plan"), th2 = E("th", "Price");
   const c1 = E("td", "Pro"), c2 = E("td", "$12 a month");
@@ -833,7 +836,11 @@ const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentEl
   let pick = c2;
   const g = sized(build(E("body", E("h2", "Costs"), table), {}, { hit: () => pick }));
   c2.rect = rectOf(60, 100, 80, 20); c1.rect = rectOf(60, 10, 80, 20);
-  let [m] = [pickWith(g, 110, 65)[0]];
+  c2.parentNode.rect = rectOf(60, 10, 200, 20);
+  let m = pickWith(g, 110, 65)[0];
+  ok(m.anchor.tag === "tr" && m.anchor.heading === "Costs" && m.quote === "Pro $12 a month" && m.anchor.ordinal === 2, "a table is commented on by its row: " + JSON.stringify(m.anchor));
+  c2.parentNode.rect = rectOf(60, 10, 200, 500);   // a table used for layout: a row as tall as a page
+  m = pickWith(g, 110, 65)[0];
   ok(m.anchor.tag === "td" && m.anchor.row === "Pro" && m.anchor.column === "Price" && m.quote === "$12 a month", "a cell names its row and column: " + JSON.stringify(m.anchor));
   pick = c1; m = pickWith(g, 10, 65)[0];
   ok(!("row" in m.anchor) && m.anchor.column === "Plan", "the first cell is its own row header: no row label");
@@ -841,17 +848,18 @@ const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentEl
   ok(!("column" in m.anchor) && m.anchor.row === "Pro", "a colspan in the header makes the column ambiguous: left out, never mislabelled");
 }
 
-// 28. an element with nothing to go by gets no box and no pin
+// 28. an element with nothing to go by gets no line
 {
   const lone = el("img");
   lone.rect = rectOf(0, 0, 10, 10);
   const plain = el("div"); plain.rect = rectOf(20, 0, 10, 10);
   let pick = lone;
-  const g = sized(build(E("body", lone, plain), {}, { hit: () => pick }));
-  lit(g); hover(g, 5, 5); clickAt(g, 5, 5);
-  ok(!shown(g) && pins(g).length === 0, "no id, no heading, no text, no label: no box, so nothing that could not be found again");
-  pick = plain; hover(g, 5, 25); clickAt(g, 5, 25);
-  ok(!shown(g) && pins(g).length === 0, "and a plain block that is no chart, table or picture gets none either");
+  const body = E("body", lone, plain); body.rect = rectOf(0, 0, 800, 600);
+  const g = sized(build(body, {}, { hit: () => pick }));
+  offered(g); hover(g, 5, 5);
+  ok(!shown(g), "no id, no heading, no text, no label: no line, so nothing that could not be found again");
+  pick = plain; hover(g, 5, 25);
+  ok(!shown(g), "and an empty block gets none either");
 }
 
 // the chord is still forwarded, and nothing else is
@@ -869,57 +877,42 @@ const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentEl
   ok(ck().length === 2, "no single letter, and no other modifier mix, does it");
 }
 
-// 30. touch: while lit, a tap on a table is a comment on it; wrappers are no candidate; an id is preferred
+// 30. what a line stands for: never the whole page, and a number with its label is one part
 {
-  const pic = el("img", "", { alt: "Map" }), para = el("p", "", {}, "text"), box = el("div", "card", {}, pic, para), wrapper = el("div", "app", {}, box);
+  const n = E("strong", "31"), l = E("p", "x"), lab = E("div", "Done"), num = E("div", n), box = el("div", "card", {}, lab, num), para = el("p", "", {}, "text"), wrapper = el("div", "app", {}, box, para);
   const body = E("body", wrapper);
   body.scrollHeight = 1000; body.scrollWidth = 800;
-  wrapper.rect = rectOf(0, 0, 800, 1000); box.rect = rectOf(100, 100, 300, 40); para.rect = rectOf(110, 110, 280, 20); pic.rect = rectOf(100, 100, 30, 30);
+  wrapper.rect = rectOf(0, 0, 800, 1000); box.rect = rectOf(100, 100, 300, 40); lab.rect = rectOf(100, 100, 300, 20); num.rect = rectOf(120, 100, 300, 20); para.rect = rectOf(200, 110, 280, 20);
   let pick = wrapper;
   const g = sized(build(body, {}, { hit: () => pick }));
-  lit(g);
+  offered(g);
   hover(g, 5, 5);
-  ok(!shown(g), "over a wrapper that is the whole page: no box");
-  pick = para; hover(g, 120, 115);
-  ok(shown(g) && /top:100px/.test(hostOf(g).style.cssText) && /left:100px/.test(hostOf(g).style.cssText), "the nearest ancestor with an id is preferred when it is not much larger, and holds a picture: " + hostOf(g).style.cssText);
-  for (let i = 0; i < 20; i++) g.fire("pointermove", { clientX: 120 + i, clientY: 115, pointerType: "mouse" });
+  ok(!shown(g), "over a wrapper that is the whole page: no line");
+  pick = num; hover(g, 120, 125);
+  ok(faint(g).style.top === "100px" && faint(g).style.height === "40px", "the label over a number and the number: one line for both: " + JSON.stringify(faint(g).style));
+  pressLine(g); ok(pins(g).at(-1)[0].anchor.id === "card", "and one part");
+  pick = para; hover(g, 120, 205); ok(faint(g).style.top === "200px", "a paragraph beside it is its own");
+  for (let i = 0; i < 20; i++) g.fire("pointermove", { clientX: 120 + i, clientY: 205, pointerType: "mouse" });
   ok(g.flush() === 1, "a burst of moves is one check per animation frame");
 }
-{
-  const link = el("a", "", { href: "/x" }, "Open"), cell = E("td", link), table = el("table", "t", {}, E("tr", cell));
-  table.rect = rectOf(50, 10, 300, 60); cell.rect = rectOf(50, 10, 100, 30);
-  let pick = link;
-  const g = sized(build(E("body", E("p", "x"), table), {}, { hit: () => pick }));
-  lit(g);
-  const d = ev({ clientX: 20, clientY: 60, pointerType: "touch" });
-  g.fire("pointerdown", d);
-  ok(shown(g) && d.prevented === 0 && d.stopped === 0, "a touch on a table draws its box, and the touch itself is untouched");
-  const tap = ev({ target: link }); g.fire("click", tap);
-  ok(tap.prevented === 0 && pins(g).length === 0, "a tap on a link in it still opens the link");
-  pick = cell;
-  const tap2 = ev({ target: cell }); g.fire("click", tap2);
-  ok(tap2.prevented === 1 && pins(g).length === 1 && pins(g)[0][0].anchor.tag === "td", "a tap on the cell starts a comment on that cell");
-  pick = null; g.fire("pointerdown", { clientX: 600, clientY: 500, pointerType: "touch" });
-  ok(!shown(g), "a touch elsewhere puts the box away");
-}
 
-// 30b. the box is never in what the page reports: not in a quote, a path or a selection
+// 30b. the line is never in what the page reports: not in a quote, a path or a selection
 {
   const t = el("table", "plans", {}, "Plan Pro costs twelve dollars");
   t.rect = rectOf(100, 10, 300, 50);
   const p = E("p", "Rotate the keys every 90 days.");
   const g = sized(build(E("body", p, t), {}, { immediateTimers: true, hit: () => t }));
-  lit(g); hover(g, 30, 105);
-  ok(shown(g), "(the box is up)");
+  offered(g); hover(g, 30, 105);
+  ok(shown(g), "(the line is up)");
   g.setSelection({ rangeCount: 1, toString: () => "Rotate the keys", getRangeAt: () => { const r = new g.Range(); r.setStart(p.childNodes[0], 0); r.setEnd(p.childNodes[0], 15); return r; } });
   g.fireDoc("selectionchange");
   const [[sm]] = g.posted.filter(([m]) => m && m.type === "artifact-selection");
-  ok(sm.quote === "Rotate the keys" && !/Comment/.test(JSON.stringify(sm)), "a selection report never carries the button's word");
+  ok(sm.quote === "Rotate the keys" && !/Comment/.test(JSON.stringify(sm)), "a selection report never carries the line's own words");
   ok(sm.anchor.path === "body>p:nth-of-type(1)", "nor does it move the path");
   g.setSelection(null); const m = pickWith(g, 30, 105)[0];
   ok(!/Comment/.test(JSON.stringify(m)) && m.quote === "Plan Pro costs twelve dollars", "a pin's quote and evidence never carry it either");
   ok(g.send && (g.send([mark({ quote: "Comment", anchor: { path: "nope" } })]), g.reports().at(-1)[0].unplaced.join() === "m1"), "and text searches cannot find 'Comment' on the page");
-  ok(g.doc.documentElement.childNodes.filter((n) => n.nodeName === "AR-COMMENT-HOST").length === 1, "there is exactly one host, however often it is shown");
+  ok(g.doc.documentElement.childNodes.filter((n) => n.nodeName === "AR-EDGE-HOST").length === 1, "there is exactly one host, however often it is shown");
 }
 
 // 31. the rectangles are sent again when the frame is resized

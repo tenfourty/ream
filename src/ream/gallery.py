@@ -512,21 +512,13 @@ body:not(.cjs) .wrap.full:has(.cpanel:target){margin-right:min(24rem,100%)}
   text-decoration:none;cursor:pointer}
 .cclose:hover{background:var(--chip-hover);color:var(--ink)}
 .cbtn[aria-expanded="true"]{background:var(--chip);color:var(--ink)}
-/* ONE Comment control: lit (aria-pressed) while comment mode is on, with the
-   count beside it. The touch layout (body.ctouch: the main pointer is a finger,
-   whatever the screen's size) makes it a larger target. */
+/* ONE Comment control, with the count beside it: it opens and closes the panel. The touch
+   layout (body.ctouch: the main pointer is a finger, whatever the screen's size) makes it
+   a larger target. */
 .cbtn .cw{font-size:var(--text-sm)}
-.cbtn[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
-.cbtn[aria-pressed="true"] .cn{background:var(--on-accent);color:var(--accent)}
 body.ctouch .cbtn{height:2.5rem;padding:0 var(--space-7);gap:var(--space-4)}
-/* HOW TO COMMENT: numbered steps in a tinted box at the top of the panel, shown
-   while Comment is lit; and the select-text switch under it. Script-only. */
-.chow{margin:0 0 .9rem;padding:.6rem .8rem;border-radius:.55rem;background:var(--accent-soft);
-  font-size:var(--text-sm);line-height:1.4}
-.chow[hidden],body:not(.cjs) .coffer{display:none}
-.chow b{display:block;color:var(--accent-ink);font-weight:600}
-.chow ol{margin:.2rem 0 0;padding-left:1.2rem}
-.chow li{margin:.15rem 0}
+/* The switch at the top of the panel. Script-only. */
+body:not(.cjs) .coffer{display:none}
 .coffer{display:flex;align-items:center;gap:var(--space-4);margin:0 0 .9rem;font-size:var(--text-sm);
   color:var(--muted);cursor:pointer}
 body.ctouch .coffer{min-height:2.5rem}
@@ -593,9 +585,12 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cmt p{margin:.15rem 0 0;font-size:var(--text-md);line-height:1.55;color:var(--ink);
   white-space:pre-wrap;overflow-wrap:anywhere}
 .cnew,.creply,.nreply{display:flex;gap:var(--space-4);margin:var(--space-5) 0 0}
-.cnew input,.creply input,.nreply input{flex:1 1 auto;min-width:0;padding:var(--space-4) var(--space-6);
+.cnew input,.creply input,.nreply input,.cnew textarea,.creply textarea{box-sizing:border-box;flex:1 1 auto;min-width:0;padding:var(--space-4) var(--space-6);
   border:1px solid var(--line);border-radius:.45rem;background:var(--paper);
   color:var(--ink);font:var(--text-md)/1.4 var(--sans-short)}
+/* The box is one line high and grows with what is written in it (grow() in /comments.js). */
+.cnew textarea,.creply textarea{resize:none;max-height:9rem;overflow-y:auto}
+.cnew > button,.creply > button{align-self:flex-start}
 .cnew button,.creply button,.nreply button,.cresolve button{padding:var(--space-4) var(--space-7);cursor:pointer;
   border:1px solid var(--line);border-radius:.45rem;background:var(--chip);
   color:var(--ink);font:var(--text-sm)/1.4 var(--sans-short)}
@@ -665,50 +660,18 @@ body.cjs .cpanel[data-ctab="resolved"] .cgroup:not(:has(.cpane-resolved)){displa
 .since li{font-size:var(--text-md);line-height:1.5;color:var(--ink)}
 .since li + li{margin-top:var(--space-3)}
 
+.asks > .hint + .ask{margin-top:.8rem} /* one that came back from the page */
+.lostpress{margin:0 0 var(--space-5);color:var(--now);font-weight:600}
 .sheet .ask{position:absolute;margin:0;z-index:1;
   transform:translateZ(0);isolation:isolate}
 
-/* AND, below 56rem, the overlap does not happen in the first place.
-   translateZ(0) above is a MITIGATION: it asks the compositor for a separate
-   layer so the tap lands on the control instead of the iframe. It works, and
-   it can only ever be confirmed on a real iPhone, and a later layout change
-   can undo it without a single desktop browser noticing. ij8.82's acceptance
-   criterion asks for better than that -- "the fix does not depend on a z-index
-   that a later layout change can silently undo".
-
-   This is the structural half. Lifting a control onto the frame exists to put
-   it beside the part of the page it is about; below 56rem there is no beside,
-   so the lift buys nothing and costs the whole class of risk. gallery.js
-   therefore never lifts below this width, and this rule un-lifts anything that
-   already was -- a window narrowed, or a phone rotated back to portrait after
-   landscape put it over 896. An overlap that does not exist cannot lose a
-   hit-test, in any engine, and that is checkable without an iPhone.
-
-   56rem is 896px AT A 16px ROOT FONT SIZE, which is above every iPhone in
-   either orientation (852 is the widest in landscape) and above an iPad in
-   portrait (820); an iPad in landscape is 1180 and still lifts, with the
-   mitigation above covering it.
-
-   THAT EQUALITY IS NOT A CONSTANT, and reading it as one cost Jeremy two
-   answerable questions on 22 Sep 2026. gallery.js used to compare
-   `innerWidth>=896` against this `rem` breakpoint; at any root font size above
-   16px the two disagree over a whole band of window widths (Chrome's "Font
-   size: Large" is 20px, which puts this breakpoint at 1120px), and in that band
-   the script lifts a control that this rule immediately un-positions -- leaving
-   the block below the frame and a control-sized hole in the page where it
-   should have been. The script now asks `matchMedia("(min-width:56rem)")`, and
-   this query is its exact complement (55.99, not 56, so the boundary width
-   belongs to exactly one of them). Change one and you must change the other;
-   better, change neither without checking both.
-
-   `width` carries !important and the others do not, deliberately. gallery.js
-   writes top, left and width as INLINE styles, and an inline style beats a
-   stylesheet rule whatever its specificity -- so a plain `width:auto` here
-   would lose and the block would keep its lifted pixel width. `top` and `left`
-   need no such help: a static box ignores them. */
-@media (max-width:55.99rem){
-  .sheet .ask{position:static;margin:0 0 .8rem;width:auto !important}
-}
+/* translateZ(0) above asks the compositor for a separate layer, so that a press lands on
+   the control and not on the frame under it: on 20 Sep 2026 an iPhone painted the control
+   and gave the press to the page, which did nothing. From 21 Sep to 25 Dec no control was
+   lifted below 56rem at all, so a question stood above the page on a phone and not where
+   the page asks it. Now it is lifted there too, with a net that does not depend on this
+   rule: a press that reaches the page under a control is reported by the page's shim, and
+   gallery.js then puts the controls above the page and says so (`missed`). */
 
 
 /* MENUS: the title dropdown and the per-tile dots. Modelled on the claude.ai
@@ -782,14 +745,35 @@ body.cjs .cpanel[data-ctab="resolved"] .cgroup:not(:has(.cpane-resolved)){displa
 .selbtn{position:absolute;z-index:60;font:500 .8rem/1 var(--sans-short);
   padding:var(--space-45) var(--space-7);border-radius:8px;border:1px solid var(--accent);
   background:var(--card);color:var(--ink);box-shadow:var(--shadow-float);cursor:pointer}
-/* The three-action bar that replaced the single .selbtn (page review step 1,
-   homelab-ij8.108): same look, laid out as a row with gaps. */
-.selbar{position:absolute;z-index:60;display:flex;padding:2px;background:var(--ink);color:var(--paper);
-  border-radius:.55rem;box-shadow:var(--shadow-float)}
-/* The pill's pointer: a child the script places by `left`, under the pill or (.below) over it. */
-.selptr{position:absolute;width:8px;height:8px;background:var(--ink);pointer-events:none;
-  transform:rotate(45deg);bottom:-3px;left:50%;margin-left:-4px;border-radius:1px}
-.selbar.below .selptr{bottom:auto;top:-3px}
+/* THE WRITING CARD: beside the words, or a sheet at the bottom of a narrow window. */
+.wcard{position:absolute;z-index:60;width:20rem;box-sizing:border-box;padding:.6rem;background:var(--card);
+  border:1px solid var(--line);border-radius:.75rem;box-shadow:var(--shadow-float);font-size:.9rem;display:block}
+.wcard .wabout{display:none;margin:.05rem .2rem .45rem;color:var(--muted);font-size:.82rem;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wcard.wnamed .wabout,.wcard.wsheet .wabout{display:block}
+.wcard .cnew{margin:0}
+.wcard .cnew button[type=submit]:disabled{opacity:.5;cursor:default}
+.wcard .cattach{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.35rem;width:100%;margin:0}
+.wquick{display:flex;gap:.35rem;margin-right:auto}
+.wcard .cnote{display:none}
+.wcard .cattach:has(.cpics > *) .cnote{display:block;order:9;width:100%}
+.wquick[hidden]{display:none}
+.wquick button,.wcard .cattachbtn{margin:0;border:1px solid var(--line);border-radius:.45rem;background:none;color:var(--ink);
+  padding:.3rem .6rem;font:500 .8rem/1.2 var(--sans-short);cursor:pointer}
+.wquick button:hover,.wcard .cattachbtn:hover{border-color:var(--accent);color:var(--accent-ink)}
+.wquick button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.wcard.wsheet{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;border-radius:1rem 1rem 0 0;
+  border-width:1px 0 0;padding-bottom:calc(.6rem + env(safe-area-inset-bottom))}
+.wcard.wsheet [name=body]{font-size:1rem;min-height:2.6rem}
+.wcard.wsheet button,body.ctouch .wquick button{min-height:2.75rem;padding:0 .95rem;font-size:.95rem}
+.cdrafts{margin:0 0 .9rem}
+.cdrafts[hidden]{display:none}
+.cdrafts p{margin:0 0 .3rem;color:var(--muted);font-size:.8rem}
+.cdrafts button{display:block;width:100%;margin:0 0 .3rem;padding:.45rem .6rem;text-align:left;cursor:pointer;
+  border:1px dashed var(--line);border-radius:.45rem;background:none;color:var(--ink);font:inherit;font-size:.88rem}
+.cdrafts button:hover{border-color:var(--accent)}
+.cdrafts span,.cdrafts b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.cdrafts span{color:var(--muted);font-size:.8rem}
 /* The author-origin `display:flex` above always beats the user-agent
    stylesheet's `[hidden]{display:none}` -- origin, not specificity, decides
    that fight, and author rules win it regardless of selector weight. Without
@@ -798,23 +782,15 @@ body.cjs .cpanel[data-ctab="resolved"] .cgroup:not(:has(.cpane-resolved)){displa
    The fake-DOM node harness (tests/js/comments.test.mjs) only ever reads the
    `hidden` property, never applies a stylesheet, so it cannot catch this --
    caught in review instead (page review step 1, homelab-ij8.108). */
-.selbar[hidden]{display:none}
+.wcard[hidden]{display:none}
 .cchordhint{position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);z-index:70;
   padding:var(--space-5) .8rem;border-radius:.5rem;background:var(--ink);color:var(--paper);font-size:var(--text-sm)}
 .cchordhint[hidden]{display:none}
-/* The outline over the frame while picking a spot, and the numbered badges at
-   pinned elements' corners: drawn here, over the page, never in it. The
-   outline lets the pointer through, so the frame keeps hearing it. */
+/* The outline over the frame of the spot a thread is about: drawn here, over the
+   page, never in it. It lets the pointer through, so the frame keeps hearing it. */
 .pinout{position:absolute;z-index:60;box-sizing:border-box;pointer-events:none;
   border:2px solid var(--accent);background:var(--pin-fill);border-radius:.25rem}
 .pinout[hidden]{display:none}
-.pinbadge{position:absolute;z-index:59;min-width:1.25rem;height:1.25rem;padding:0 var(--space-3);
-  border:0;border-radius:.65rem;background:var(--accent);color:var(--on-accent);
-  font:600 var(--text-2xs)/1.25rem var(--mono);text-align:center;cursor:pointer;
-  box-shadow:var(--shadow-pin)}
-.cpinno{display:inline-block;margin-right:var(--space-4);min-width:1.1rem;padding:0 var(--space-3);
-  border-radius:.6rem;background:var(--accent);color:var(--on-accent);
-  font:600 var(--text-2xs)/1.1rem var(--mono);text-align:center}
 .cspot{margin-right:var(--space-4);font-style:normal;font-weight:600}
 /* A HOVER CARD: the comment on marked text, beside it, drawn by the gallery
    (comments.js) from the panel's own thread. Tokens only, so it follows the
@@ -834,7 +810,7 @@ body.cjs .cpanel[data-ctab="resolved"] .cgroup:not(:has(.cpane-resolved)){displa
 .hcnav button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 body.ctouch .hcnav button{width:2.5rem;height:2.5rem;font-size:1rem}
 body.ctouch .hcact button,body.ctouch .hovercard .creply button{min-height:2.5rem;padding:0 var(--space-7)}
-body.ctouch .hovercard .creply input[name=body]{min-height:2.5rem;font-size:1rem}
+body.ctouch .hovercard .creply [name=body]{min-height:2.5rem;font-size:1rem}
 .hovercard .ckind-remove{color:var(--danger)}
 .hovercard .ckind-looks_good{color:var(--ok)}
 .hovercard .ckind-explain,.hovercard .ckind-shorten,.hovercard .ckind-fix{color:var(--accent)}
@@ -842,19 +818,18 @@ body.ctouch .hovercard .creply input[name=body]{min-height:2.5rem;font-size:1rem
 .hovercard .creply[hidden]{display:none}
 .hovercard{max-height:calc(100vh - 1rem);overflow-y:auto}
 .hovercard .creply{margin:var(--space-4) 0 0}
-.hovercard .creply input[name=body]{min-width:0}
+.hovercard .creply [name=body]{min-width:0}
 .hovercard:focus{outline:none}
+/* In a narrow window a comment is read in a sheet at the bottom, as it is written in one;
+   a toast (Undo) stands above the sheet (lift() in /comments.js). */
+.hovercard.hsheet{left:0;right:0;top:auto;bottom:0;max-width:none;max-height:60vh;border-width:1px 0 0;
+  border-radius:1rem 1rem 0 0;padding:.9rem 1rem calc(.9rem + env(safe-area-inset-bottom));font-size:1rem}
+.hovercard.hsheet .bubbles{max-height:30vh}
 .cgone{margin:var(--space-3) 0;color:var(--muted);font-size:var(--text-xs)}
 .hcact{display:flex;gap:var(--space-4);justify-content:flex-end;margin:var(--space-5) 0 0}
 .hcact button{padding:var(--space-3) .65rem;cursor:pointer;border:1px solid var(--line);
   border-radius:.45rem;background:var(--card);color:var(--ink);font:500 .8rem/1 var(--sans-short)}
 .hcact button:hover{background:var(--chip-hover)}
-.selbar button{position:relative;height:1.5rem;padding:0 .6rem;border:0;border-radius:.4rem;
-  background:transparent;color:inherit;font:500 .8rem/1 var(--sans-short);white-space:nowrap;cursor:pointer}
-.selbar button+button{border-left:1px solid color-mix(in srgb,var(--paper) 24%,transparent);border-radius:0}
-.selbar button:hover{background:color-mix(in srgb,var(--paper) 18%,transparent)}
-.selbar button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-body.ctouch .selbar button{height:2.5rem;padding:0 .9rem;font-size:.9rem}
 .cquote{margin:0 0 var(--space-4);padding:var(--space-3) var(--space-6);border-left:3px solid var(--accent);opacity:.85;
   font-size:.85rem;white-space:pre-wrap}
 .ckind{font:600 var(--text-xs) var(--mono);text-transform:uppercase}
@@ -1523,7 +1498,34 @@ document.querySelectorAll("[data-decision-id]").forEach(function(el){
   decisionEls.set(el.getAttribute("data-decision-id"),el);
 });
 function isNum(v){return typeof v==="number"&&isFinite(v)}
-var homes=new Map();var fits=true;
+var homes=new Map();var fits=true,slots=[];
+// A press on a control reached the page under it (`artifact-slot-press`): on this page the
+// controls stand above it from now on, and in this browser for a month.
+var LOST="ream-lost:"+location.pathname,lost=false;
+try{lost=Date.now()-(+localStorage.getItem(LOST)||0)<2592e6}catch(e){}
+function down(el){var h=homes.get(el);
+  if(h&&h!==sheet&&el.parentNode===sheet)h.appendChild(el);
+  el.style.top=el.style.left=el.style.width=""}
+// The page can send this whenever it likes, so it does one thing, once, and only for a
+// control that is on the screen: the controls go above the page, and the view goes along.
+// Moving the element keeps what is marked and typed in it.
+function missed(id){
+  var el=typeof id==="string"&&decisionEls.get(id);
+  if(lost||!el||el.parentNode!==sheet)return;
+  var top=el.getBoundingClientRect().top,had=document.activeElement;
+  if(top>window.innerHeight||top+el.offsetHeight<0)return;
+  lost=true;try{localStorage.setItem(LOST,String(Date.now()))}catch(e){}
+  if(!el.contains(had))had=null;
+  place();
+  for(var d=el;d;d=d.parentElement)if(d.tagName==="DETAILS")d.open=true;
+  var p=document.createElement("p"),f=el.querySelector("form");
+  p.className="lostpress";p.setAttribute("role","status");
+  p.textContent="Your press didn\u2019t arrive. Please press again.";
+  if(f)f.parentNode.insertBefore(p,f);else el.appendChild(p);
+  el.addEventListener("input",function(){p.remove()});
+  window.scrollBy(0,el.getBoundingClientRect().top-top);
+  if(had)had.focus({preventScroll:true});
+}
 var sized=false,wide=false,vp=false;
 function frameScroll(){try{iframe.setAttribute("scrolling",sized&&fits&&!wide&&!vp&&!document.fullscreenElement?"no":"auto")}catch(e){}}
 document.addEventListener("fullscreenchange",frameScroll);
@@ -1531,9 +1533,9 @@ function fitVp(){if(!vp)return;var b=document.querySelector(".bar.bleed"),bh=0;
   try{bh=b?b.getBoundingClientRect().height:0}catch(e){}
   if(!isNum(bh)||bh<0)bh=0;
   iframe.style.height=Math.max(200,Math.floor((window.innerHeight||0)-bh-(touchy()?96:0)))+"px"}
-function touchy(){try{if(window.matchMedia)return window.matchMedia("(pointer:coarse)").matches||!liftsHere()}catch(e){}return !liftsHere()}
+function touchy(){try{if(window.matchMedia)return window.matchMedia("(pointer:coarse)").matches||!roomy()}catch(e){}return !roomy()}
 window.addEventListener("resize",fitVp);
-function liftsHere(){try{if(window.matchMedia)return window.matchMedia("(min-width:56rem)").matches}catch(e){}return window.innerWidth>=896}
+function roomy(){try{if(window.matchMedia)return window.matchMedia("(min-width:56rem)").matches}catch(e){}return window.innerWidth>=896}
 function isStatic(el){try{return window.getComputedStyle(el).position==="static"}catch(e){return false}}
 var renewals=0;
 function renew(){
@@ -1591,6 +1593,7 @@ window.addEventListener("message",function(event){
     if(data&&data.type==="artifact-expired"){renew();return}
     if(data&&data.type==="artifact-view-renew"){viewPass();return}
     if(data&&data.type==="artifact-db-write"){dbWrite(data);return}
+    if(data&&data.type==="artifact-slot-press"){missed(data.id);return}
     if(!data||typeof data!=="object"||data.type!=="artifact-state")return;
     renewals=0;
     if((data.frame==="viewport")!==vp){vp=!vp;
@@ -1601,32 +1604,30 @@ window.addEventListener("message",function(event){
       if(data.height>=200){iframe.style.height=(fits?data.height:100000)+"px";sized=true}
       wide=data.wide===true;frameScroll();
     }
-    if(Array.isArray(data.slots)&&data.slots.length<=64){
+    if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
+  }catch(e){}
+});
+function place(){
       var seen=new Set();var sizes=[];
-      // The stylesheet's breakpoint, in the stylesheet's unit -- never a pixel
-      // number of our own. See the Python comment above this file's source.
-      // `fits` too: a slot coordinate points nowhere while the frame is clipped.
-      // Never onto a frame that scrolls itself: page coordinates move under it.
-      var lifting=fits&&!vp&&liftsHere();
-      if(!lifting)homes.forEach(function(h,e){
-        if(e.parentNode===sheet&&h!==sheet)h.appendChild(e);
-        e.style.top=e.style.left=e.style.width="";
-      });
-      if(lifting)data.slots.forEach(function(slot){
+      // `fits`: a slot coordinate points nowhere while the frame is clipped.
+      // Never onto a frame that scrolls itself: page coordinates move under it (`vp`, and
+      // on a narrow screen a page wider than the frame, which is swiped sideways in it).
+      var narrow=!roomy(),lifting=fits&&!vp&&!lost&&!(narrow&&wide);
+      if(!lifting)homes.forEach(function(h,e){down(e)});
+      if(lifting)slots.forEach(function(slot){
         if(!slot||typeof slot.id!=="string"||seen.has(slot.id))return;
         seen.add(slot.id);
         var el=decisionEls.get(slot.id);
         if(!el||!isNum(slot.top)||!isNum(slot.left)||!isNum(slot.width))return;
+        // Too narrow to read a question in (a column of a table on a phone).
+        if(narrow&&slot.width<240){down(el);return}
         if(!homes.has(el))homes.set(el,el.parentNode);
         if(el.parentNode!==sheet)sheet.appendChild(el);
         el.style.top=slot.top+"px";
         el.style.left=slot.left+"px";
         el.style.width=slot.width+"px";
         // Un-lifted by some rule anyway: put it back, report no size.
-        if(isStatic(el)){var hm=homes.get(el);
-          if(hm&&hm!==sheet){hm.appendChild(el);
-            el.style.top=el.style.left=el.style.width=""}
-          return}
+        if(isStatic(el)){down(el);return}
         var h=el.offsetHeight;if(isNum(h))sizes.push({id:slot.id,height:h});
       });
       // Tell the page how tall each control it asked for actually turned out,
@@ -1647,7 +1648,7 @@ window.addEventListener("message",function(event){
       // the page can say so at the empty place.
       var above=[];
       seen.clear();
-      data.slots.forEach(function(slot){
+      slots.forEach(function(slot){
         var el=slot&&typeof slot.id==="string"&&!seen.has(slot.id)&&decisionEls.get(slot.id);
         if(el&&el.parentNode!==sheet){seen.add(slot.id);above.push(slot.id)}
       });
@@ -1675,9 +1676,7 @@ window.addEventListener("message",function(event){
             sec.querySelector("[data-decision-id]") ? "" : "none";
         }
       });
-    }
-  }catch(e){}
-});
+}
 // The hello (the other half of the shim's reports). This file is `defer`red and
 // served `no-cache`, so on a slow fetch every size report the shim sends on the
 // page's load can arrive before the listener above exists, and
@@ -3112,7 +3111,7 @@ window.addEventListener("message",function(e){try{
   if(!d||typeof d!=="object")return;
   if(d.type==="artifact-state")sendMarks();
   else if(d.type==="artifact-marks-placed"&&Array.isArray(d.unplaced)){
-    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();badges(d.rects);
+    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();spots(d.rects);
     if(back&&order.indexOf(back)>=0){var bk=back;back=null;go(bk)}}
 }catch(x){}});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
@@ -3126,13 +3125,13 @@ window.addEventListener("message",function(e){try{
 // replaced away so a reload obeys the memory rather than the old link.
 var P=document.getElementById("comments"),B=document.body,bar=null,
   seg=String(location.pathname||"").split("/"),K="ream.comments.open:"+(seg[1]==="a"&&seg[2]?seg[2]:seg.join("/"));
-var modeBtn=null,litOff=null,escHook=null;
+var openBtn=null,escHook=null,shutCard=null;
 function isOpen(){return !!(B&&B.classList.contains("cpanel-open"))}
-function panel(on,keep){if(!P)return;B.classList.toggle("cpanel-open",on);if(!on&&litOff)litOff();
+function panel(on,keep){if(!P)return;B.classList.toggle("cpanel-open",on);
   var c=document.querySelector(".cbtn");if(c)c.setAttribute("aria-expanded",on?"true":"false");
   // The frame reflows to its new width and reports its height on `resize`;
-  // a selection bar placed against the old layout would point at nothing.
-  if(bar)bar.hidden=true;if(!busy())hide();
+  // a writing card placed against the old layout would point at nothing.
+  if(shutCard)shutCard();if(!busy())hide();
   if(!keep)try{window.localStorage.setItem(K,on?"1":"0")}catch(x){}}
 // OPEN / RESOLVED: which list the panel shows is `data-ctab` on the panel, and the
 // tab buttons say so with aria-selected. Not remembered: a visit starts on Open.
@@ -3152,7 +3151,7 @@ if(P&&B&&B.classList){
     var t=e.target&&e.target.closest?e.target.closest(".cbtn,.cclose,.ctab"):null;
     if(t&&t.getAttribute("data-ctab")){e.preventDefault();tab(t.getAttribute("data-ctab"));return}
     if(t){e.preventDefault();var shut=t.className==="cclose";
-      if(!shut&&modeBtn&&String(t.className).indexOf("cbtn")>=0){modeBtn();return}
+      if(!shut&&openBtn&&String(t.className).indexOf("cbtn")>=0){openBtn();return}
       panel(!shut&&!isOpen());
       // The close button is inside what just hid: keyboard focus would fall
       // to <body>, so it goes back to the control that opens the panel.
@@ -3179,7 +3178,9 @@ if(P&&B&&B.classList){
 // an id that is not one of this page's marks is ignored; the rect must be four
 // finite numbers and is clamped into the frame, and the card into the window.
 // A flood cannot show a card that has not rested: a new id restarts the rest.
-// It goes on `artifact-mark-leave` after a 250 ms grace (so the pointer can
+// `artifact-mark-open` is a press on the line at the edge of a part with comments: the card
+// comes at once and stays until a press elsewhere, Escape or a scroll. It goes otherwise
+// on `artifact-mark-leave` after a 250 ms grace (so the pointer can
 // reach it), on leaving the card, on scroll, and when the panel moves the
 // page. It does what the panel does for that thread (9 Nov 2026): the whole thread, a
 // reply box, Resolve or Reopen (a plain POST to the panel's own form action, then
@@ -3191,20 +3192,45 @@ if(P&&B&&B.classList){
 // or a press outside it. A sent reply redraws the card from the thread as the server
 // returns it. In full screen it lives inside the full-screen element, the one part of
 // the page that is drawn.
-var hc=null,hid=null,hr=null,want=null,ht=0,hg=0,pend=null;
+var hc=null,hid=null,stay=false,hr=null,want=null,ht=0,hg=0,pend=null;
 // A PRESS ON THE CARD IS NEVER REDRAWN FROM UNDER THE FINGER (runcove-5t3oj.178): a click is a
 // press and a release on the same element, so a live swap of the panel (`resync`) that rebuilt
 // the card between the two lost the click. `pr` is true from a pointer press inside the card to
 // its release; a resync then waits (`rs`) and runs once the click has been delivered.
 var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
-function busy(){var i=hc&&hc.querySelector?hc.querySelector("input[name=body]"):null;
+function busy(){var i=hc&&hc.querySelector?hc.querySelector("[name=body]"):null;
   return !!(i&&(document.activeElement===i||i.value))}
 function thread(id){if(!P||!P.querySelectorAll)return null;var ls=P.querySelectorAll("li.thread");
   for(var i=0;i<ls.length;i++)if(ls[i].getAttribute("data-mark-id")===id)return ls[i];return null}
 function fin(v){return typeof v==="number"&&isFinite(v)}
-function hide(){clearTimeout(hg);hg=0;if(hc){drop(hc);hc=null;hid=null}pr=false;rs=false}
-function grace(){clearTimeout(hg);hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
+// A SHEET at the bottom of a narrow window: a toast stands above it, and what the sheet is
+// about is brought up out from under it. With no sheet, the toast has its own place back.
+function lift(e,q){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=document.querySelector(".ctoast");
+  if(T&&T.style)T.style.bottom=e?h+10+"px":"";
+  if(!e||!q||own())return;
+  var t=f.getBoundingClientRect().top+q.top,b=t+q.height,d=Math.min(b-(H-h-16),t-barH()-16);
+  if(d>0&&window.scrollBy)window.scrollBy({top:d,behavior:"auto"})}
+// The box grows with its words; Enter sends, Shift+Enter is a new line. On a phone's
+// keyboard, which has no Shift+Enter, Enter is the new line and the button sends.
+function grow(t){if(!t||!t.style)return;t.style.height="";
+  var h=(t.scrollHeight||0)+(t.offsetHeight||0)-(t.clientHeight||0);
+  if(t.value&&h>(t.offsetHeight||0))t.style.height=h+"px"}
+function ours(t){return t&&t.name==="body"&&t.tagName==="TEXTAREA"&&t.form&&/(^|\\s)(cnew|creply)(\\s|$)/.test(t.form.className||"")}
+if(document.addEventListener){
+  document.addEventListener("input",function(e){if(ours(e.target))grow(e.target)});
+  document.addEventListener("keydown",function(e){var t=e.target;
+    if(e.key!=="Enter"||e.shiftKey||e.isComposing||touch||!ours(t))return;
+    e.preventDefault();var b=t.form.querySelector("button[type=submit]");
+    if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length))return;
+    if(t.form.requestSubmit)t.form.requestSubmit(b||undefined);else t.form.submit()})}
+function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){drop(hc);hc=null;hid=null;tellCard();lift(null)}pr=false;rs=false}
+// The frame is told what the cards are open on, so it can draw that part's line thicker.
+var told="";
+function tellCard(){var w=bar&&!bar.hidden&&last?{quote:last.quote,anchor:last.anchor}:null,
+    m={type:"artifact-comment-card",write:w,read:hid},k=JSON.stringify(m);
+  if(k===told||(!told&&!w&&!hid))return;told=k;try{f.contentWindow.postMessage(m,o)}catch(x){}}
+function grace(){clearTimeout(hg);if(stay)return;hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
 // BACK AND FORWARD. The frame lists the placed marks top to bottom (`order` on
 // `artifact-marks-placed`); the sequence is those still open in the panel. Going
 // to one closes this card, scrolls the page there (the same `artifact-mark-show` /
@@ -3217,16 +3243,16 @@ var order=[],nav=null,navT=0;
 // it comes back with the thread.
 var foc=null,back=null,half=Object.create(null);
 function next(id){var s=seq(),i=s.indexOf(id);if(i<0)return null;s=s.slice(i+1).concat(s.slice(0,i));return s.length?s[0]:null}
-function typed(id){var li=thread(id),i=li&&li.querySelector?li.querySelector("input[name=body]"):null;
-  var c=hc&&hid===id&&hc.querySelector?hc.querySelector("input[name=body]"):null;return (c&&c.value)||(i&&i.value)||""}
+function typed(id){var li=thread(id),i=li&&li.querySelector?li.querySelector("[name=body]"):null;
+  var c=hc&&hid===id&&hc.querySelector?hc.querySelector("[name=body]"):null;return (c&&c.value)||(i&&i.value)||""}
 // Which thread follows this one in the panel's own open list, for a press made there.
 function below(id){var ls=P&&P.querySelectorAll?P.querySelectorAll(".cpane-open li.thread"):[],ids=[];
   for(var i=0;i<ls.length;i++)ids.push(ls[i].getAttribute("data-mark-id"));
   var at=ids.indexOf(id);ids=ids.slice(at+1).concat(ids.slice(0,Math.max(0,at)));return at>=0&&ids.length?ids[0]:""}
 function landed(){if(foc!==null){var id=foc;foc=null;var li=id?thread(id):null,b=li&&li.querySelector?li.querySelector("form.cresolve button,form.creopen button"):null;
     if(!b)b=document.querySelector("#ctab-open");if(b&&b.focus)b.focus({preventScroll:true})}
-  Object.keys(half).forEach(function(k){var li=thread(k),i=li&&li.querySelector?li.querySelector("input[name=body]"):null;
-    if(i){if(!i.value)i.value=half[k];delete half[k]}})}
+  Object.keys(half).forEach(function(k){var li=thread(k),i=li&&li.querySelector?li.querySelector("[name=body]"):null;
+    if(i){if(!i.value){i.value=half[k];grow(i)}delete half[k]}})}
 function isOpenThread(li){return !!li&&!(li.classList&&li.classList.contains("settled"))&&
   !(li.closest&&li.closest(".cpane-resolved"))}
 // THE PANEL IN PAGE ORDER. The server lists threads oldest first and cannot know where
@@ -3282,7 +3308,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
   c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;
+  host().appendChild(c);hc=c;hid=id;tellCard();
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
@@ -3290,7 +3316,10 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
     W=window.innerWidth||0,H=window.innerHeight||0,cw=c.offsetWidth||0,ch=c.offsetHeight||0,
     l=Math.max(0,Math.min(r.left,FW)),t=Math.max(0,Math.min(r.top,FH)),
     h=Math.max(0,Math.min(r.height,200,FH-t)),x=fr.left+l,y=fr.top+t+h+6;
+  if(W<640){c.classList.add("hsheet");lift(c,r);return}
   if(y+ch>H-8)y=fr.top+t-ch-6;
+  // Opened from the line at a part's edge: beside it, where there is room.
+  if(fin(r.edge)&&r.edge>0&&fr.left+r.edge+cw+16<=Math.min(W,fr.left+FW)){x=fr.left+r.edge+6;y=fr.top+t-8}
   // Never past the frame's right edge: the docked panel is on the other side.
   c.style.left=Math.max(8,Math.min(x,Math.min(W,fr.left+FW)-cw-8))+"px";c.style.top=Math.max(8,Math.min(y,H-ch-8))+"px"}
 // RESOLVING AND REOPENING, from the card and from the panel: the panel's own form for that
@@ -3318,26 +3347,31 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
 // The panel was swapped (an action here, a reply by the agent): redraw the open card from
 // it, keeping a reply being written. A card with a draft is left alone unless it asked
 // for the refresh itself.
-function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,i=hc.querySelector("input[name=body]"),
+function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,i=hc.querySelector("[name=body]"),
     dv=i?i.value:"",fo=!!i&&document.activeElement===i;
   if(want!==id&&(dv||fo))return;want=null;
   if(!thread(id)){hide();return}
-  show(id,hr);var n=hc&&hc.querySelector("input[name=body]");
-  if(n&&dv){n.value=dv;if(fo&&n.focus)n.focus()}}catch(x){}}
+  show(id,hr);var n=hc&&hc.querySelector("[name=body]");
+  if(n&&dv){n.value=dv;grow(n);if(fo&&n.focus)n.focus()}}catch(x){}}
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
-  if(d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||nav)return;
+  var op=d.type==="artifact-mark-open";
+  if(!op&&d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||nav)return;
+  // Nothing is shown over a comment being written because the pointer passed a mark.
+  if(!op&&d.type==="artifact-mark-hover"&&bar&&!bar.hidden)return;
   if(d.type==="artifact-mark-leave"){clearTimeout(ht);ht=0;pend=null;if(hc)grace();return}
   if(typeof d.id!=="string"||!known[d.id])return;
   var q=d.rect;if(!q||typeof q!=="object"||!fin(q.top)||!fin(q.left)||!fin(q.width)||!fin(q.height))return;
-  clearTimeout(hg);hg=0;q={top:q.top,left:q.left,width:q.width,height:q.height};
+  clearTimeout(hg);hg=0;q={top:q.top,left:q.left,width:q.width,height:q.height,edge:d.edge};
+  if(op){clearTimeout(ht);ht=0;pend=null;if(bar&&mineNow())return;if(shutCard)shutCard();
+    if(!hc||hid!==d.id)show(d.id,q,document.activeElement===f);stay=true;return}
   if(hc&&hid===d.id)return;
   if(pend&&pend.id===d.id){pend.r=q;return}
   hide();pend={id:d.id,r:q};clearTimeout(ht);
   ht=setTimeout(function(){ht=0;var p=pend;pend=null;if(p)show(p.id,p.r)},150)
 }catch(x){}});
-window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy())return;clearTimeout(ht);ht=0;pend=null;hide()});
+window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy()||(hc&&hc.classList&&hc.classList.contains("hsheet")))return;clearTimeout(ht);ht=0;pend=null;hide()});
 if(document.addEventListener){
   document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide();
     else if(hc&&e.button===0)pr=true});
@@ -3348,7 +3382,7 @@ if(document.addEventListener){
   // full-screen element nothing is drawn. The bar's old place is wrong now.
   document.addEventListener("fullscreenchange",function(){
     if(hc){if(busy())host().appendChild(hc);else hide()}
-    if(bar){bar.hidden=true;host().appendChild(bar)}})}
+    if(bar){shutCard();host().appendChild(bar)}})}
 var form=document.querySelector("form.cnew");
 // POSTING IN PLACE. A comment or reply is sent with fetch and the thread it
 // comes back in is put where it belongs; the page, the open drawer and the
@@ -3383,6 +3417,7 @@ function paint(fm){var s=fm.querySelector?fm.querySelector(".cpics"):null;if(!s)
     b.addEventListener("click",function(){var l=pics(fm),j=l.indexOf(p);if(j>=0)l.splice(j,1);say(fm,"");paint(fm)});
     w.appendChild(t);w.appendChild(b);s.appendChild(w)})}
 function add(fm,files){
+  if(fm.dataset&&fm.dataset.busy)return;
   var l=pics(fm),over=false,odd=false,big=false;
   Array.prototype.forEach.call(files||[],function(f){
     if(!f||String(f.type||"").indexOf("image/")!==0){odd=true;return}
@@ -3472,7 +3507,10 @@ if(document.addEventListener){
     var fm=formOf(e.target);if(!fm||!e.dataTransfer||!e.dataTransfer.files||!e.dataTransfer.files.length)return;
     e.preventDefault();add(fm,e.dataTransfer.files)})}
 function controls(fm){return fm.querySelectorAll?fm.querySelectorAll("button,input[type=submit]"):[]}
+// On its way the form takes nothing more: what is typed or attached then could not be told from
+// what is being sent, and would go with it.
 function setBusy(fm,on){fm.dataset.busy=on?"1":"";
+  var b=fm.querySelector?fm.querySelector("[name=body]"):null;if(b)b.readOnly=on;
   Array.prototype.forEach.call(controls(fm),function(c){c.disabled=on})}
 function drop(x){if(x&&x.parentNode&&x.parentNode.removeChild)x.parentNode.removeChild(x)}
 function place(fm,html,root){
@@ -3480,10 +3518,10 @@ function place(fm,html,root){
   var li=t.content&&t.content.firstElementChild;if(!li)throw new Error("no thread");
   var old=fm.closest?fm.closest("li.thread"):null,hx=fm.closest?fm.closest(".hovercard"):null;
   var hid2=null,hr2=null;
-  if(hx){hid2=hx.getAttribute("data-mark-id");hr2=hx===hc?hr:null;old=thread(hid2);hide();if(!old)throw new Error("gone")}
+  if(hx){hid2=hx.getAttribute("data-mark-id");hr2=hx===hc?hr:null;old=thread(hid2);if(hx===hc)hide();if(!old)throw new Error("gone")}
   if(old&&old.parentNode){old.parentNode.replaceChild(li,old);
     // A reply sent from the card: the card is drawn again from the thread as it now is.
-    if(hr2&&hid2){show(hid2,hr2);var ni=hc&&hc.querySelector("input[name=body]");if(ni&&!touch&&ni.focus)ni.focus()}
+    if(hr2&&hid2){show(hid2,hr2);var ni=hc&&hc.querySelector("[name=body]");if(ni&&!touch&&ni.focus)ni.focus()}
     return false}
   // A new thread goes to the end of the OPEN list, and the panel shows that list.
   var list=document.querySelector("#comments .cpane-open > ul.threads");
@@ -3497,23 +3535,38 @@ function bump(){var c=document.querySelector(".cbtn .cn");
   var o=document.querySelector("#ctab-open .tn");
   if(o){var m=parseInt(o.textContent,10);o.textContent=String((isFinite(m)?m:0)+1)}}
 function cleared(fm){
-  var b=fm.querySelector("input[name=body]");if(b)b.value="";clearPics(fm);
-  if(fm===form){["quote","anchor","kind"].forEach(function(n){drop(fm.querySelector("input[name="+n+"]"))});
-    drop(fm.querySelector(".cquote"));if(b)b.placeholder="Comment on this page"}}
+  var b=fm.querySelector("[name=body]");if(b){b.value="";grow(b)}clearPics(fm);
+  if(fm===wf){last=null;bar.hidden=true;hint("Sent to the agent.")}}
 // A reply from a hover card that has since gone is sent through the panel's
 // own copy of that thread, text and all: a detached form cannot submit, and a
 // comment is never silently lost.
 function fail(fm){setBusy(fm,false);
   var hx=fm.closest?fm.closest(".hovercard"):null;
   if(hx&&hx!==hc){var t=thread(hx.getAttribute("data-mark-id")),pf=t&&t.querySelector("form.creply");
-    if(pf){var a=fm.querySelector("input[name=body]"),b=pf.querySelector("input[name=body]");
+    if(pf){var a=fm.querySelector("[name=body]"),b=pf.querySelector("[name=body]");
       if(a&&b)b.value=a.value;pf.submit();return}
     fm.hidden=true;document.body.appendChild(fm)}
   fm.submit()}
+// A send with pictures that did not work: the words and the pictures stay, and it says why. If
+// its card has been closed meanwhile they go where they can be found: a new comment's to
+// "Unfinished", a reply's to the panel's own copy of that thread.
+function refused(fm,why,plain){setBusy(fm,false);
+  var no="Not sent. "+(why?why+" ":"");
+  var hx=fm.closest?fm.closest(".hovercard"):null;
+  if(fm===wf&&bar.hidden){putBy();hint(no+"It is under Unfinished in the comments.",9000);return}
+  if(hx&&hx!==hc){var li=thread(hx.getAttribute("data-mark-id")),pf=li&&li.querySelector("form.creply"),
+      a=fm.querySelector("[name=body]"),b=pf&&pf.querySelector("[name=body]");
+    if(a&&b&&!pf.dataset.busy){b.value=(b.value.trim()?b.value+"\\n":"")+a.value;grow(b);
+      pics(fm).forEach(function(p){pics(pf).push(p)});paint(pf);
+      hint(no+"Your reply is in the comments.",9000);fm=pf}}
+  say(fm,why||plain)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;
   if(!fm||!/(^|\\s)(cnew|creply)(\\s|$)/.test(fm.className||"")||typeof fetch!=="function"||typeof FormData!=="function")return;
   e.preventDefault();if(fm.dataset&&fm.dataset.busy)return;
+  // The card: Send and Enter are a plain comment and need words; its other buttons do not.
+  if(fm===wf){if(e.submitter)field("kind","comment");
+    if(fm.querySelector("input[name=kind]").value==="comment"&&!wf.querySelector("[name=body]").value.trim())return}
   var mine=pics(fm).slice(),saved=false;setBusy(fm,true);
   function go(ids){
     var body=new FormData(fm);ids.forEach(function(i){body.append("image",i)});
@@ -3539,10 +3592,12 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
       // Once the server has said 201 the comment IS saved: never post it again.
       if(saved){location.reload();return}
       if(ids.length){mine.forEach(function(p){p.id=null});
-        say(fm,(err&&err.say)||"The comment was not sent. Your pictures are still here.");setBusy(fm,false);return}
+        refused(fm,err&&err.say,"The comment was not sent. Your pictures are still here.");return}
       fail(fm)})}
   if(!mine.length){go([]);return}
-  upload(fm,mine).then(go,function(err){say(fm,(err&&err.message)||"The picture was not sent.");setBusy(fm,false)})});
+  upload(fm,mine).then(go,function(err){
+    // A TypeError is the connection's; its words are the browser's own, not for a reader.
+    refused(fm,err&&!(err instanceof TypeError)&&err.message,"The picture was not sent.")})});
 // DELETING YOUR OWN COMMENT: the Delete form in a bubble (the panel's, or the card's copy of
 // it) is posted with fetch, then the panel is refreshed like a settle; a toast offers Undo
 // for a few seconds (the server allows ten minutes). Any failure falls back to a plain submit.
@@ -3575,26 +3630,105 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   var li=fm.closest?fm.closest("li.thread"):null,id=li?li.getAttribute("data-mark-id"):null;if(!id||!thread(id))return;
   e.preventDefault();var b=fm.querySelector("button");if(b&&b.disabled)return;act(id,m[2],b)});
 if(!form)return;
-bar=document.createElement("div");bar.className="selbar";bar.hidden=true;
-// The pill's actions, [kind, label]. Comment opens the composer for his words; Explain,
-// Shorten and Fix are requests to the page's agent (a note is optional, a bare send says
-// it in words). Each is a button the bar's click handler routes by its kind.
-var PILL=[["comment","Comment"],["explain","Explain"],["shorten","Shorten"],["fix","Fix"]];
-PILL.forEach(function(k){
-  var b=document.createElement("button");b.type="button";b.textContent=k[1];b.dataset.kind=k[0];
-  bar.appendChild(b)});
-var ptr=document.createElement("i");ptr.className="selptr";bar.appendChild(ptr);
-host().appendChild(bar);
-var last=null;
+// THE WRITING CARD (25 Dec 2026, in place of the pill and the box in the panel). Selected
+// words, or a picked chart, open it beside them: a box to write in, Send, and three requests
+// that go at once, with or without words (Explain, Shorten, Fix). Its form is a copy of the
+// panel's own, so pictures, posting in place and failures are the same code. On a narrow
+// window it is a sheet at the bottom.
+var wf=form.cloneNode(true),last=null,held2=null;
+bar=document.createElement("div");bar.className="wcard";bar.hidden=true;
+bar.setAttribute("role","group");bar.setAttribute("aria-label","New comment");
+var about=document.createElement("p"),quick=document.createElement("div");
+about.className="wabout";quick.className="wquick";
+if(wf.removeAttribute)wf.removeAttribute("id");
+var wi=wf.querySelector("[name=body]"),wb=wf.querySelector("button");
+[["explain","Explain"],["shorten","Shorten"],["fix","Fix"]].forEach(function(k){
+  var b=document.createElement("button");b.type="button";b.textContent=k[1];b.dataset.kind=k[0];quick.appendChild(b)});
+var wa=wf.querySelector(".cattach");if(wa)wa.insertBefore(quick,wa.firstChild);else wf.appendChild(quick);
+var wp=wf.querySelector(".cattachbtn");if(wp)wp.textContent="Picture";
+bar.appendChild(about);bar.appendChild(wf);host().appendChild(bar);
 function num(v){return typeof v==="number"&&isFinite(v)}
-function field(n,v){var x=form.querySelector("input[name="+n+"]");
-  if(!x){x=document.createElement("input");x.type="hidden";x.name=n;form.appendChild(x)}x.value=v}
+// The page can send any message at any time. While the keyboard is in the card nothing it
+// says touches the card, and it is given the keyboard only from the page itself, never from
+// a reply being typed elsewhere.
+function mineNow(){return !bar.hidden&&document.activeElement===wi}
+function fromPage(){return document.activeElement===f}
+function field(n,v){var x=wf.querySelector("input[name="+n+"]");
+  if(!x){x=document.createElement("input");x.type="hidden";x.name=n;wf.appendChild(x)}x.value=v}
+function wsync(){if(wb&&!(wf.dataset&&wf.dataset.busy))wb.disabled=!wi.value.trim()}
+wi.addEventListener("input",wsync);
+quick.addEventListener("click",function(e){
+  var b=e.target&&e.target.closest?e.target.closest("button"):null;if(!b||!b.dataset.kind||!last)return;
+  field("kind",b.dataset.kind);if(wf.requestSubmit)wf.requestSubmit();else wf.submit()});
+function hint(t,ms){var h=document.querySelector(".cchordhint");
+  if(!h){h=document.createElement("div");h.className="cchordhint";h.setAttribute("role","status")}
+  host().appendChild(h);h.textContent=t;h.hidden=false;clearTimeout(hint.t);hint.t=setTimeout(function(){h.hidden=true},ms||3000)}
+function onWay(){if(!wf.dataset||!wf.dataset.busy)return false;
+  if(bar.hidden)hint("Your last comment is still being sent.");return true}
+// UNFINISHED: words typed in a card that was closed are kept in this tab, listed at the top
+// of the panel, and pressing one opens its card again. Pictures only until a reload.
+var UK="ream.comments.unsent:"+K.slice(K.indexOf(":")+1),ds=[],dbox=null;
+try{ds=JSON.parse(window.sessionStorage.getItem(UK)||"[]");if(!Array.isArray(ds))ds=[]}catch(x){ds=[]}
+function drafted(){
+  try{window.sessionStorage.setItem(UK,JSON.stringify(ds.filter(function(d){return String(d.text||"").trim()}).map(function(d){
+    return{quote:d.quote,anchor:d.anchor,rect:d.rect,edge:d.edge,el:d.el,name:d.name,text:d.text}})))}catch(x){}
+  if(!P)return;
+  if(!dbox){if(!ds.length)return;dbox=document.createElement("div");dbox.className="cdrafts";
+    P.insertBefore(dbox,P.querySelector(".cpane-open")||form)}
+  dbox.textContent="";dbox.hidden=!ds.length;
+  var h=document.createElement("p");h.textContent="Unfinished";dbox.appendChild(h);
+  ds.forEach(function(d){var b=document.createElement("button"),q=document.createElement("span");
+    b.type="button";q.textContent=String(d.name||d.quote||"");b.appendChild(q);
+    var t=document.createElement("b");t.textContent=String(d.text||"");b.appendChild(t);
+    b.addEventListener("click",function(){var i=ds.indexOf(d);if(i<0||onWay())return;ds.splice(i,1);drafted();
+      if((window.innerWidth||0)<896)panel(false);
+      d.kept=1;if(rectOk(d.rect)&&!own()){var y=f.getBoundingClientRect().top+d.rect.top;
+        if(y<56||y>(window.innerHeight||0)*.8)window.scrollTo({top:Math.max(0,y+window.scrollY-(window.innerHeight||0)*.28)})}
+      card(d,true)});
+    dbox.appendChild(b)})}
+function putBy(){
+  var p=pics(wf).slice();
+  if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;ds.push(last);drafted()}
+  wi.value="";clearPics(wf);last=null}
+// Closes the card. What was typed is kept, never sent and never lost; a card whose comment
+// is on its way only goes out of sight.
+shutCard=function(){if(bar.hidden)return false;bar.hidden=true;tellCard();if(!hc)lift(null);
+  if(wf.dataset&&wf.dataset.busy)return true;
+  putBy();return true};
+function card(w,fo){
+  if(onWay())return;
+  shutCard();if(!busy())hide();last=w;held2=null;
+  field("quote",w.quote);field("anchor",JSON.stringify(w.anchor));field("kind","comment");
+  about.textContent=w.name||w.quote;bar.classList.toggle("wnamed",!!(w.el||w.kept));
+  // A request needs words to name what it is about, and only words can be shortened.
+  quick.hidden=!w.quote.trim();
+  quick.children[1].hidden=!!w.el&&/^(svg|img|canvas|picture|video|figure|table)$/.test(String(w.anchor.tag||""));
+  wi.value=w.text||"";
+  wi.placeholder=w.el||w.kept||touch?"Comment":"Just type to comment";
+  (w.p||[]).forEach(function(x){pics(wf).push(x)});w.p=null;paint(wf);
+  bar.hidden=false;grow(wi);wsync();put(true);tellCard();if(fo&&wi.focus)wi.focus({preventScroll:true})}
+// Beside the text where there is room, else under the words, or over them near the bottom of
+// the window. Where the frame scrolls itself the words are where the frame shows them (vt/vl).
+function put(up){var w=last;if(!w||bar.hidden||!rectOk(w.rect))return;
+  var W=window.innerWidth||0,H=window.innerHeight||0,q=w.rect,st=bar.style,r=f.getBoundingClientRect(),
+    fx=!!document.fullscreenElement,fs=own()&&num(q.vt)&&num(q.vl),sx=fx?0:window.scrollX,sy=fx?0:window.scrollY,
+    cw=bar.offsetWidth||320,ch=bar.offsetHeight||90,R=Math.min(W,r.left+r.width),
+    x=r.left+(fs?q.vl:q.left),y=r.top+(fs?q.vt:q.top),
+    eg=num(w.edge)?r.left+w.edge+(fs?q.vl-q.left:0):x+q.width,left,top;
+  bar.classList.toggle("wsheet",W<640);
+  if(W<640){st.position=st.top=st.left="";lift(bar,up?q:null);return}
+  lift(null);
+  if(R-eg>=cw+42){left=eg+26;top=y-8}
+  else{left=x;top=y+q.height+10;if(top+ch>H-12&&y-ch-10>barH()+4)top=y-ch-10}
+  top=Math.max(barH()+8,Math.min(top,H-ch-12));left=Math.max(8,Math.min(left,R-cw-8));
+  st.position=fx?"fixed":"";st.top=(top+sy)+"px";st.left=(left+sx)+"px"}
+window.addEventListener("resize",function(){put()});
 // Touch or pointer: how the page is being touched, not how wide the screen is. A
 // finger as the main pointer gets the touch layout at any size; a mouse or
 // trackpad gets the pointer layout, a touchscreen laptop included. Kept current.
 var touch=false,mq=null;
 try{mq=window.matchMedia?window.matchMedia("(pointer: coarse), (hover: none)"):null}catch(x){}
-function touchNow(){touch=!!(mq&&mq.matches);if(B&&B.classList)B.classList.toggle("ctouch",touch);steps()}
+function touchNow(){touch=!!(mq&&mq.matches);if(B&&B.classList)B.classList.toggle("ctouch",touch);tellFrame()}
 if(mq){if(mq.addEventListener)mq.addEventListener("change",touchNow);else if(mq.addListener)mq.addListener(touchNow)}
 // OFFER COMMENTS WHEN I SELECT TEXT: on unless he turned it off, remembered here. A page its
 // agent published with comments "off" starts with it off (data-comments-default on the
@@ -3612,84 +3746,51 @@ function chooseHere(on){offer=!!on;if(offPage||mine!==null){mine=offer?"1":"0";
   try{window.localStorage.setItem(PK,mine)}catch(x){}}
   else{try{window.localStorage.setItem(OK,offer?"1":"0")}catch(x){}}
   if(sw)sw.checked=offer}
-// HOW TO COMMENT: the steps in the panel, shown while Comment is lit. The words
-// follow the switch and the touch rule the moment either changes (textContent only).
-var lit=false;
-function steps(){var how=document.getElementById("chow");if(!how)return;
-  var li=how.querySelectorAll?how.querySelectorAll("li"):[];
-  if(li.length>=3){
-    li[0].textContent=(touch?"Tap":"Click")+" a chart, table or picture to comment on it. Links still work.";
-    li[1].textContent=offer?"Select words, then pick Comment from the pill above them.":"Selecting words is off. Turn it on below to comment on words.";
-    li[2].textContent="Or write in the box below about the whole page."}
-  how.hidden=!lit}
 if(sw){sw.checked=offer;sw.addEventListener("change",function(){
   chooseHere(!!sw.checked);
-  if(!offer){bar.hidden=true}steps()})}
+  if(!offer)shutCard();tellFrame()})}
 window.addEventListener("message",function(e){
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object"||d.type!=="artifact-selection")return;
-  if(typeof d.quote!=="string"||!d.quote||!d.anchor||!d.rect||!num(d.rect.top)||!num(d.rect.left)||!num(d.rect.height)){
-    bar.hidden=true;last=null;return}
-  last=d;if(!offer){bar.hidden=true;return}
-  var r=f.getBoundingClientRect(),sw2=num(d.rect.width)?d.rect.width:0,fs=own()&&num(d.rect.vt)&&num(d.rect.vl),
-    fx=!!document.fullscreenElement,sy=fx?0:window.scrollY,sx=fx?0:window.scrollX;
-  bar.hidden=false;
-  var w=bar.offsetWidth||90,h=bar.offsetHeight||28,gap=7,cx,top,below;
-  // The pill sits above the words with its pointer down at them; on touch, or with
-  // no room above, below them. Where the frame scrolls itself (full screen, or a
-  // window-high frame) the bar goes by where the frame shows the words (vt/vl):
-  // fixed in full screen, in page coordinates otherwise.
-  if(fs){bar.style.position=fx?"fixed":"";cx=r.left+sx+Math.min(Math.max(0,d.rect.vl+sw2/2),r.width);
-    top=r.top+sy+d.rect.vt-h-gap;below=touch||top-sy<56;
-    if(below)top=r.top+sy+Math.min(Math.max(0,d.rect.vt+d.rect.height),r.height)+gap}
-  else{bar.style.position="";cx=r.left+window.scrollX+d.rect.left+sw2/2;
-    top=r.top+window.scrollY+d.rect.top-h-gap;below=touch||top-window.scrollY<56;
-    if(below)top=r.top+window.scrollY+d.rect.top+d.rect.height+gap}
-  var left=Math.max(6,cx-w/2);
-  bar.style.top=top+"px";bar.style.left=left+"px";
-  ptr.style.left=Math.max(10,Math.min(cx-left,w-10))+"px";
-  if(bar.classList)bar.classList.toggle("below",below)});
-bar.addEventListener("click",function(e){
-  var b=e.target&&e.target.closest?e.target.closest("button"):null;
-  if(b)chosen(b.dataset.kind)});
-function chosen(kind){
-  var ask={explain:"Add a note for the explanation (optional), then send",
-    shorten:"Add a note for the shortening (optional), then send",
-    fix:"Say what is wrong (optional), then send"};
-  if(!last||(kind!=="comment"&&!ask[kind]))return;
-  field("quote",last.quote.slice(0,500));field("anchor",JSON.stringify(last.anchor));
-  field("kind",kind);
-  var q=form.querySelector(".cquote");
-  if(!q){q=document.createElement("blockquote");q.className="cquote";form.insertBefore(q,form.firstChild)}
-  q.textContent=last.quote.slice(0,500);panel(true);
-  var i=form.querySelector("input[name=body]");
-  if(i){i.placeholder=ask[kind]||"Comment on the selected text";i.focus()}}
+  var ok=typeof d.quote==="string"&&d.quote&&d.anchor&&typeof d.anchor==="object"&&rectOk(d.rect);
+  if(mineNow())return;
+  if(!ok){held2=null;if(last&&last.sel)shutCard();return}
+  var w={quote:d.quote.slice(0,500),anchor:d.anchor,rect:d.rect,edge:d.edge,sel:JSON.stringify(d.anchor)};
+  if(w.sel.length>4000)return;
+  if(!offer){held2=w;return}
+  if(last&&last.sel===w.sel){last.rect=w.rect;last.edge=w.edge;put();return}
+  card(w)});
+// JUST TYPE: the first keys pressed with words selected arrive from the frame, which has the
+// keyboard. The page can say this too, so at most four characters are taken, only into an
+// open card nobody has typed in, and nothing is sent; from then on the box has the keyboard.
+function typedKey(d){var k=d.key,w=last;
+  if(!w||!w.sel||bar.hidden||wi.readOnly||typeof k!=="string"||k.length!==1||k<"!"||(w.k=(w.k||0)+1)>4)return;
+  if(w.at?Date.now()-w.at>400:wi.value||!fromPage())return;
+  if(!w.at)w.at=Date.now();
+  wi.value+=k;wi.placeholder="Comment";wsync();wi.focus({preventScroll:true})}
 // CTRL+SHIFT+M (Cmd+Shift+M on a Mac) is the one keyboard shortcut: with words
-// selected it does what the bar's Comment button does. It arrives either as a
+// selected it puts the keyboard in the card (and opens it where selecting words offers none).
+// It arrives either as a
 // key here or as `artifact-comment-key` from the frame, where focus usually is.
 // Nothing selected: a short hint, nothing else. No single letter does this.
 function chord(){
-  if(last&&(!bar.hidden||!offer)){chosen("comment");return}
-  var h=document.querySelector(".cchordhint");
-  if(!h){h=document.createElement("div");h.className="cchordhint";h.setAttribute("role","status");
-    host().appendChild(h)}
-  h.textContent="Select some words on the page first, then press Ctrl+Shift+M to comment on them.";
-  h.hidden=false;setTimeout(function(){h.hidden=true},3000)}
+  if(last&&!bar.hidden){wi.focus({preventScroll:true});return}
+  if(held2){card(held2,true);return}
+  hint("Select some words on the page first, then press Ctrl+Shift+M to comment on them.")}
 document.addEventListener("keydown",function(e){try{
   if(!e||!(e.ctrlKey||e.metaKey)||!e.shiftKey||e.altKey||(e.key!=="M"&&e.key!=="m"&&e.code!=="KeyM"))return;
   if(e.preventDefault)e.preventDefault();chord()}catch(x){}});
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(d&&typeof d==="object"&&d.type==="artifact-comment-key")chord()}catch(x){}});
-// ELEMENT PINS (pinned comments). A chart, table or picture shows a Comment button
-// in its corner, drawn by the page's own shim; pressing it reports the element
-// (`artifact-pin`), which fills the composer exactly as a text selection does. Pins
-// already made get a numbered badge at the element's corner, from the rectangles
-// the frame reports, and a thread hovered outlines its spot (an outline drawn HERE
-// over the frame). Nothing the page sends is markup: it arrives as text and numbers,
+// ELEMENT PINS (pinned comments). A part of the page has a line at its edge, drawn by
+// the page's own shim; pressing it reports the element (`artifact-pin`), which opens
+// the writing card on it, as selected words do. Parts already commented on keep their
+// line, and a thread hovered outlines its spot (an outline drawn HERE over the frame,
+// from the rectangles the frame reports). Nothing the page sends is markup: it arrives as text and numbers,
 // is checked, and is drawn with textContent and style. The page can send any
-// message, so a pick it reports is shown in the composer, never typed into.
-var po=null,pbs=[],prects=Object.create(null);
+// message, so a pick it reports opens the card and nothing more.
+var po=null,prects=Object.create(null);
 function outline(r){
   if(!r){if(po)po.hidden=true;return}
   if(!po){po=document.createElement("div");po.className="pinout";po.hidden=true;host().appendChild(po)}
@@ -3705,35 +3806,12 @@ function takePin(d){
   var js;try{js=JSON.stringify(a)}catch(e){return}
   if(js.length>4000)return;
   var q=d.quote.slice(0,200);
-  bar.hidden=true;last=null;
-  field("quote",q);field("anchor",js);field("kind","comment");
-  var bq=form.querySelector(".cquote");
-  if(!bq){bq=document.createElement("blockquote");bq.className="cquote";form.insertBefore(bq,form.firstChild)}
-  bq.textContent=q||(typeof a.tag==="string"&&a.tag?a.tag:"element");
-  panel(true);
-  var i=form.querySelector("input[name=body]");
-  if(i)i.placeholder="Comment on the pinned spot"}
-// Badges: the numbers are the element pins' order among this page's marks, the
-// same number written into each thread so the two can be matched by eye.
-function badges(rs){
-  if(!bar)return;
-  pbs.forEach(drop);pbs=[];prects=Object.create(null);
+  if(!mineNow())card({quote:q,anchor:a,rect:d.rect,el:1,
+    name:q||(typeof a.tag==="string"&&a.tag?a.tag:"element")},fromPage()&&!touch)}
+function spots(rs){
+  if(!bar)return;prects=Object.create(null);
   if(!Array.isArray(rs)||own())return;
-  var n=0,nums=Object.create(null),fr=f.getBoundingClientRect();
-  marks.forEach(function(m){if(m&&typeof m.id==="string"&&m.anchor&&m.anchor.kind==="element")nums[m.id]=++n});
-  rs.slice(0,200).forEach(function(r){
-    if(!rectOk(r)||typeof r.id!=="string"||!nums[r.id])return;
-    prects[r.id]=r;
-    var b=document.createElement("button");b.type="button";b.className="pinbadge";
-    b.textContent=String(nums[r.id]);b.setAttribute("aria-label","Pinned comment "+nums[r.id]);
-    b.style.top=(fr.top+window.scrollY+r.top)+"px";b.style.left=(fr.left+window.scrollX+r.left)+"px";
-    b.addEventListener("click",function(){panel(true);tab("open");var t=thread(r.id);
-      if(t&&t.scrollIntoView)t.scrollIntoView({block:"nearest"})});
-    document.body.appendChild(b);pbs.push(b);
-    var t=thread(r.id);
-    if(t){var no=t.querySelector(".cpinno");
-      if(!no){no=document.createElement("span");no.className="cpinno";t.insertBefore(no,t.firstChild)}
-      no.textContent=String(nums[r.id])}})}
+  rs.slice(0,200).forEach(function(r){if(rectOk(r)&&typeof r.id==="string"&&known[r.id])prects[r.id]=r})}
 // A thread hovered or focused outlines its spot on the page.
 function spot(e,on){try{var li=e.target&&e.target.closest?e.target.closest(".thread"):null,
   id=li?li.getAttribute("data-mark-id"):null;outline(on&&id&&prects[id]?prects[id]:null)}catch(x){}}
@@ -3790,45 +3868,30 @@ window.addEventListener("message",function(e){try{
   var q=d.rect;if(!q||typeof q!=="object"||!fin(q.top)||Math.abs(q.top)>1e7||document.fullscreenElement)return;
   var fr=f.getBoundingClientRect(),y=window.scrollY+fr.top+(vpf()?-barH():q.top-(window.innerHeight||0)/3);
   if(window.scrollTo)window.scrollTo({top:Math.max(0,y),behavior:"smooth"})}catch(x){}});
-// THE COMMENT CONTROL. Pressing it lights comment mode and opens the panel on Open
-// with the steps showing; pressing it again turns the mode off and closes the panel.
-// While lit the frame boxes a chart, table, cell or picture that is pointed at and a
-// click on it starts a comment (`artifact-pin`); nothing is sent until he writes. The
-// frame is told on every change and again whenever it loads. Without scripts the
-// control is a link to the panel, as before.
-function wholePage(){
-  bar.hidden=true;last=null;
-  ["quote","anchor","kind"].forEach(function(n){drop(form.querySelector("input[name="+n+"]"))});
-  drop(form.querySelector(".cquote"));
-  var i=form.querySelector("input[name=body]");if(i)i.placeholder="Comment on this page"}
-function tellFrame(){try{f.contentWindow.postMessage({type:"artifact-comment-mode",on:lit},o)}catch(e){}}
-function setLit(on){lit=!!on;if(B&&B.classList)B.classList.toggle("cmode-on",lit);
-  var c=document.querySelector(".cbtn");
-  if(c){c.setAttribute("aria-pressed",lit?"true":"false");if(lit)c.setAttribute("role","button")}
-  steps();tellFrame()}
-modeBtn=function(){
-  if(lit){setLit(false);panel(false);return}
-  if(!isOpen())wholePage();
+// THE COMMENT CONTROL opens the panel on Open, and closes it. Without scripts it is a link
+// to the panel. The frame is told, whenever it loads and on every change, whether comments
+// are offered on this page and whether it is touched with a finger.
+function tellFrame(){try{f.contentWindow.postMessage({type:"artifact-comment-mode",offer:offer,touch:touch},o)}catch(e){}}
+openBtn=function(){
+  if(isOpen()){panel(false);return}
+  shutCard();
   // On a page that starts with commenting off, pressing Comment turns it fully on for this
-  // page, the pill included, and that is remembered for this page only.
-  if(offPage&&(!offer||mine!=="1")){chooseHere(true)}
-  tab("open");panel(true);setLit(true)};
-litOff=function(){if(lit)setLit(false)};
-// Escape: the pill first, then Comment itself; the panel stays until the next Escape.
-escHook=function(){
-  if(!bar.hidden){bar.hidden=true;last=null;return true}
-  if(lit){setLit(false);return true}
-  return false};
-(function(){var c=document.querySelector(".cbtn");if(c)c.setAttribute("aria-pressed","false")})();
-touchNow();
-document.addEventListener("fullscreenchange",function(){drop(po);po=null;pbs.forEach(drop);pbs=[]});
+  // page, and that is remembered for this page only.
+  if(offPage&&(!offer||mine!=="1")){chooseHere(true);tellFrame()}
+  tab("open");panel(true)};
+// Escape: the card first; the panel stays until the next Escape.
+escHook=function(){return shutCard()};
+touchNow();drafted();
+document.addEventListener("fullscreenchange",function(){drop(po);po=null});
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
-  if(d.type==="artifact-pin-rects")badges(d.rects);
+  if(d.type==="artifact-pin-rects")spots(d.rects);
   else if(d.type==="artifact-pin")takePin(d);
-  else if(d.type==="artifact-state"){if(lit)tellFrame()}
-  else if(d.type==="artifact-comment-off"){bar.hidden=true;last=null;if(lit)setLit(false)}
+  else if(d.type==="artifact-state"){told="";tellFrame();tellCard()}
+  else if(d.type==="artifact-comment-off"){if(!mineNow()&&!shutCard()&&!busy())hide()}
+  else if(d.type==="artifact-comment-press"){if(!mineNow())shutCard();if(d.mark!==true&&!busy())hide()}
+  else if(d.type==="artifact-comment-type")typedKey(d);
 }catch(x){}});
 })();
 // Full screen: the sheet, not the page, so the bar's own chrome drops away and
@@ -3864,7 +3927,7 @@ document.addEventListener("fullscreenchange",paint);paint();
 #    at once (wait=0, then held), when it is shown -- which is also how a hidden tab catches up.
 #  - The panel is NOT replaced wholesale: its header, the "offer comments" switch,
 #    the scope tabs, the unplaced line and the new-comment form stay (a half-typed
-#    comment, an attached picture, the lit Comment mode are all state in them).
+#    comment, an attached picture are all state in them).
 #    The tab bar and the two lists are swapped for the server's, the selected tab
 #    kept, and a reply Jeremy is typing under a thread is carried into the new
 #    copy of that thread with its focus.
@@ -3899,11 +3962,11 @@ var offer=function(){
 var P=document.getElementById("comments"),mk=document.getElementById("artifact-marks");
 var HAS=!!(P&&mk);
 var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
-var KEEP=/(^|\\s)(chead|cunplaced|chow|coffer|cscope|cnew)(\\s|$)/;
+var KEEP=/(^|\\s)(chead|cunplaced|coffer|cscope|cnew|cdrafts)(\\s|$)/;
 function kept(el){return el.nodeType===1&&(KEEP.test(el.className||"")||el.id==="cwhole")}
 function drafts(){var out=Object.create(null),ae=document.activeElement;
   Array.prototype.forEach.call(P.querySelectorAll("li.thread"),function(li){
-    var i=li.querySelector("input[name=body]");
+    var i=li.querySelector("[name=body]");
     if(i&&(i.value||i===ae))out[li.id]={v:i.value,f:i===ae}});
   return out}
 function apply(d){
@@ -3919,8 +3982,9 @@ function apply(d){
   Array.prototype.forEach.call(P.querySelectorAll(".ctab"),function(b){
     b.setAttribute("aria-selected",b.getAttribute("data-ctab")===tabSel?"true":"false")});
   Object.keys(keep).forEach(function(id){
-    var li=document.getElementById(id),i=li&&li.querySelector("input[name=body]");
-    if(i){i.value=keep[id].v;if(keep[id].f&&i.focus)i.focus()}});
+    var li=document.getElementById(id),i=li&&li.querySelector("[name=body]");
+    if(i){i.value=keep[id].v;try{i.dispatchEvent(new Event("input",{bubbles:true}))}catch(x){}
+      if(keep[id].f&&i.focus)i.focus()}});
   var b=document.querySelector(".cbtn"),n=b&&b.querySelector(".cn"),c=+d.open||0;
   if(b){if(c){if(!n){n=document.createElement("span");n.className="cn";b.appendChild(n)}
       n.textContent=String(c);b.classList.add("has")}
@@ -5187,7 +5251,8 @@ def _render_comments(
             else (
                 f'<form class="creply" method="post" action="/c/{escape(root.artifact_id)}">'
                 f'<input type="hidden" name="thread_root" value="{escape(root.id)}">'
-                '<input name="body" placeholder="Reply" aria-label="Reply">'
+                '<textarea name="body" rows="1" placeholder="Reply" aria-label="Reply">'
+                "</textarea>"
                 f'<button type="submit">Send</button>{_ATTACH}</form>'
             )
         )
@@ -5285,13 +5350,10 @@ def _render_comments(
             # Filled by /comments.js from the page's own report of the marks
             # it could not place; empty and hidden until then.
             '<p class="cunplaced" id="marks-unplaced" hidden></p>'
-            # HOW TO COMMENT, shown by /comments.js while Comment is lit, and the
-            # select-text switch. The steps' words are set there (they change with
-            # the switch and with how the page is touched).
-            '<div class="chow" id="chow" hidden><b>How to comment</b><ol>'
-            "<li></li><li></li><li></li></ol></div>"
+            # Whether this page offers a comment on what is selected or pointed at
+            # (/comments.js; remembered in the browser).
             '<label class="coffer"><input type="checkbox" id="coffer" checked>'
-            "<span>Offer comments when I select text.</span></label>"
+            "<span>Offer to comment when I select words or point at a part.</span></label>"
             f"{scope}{tabs(n_open, n_resolved)}"
         )
     ]
@@ -5375,8 +5437,9 @@ def _render_comments(
         )
     elif not settled:
         open_html += (
-            '<p class="cempty">Nothing yet. Say something and the agent that '
-            "published this page will read it.</p>"
+            '<p class="cempty">Nothing yet. Select words on the page, or point at a '
+            "part and press the line beside it. The agent that published the page reads "
+            "what you write.</p>"
         )
     else:
         open_html += '<p class="cempty">Nothing open. Everything is under Resolved.</p>'
@@ -5391,8 +5454,8 @@ def _render_comments(
     )
     out.append(
         f'<form class="cnew" id="cwhole" method="post" action="/c/{ident}">'
-        '<input name="body" placeholder="Comment on this page" '
-        'aria-label="Comment on this page">'
+        '<textarea name="body" rows="1" placeholder="Comment on this page" '
+        'aria-label="Comment on this page"></textarea>'
         f'<button type="submit">Send</button>{_ATTACH}</form>'
     )
     out.append("</aside>")
@@ -10298,6 +10361,8 @@ def gallery_router(db: Database) -> APIRouter:
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
+        # A form's line breaks arrive as CR LF; agents and the page read plain ones.
+        body = body.replace("\r\n", "\n")
         # A reply is always talk (comments.add forces its kind to `comment`), so
         # it needs words whatever kind the form named.
         access.require_page_read(db, person, artifact_id)

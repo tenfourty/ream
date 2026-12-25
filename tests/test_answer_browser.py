@@ -9,6 +9,7 @@ Needs the system's headless browser, as test_panel_browser.py does (same fixture
 
 import pytest
 from test_panel_browser import (  # noqa: F401  (fixtures)
+    _forward,
     _open_page,
     browser,
     served,
@@ -173,8 +174,8 @@ def test_with_scripts_off_nothing_is_sent_until_an_option_is_marked(
 
 
 def test_a_question_stands_once(browser, served, db):
-    """At its place in the page with one line at the top leading there; on a phone above
-    the page, with the empty place saying so. One with no place has only its card."""
+    """At its place in the page with one line at the top leading there, on a phone too.
+    One with no place has only its card."""
     origin, _ = served
     page = store.publish(
         db, "seat", "Plan", "<!doctype html><title>Plan</title><p>x</p>"
@@ -194,29 +195,149 @@ def test_a_question_stands_once(browser, served, db):
         "s => getComputedStyle(document.querySelector('[data-artifact-decision]'),"
         " '::before').content"
     )
-    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    for width in (1280, 390):
+        ctx, pg, errors = _open_page(browser, origin, page.id, width)
+        try:
+            line = pg.locator("#open-list li:visible")
+            line.first.wait_for(timeout=5000)
+            assert line.count() == 1 and placed.question in line.first.inner_text()
+            assert pg.get_by_text(loose.question).locator("visible=true").count() == 1
+            line.first.locator("a").click()
+            assert _form(pg, placed).locator(".send").is_visible()
+            box = pg.locator(f"#q-{placed.id}").bounding_box()
+            assert 48 <= box["y"] < 800, box  # not under the bar at the top
+            assert pg.frames[-1].evaluate(note) == "none"
+            assert not errors, errors
+        finally:
+            ctx.close()
+
+
+def _placed(db, tall=0):
+    """A page with one question at its place, `tall` lines down."""
+    page = store.publish(
+        db, "seat", "Plan", "<!doctype html><title>Plan</title><p>x</p>"
+    )
+    row = _ask(db, page.id, "Where should the key live?")
+    store.patch(
+        db,
+        "seat",
+        page.id,
+        "<!doctype html><title>Plan</title><h1>Plan</h1>"
+        + "<p>words</p>" * tall
+        + f'<div data-artifact-decision="{row.id}"></div><p>after</p>',
+        page.revision,
+    )
+    return page, row
+
+
+def _phone(browser, origin, ident):
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(f"{origin}/a/{ident}")
+    return ctx, pg, errors
+
+
+LIFTED = "() => !!document.querySelector('.sheet .ask')"
+LOST = "Your press didn\u2019t arrive. Please press again."
+
+
+def test_a_press_the_page_got_instead_puts_the_question_above_it(browser, served, db):
+    """The iPhone fault of 20 September, made here by letting taps through the card: the
+    card goes above the page and is in view there, says that the press was lost, and
+    keeps the marked option and the typed remark. The next visit starts there."""
+    origin, _ = served
+    page, row = _placed(db, tall=30)
+    ctx, pg, errors = _phone(browser, origin, page.id)
     try:
-        line = pg.locator("#open-list li:visible")
-        line.first.wait_for(timeout=5000)
-        assert line.count() == 1 and placed.question in line.first.inner_text()
-        assert pg.get_by_text(loose.question).locator("visible=true").count() == 1
-        line.first.locator("a").click()
-        assert _form(pg, placed).locator(".send").is_visible()
-        box = pg.locator(f"#q-{placed.id}").bounding_box()
-        assert 48 <= box["y"] < 800, box  # not under the bar at the top
-        assert pg.frames[-1].evaluate(note) == "none"
+        pg.wait_for_function(LIFTED)
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).tap()
+        form.locator("input[name=note]").fill("half a rem")
+        pg.add_style_tag(content=".sheet .ask,.sheet .ask *{pointer-events:none}")
+        send = form.locator(".send").bounding_box()
+        pg.touchscreen.tap(send["x"] + 20, send["y"] + 10)
+        pg.wait_for_function("() => !document.querySelector('.sheet .ask')")
+        said = pg.locator(".lostpress")
+        assert said.inner_text() == LOST and said.count() == 1
+        assert form.locator("input[value=b]").is_checked()
+        assert form.locator("input[name=note]").input_value() == "half a rem"
+        card = pg.locator(f"#q-{row.id}").bounding_box()
+        assert 48 <= card["y"] and card["y"] + card["height"] <= 800, card
+        assert _answer(db, row)[0] is None
+        with pg.expect_navigation():
+            form.locator(".send").tap()
+        assert _answer(db, row) == ("b", "half a rem")
+        assert not errors, errors
+        _ask(db, page.id, "another")
+        pg.goto(f"{origin}/a/{page.id}")
+        pg.wait_for_timeout(800)
+        assert not pg.evaluate(LIFTED)
+    finally:
+        ctx.close()
+
+
+def test_a_page_cannot_do_more_than_put_the_question_above_it(browser, served, db):
+    """The report comes from the page, which nobody trusts. Sent all the time, for every
+    sort of id, it moves the card once; nothing is answered, and the card still works."""
+    origin, _ = served
+    page, row = _placed(db)
+    with_noise = store.get_owned(db, "seat", page.id)
+    store.patch(
+        db,
+        "seat",
+        page.id,
+        "<!doctype html><title>Plan</title>"
+        f'<div data-artifact-decision="{row.id}"></div><script>setInterval(function(){{'
+        f"['{row.id}','nope','__proto__',7,null,{{}},'<img src=x>'].forEach(function(i){{"
+        "parent.postMessage({type:'artifact-slot-press',id:i,letter:'a',note:'x',"
+        "text:'EVIL'},'*')})},5)</script>",
+        with_noise.revision,
+    )
+    ctx, pg, errors = _phone(browser, origin, page.id)
+    try:
+        pg.locator(".lostpress").wait_for(timeout=10000)
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).tap()
+        assert pg.locator(".lostpress").count() == 0  # gone once an option is marked
+        form.locator("input[name=note]").tap()
+        pg.keyboard.type("slowly typed", delay=30)
+        assert form.locator("input[name=note]").input_value() == "slowly typed"
+        y = pg.evaluate("scrollY")
+        pg.wait_for_timeout(400)
+        assert pg.evaluate("scrollY") == y and pg.locator(".lostpress").count() == 0
+        assert "EVIL" not in pg.content()
+        assert pg.locator(f"#q-{row.id}").count() == 1
+        assert _answer(db, row)[0] is None
+        with pg.expect_navigation():
+            form.locator(".send").tap()
+        assert _answer(db, row) == ("b", "slowly typed")
         assert not errors, errors
     finally:
         ctx.close()
-    ctx, pg, errors = _open_page(browser, origin, page.id, 390)
+
+
+def test_a_tap_beside_the_question_is_not_a_lost_press(browser, served, db):
+    """Tapping the page's own words, swiping over the place and a mouse report nothing."""
+    origin, _ = served
+    page, row = _placed(db)
+    ctx, pg, errors = _phone(browser, origin, page.id)
     try:
-        pg.frames[-1].wait_for_function(
-            "() => getComputedStyle(document.querySelector('[data-artifact-decision]'),"
-            " '::before').content.includes('stands above the page')"
-        )
-        assert pg.locator("#open-list").is_hidden()
-        for row in (placed, loose):
-            assert pg.get_by_text(row.question).locator("visible=true").count() == 1
+        pg.wait_for_function(LIFTED)
+        pg.wait_for_timeout(300)
+        pg.frames[-1].get_by_text("after").tap()
+        form = _form(pg, row)
+        form.locator("label.opt").first.tap()
+        assert form.locator("input[value=a]").is_checked()
+        pg.add_style_tag(content=".sheet .ask,.sheet .ask *{pointer-events:none}")
+        box = pg.locator(f"#q-{row.id}").bounding_box()
+        pg.mouse.click(box["x"] + 30, box["y"] + 30)
+        pg.wait_for_timeout(400)
+        assert pg.evaluate(LIFTED) and pg.locator(".lostpress").count() == 0
         assert not errors, errors
     finally:
         ctx.close()

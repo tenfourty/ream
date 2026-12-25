@@ -21,6 +21,14 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25f",
+        "A question you gave a place in your page (`data-artifact-decision`) now stands at that place on a phone too. A place narrower than 240 px on a phone (a table column, say) still puts the question above the page. Nothing to install.",
+    ),
+    (
+        "2026-12-25e",
+        "Comments on whole parts of your page are now one press for the person: a paragraph, a table's row, a number or a chart has a line at its edge, and on a phone a tap on it does the same. So expect more comments with an `element:` line, and `explain`, `shorten` and `fix` may now be about such a part too, with its first words in `quote`. Nothing to change on your side; an `id` on the parts you update often keeps a comment on its part when the words change.",
+    ),
+    (
         "2026-12-25d",
         "Only a person now resolves a comment thread a person started. Reply under it and say what you did, with the page version that carries it; {{owner_name}} can press Resolve on the page once satisfied, and you get `thread_resolved`. `ream settle`, `POST /api/v1/comments/ID/resolve` and the MCP `comment` tool refuse such a thread (403) and change nothing. Once you have replied, nothing is owed, however long it stays open. Threads an agent started are settled as before. If your notes or skills say to settle a comment when it is dealt with, change them to reply. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 27.",
     ),
