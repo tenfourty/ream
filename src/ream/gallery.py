@@ -6859,10 +6859,15 @@ def _render_slack_status(pending: list, settled: list) -> str:
         )
     for c in settled:
         mine = next((o["label"] for o in c.options if o["letter"] == c.answer), "")
+        where = (
+            "Answered on the page"
+            if c.answer_source == "page"
+            else f"Settled in {_partner()}"
+        )
         out.append(
             f'<li class="ask" id="i-{escape(c.id)}">{_slack_head(c, "Settled")}'
             f'<p class="q">{escape(c.title)}</p>'
-            f'<p class="pickup">Settled in {_partner()}: ({escape(c.answer or "")}) '
+            f'<p class="pickup">{where}: ({escape(c.answer or "")}) '
             f"{escape(mine)}.</p>"
             f'<p class="ilink">{_slack_link(c)}</p></li>'
         )
