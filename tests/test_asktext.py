@@ -156,6 +156,12 @@ def test_the_command_prints_it_and_what_it_says_works(
     assert decide.main(["--key-file", str(path), *ask]) == 0
 
 
+def test_an_agent_with_an_office_is_sent_to_the_hub(web, head, monkeypatch):
+    monkeypatch.setattr(asktext.hubpage, "office_of", lambda agent: "ops")
+    (warning,) = _warned(_publish(web, head))
+    assert "hub's ask" in warning["hint"] and "ream ask" not in warning["hint"]
+
+
 def test_once_it_can_be_pressed_the_warning_goes(db, web, head):
     page = _publish(web, head).json()
     for question in ("Where should the off-site key live?", "Nights only, or all day?"):

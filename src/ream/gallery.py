@@ -6777,8 +6777,8 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         return "ask done", (
             f'<div class="opts sent">{rows}</div>{talk}{said}'
             f'<form class="nreply" method="post" action="/pq/{escape(c.qid)}/answer">'
-            f'{to}<input name="note" placeholder="Add a remark"'
-            ' aria-label="Add a remark" required><button type="submit">Send</button></form>'
+            f'{to}<textarea name="note" rows="1" placeholder="Add a remark"'
+            ' aria-label="Add a remark" required></textarea><button type="submit">Send</button></form>'
         )
     ctx = f'<p class="qctx">{escape(c.context)}</p>' if c.context else ""
     if c.urgency != "when_you_can":
