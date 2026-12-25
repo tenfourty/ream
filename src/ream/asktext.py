@@ -12,7 +12,8 @@ otherwise; a missed one costs less than a warning nobody believes:
 
 Not a question to the person: one that names another reader in front (`security: ...?`), one in
 code, quotation marks, a form of the page's own or a slot, one with a link beside it (it is
-answered where that leads), and one the page already has as a question to press.
+answered where that leads), one whose answer follows at once in a `<dd>` or a `<details>`, and
+one the page already has as a question to press.
 """
 
 from __future__ import annotations
@@ -157,11 +158,15 @@ def _one_line(text: str) -> str:
 
 class _Reader(BoundedParser):
     """The page's blocks of text, in order: (line, heading level or 0, in a table, has a link,
-    the text). What a person cannot be asked in is left out."""
+    the text), and for each in `folds` where it stands: (in a `<dd>`, how many `<details>` it
+    is in, a summary not counting as inside its own, whether it is a summary). What a person
+    cannot be asked in is left out."""
 
     def __init__(self, budget: Budget) -> None:
         super().__init__(meter=budget)
         self.blocks: list[tuple[int, int, bool, bool, str]] = []
+        self.folds: list[tuple[bool, int, bool]] = []
+        self._dd, self._details, self._summary = False, 0, False
         self._skip: list[str] = []
         self._cells = self._level = 0
         self._words: list[str] = []
@@ -174,6 +179,7 @@ class _Reader(BoundedParser):
             self.blocks.append(
                 (self._line, self._level, self._cells > 0, self._link, text)
             )
+            self.folds.append((self._dd, self._details - self._summary, self._summary))
         self._words, self._size = [], 0
         self._link, self._blank = False, True
 
@@ -190,6 +196,10 @@ class _Reader(BoundedParser):
             return
         if tag in _CELLS:
             self._cells += 1
+        if tag in ("dd", "dt"):
+            self._dd = tag == "dd"
+        self._details += tag == "details"
+        self._summary = tag == "summary" or (self._summary and tag != "details")
         if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
             self._level = int(tag[1])
         if tag == "a":
@@ -205,6 +215,12 @@ class _Reader(BoundedParser):
             self.flush()
         if tag in _CELLS and self._cells:
             self._cells -= 1
+        if tag in ("dd", "dl"):
+            self._dd = False
+        if tag == "details" and self._details:
+            self._details -= 1
+        if tag in ("summary", "details"):
+            self._summary = False
         if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
             self._level = 0
 
@@ -252,13 +268,27 @@ def find(body: str) -> list[tuple[int, str]]:
         reader.feed(body)
         reader.close()
         reader.flush()
-        return _put(reader.blocks, budget)
+        return _put(reader.blocks, reader.folds, budget)
     except TooComplex:
         return []
 
 
+_ANSWER = re.compile(r"\W*(?:the |my |our )?answer", re.IGNORECASE)
+
+
+def _answers(
+    text: str, asked: tuple[bool, int, bool], here: tuple[bool, int, bool]
+) -> bool:
+    """Whether `text`, the block after a question, is its answer: it stands in a `<dd>` or a
+    `<details>` the question is not in, and neither asks on nor lists the options."""
+    into = (here[0] and not asked[0]) or here[1] > asked[1]
+    return into and "?" not in text and not (_A.search(text) and _B.search(text))
+
+
 def _put(
-    blocks: list[tuple[int, int, bool, bool, str]], budget: Budget
+    blocks: list[tuple[int, int, bool, bool, str]],
+    folds: list[tuple[bool, int, bool]],
+    budget: Budget,
 ) -> list[tuple[int, str]]:
     owner = settings.owner_name()
     if owner == "the owner":
@@ -291,11 +321,26 @@ def _put(
         after = blocks[i + 1] if i + 1 < len(blocks) else None
         if after and after[3] and not after[1]:
             continue
+        # Or its answer does: the `<dd>` of its `<dt>`, the inside of a `<details>`.
+        # A fold after it is one only if its line says so: it may as well hold the background.
+        opens = after and folds[i + 1][2] and _ANSWER.match(after[4])
+        j = i + 2 if opens else i + 1
+        if j < len(blocks) and _answers(blocks[j][4], folds[i], folds[j]):
+            continue
         out.append((line, text))
     return out
 
 
 _WORD = re.compile(r"\w{3,}")
+# `Security: ...`, `Homelab and security: ...`. A capital alone names nobody (`Backups: shall we
+# ...?`), so it counts only with the name of an agent here, or with the hint's own example.
+_LABEL = re.compile(r"^\W*([\w-]+(?:(?:, | and )[\w-]+){0,3}):\s")
+
+
+def _to_agent(text: str, agents: set[str]) -> bool:
+    label = _LABEL.match(text)
+    names = set(re.split(r", | and ", label[1].lower())) if label else set()
+    return bool(names & agents) and settings.owner_name().lower() not in names
 
 
 def _known(text: str, asked: list[set[str]]) -> bool:
@@ -315,8 +360,17 @@ def warnings(
         rows = conn.execute(
             "select question from decision where artifact_id = %s", (artifact_id,)
         ).fetchall()
+        agents = {
+            name.lower()
+            for (name,) in conn.execute("select distinct agent from agent_key")
+        }
+    agents.add("security")
     asked = [set(_WORD.findall(_one_line(t).lower())) for (t,) in rows]
-    lines = [line for line, text in found if not _known(text, asked)]
+    lines = [
+        line
+        for line, text in found
+        if not (_known(text, asked) or _to_agent(text, agents))
+    ]
     if not lines:
         return []
     name, they = settings.owner_name(), settings.current().owner_pronoun

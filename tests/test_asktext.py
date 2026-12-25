@@ -35,6 +35,12 @@ def _page(inner: str) -> str:
         "<p>Which one do you want?</p><p>Or do you want both?</p>",
         "<li>Where does the key live? (a) In the house. (b) With the provider.</li>",
         "<p>Where does the key live? a) In the house b) With the provider</p>",
+        # A list or a fold that holds the question, or its options, is no answer to it.
+        "<dl><dt>For Jeremy: which one?</dt><dd>(a) This. (b) That.</dd></dl>",
+        "<h2>Decisions for you</h2><dl><dt>The key</dt><dd>In the house?</dd><dd>Ann.</dd></dl>",
+        "<details><summary>Questions for you</summary><p>Go?</p><p>It costs 3.</p></details>",
+        "<details><summary>For Jeremy: go?</summary></details><p>It costs 3.</p>",
+        "<p>For Jeremy: go?</p><details><summary>Background</summary>It costs 3.</details>",
     ],
 )
 def test_a_question_put_to_the_person_is_found(inner):
@@ -71,6 +77,11 @@ def test_a_question_put_to_the_person_is_found(inner):
         "<script>const a = b ? shall : 'may we?'</script>",
         "<!-- Jeremy: shall we? -->",
         "<p>Jeremy answered 18 Sep: (a) delete them, they are backed up?</p>",
+        "<h2>Your questions</h2><p>For Jeremy: go?</p><dl><dd>Yes, on Monday.</dd></dl>",
+        "<dl><dt>For Jeremy: does it survive a stop?<dd>Yes.<dt>For Jeremy: a loss?<dd>No.</dl>",
+        "<details><summary>For Jeremy: does it survive?</summary><p>Yes.</p></details>",
+        "<details><summary>For Jeremy: does it survive?</summary>Yes.</details>",
+        "<p>For Jeremy: does it survive?</p><details><summary>Answer</summary>Yes.</details>",
     ],
 )
 def test_everything_else_is_left_alone(inner):
@@ -162,3 +173,16 @@ def test_once_it_can_be_pressed_the_warning_goes(db, web, head):
         headers=head,
     )
     assert _warned(done) == []
+
+
+def test_a_capital_in_front_names_an_agent_of_this_service(web, head):
+    """The hint says to write `security: ...?`; at the start of a line that gets a capital."""
+
+    def warned(line):
+        body = {"title": "B", "body": _page(f"<p>{line}</p>"), "comments": "on"}
+        return bool(_warned(web.post("/api/v1/pages", json=body, headers=head)))
+
+    assert not warned("Security: shall we keep the check?")
+    assert not warned("Ops-seat and security: shall we keep the check?")
+    assert warned("Backups: shall we keep the check?")
+    assert warned("Jeremy, security: shall we keep the check?")
