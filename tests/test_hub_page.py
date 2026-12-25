@@ -481,12 +481,16 @@ def test_an_answer_that_did_not_count_is_back_in_the_form(world, paper):
     _, text = card(remarks=(*said, {"text": "ok", "at": "", "answer": None}))
     assert "This answer did not count." not in text and " checked" not in text
     assert "with an answer that did not count" in text
+    lost = "The agent did not get this."
+    assert text.count(lost) == 1, "said of the words that were lost, and of no others"
     # The hub tells how it really stands: answered by somebody else, or withdrawn.
     _, text = card(remarks=tuple(said), state="answered", answer="a", answered_by="Ada")
     assert "Ada answered in" in text and "This answer did not count." not in text
-    assert "with an answer that did not count" in text, "the words are not lost"
+    assert "why &lt;i&gt;" in text and text.count(lost) == 1, "the words are not lost"
     _, text = card(remarks=tuple(said), state="withdrawn", reason="Not needed.")
-    assert "Withdrawn by the agent" in text and "did not count" not in text
+    assert "Withdrawn by the agent" in text and "This answer did not count" not in text
+    assert "why &lt;i&gt;" in text and text.count(lost) == 1
+    assert "first &lt;b&gt;" not in text, "the agent has that one"
 
 
 def test_the_columns_travel_with_a_handover(db, hub, paper):

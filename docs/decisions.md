@@ -2655,5 +2655,6 @@ would be refused is worse than none, so without a session it is not there.
 
 **When the hub says at once that an answer did not count** (`applied: false` in its reply): the card says so, never why, and
 the choice and the remark are back in the form. It may only have come too late, so nothing is claimed of the question until
-the hub's own event says how it stands. No such field means not known, and the card goes on waiting. Only a plug-in that
+the hub's own event says how it stands. Words sent with such an answer never reached the agent, so under them the card says
+"The agent did not get this." and offers to write them as a comment on the page. No such field means not known, and the card goes on waiting. Only a plug-in that
 holds the bridge reads the reply; core's own sender does not, and there the card says after a while that nothing was confirmed.

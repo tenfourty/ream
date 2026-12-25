@@ -2,6 +2,7 @@
 heading it names, with room made for it and nothing of the page changed, and following what
 happens to it elsewhere while the page is open."""
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -187,6 +188,33 @@ def test_it_follows_what_happens_elsewhere_and_keeps_what_was_typed(
     pg.wait_for_timeout(300)
     assert _y(pg, "h2")[0] < was - 60
     _between(pg, "q6", "#intro", "h2")
+    assert not pg.errors, pg.errors
+
+
+def test_words_the_agent_never_got_can_be_written_as_a_comment(tab, hub, paper, db):
+    """Somebody answered in Slack first, so the hub refused this answer, words and all."""
+    hub("asked", page=at(paper, PLACE), title="Open port 80?")
+    hub("answered", answer="a", answer_source="slack", answered_by={"name": "Ada"})
+    lost = {"text": "Not <b>now</b>", "at": "2026-12-25T09:00:00+00:00", "answer": "b"}
+    with db.connect() as conn:
+        conn.execute(
+            "update partner_question set remarks = %s",
+            (json.dumps([{**lost, "counted": False}]),),
+        )
+    pg = tab()
+    _lifted(pg)
+    assert "The agent did not get this." in _card(pg).inner_text()
+    _card(pg).get_by_text("Write it as a comment.").click()
+    box = pg.locator("#cwhole textarea")
+    box.wait_for()
+    assert box.input_value() == "On \u201cOpen port 80?\u201d: Not <b>now</b>"
+    assert box.evaluate("e => e === document.activeElement")
+    with db.connect() as conn:
+        assert conn.execute("select count(*) from comment").fetchone()[0] == 0
+    _card(pg).get_by_text("Write it as a comment.").click()  # twice is once
+    assert box.input_value().count("Not <b>now</b>") == 1
+    pg.locator("#cwhole button", has_text="Send").click()
+    pg.locator(".cg-sent .thread").wait_for()
     assert not pg.errors, pg.errors
 
 

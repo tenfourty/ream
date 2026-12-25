@@ -647,6 +647,7 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cthumb.big{max-width:100%;max-height:none;object-fit:contain;cursor:zoom-out}
 .cpicsrow .cimg.big{flex:1 1 100%}
 .nthread{margin:var(--space-2) var(--space-35) var(--space-6)}
+.cmt .lost{color:var(--muted);font-size:var(--text-sm)}
 .nthread .nhead{font-size:var(--text-sm);color:var(--muted);margin:0 0 var(--space-3)}
 .nthread .ntag{margin-left:var(--space-5);color:var(--now);font-weight:600}
 /* ONE LIST. A row is what the comment is about and the last thing said, and opens in place to
@@ -3462,7 +3463,14 @@ if(P&&B&&B.classList){
     // A #comments link to THIS page (the scope tab already on, this page's
     // group in all-pages) would push a history entry for nothing: open instead.
     var a=e.target&&e.target.closest?e.target.closest('a[href$="#comments"]'):null;
-    if(a&&a.pathname===location.pathname&&a.search===location.search){e.preventDefault();panel(true)}});
+    if(a&&a.pathname===location.pathname&&a.search===location.search){e.preventDefault();panel(true);
+      // Words the agent never got (under a hub question): into the box for the whole page, with
+      // the question they were about. Nothing is sent.
+      var lost=a.className==="lostgo"&&a.closest("li"),b=lost&&document.querySelector("#cwhole textarea");
+      if(b){var q=a.closest(".ask").querySelector(".q").textContent,
+        w="On \u201c"+q+"\u201d: "+lost.querySelector("p").textContent;
+        if(b.value.indexOf(w)<0)b.value=b.value.trim()?b.value.trim()+"\\n\\n"+w:w;
+        b.dispatchEvent(new Event("input",{bubbles:true}));b.focus()}}});
   // Capture, so this runs before gallery.js: an open dialog or menu is what
   // Escape closes first, and the panel only when nothing else is open.
   window.addEventListener("keydown",function(e){
@@ -6704,22 +6712,42 @@ def _hub_cards(copies: list, page_id: str, now: datetime, person: str) -> list:
     return out
 
 
+def _hub_remark(r: dict) -> str:
+    """One remark the reader wrote under a hub question. Words sent with an answer that did not
+    count never reached the agent (the hub refuses the whole event), so they say it, with the
+    way out: a comment on the page (`/comments.js` opens the box with the words in it)."""
+    if not r["text"].strip():
+        return ""
+    lost = r.get("counted") is False
+    return (
+        '<li class="cmt human"><span class="cwho">You</span>'
+        f'<span class="cwhen">{escape(_when(str(r.get("at") or "")))}'
+        f"{', with an answer that did not count' if lost else ''}"
+        f"</span><p>{escape(r['text'])}</p>"
+        + (
+            '<p class="lost">The agent did not get this. '
+            '<a class="lostgo" href="#comments">Write it as a comment.</a></p>'
+            if lost
+            else ""
+        )
+        + "</li>"
+    )
+
+
 def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tuple:
     """The card's classes and what is in it: the form, the answer as it stands, or only that
     the question was withdrawn."""
     said = f'<p class="qsent">{_hub_said(c, copies, now)}</p>'
     if c.state == "withdrawn":
-        return "ask off", said
+        lost = "".join(_hub_remark(r) for r in c.remarks if r.get("counted") is False)
+        return "ask off", said + (
+            f'<div class="nthread"><ul class="bubbles">{lost}</ul></div>'
+            if lost
+            else ""
+        )
     to = f'<input type="hidden" name="page" value="{escape(page_id)}">'
     back = hubpage.not_counted(c)
-    talk = "".join(
-        '<li class="cmt human"><span class="cwho">You</span>'
-        f'<span class="cwhen">{escape(_when(str(r.get("at") or "")))}'
-        f"{', with an answer that did not count' if r.get('counted') is False else ''}"
-        f"</span><p>{escape(r['text'])}</p></li>"
-        for r in c.remarks
-        if r["text"].strip() and r is not back
-    )
+    talk = "".join(_hub_remark(r) for r in c.remarks if r is not back)
     if talk:
         talk = f'<div class="nthread"><ul class="bubbles">{talk}</ul></div>'
     if not _hub_waits(c):
