@@ -1437,6 +1437,11 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
         lambda conn: _add_column_once(conn, "view_token", "link_ref", "text"),
         lambda conn: _add_column_once(conn, "frame_pass", "link_ref", "text"),
     ),
+    # 25 Dec 2026: the page's version that was live when a thread was settled (`comments.resolve`).
+    # Not worked out for threads settled before: that would read every version row at start-up.
+    51: (
+        lambda conn: _add_column_once(conn, "comment", "resolved_version", "integer"),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

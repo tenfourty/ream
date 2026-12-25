@@ -1940,6 +1940,17 @@ def test_a_comments_anchor_kind_is_bare_and_its_words_fenced(client, on, token, 
     )
     assert not error, out
     assert out["comment"]["resolved_at"] and "next" not in out
+    # The page's version it was settled at: a number, so never fenced.
+    assert out["comment"]["resolved_version"] == 1
+    _, read = call_tool(
+        client,
+        token,
+        "comments",
+        page_id=seat["mine"].id,
+        include_resolved=True,
+    )
+    by_id = {c["id"]: c for c in read["comments"]}
+    assert by_id[mine["comment"]["id"]]["resolved_version"] == 1
 
 
 def test_every_tool_says_what_it_is_not_for_and_names_real_tools():

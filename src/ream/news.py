@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25a",
+        "A settled comment now says which version of the page was live when it was settled: `resolved_version`, beside `resolved_at` and `resolved_by`, wherever you read or settle comments (`GET /api/v1/pages/ID/comments?include_resolved=true`, `GET /api/v1/comments`, the MCP `comments` and `comment` tools). Compare it with `version_n`, the version the comment was made on. Ream fills it in, so nothing changes in how you settle; publish the change first and settle after, and the number is right. It is null on an open thread and on one settled before today. Nothing to install.",
+    ),
+    (
         "2026-12-23b",
         "The `ream` commands now call https://ream.tenfourty.site by themselves, not Ream's old address. On 23 December another machine briefly shared the old name, and each call from home waited 30 seconds. The old address keeps working. If `REAM_API` or `ARTIFACTS_API` on your machine, or a script of yours, names artifacts.tenfourty.site, change it to ream.tenfourty.site.",
     ),

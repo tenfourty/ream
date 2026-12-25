@@ -107,7 +107,7 @@ _COLUMNS = (
     " comment.anchor, comment.quote, comment.author_kind, comment.author,"
     " comment.body, comment.created_at, comment.resolved_at, comment.resolved_by,"
     " comment.kind, comment.held, comment.review_round, comment.session,"
-    " comment.deleted_at"
+    " comment.deleted_at, comment.resolved_version"
 )
 
 # Correlated subquery, not a join: for the comment a given row names -- itself, if it
@@ -201,6 +201,12 @@ class CommentRow:
     # When the author deleted it (isoformat), else None. A deleted comment is read only as a
     # placeholder, under a thread that still has live replies, and its words are blank.
     deleted_at: str | None = None
+    # The page's version that was live when the thread was settled (`resolve` writes it on the
+    # root and every reply beside `resolved_at`; `reopen` clears it). With `version_n`, the
+    # version commented on, it says what to compare. It is what the page was then, not proof
+    # that this version answered the comment; the same number as `version_n` means settled with
+    # no change. None on an open thread, and on one settled before this was kept.
+    resolved_version: int | None = None
 
 
 class InvalidAnchor(Exception):
@@ -640,6 +646,7 @@ def _row_to_comment(row) -> CommentRow:
         review_round=row[14],
         session=row[15],
         deleted_at=row[16].isoformat() if row[16] is not None else None,
+        resolved_version=row[17],
     )
 
 
@@ -1695,7 +1702,9 @@ def resolve(
 
     Idempotent: if the thread is already resolved, the row named by `comment_id` is
     returned exactly as it stands, and `resolved_at` does not move -- a second
-    resolve is a no-op, not a fresh timestamp."""
+    resolve is a no-op, not a fresh timestamp.
+
+    `resolved_version` is read from the page inside the same statement, so nobody sends it."""
     with db.connect() as conn:
         if agent is None:
             row = conn.execute(
@@ -1756,7 +1765,9 @@ def resolve(
                     raise ReplyOwed()
             with conn.transaction():
                 conn.execute(
-                    "update comment set resolved_at = %s, resolved_by = %s"
+                    "update comment set resolved_at = %s, resolved_by = %s,"
+                    " resolved_version = (select current_version from artifact"
+                    " where artifact.id = comment.artifact_id)"
                     " where id = %s or thread_root = %s",
                     (datetime.now(UTC), by, root_id, root_id),
                 )
@@ -1808,7 +1819,7 @@ def reopen(
     """Put a resolved thread back among the open ones: the other half of `resolve`.
 
     `comment_id` may name the root or any reply, as with `resolve`; the root and
-    every reply alongside it lose `resolved_at` and `resolved_by` together, so the
+    every reply alongside it lose `resolved_at`, `resolved_by` and `resolved_version` together, so the
     thread is open or resolved as a whole. `agent` is as in `resolve`: the owner of
     the page for the keyed API (anyone else, and a missing comment, are the same
     `NotFound`), None for the gallery acting for Jeremy. `by` is who reopened it,
@@ -1861,7 +1872,8 @@ def reopen(
         summary = _reopened_summary(root_quote, "" if gone is not None else root_body)
         with conn.transaction():
             conn.execute(
-                "update comment set resolved_at = null, resolved_by = null"
+                "update comment set resolved_at = null, resolved_by = null,"
+                " resolved_version = null"
                 " where id = %s or thread_root = %s",
                 (root_id, root_id),
             )
