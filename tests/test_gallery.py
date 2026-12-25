@@ -419,7 +419,7 @@ def test_an_answered_decision_shows_every_option_and_takes_no_second_answer(db):
     # The mark that says WHICH one is his, distinct from the recommendation:
     # the chosen button is solid and tagged, and no other button is.
     assert (
-        '<label class="opt chosen"><input type="radio" name="letter" value="a"'
+        f'<label class="opt chosen"><input type="radio" name="letter-{row.id}" value="a"'
         " disabled checked>" in page
     )
     assert "&check; your answer" in page
@@ -606,7 +606,8 @@ def test_the_chosen_option_outranks_the_recommended_one(db):
 
     # The answered decision: (b) is his, and it is the solid one.
     assert (
-        '<label class="opt chosen"><input type="radio" name="letter" value="b"' in page
+        f'<label class="opt chosen"><input type="radio" name="letter-{row.id}" value="b"'
+        in page
     )
     # The still-open decision keeps its recommendation as a hint, NOT as a
     # selection -- it must never carry the chosen class or the chosen tag.
@@ -864,7 +865,7 @@ def test_the_whole_answer_path_still_works_with_gallery_js_never_fetched(db):
 
     second = client.get(f"/a/{published.id}").text
     assert (
-        '<label class="opt chosen"><input type="radio" name="letter" value="a"'
+        f'<label class="opt chosen"><input type="radio" name="letter-{row.id}" value="a"'
         in second
     )
     assert "go ahead" in second

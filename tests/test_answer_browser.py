@@ -494,6 +494,32 @@ def test_an_answered_question_stays_at_its_place(browser, served, db):
             ctx.close()
 
 
+def test_two_answered_questions_each_keep_their_mark(browser, served, db):
+    """The options of answered questions stand in no form, so one name for all of them made
+    them one group: only the last answer on the page was marked, and a remark sent with an
+    earlier one came back as not sent."""
+    origin, ident = served
+    first, second = _ask(db, ident), _ask(db, ident, "And the spare key?")
+    decisions.answer(db, second.id, letter="a", by="jeremy")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        form = _form(pg, first)
+        form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("keep a copy")
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        assert _answer(db, first) == ("b", "keep a copy")
+        _open_settled(pg)
+        for row, letter in ((first, "b"), (second, "a")):
+            card = pg.locator(f"#set-{row.id}")
+            assert card.locator("input:checked").get_attribute("value") == letter
+            assert card.locator(".nreply textarea").input_value() == ""
+            assert card.locator(".unsent.on").count() == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def _refuse_posts(ctx, times=1):
     """The next `times` posts are answered 503, as when the save fails."""
     ctx.route(

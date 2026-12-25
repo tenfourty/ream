@@ -1896,7 +1896,7 @@ document.querySelectorAll(".nreply[data-draft]").forEach(function(f){
   // wait as a remark.
   var from=key.replace(":remark:",":"),b=from!==key&&get(from),card=f.closest(".ask");
   if(b){
-    var n=String(b.n||"").trim(),on=card&&card.querySelector('input[name="letter"]:checked');
+    var n=String(b.n||"").trim(),on=card&&card.querySelector('input[type="radio"]:checked');
     function flat(x){return x.replace(/\\s+/g,"")}
     drop(from);
     if(n&&!d&&!(b.sent&&on&&on.value===b.l&&flat(card.textContent).indexOf(flat(n))>=0)){
@@ -6260,9 +6260,16 @@ def _left_lying(answered_at: str | None, now: datetime) -> bool:
 
 
 def _option(
-    option: dict, recommended: str | None, chosen: str | None, state: str = ""
+    option: dict,
+    recommended: str | None,
+    chosen: str | None,
+    state: str = "",
+    group: str = "",
 ) -> str:
     """One option, carrying two independent marks whose ORDER matters.
+
+    `group` is the question's id where no form stands around its options: radios with one
+    name and no form are one group on the whole page, and only one of them can be marked.
 
     "You chose this" is what Jeremy is looking for when he comes back to a page, so
     it takes the solid fill and is the only tag shown when both apply. The first
@@ -6288,7 +6295,8 @@ def _option(
         f'<span class="pv">{escape(preview)}</span>' if isinstance(preview, str) else ""
     )
     return (
-        f'<label class="{classes}"><input type="radio" name="letter" value="{letter}"'
+        f'<label class="{classes}"><input type="radio"'
+        f' name="letter{"-" + escape(group) if group else ""}" value="{letter}"'
         f"{' ' + state if state else ''}{' checked' if is_chosen else ''}>"
         f"<span>({letter}) {escape(option['label'])}{tag}{shown}</span></label>"
     )
@@ -6901,7 +6909,8 @@ def _render_decisions(
             )
         if _final(row):
             rows = "".join(
-                _option(o, row.recommended, row.answer, "disabled") for o in row.options
+                _option(o, row.recommended, row.answer, "disabled", row.id)
+                for o in row.options
             )
             return f'<div class="opts sent">{rows}</div>{_since(row)}'
         talk = _open_talk((note_threads or {}).get(row.id) or []) if anchorable else ""
