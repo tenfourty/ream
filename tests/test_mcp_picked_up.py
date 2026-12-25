@@ -103,7 +103,9 @@ def test_the_question_list_marks_nothing(client, on, token, db, asked):
 
 
 def test_reading_an_older_answer_does_not_mark_the_newer_one(db, asked):
-    _answer(db, asked.id, "a")
+    decisions.record_elsewhere(
+        db, asked.id, letter="a", note="", source="terminal", recorded_by="mcp-seat"
+    )
     old = events.list_for_agent(db, "mcp-seat")
     _answer(db, asked.id, "b")
     decisions.acknowledge_read(db, "mcp-seat", old)

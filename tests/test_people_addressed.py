@@ -346,10 +346,12 @@ def test_an_answered_question_offers_no_change_to_someone_who_may_not_answer_it(
         headers=SAME,
         follow_redirects=False,
     ).status_code in (200, 303)
-    assert _has_buttons(ann_wall, page, row.id)  # she may change her mind
+    # Her answer is final, and hers to add to: only she gets the box for a remark.
+    assert not _has_buttons(ann_wall, page, row.id)
+    assert "Add a remark" in ann_wall.get(f"/a/{page.id}").text
     seen = owner_wall.get(f"/a/{page.id}").text
     assert f'action="/d/{row.id}/answer"' not in seen
-    assert "mark a different option" not in seen
+    assert "Add a remark" not in seen
 
 
 def test_an_open_count_is_of_what_the_person_may_answer(db, question):

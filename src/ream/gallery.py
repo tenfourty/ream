@@ -297,6 +297,11 @@ main{display:block}
    selection -- "better but I can't change selection", 19 Sep. */
 .opt.chosen,.opt.chosen:has(input:checked){background:var(--accent);
   border-color:var(--accent);color:var(--on-chosen);font-weight:600}
+/* Sent: the options as a record. */
+.opts.sent{margin:0 var(--space-35) var(--space-6)}
+.opts.sent .opt{cursor:default}
+.opts.sent .opt:not(.chosen){color:var(--muted)}
+.opts.sent .opt:not(.chosen):hover{border-color:var(--line)}
 /* Send stays in sight on a phone while the options scroll. */
 .sendrow{display:flex;gap:var(--space-45);position:sticky;bottom:0;background:var(--card);
   padding:var(--space-6) 0 0}
@@ -337,12 +342,13 @@ main{display:block}
   font:.78rem/1.4 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;
   overflow:auto;border:1px solid var(--line);border-radius:.3rem;background:var(--paper);
   color:var(--ink);font-weight:400}
-.ask .tag{font:.68rem/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+.opt .tag{font:.68rem/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
   opacity:.8;margin-left:var(--space-45);white-space:nowrap}
 .ask [name=note]{font:inherit;font-size:.9rem;flex:1 1 11rem;min-width:8rem;
   padding:.42rem var(--space-6);border:1px solid var(--line);border-radius:.45rem;
   background:var(--paper);color:var(--ink)}
 body.ctouch .ask [name=note],body.ctouch .nreply textarea{font-size:1rem}
+.ask .nthread{margin:0 0 var(--space-6)}
 .ask .answered{margin:0 0 var(--space-7);font-size:.9rem;color:var(--ok);
   display:flex;gap:var(--space-4);align-items:baseline;flex-wrap:wrap}
 .ask .answered b{font-weight:600}
@@ -1557,7 +1563,7 @@ document.querySelectorAll("[data-decision-id]").forEach(function(el){
   decisionEls.set(el.getAttribute("data-decision-id"),el);
 });
 function isNum(v){return typeof v==="number"&&isFinite(v)}
-var homes=new Map();var fits=true,slots=[];
+var homes=new Map();var fits=true,landed=false,slots=[];
 // A press on a control reached the page under it (`artifact-slot-press`): on this page the
 // controls stand above it from now on, and in this browser for a month.
 var LOST="ream-lost:"+location.pathname,lost=false;
@@ -1689,6 +1695,11 @@ function place(){
         if(isStatic(el)){down(el);return}
         var h=el.offsetHeight;if(isNum(h))sizes.push({id:slot.id,height:h});
       });
+      // A link to a question, or back to a remark under it: it has only now got its place.
+      if(lifting&&!landed){landed=true;
+        var goal=location.hash&&document.getElementById(location.hash.slice(1));
+        for(var up=goal;up;up=up.parentNode)if(up===sheet){goal.scrollIntoView({block:"center"});break}
+      }
       // Tell the page how tall each control it asked for actually turned out,
       // so its slot can reserve exactly that room. Without this the control is
       // positioned over content that never moved aside and the page reads as
@@ -1861,7 +1872,7 @@ document.querySelectorAll("form.choose").forEach(function(f){
   var key=P+f.getAttribute("data-draft"),was=f.getAttribute("data-answer")||"";
   var radios=Array.prototype.slice.call(f.querySelectorAll('input[name="letter"]'));
   var note=f.querySelector('[name="note"]'),send=f.querySelector(".send"),say=f.querySelector(".unsent");
-  var idle=say.textContent,sent=false;
+  var idle=say.textContent,sent=false,alone=f.hasAttribute("data-alone");
   function on(){return radios.filter(function(x){return x.checked})[0]}
   function marked(){var r=on();return r?r.value:""}
   // The option's own words, without its tags: a letter alone may be another option by now.
@@ -1869,10 +1880,10 @@ document.querySelectorAll("form.choose").forEach(function(f){
   function show(){
     var l=marked(),n=note.value.trim(),mark=l&&l!==was?"("+l+")":"";
     var text=mark&&n?mark+" and your remark are not sent yet.":mark?mark+" is not sent yet.":
-      n?"Your remark is not sent yet."+(l?"":" Mark an option first."):"";
+      n?"Your remark is not sent yet."+(l?"":alone?" You can mark an option too.":" Mark an option first."):"";
     if(say.textContent!==(text||idle))say.textContent=text||idle;
     say.classList.toggle("on",!!text);
-    send.disabled=!l||!!was&&!text;
+    send.disabled=!(l||alone&&n)||!!was&&!text;
     return !!text;
   }
   function changed(){
@@ -1883,7 +1894,9 @@ document.querySelectorAll("form.choose").forEach(function(f){
   var d=get(key);
   // A mark comes back only to the option it was put on, the words always.
   var moved=false,words=d?String(d.n||""):"";
-  if(d&&!(d.sent&&d.l===was)){
+  // A remark sent alone leaves the question open: the way back names the question.
+  var back=d&&d.sent&&!d.l&&location.hash.slice(-26)===key.slice(-26);
+  if(d&&!back&&!(d.sent&&d.l&&d.l===was)){
     var m=radios.filter(function(r){return !!d.l&&r.value===d.l&&label(r)===d.o})[0];
     moved=d.was!==was||!!d.l&&!m;
     if(m&&!moved)m.checked=true;
@@ -1909,6 +1922,24 @@ document.querySelectorAll("form.choose").forEach(function(f){
   });
 });
 boxes();
+// Sent: the card is gone from its place, so say it once, with the way to a remark.
+var m=/^#sent-([a-z0-9]{1,64})$/.exec(location.hash);
+if(m){
+  var to=document.querySelector("#note-"+m[1]+" .nreply");
+  try{history.replaceState(null,"",location.pathname+location.search+(to?"#note-"+m[1]:""))}catch(e){}
+  try{Object.keys(localStorage).forEach(function(k){if(k.indexOf(P)===0&&k.slice(-m[1].length)===m[1])drop(k)})}catch(e){}
+  var t=document.createElement("div"),w=document.createElement("span");
+  t.className="newer senttoast";t.setAttribute("role","status");w.textContent="Sent.";t.appendChild(w);
+  if(to){
+    var b=document.createElement("button");b.type="button";b.className="ghost";b.textContent="Add a remark";
+    b.addEventListener("click",function(){
+      for(var p=to;p;p=p.parentElement)if(p.tagName==="DETAILS")p.open=true;
+      t.remove();to.scrollIntoView({block:"center"});
+      var i=to.querySelector('[name="body"]');if(i)i.focus({preventScroll:true});
+    });t.appendChild(b)}
+  document.body.appendChild(t);
+  setTimeout(function(){if(t.contains(document.activeElement))return;t.remove()},15000);
+}
 })();
 """
 
@@ -6161,8 +6192,7 @@ def _provenance(row, hosts: dict[str, agents.Shown] | None = None) -> str:
     if row.answer_source == "slack":
         return (
             f'<p class="relayed-note">You answered this in {_partner()}, verified by '
-            f"{_sink_name()}. If that is not what you meant, answer it again "
-            "here.</p>"
+            f"{_sink_name()}. If that is not what you meant, say so in a remark.</p>"
         )
     where = escape(row.answer_source)
     if not decisions.is_known_source(row.answer_source):
@@ -6232,20 +6262,24 @@ def _answer_form(
     recommended: str | None = None,
     chosen: str | None = None,
     hidden: str = "",
+    remark_alone: bool = False,
 ) -> str:
     """The one form every question is answered with: mark an option, add a remark, Send.
 
     Pressing an option sends nothing. The options are radio buttons and Send is the only
-    submit button, so a browser without scripts does the same and refuses to send with
-    nothing marked. `draft` names the unsent choice `_ASKS_JS` keeps in this browser: the
+    submit button, so a browser without scripts does the same. With nothing marked it
+    refuses to send, unless `remark_alone`: then the remark goes to the agent and the
+    question stays open. `draft` names the unsent choice `_ASKS_JS` keeps in this browser: the
     person, the question and, for a review, its round.
     """
-    rows = "".join(_option(o, recommended, chosen, "required") for o in options)
+    state = "" if remark_alone else "required"
+    rows = "".join(_option(o, recommended, chosen, state) for o in options)
     said = "" if chosen else "Nothing is sent until you press Send."
     return (
         f'<form class="choose" method="post" action="{escape(action)}"'
         f' autocomplete="off" data-draft="{escape(draft)}"'
-        f' data-answer="{escape(chosen or "")}">{hidden}'
+        f' data-answer="{escape(chosen or "")}"'
+        f"{' data-alone' if remark_alone else ''}>{hidden}"
         f'<div class="opts" role="radiogroup" aria-label="{escape(question)}">'
         f"{rows}</div>"
         '<div class="sendrow"><textarea name="note" rows="1" placeholder="Remark (optional)"'
@@ -6399,11 +6433,30 @@ def _render_slack_status(pending: list, settled: list) -> str:
     return '<ul class="inbox">' + "".join(out) + "</ul>" if out else ""
 
 
+def _open_talk(thread: list) -> str:
+    """What was said under a question that is still open: the person asked back."""
+    if not thread:
+        return ""
+    waits = thread[-1].author_kind == "human"
+    return (
+        '<div class="nthread"><p class="nhead">About this question</p>'
+        f'<ul class="bubbles">{"".join(_bubble(m) for m in thread)}</ul>'
+        + (
+            '<p class="nhead">Your remark is with the agent. The question is still '
+            "open.</p>"
+            if waits
+            else ""
+        )
+        + "</div>"
+    )
+
+
 def _render_inbox(
     rows: list[inbox.Item],
     now: datetime,
     outcomes: dict | None = None,
     person: str = "",
+    threads: dict[str, list] | None = None,
 ) -> str:
     """His inbox: one list, already in inbox order, each item with what he needs
     to act. Every agent-supplied string is escaped here."""
@@ -6427,7 +6480,9 @@ def _render_inbox(
                 recommended=d.recommended,
                 chosen=d.answer,
                 hidden='<input type="hidden" name="next" value="inbox">',
+                remark_alone=True,
             )
+            talk = _open_talk((threads or {}).get(d.id) or [])
             out.append(
                 f'<li class="ask" id="i-{escape(d.id)}">'
                 f'<p class="ihead"><span>Question</span>'
@@ -6436,7 +6491,7 @@ def _render_inbox(
                 f'<p class="q">{escape(d.question)}</p>{ctx}'
                 f'<p class="qmeta">{meta}</p>'
                 f"{_since_block(d, (outcomes or {}).get(d.id) or [])}"
-                f"{form}"
+                f"{talk}{form}"
                 f'<p class="ilink"><a href="{page}#q-{escape(d.id)}">Open the page</a></p>'
                 "</li>"
             )
@@ -6504,10 +6559,10 @@ def _render_decisions(
     default, not a failure. Only OPEN decisions render there; settled ones are
     returned as a second, collapsed block the caller puts AFTER the page.
 
-    An answered QUESTION still renders every button: re-answering is allowed (see
-    `decisions.answer`'s docstring) precisely so Jeremy can change his mind here, on
-    the page, rather than needing a terminal. A REVIEW is the exception: its first
-    verdict is final, so a settled review shows the verdict and no form.
+    An answered question shows its options as they stood, the chosen one marked, and a
+    box for a remark: the person's own answer is final (`decisions.answer`). One an agent
+    wrote down for them keeps its form, so a wrong relay can be put right here. A
+    settled review shows the verdict and no form.
     """
     if person is not None and page_owners is None:
         raise ValueError("page_owners is required when person is given")
@@ -6526,15 +6581,36 @@ def _render_decisions(
     now = datetime.now(UTC)
     on_page = {r.id for r in open_rows}
 
+    def _final(row: decisions.DecisionRow) -> bool:
+        """A question the reader answered themselves and that is not withdrawn: the
+        answer stands, and what they want to add is a remark (`decisions.given`)."""
+        return (
+            getattr(row, "kind", "question") == "question"
+            and row.answer is not None
+            and row.closed_at is None
+            and decisions.given(row.answer_source)
+            and _mine(row)
+        )
+
     def _note_thread(
         row: decisions.DecisionRow, theirs: bool = False
     ) -> tuple[str, bool]:
-        """The short thread under his note, and whether it holds a message from
-        an agent newer than his previous visit. Empty until someone has replied:
-        the form that continues a thread needs a thread to continue."""
+        """The short thread under a settled question, and whether it holds a message
+        from an agent newer than his previous visit. With nothing said yet it is the
+        box for a remark, which is how a final answer is taken back or added to; on
+        someone else's question, or a review, nothing."""
         thread = (note_threads or {}).get(row.id) or []
         if not thread:
-            return "", False
+            if not _final(row) or theirs:
+                return "", False
+            anchor = json.dumps({"kind": "decision", "decision_id": row.id})
+            return (
+                f'<div class="nthread" id="note-{escape(row.id)}">'
+                f'<form class="nreply" method="post" action="/c/{escape(row.artifact_id)}">'
+                f'<input type="hidden" name="anchor" value="{escape(anchor)}">'
+                '<textarea name="body" rows="1" placeholder="Add a remark" aria-label="Add a remark"'
+                ' required></textarea><button type="submit">Send</button></form></div>'
+            ), False
         first = thread[0]
         seen = _moment(prev_read_at)
         fresh = any(
@@ -6547,7 +6623,7 @@ def _render_decisions(
             answered is not None and (_moment(first.created_at) or answered) < answered
         )
         under = "the note" if theirs else "your note"
-        head = ("About an earlier answer" if earlier else f"Replies under {under}") + (
+        head = ("About this question" if earlier else f"Replies under {under}") + (
             '<span class="ntag">new reply</span>' if fresh else ""
         )
         root = first.thread_root or first.id
@@ -6770,10 +6846,19 @@ def _render_decisions(
             round_field += (
                 f'<input type="hidden" name="version" value="{int(shown_version)}">'
             )
+        if _final(row):
+            rows = "".join(
+                _option(o, row.recommended, row.answer, "disabled") for o in row.options
+            )
+            return f'<div class="opts sent">{rows}</div>{_since(row)}'
+        talk = _open_talk((note_threads or {}).get(row.id) or []) if anchorable else ""
+        if talk:
+            talk = f'<div id="note-{escape(row.id)}">{talk}</div>'
         form = _answer_form(
             f"/d/{row.id}/answer",
             row.options,
             question=row.question,
+            remark_alone=not is_review and row.answer is None,
             draft=f"{person or ''}:{row.id}"
             + (f":{int(round_n)}" if round_n is not None else ""),
             recommended=row.recommended,
@@ -6788,7 +6873,7 @@ def _render_decisions(
             f"{_says_line(row)}"
             f"{_since(row)}"
             f"{hint}"
-            f"{form}</div>"
+            f"{talk}{form}</div>"
         )
 
     # TWO blocks, not one, and the caller puts them either side of the page.
@@ -6849,9 +6934,9 @@ def _render_decisions(
                 for r in mine_open
             )
             else (
-                '<p class="hint">Mark an option, add a remark if you like (also when none '
-                "of them fits), then press Send. You can change your answer later, as "
-                "often as you like.</p>"
+                '<p class="hint">Mark an option, add a remark if you like, then press '
+                "Send. A remark without an option goes to the agent too, and the question "
+                "stays open.</p>"
             )
         )
         above.append(
@@ -6965,7 +7050,7 @@ def _render_decisions(
             thread_html, fresh = _note_thread(row, theirs)
             any_fresh = any_fresh or fresh
             entries.append(
-                f'<details class="settled"'
+                f'<details class="settled" id="set-{escape(row.id)}"'
                 f"{' open' if fresh else ''}>"
                 f'<summary><span class="when">{escape(_when(row.answered_at))}</span>'
                 f'<span class="sq">{escape(row.question)}</span>'
@@ -6978,29 +7063,22 @@ def _render_decisions(
                 + "</summary>"
                 f'<div class="settled-body">{_asker_line(row, app_hosts, person)}'
                 f"{_provenance(row, app_hosts)}{pickup}{note}"
-                f"{thread_html}"
-                # SAID WHERE THE HAND IS. The section already carries "nothing
-                # here is locked", but that sits at the foot of the whole list,
-                # after every other entry -- so the card you have actually
-                # opened says nothing about being changeable, and the buttons
-                # below read as a record rather than a control. Jeremy,
-                # 22 Sep 2026: "at least the ability to change the answer if we
-                # press a button." It has worked since 19 September and was
-                # proved again on the live service that morning; what was
-                # missing was anything on screen saying so at the moment of
-                # looking.
-                + (
-                    ""
-                    if row.closed_at is not None or not _mine(row)
-                    else '<p class="hint">Your first verdict is final.</p>'
-                    if getattr(row, "kind", "question") == "review"
-                    else '<p class="hint">To change this, mark a different option and press '
-                    "Send. It replaces your answer, and the remark with it.</p>"
-                )
+                f"{'' if _final(row) else thread_html}"
+                # The options as they stood, his marked. His own answer is final: what he
+                # wants to add or take back is a remark, in the box below. One an agent
+                # wrote down for him can be answered over, in the form he knows.
                 + (
                     ""
                     if row.closed_at is not None or not _mine(row)
                     else _card(row, anchorable=False)
+                    + thread_html
+                    + '<p class="hint">If you change your mind, say so in a remark.</p>'
+                    if _final(row)
+                    else '<p class="hint">Your first verdict is final.</p>'
+                    + _card(row, anchorable=False)
+                    if getattr(row, "kind", "question") == "review"
+                    else '<p class="hint">If this is not what you said, mark the right '
+                    "option and press Send.</p>" + _card(row, anchorable=False)
                 )
                 + "</div></details>"
             )
@@ -7017,15 +7095,7 @@ def _render_decisions(
         below.append(
             f'<details class="asks settled-list"{" open" if any_fresh else ""}>'
             "<summary><h2>"
-            f"{title}</h2></summary>"
-            + "".join(entries)
-            + (
-                ""
-                if all(getattr(r, "kind", "question") == "review" for r in mine_settled)
-                else '<p class="hint">Open one to see the options again, or to change '
-                "your mind &mdash; nothing here is locked.</p>"
-            )
-            + "</details>"
+            f"{title}</h2></summary>" + "".join(entries) + "</details>"
         )
 
     return "".join(above), "".join(below)
@@ -8240,7 +8310,16 @@ def gallery_router(db: Database) -> APIRouter:
         return HTMLResponse(
             _shell(
                 "Inbox",
-                _render_inbox(rows, datetime.now(UTC), outcomes, person.id)
+                _render_inbox(
+                    rows,
+                    datetime.now(UTC),
+                    outcomes,
+                    person.id,
+                    comments.note_threads(
+                        db,
+                        *{i.artifact_id for i in rows if i.kind == "question"},
+                    ),
+                )
                 + slack_status,
                 meta=meta,
             ),
@@ -10660,6 +10739,19 @@ def gallery_router(db: Database) -> APIRouter:
             (o["label"] for o in row.options if o["letter"] == row.answer),
             row.answer,
         )
+        if row.kind == "question":
+            return HTMLResponse(
+                _shell(
+                    "Already answered",
+                    f"<p>You have answered this question: <b>({escape(row.answer)}) "
+                    f"{escape(label)}</b>, {escape(_when(row.answered_at or ''))}. That "
+                    "answer stands. If you have changed your mind, "
+                    f'<a href="/a/{escape(row.artifact_id)}#note-{escape(row.id)}">'
+                    "say so in a remark</a>.</p>",
+                ),
+                status_code=409,
+                headers=gallery_headers(),
+            )
         return HTMLResponse(
             _shell(
                 "Already decided",
@@ -10693,8 +10785,10 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.post("/d/{decision_id}/answer")
     def answer_decision(
+        request: Request,
         decision_id: str,
-        letter: str = Form(...),
+        # Empty: only the remark was sent, and it goes to the agent as one.
+        letter: str = Form(""),
         note: str = Form(""),
         round_field: str = Form("", alias="round"),
         version_field: str = Form("", alias="version"),
@@ -10714,6 +10808,32 @@ def gallery_router(db: Database) -> APIRouter:
             shown_version = int(version_field) if version_field else None
         except ValueError as exc:
             raise HTTPException(422, "round and version are numbers") from exc
+        if not letter:
+            try:
+                with db.connect() as conn:
+                    found = decisions.raw_in(conn, decision_id)
+                    asked = decisions.get_in(conn, decision_id) if found else None
+            except store.NotFound:
+                asked = None
+            if asked is None:
+                raise HTTPException(404, "no such open decision")
+            if asked.kind != "question" or not note.strip():
+                raise HTTPException(422, "mark one of the options")
+            said = add_comment(
+                request,
+                asked.artifact_id,
+                body=note,
+                thread_root="",
+                quote="",
+                anchor=json.dumps({"kind": "decision", "decision_id": decision_id}),
+                kind="comment",
+                image=None,
+                person=person,
+                _guard=None,
+            )
+            if next_field == "inbox":
+                return RedirectResponse(f"/inbox#i-{decision_id}", status_code=303)
+            return said
         # `by=person.id` (today always the owner's id) is not read from any header -- see the module
         # docstring for why: Authelia admits exactly one subject to this host, and
         # nothing here proves the ingress strips an inbound copy of an identity
@@ -10779,8 +10899,8 @@ def gallery_router(db: Database) -> APIRouter:
                 headers=gallery_headers(),
             )
         if next_field == "inbox":
-            return RedirectResponse("/inbox", status_code=303)
-        return RedirectResponse(f"/a/{row.artifact_id}", status_code=303)
+            return RedirectResponse(f"/inbox#sent-{row.id}", status_code=303)
+        return RedirectResponse(f"/a/{row.artifact_id}#sent-{row.id}", status_code=303)
 
     @router.post("/pq/{question_id}/answer")
     def answer_slack_question(

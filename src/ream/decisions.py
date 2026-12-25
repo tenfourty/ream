@@ -320,9 +320,9 @@ class RoundRow:
 
 
 class TapStands(Exception):
-    """An app's relay, or a press in Slack, on a question he already answered with
-    his own tap. The tap stands; he can answer again on the page if he changed his
-    mind. `row` is the question as it stands."""
+    """A relay, or a press in Slack, on a question he already answered with his own
+    tap. The tap stands; a change of mind is a remark under it. `row` is the question as
+    it stands."""
 
     def __init__(self, row: "DecisionRow") -> None:
         super().__init__("answer")
@@ -331,7 +331,8 @@ class TapStands(Exception):
 
 
 class AlreadyDecided(Exception):
-    """A second verdict on a review. The first one counts (page review design:
+    """A second verdict on a review, or a second answer to a question the person has
+    answered. The first one counts (page review design:
     'a verdict from a stale second device is refused, and he is told which
     verdict counted and when'). `row` is the review as it stands.
 
@@ -1448,6 +1449,19 @@ def relay_sources() -> tuple[str, ...]:
     return (*ANSWER_SOURCES, *_RELAY)
 
 
+def correctable_sources() -> tuple[str, ...]:
+    """The sources of an answer the person did not press themselves: an agent, or their
+    signed-in app, wrote down what they said elsewhere."""
+    return (*relay_sources(), MCP_SOURCE)
+
+
+def given(source: str | None) -> bool:
+    """Whether a stored answer is the person's own act, on a page or through a verified
+    partner, and so final. A relay is not: whoever wrote it down may have it wrong, and
+    the person can answer over it. (No source: a tap older than the column.)"""
+    return source not in correctable_sources()
+
+
 def verified_label_of(source: str | None) -> str:
     """ "verified by ..." wording for a source: its `verified_label`, else its label."""
     return _VERIFIED_LABELS.get(source or "") or source_label(source)
@@ -1915,7 +1929,8 @@ def record_elsewhere(
 
     Refuses a closed decision, like `answer` does, and for the same reason: the
     agent that closed it said it no longer needs one. A relay on an already-answered
-    REVIEW is refused too: the first verdict counts, relayed or tapped.
+    REVIEW is refused too: the first verdict counts, relayed or tapped. So is one on a
+    question the person answered on the page themselves (`TapStands`): their answer is final.
     `round`, when given, must be the review's current round (see `answer`).
     """
     # A signed-in app relays as source 'mcp' and nothing else; a key relays as anything
@@ -1981,13 +1996,11 @@ def record_elsewhere(
             # One verdict counts on a review, relayed or tapped: the same
             # atomic guard `answer` uses, so a relay cannot overwrite it.
             answered_at = datetime.now(UTC)
-            # An app's relay never replaces his own tap on a plain question (a
-            # review's first-verdict rule above already covers reviews).
+            # A relay never replaces his own tap on a plain question, whoever records
+            # it (a review's first-verdict rule above already covers reviews).
             keep_tap = (
                 " and (kind = 'review' or answer_source is null"
                 " or answer_source <> 'page')"
-                if by_app
-                else ""
             )
             written = conn.execute(
                 "update decision set answer = %s, answer_note = %s,"  # noqa: S608 -- fixed text, no caller input
@@ -2019,8 +2032,7 @@ def record_elsewhere(
                 if current is None or _set_aside_fields(current)["set_aside"]:
                     raise store.NotFound()
                 if (
-                    by_app
-                    and current[_KIND_IDX] != "review"
+                    current[_KIND_IDX] != "review"
                     and current[_ANSWER_SOURCE_IDX] == "page"
                 ):
                     raise TapStands(_row_to_decision(current))
@@ -2115,13 +2127,12 @@ def answer(
     than trusting any identity header (see `gallery.py`), and this function stores
     whatever it is given without questioning it further.
 
-    Re-answering a QUESTION is allowed and REPLACES the previous answer -- Jeremy may
-    change his mind, and a 409 here would send him to a terminal to do it, which is
-    exactly the kind of friction this whole feature exists to remove. `answered_at`
-    moves with every call, including a second one that picks the same letter again.
-    A REVIEW is the exception: its first verdict counts and a second is refused
-    (`AlreadyAnswered`, a 409 at the gallery), so an agent never acts on one verdict
-    and then finds another. Refuses
+    The person's own answer is FINAL (25 Dec 2026; until then a second press replaced the
+    first): a second one from the page is refused (`AlreadyDecided`, a 409 at the gallery),
+    so an agent never acts on one answer and then finds another, and a change of mind is a
+    remark under the answer. The same letter and note again is no second answer and returns
+    the row as it is. An answer an agent RELAYED can be answered over (`given`), which moves
+    `answered_at`. A review's first verdict counts whoever stored it. Refuses
     (`store.NotFound`) a decision that does not exist or is already closed: the agent
     that closed it said it no longer needs an answer, and a stale form resubmission
     must not manufacture one anyway.
@@ -2209,8 +2220,14 @@ def answer(
             if current.held_by:
                 raise Held(current.held_by)
         # One verdict counts on a review: a second device, or a stale form, is
-        # refused and told what counted. A QUESTION may still be re-answered.
+        # refused and told what counted. So does one answer on a question, once the
+        # person gave it: a change of mind is a remark under it. The same press sent
+        # twice changes nothing.
         if row[_KIND_IDX] == "review" and row[6] is not None:
+            raise _already(conn, row, round)
+        if source == "page" and row[6] is not None and given(row[_ANSWER_SOURCE_IDX]):
+            if (row[6], row[7] or "") == (letter, note):
+                return _row_to_decision(row[: len(_COLUMNS.split(","))])
             raise _already(conn, row, round)
 
         store._check_secrets(note, "note", agent=by, artifact_id=artifact_id)
@@ -2245,6 +2262,13 @@ def answer(
                 if source == "slack"
                 else ""
             )
+            # And his own answer stands against a second press on the page (`given`),
+            # tested in the write for the same reason. A relay does not.
+            relays = correctable_sources() if source == "page" else ()
+            if source == "page":
+                keep_tap = (
+                    f" and (answer is null or answer_source in {in_list(relays)})"
+                )
             written = conn.execute(
                 "update decision set answer = %s, answer_note = %s, answered_at = %s,"  # noqa: S608 -- fixed text, no caller input
                 " answered_by = %s, answer_source = %s, recorded_by = %s,"
@@ -2256,7 +2280,16 @@ def answer(
                 " and exists (select 1 from artifact a"
                 " where a.id = decision.artifact_id"
                 " and a.archived_at is null and a.deleted_at is null)",
-                (letter, note, answered_at, by, source, recorded_by, decision_id),
+                (
+                    letter,
+                    note,
+                    answered_at,
+                    by,
+                    source,
+                    recorded_by,
+                    decision_id,
+                    *relays,
+                ),
             )
             if written.rowcount == 0:
                 # Lost the race: no event, and the row as it now stands.

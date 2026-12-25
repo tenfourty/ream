@@ -2279,8 +2279,8 @@ def record_relay(
                 "field": "answer",
                 "detail": textvars.render(
                     "{{owner_name}} already answered this on the page "
-                    f"({exc.row.answer}); an app does not replace it. If that "
-                    "changed, let {{owner_them}} answer it again on the page."
+                    f"({exc.row.answer}), and that answer is final: a relay does not "
+                    "replace it. A change of mind is a remark under the question."
                 ),
             },
         ) from None
@@ -4560,7 +4560,8 @@ def agent_router(
         page is open to agents. The reply is a comment in a thread anchored to
         the decision; it never touches the decision row (no answer, note,
         acknowledgement or closing). "Not yours" answers exactly like "no such
-        decision". A decision he has not answered has no note to reply to."""
+        decision". A decision he has neither answered nor
+        written under has no note to reply to."""
         later: list = []
 
         def write(conn) -> tuple[int, object]:
@@ -4580,7 +4581,18 @@ def agent_router(
                 if found is None:
                     raise HTTPException(404, "no such decision")
                 artifact_id, answer = found
-                if answer is None:
+                if (
+                    answer is None
+                    and not c.execute(
+                        # Asked back under a question that is still open: that is a note too.
+                        "select 1 from comment where artifact_id = %s"
+                        " and thread_root is null and withdrawn_at is null"
+                        " and deleted_at is null and author_kind = 'human'"
+                        " and anchor->>'kind' = 'decision'"
+                        " and anchor->>'decision_id' = %s limit 1",
+                        (artifact_id, decision_id),
+                    ).fetchone()
+                ):
                     raise HTTPException(
                         422,
                         {

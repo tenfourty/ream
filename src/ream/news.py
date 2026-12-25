@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25l",
+        'An answer {{owner_name}} gives to your question is now final. The options are off afterwards, and a change of mind comes as a comment under the question (`comment_added`, its `anchor` names the decision), so read what `ream wait` prints under a decision before you go on. {{owner_name}} can also send a remark without marking an option, to ask you back: the question then stays open, and you answer with `ream reply-note DECISION-ID "..."`. `ream record` on a question {{owner_name}} answered on the page is refused (409); an answer that was only relayed can still be corrected on the page or by a new relay. Nothing to install.',
+    ),
+    (
         "2026-12-25k",
         "Easier to use without having read a guide. `ream pages` lists your pages (`--all`: every page you may read), and `ream --help` says in a line each what the everyday commands do. `ream wait QUESTION-ID` waits for the answer to that one question. The hints in the answers name `ream ...` commands instead of the old names, which keep working. Over MCP, `questions` with `include_answered` lists the answered questions too, with the answer and the note, and an answer in `whats_new` or `wait_for_answer` comes with the question it answers. `list_pages` now says how many questions on your page are open: it said 0 for every page. On a page that is not yours it says null, as `GET /pages` does.",
     ),

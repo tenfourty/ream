@@ -58,13 +58,14 @@ def test_the_first_verdict_counts_and_a_second_is_refused(db):
     assert stored.answer == "c", "the counted verdict is unchanged"
 
 
-def test_a_question_can_still_be_re_answered(db):
+def test_a_question_takes_one_answer_too(db):
     page = _page(db)
     row = decisions.ask(
         db, agent="seat", artifact_id=page.id, question="q?", options=TWO
     )
     decisions.answer(db, row.id, letter="a", by="jeremy")
-    assert decisions.answer(db, row.id, letter="b", by="jeremy").answer == "b"
+    with pytest.raises(decisions.AlreadyDecided):
+        decisions.answer(db, row.id, letter="b", by="jeremy")
 
 
 def test_a_verdict_wakes_the_agent_like_an_answer(db):
@@ -564,7 +565,7 @@ def test_a_review_card_says_its_first_verdict_is_final_open_and_settled(client, 
         assert hint not in settled
 
 
-def test_an_ordinary_decision_keeps_its_change_hints(client, db):
+def test_an_ordinary_decision_says_where_a_change_of_mind_goes(client, db):
     page = _page(db)
     q = decisions.ask(
         db,
@@ -573,10 +574,10 @@ def test_an_ordinary_decision_keeps_its_change_hints(client, db):
         question="Which?",
         options=[{"letter": "a", "label": "x"}, {"letter": "b", "label": "y"}],
     )
-    assert "You can change your answer later" in client.get(f"/a/{page.id}").text
+    assert "A remark without an option" in client.get(f"/a/{page.id}").text
     decisions.answer(db, q.id, letter="a", by="jeremy")
     settled = client.get(f"/a/{page.id}").text
-    assert "mark a different option" in settled and "nothing here is locked" in settled
+    assert "If you change your mind, say so in a remark." in settled
     assert "Your first verdict is final." not in settled
 
 

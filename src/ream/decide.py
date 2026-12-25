@@ -1041,10 +1041,7 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
             f"  REOPENED by {thread['reopened_by']}: it was settled, and is open again"
         )
     if thread.get("decision_id"):
-        lines.append(
-            _w("  under {{owner_their}} answer on decision ")
-            + str(thread["decision_id"])
-        )
+        lines.append("  under decision " + str(thread["decision_id"]))
     if thread.get("element"):
         lines.append(f"  element: {_element_line(thread['element'])}")
     if thread["quote"]:
@@ -3103,11 +3100,7 @@ def main(argv: list[str] | None = None) -> int:
             page = _request("GET", f"{base}/pages/{page_id}", key, None)
             owner = page.get("agent") or "unknown"
             label = page.get("last_session")
-            print(
-                f"replied {written['id']} "
-                + _w("under {{owner_their}} answer on ")
-                + str(args.decision)
-            )
+            print(f"replied {written['id']} " + f"under decision {args.decision}")
             print(f"  link: {page.get('page_url') or page_id}#note-{args.decision}")
             print(
                 f"  page owner: {owner}"

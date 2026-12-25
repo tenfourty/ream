@@ -215,12 +215,15 @@ def test_one_unanswered_prerequisite_among_several_holds(db, client, page):
     assert answer(client, c.id).status_code in (200, 303)
 
 
-def test_an_already_answered_question_can_still_be_changed(db, client, page):
+def test_an_answered_question_is_not_answered_again(db, client, page):
     first = ask(db, page)
     second = ask(db, page, "second?", depends_on=[first.id])
     answer(client, first.id)
     assert answer(client, second.id).status_code in (200, 303)
-    assert answer(client, second.id, "b").status_code in (200, 303)
+    refused = answer(client, second.id, "b")
+    assert refused.status_code == 409
+    assert "That answer stands" in refused.text
+    assert f'href="/a/{page.id}#note-{second.id}"' in refused.text
 
 
 # --- agents see it too ----------------------------------------------------

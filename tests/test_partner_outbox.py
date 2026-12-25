@@ -282,18 +282,26 @@ def test_a_rolled_back_transaction_takes_its_version_back(db, page, bridge):
         assert partner.enqueue(conn, row.id, "withdrawn", {"reason": "x"}) == 2
 
 
-def test_answered_on_the_page_then_changed_is_a_new_version(db, page, bridge):
+def _relay(db, row, letter, note=""):
+    return decisions.record_elsewhere(
+        db, row.id, letter=letter, note=note, source="terminal", recorded_by="owner"
+    )
+
+
+def test_a_relay_corrected_on_the_page_is_a_new_version(db, page, bridge):
     row = _ask(db, page)
-    decisions.answer(db, row.id, letter="a", note="go", by="jeremy")
+    _relay(db, row, "a", "go")
     decisions.answer(db, row.id, letter="b", note="no, b", by="jeremy")
+    with pytest.raises(decisions.AlreadyDecided):  # final: nothing more is told
+        decisions.answer(db, row.id, letter="a", by="jeremy")
     assert _kinds(db, row.id) == [(1, "asked"), (2, "answered"), (3, "answered")]
     first, second = _rows(db, row.id)[1:]
-    assert set(first[3]) == ANSWERED_KEYS
-    assert first[3]["answer"] == "a"
-    assert first[3]["note"] == "go"
-    assert first[3]["answer_source"] == "page"
-    assert first[3]["answered_by"] == {"name": "Jeremy", "verified_by": "artifacts"}
+    assert (first[3]["answer"], first[3]["answer_source"]) == ("a", "terminal")
+    assert set(second[3]) == ANSWERED_KEYS
     assert second[3]["answer"] == "b"
+    assert second[3]["note"] == "no, b"
+    assert second[3]["answer_source"] == "page"
+    assert second[3]["answered_by"] == {"name": "Jeremy", "verified_by": "artifacts"}
 
 
 def test_an_answer_relayed_from_elsewhere_names_its_source_and_seat(db, page, bridge):
@@ -385,7 +393,7 @@ def test_versions_are_strictly_increasing_under_concurrency(db, page, bridge):
 
     def answer(i):
         try:
-            decisions.answer(db, row.id, letter="ab"[i % 2], note=str(i), by="jeremy")
+            _relay(db, row, "ab"[i % 2], str(i))
         except Exception as exc:  # noqa: BLE001
             errors.append(exc)
 
@@ -396,6 +404,25 @@ def test_versions_are_strictly_increasing_under_concurrency(db, page, bridge):
         t.join()
     assert not errors
     assert [r[1] for r in _rows(db, row.id)] == list(range(1, 8))
+
+
+def test_of_several_presses_at_once_exactly_one_counts(db, page, bridge):
+    row = _ask(db, page)
+    refused = []
+
+    def answer(i):
+        try:
+            decisions.answer(db, row.id, letter="ab"[i % 2], note=str(i), by="jeremy")
+        except decisions.AlreadyDecided as exc:
+            refused.append(exc)
+
+    threads = [threading.Thread(target=answer, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(refused) == 5
+    assert _kinds(db, row.id) == [(1, "asked"), (2, "answered")]
 
 
 # --- signing ----------------------------------------------------------------------
@@ -466,8 +493,8 @@ def test_backoff_grows_and_is_capped(db, page, bridge):
 
 def test_a_later_version_waits_for_an_earlier_one(db, page, bridge):
     row = _ask(db, page)
-    decisions.answer(db, row.id, letter="a", by="jeremy")
-    decisions.answer(db, row.id, letter="b", by="jeremy")  # a changed answer
+    _relay(db, row, "a")
+    decisions.answer(db, row.id, letter="b", by="jeremy")  # a corrected relay
     clock = Clock()
     fake = FakePartner(503)  # version 1 fails, then everything succeeds
     partner.deliver_due(db, bridge, fake, clock)

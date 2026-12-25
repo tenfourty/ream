@@ -241,5 +241,5 @@ def test_reply_note_round_trip_and_the_hint(db, live, key_file, page, capsys):
     _he_comments(db, page, "the hosting bill", thread_root=thread[0].id)
     assert _run(["comments"], path) == 0
     out = capsys.readouterr().out
-    assert f"under his answer on decision {ask.id}" in out
+    assert f"under decision {ask.id}" in out
     assert f'ream reply-note {ask.id} "..."' in out

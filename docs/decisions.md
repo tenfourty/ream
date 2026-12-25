@@ -2594,3 +2594,26 @@ drift. The price is a token that reads one other repository, allowed in one work
 works but gets forgotten; and a run on the review event, which would use the pull request's own copy of the check.
 
 **What it cannot do:** anyone who may write here can post a status of that name. The release therefore keeps asking the forge.
+
+## A person's answer to a question is final (25 Dec 2026)
+
+**Chosen:** once a person has answered a question, on the page or through a verified partner, a second answer from the
+page is refused (409), as a second verdict on a review always was, and so is a relay over an answer given on the page. The
+options stay visible and are off. Under them stands a box for a remark, and a change of mind is written there: it reaches
+the agent as a comment on the question. The same letter and remark sent twice is not a second answer and changes nothing.
+
+**A remark can be sent without an option.** It is stored as a comment on the open question, which stays open and shows
+the thread on its card, in the inbox too. Agents answer it with `reply-note`. An agent still cannot start a thread under
+a question nobody has answered or written under.
+
+**Still correctable:** an answer an agent, or a signed-in app, wrote down for the person. They did not press it, so a
+wrong relay must not stand for good.
+
+**Why:** an agent may already have acted on the first answer. A replaced one looked, afterwards, as if it had always been
+so. This reverses "re-answering a question is allowed" of September.
+
+**What it costs:** a slip after Send cannot be undone, only corrected in words. Marking first and sending second is what
+makes a slip unlikely.
+
+**Not covered:** a second press in the partner's chat still replaces the first one there; whether its buttons go off is
+the partner's to decide.

@@ -96,7 +96,7 @@ def test_answering_still_redirects_303_while_the_doorbell_raises(
     before = sinks.late_failures()
     published, response = _answer_through_the_gallery(db, monkeypatch, note="go ahead")
     assert response.status_code == 303
-    assert response.headers["location"] == f"/a/{published.id}"
+    assert response.headers["location"].split("#")[0] == f"/a/{published.id}"
     assert sinks.late_failures() == before + 1
 
 

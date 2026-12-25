@@ -435,7 +435,14 @@ def test_release_puts_the_rows_back_and_the_counter_never_left(
         assert partner.bridge_owner(conn) is None
     # Core's next event for that question follows the plug-in's last, never repeats it.
     with sinks.isolated(*sinks._builtin_sinks()):
-        decisions.answer(db, answered.id, letter="a", by="jeremy")
+        decisions.answer(
+            db,
+            answered.id,
+            letter="a",
+            by="jeremy",
+            source="slack",
+            recorded_by="quarterdeck",
+        )
     assert [(r[1], r[2]) for r in _outbox(db) if r[0] == answered.id][-1] == (
         5,
         "answered",

@@ -132,10 +132,9 @@ def test_answering_a_decision_appends_exactly_one_event_with_the_owning_seat(db)
     assert rows[0].summary == "a: yes"
 
 
-def test_reanswering_appends_a_second_event_not_a_replacement(db):
-    """Re-answering REPLACES the decision's own answer (decisions.answer's own
-    docstring), but the journal is a log, not a mirror of current state -- a
-    second answer is a second thing that happened, so it gets a second row."""
+def test_correcting_a_relay_appends_a_second_event_not_a_replacement(db):
+    """The journal is a log, not a mirror of current state: an answer over a wrong
+    relay is a second thing that happened. A refused second press is nothing."""
     published = store.publish(db, "ops-seat", "Board", PAGE)
     row = decisions.ask(
         db,
@@ -144,12 +143,16 @@ def test_reanswering_appends_a_second_event_not_a_replacement(db):
         question="ship it?",
         options=_OPTIONS,
     )
-    decisions.answer(db, row.id, letter="a", by="jeremy")
+    decisions.record_elsewhere(
+        db, row.id, letter="a", note="", source="terminal", recorded_by="ops"
+    )
     decisions.answer(db, row.id, letter="b", by="jeremy")
+    decisions.answer(db, row.id, letter="b", by="jeremy")
+    with pytest.raises(decisions.AlreadyDecided):
+        decisions.answer(db, row.id, letter="a", by="jeremy")
 
     rows = events.list_for_agent(db, "ops-seat")
-    assert len(rows) == 2
-    assert [r.summary for r in rows] == ["a: yes", "b: no"]
+    assert [r.summary for r in rows] == ["a: yes (relayed from terminal)", "b: no"]
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +273,9 @@ def test_the_events_route_is_scoped_to_the_calling_key_and_honours_since_and_lim
         question="ship it?",
         options=_OPTIONS,
     )
-    decisions.answer(db, row_a.id, letter="a", by="jeremy")
+    decisions.record_elsewhere(
+        db, row_a.id, letter="a", note="", source="terminal", recorded_by="seat-a"
+    )
     decisions.answer(db, row_a.id, letter="b", by="jeremy")
 
     published_b = client.post(
@@ -286,7 +291,10 @@ def test_the_events_route_is_scoped_to_the_calling_key_and_honours_since_and_lim
     decisions.answer(db, row_b.id, letter="a", by="jeremy")
 
     seat_a_events = client.get("/api/v1/events", headers=auth(token_a)).json()
-    assert [row["summary"] for row in seat_a_events] == ["a: yes", "b: no"]
+    assert [row["summary"] for row in seat_a_events] == [
+        "a: yes (relayed from terminal)",
+        "b: no",
+    ]
 
     cursor = seat_a_events[0]["seq"]
     since_page = client.get(

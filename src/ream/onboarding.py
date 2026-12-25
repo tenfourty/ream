@@ -339,6 +339,11 @@ changes the decision. When {{owner_they}} answer{{owner_s}} your reply, `ream wa
 <page-id>` wakes you for it, whichever office's page it is. `outcome` is one-way; to answer {{owner_their}}
 note use reply-note.
 
+{{owner_name}}'s own answer to a question is final: a later press on the page is refused, and so is a relay of a
+different one. A change of mind comes as a comment under the question, and so does a remark sent
+without marking an option: then the question is still open. `ream wait` wakes for both and prints the
+decision's id; answer with `reply-note`. An answer you relayed can still be corrected on the page.
+
 ## What a question can carry
 
 Besides the question and its options, `ask` takes these, all optional. Each is

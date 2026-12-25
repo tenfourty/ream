@@ -622,14 +622,15 @@ def test_a_changed_slack_answer_is_allowed_and_the_same_one_is_not_repeated(
     assert len([r for r in _outbox(db) if r[2] == "answered"]) == 2
 
 
-def test_a_page_answer_after_a_slack_one_replaces_it_as_a_page_answer(
+def test_a_verified_slack_answer_is_final_on_the_page_too(
     db, bridge, client, partner_key, page
 ):
     q = ask(db, page)
     post(client, partner_key, make("answered", f"artifacts:{q.id}", 1, pressed("a")))
-    decisions.answer(db, q.id, letter="b", by="jeremy")
+    with pytest.raises(decisions.AlreadyDecided):
+        decisions.answer(db, q.id, letter="b", by="jeremy")
     row = _row(db, q.id)
-    assert (row.answer, row.answer_source, row.recorded_by) == ("b", "page", None)
+    assert (row.answer, row.answer_source) == ("a", "slack")
 
 
 def test_a_slack_press_after_his_page_tap_is_2xx_and_the_tap_stands(

@@ -88,10 +88,21 @@ def test_a_press_marks_and_send_sends_both(browser, served, db):
         with pg.expect_navigation():
             form.get_by_role("button", name="Send").click()
         assert _answer(db, row) == ("c", "keep a printed copy too")
-        # Sent: nothing says "not sent", and the answered card has nothing to send.
-        _open_settled(pg)
-        assert form.locator(".unsent").text_content() == ""
-        assert form.locator(".send").is_disabled()
+        # Sent, said once, with the way to a remark; the options are there, off.
+        toast = pg.locator(".senttoast")
+        assert "Sent." in toast.inner_text()
+        assert form.count() == 0
+        toast.get_by_role("button", name="Add a remark").click()
+        pg.keyboard.type("b after all")
+        card = pg.locator(f"#set-{row.id}")
+        assert card.locator("input[value=c]").is_checked()
+        assert card.locator("input[name=letter]:enabled").count() == 0
+        with pg.expect_navigation():
+            pg.keyboard.press("Control+Enter")
+        assert _answer(db, row) == ("c", "keep a printed copy too")
+        assert [m.body for m in comments.note_threads(db, ident)[row.id]] == [
+            "b after all"
+        ]
         assert not errors, errors
     finally:
         ctx.close()
@@ -119,9 +130,9 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
         decisions.answer(db, row.id, letter="a", by="jeremy")
         other.goto(f"{origin}/a/{ident}")
         _open_settled(other)
-        assert _form(other, row).locator("input[value=a]").is_checked()
-        assert _form(other, row).locator("[name=note]").input_value() == "half a thou"
-        _said(other, row, f"This question was answered or has changed. {GONE}")
+        card = other.locator(f"#set-{row.id}")
+        assert card.locator("input[value=a]").is_checked()
+        assert _form(other, row).count() == 0
         assert not errors, errors
     finally:
         ctx.close()
@@ -180,8 +191,33 @@ def test_the_keyboard_marks_by_arrow_and_letter_and_sends_with_ctrl_enter(
         ctx.close()
 
 
+def test_a_remark_alone_is_sent_and_the_question_stays(browser, served, db):
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        for path in (f"/a/{ident}", "/inbox"):
+            pg.goto(f"{origin}{path}")
+            form = _form(pg, row)
+            assert form.locator(".send").is_disabled()
+            form.locator("[name=note]").fill("what does b cost?")
+            _said(pg, row, "Your remark is not sent yet. You can mark an option too.")
+            with pg.expect_navigation():
+                form.get_by_role("button", name="Send").click()
+            _said(pg, row, IDLE)  # sent: the box is empty again, the question open
+            assert _form(pg, row).locator("[name=note]").input_value() == ""
+            pg.locator("p", has_text="Your remark is with the agent.").wait_for(
+                timeout=5000
+            )
+        assert _answer(db, row) == (None, "")
+        assert len(comments.note_threads(db, ident)[row.id]) == 2
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served, db):
-    """The same box under an open question and under the replies to an answered one."""
+    """The same box under an open question and under an answered one."""
     origin, ident = served
     row = _ask(db, ident)
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
@@ -213,15 +249,7 @@ def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served
         with pg.expect_navigation():
             box.press("Control+Enter")
         assert _answer(db, row) == ("a", "keep a copy\nand tell Ann")
-        comments.add(
-            db,
-            artifact_id=ident,
-            body="Told Ann.",
-            author="seat",
-            author_kind="agent",
-            anchor={"kind": "decision", "decision_id": row.id},
-        )
-        pg.reload()
+        pg.goto(f"{origin}/a/{ident}#note-{row.id}")
         more = pg.locator(f"#note-{row.id} .nreply [name=body]")
         more.evaluate(
             "e => {for (let p = e; p; p = p.parentElement) if (p.tagName === 'DETAILS')"
@@ -237,22 +265,22 @@ def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served
         ctx.close()
 
 
-def test_with_scripts_off_nothing_is_sent_until_an_option_is_marked(
-    browser, served, db
-):
+def test_with_scripts_off_the_form_sends_the_same(browser, served, db):
     origin, ident = served
     row = _ask(db, ident)
     ctx, pg, _ = _open_page(browser, origin, ident, 1280, js=False)
     try:
         form = _form(pg, row)
         form.locator("[name=note]").fill("no option marked")
-        form.get_by_role("button", name="Send").click()
-        pg.wait_for_timeout(300)
-        assert _answer(db, row) == (None, "")
-        form.locator("label.opt").nth(1).click()
         with pg.expect_navigation():
             form.get_by_role("button", name="Send").click()
-        assert _answer(db, row) == ("b", "no option marked")
+        assert _answer(db, row) == (None, "")
+        assert len(comments.note_threads(db, ident)[row.id]) == 1
+        form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("this one")
+        with pg.expect_navigation():
+            form.get_by_role("button", name="Send").click()
+        assert _answer(db, row) == ("b", "this one")
     finally:
         ctx.close()
 
@@ -425,3 +453,35 @@ def test_a_tap_beside_the_question_is_not_a_lost_press(browser, served, db):
         assert not errors, errors
     finally:
         ctx.close()
+
+
+def test_an_answered_question_stays_at_its_place(browser, served, db):
+    """After Send the card stays where the page asks, options off and a box for a remark;
+    its line in the list below says where it is. A page that marks no place has it there."""
+    origin, _ = served
+    page, row = _placed(db, tall=30)
+    for width in (1280, 390):
+        ctx, pg, errors = _open_page(browser, origin, page.id, width)
+        try:
+            pg.wait_for_function(LIFTED)
+            if width == 1280:
+                form = _form(pg, row)
+                form.locator("label.opt").nth(1).click()
+                with pg.expect_navigation():
+                    form.locator(".send").click()
+                pg.wait_for_function(LIFTED)
+            card = pg.locator(".sheet .ask.done")
+            assert card.locator(".q").inner_text() == row.question
+            assert card.locator("input[type=radio]:not([disabled])").count() == 0
+            assert card.locator("[name=body]").is_visible()
+            held = pg.frames[-1].evaluate(
+                "() => parseFloat(document.querySelector('[data-artifact-decision]')"
+                ".style.minHeight)"
+            )
+            assert abs(held - card.bounding_box()["height"]) <= 1
+            entry = pg.locator(f"#set-{row.id} .settled-body")
+            said = entry.evaluate("e => getComputedStyle(e, '::after').content")
+            assert "at its place in the page" in said
+            assert not errors, errors
+        finally:
+            ctx.close()

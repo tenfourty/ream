@@ -689,8 +689,9 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 25 Dec 2026 for the writing card ("comment pill" reads "comment box" in three and one places); agent.json and the help digests did not move.
 # agents.txt re-taken on 25 Dec 2026 for the line at the edge (parts of a page picked by a line or a tap; the three requests may be about one).
 # agents.txt and skill.md re-taken on 25 Dec 2026: the comment box has no Explain, Shorten and Fix buttons any more.
+# agents.txt re-taken on 25 Dec 2026 for a person's answer being final (a paragraph after `reply-note`: a change of mind, and a remark sent without an option, come as comments under the question); skill.md, agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "dfe110bf4ac6237a55c1c68407779942c6d766ac61121309a0c489ff46cc7fb1",
+    "agents.txt": "8aba7a57b2c7cdcc5b83ae61a34932172efea05435f707e16ba8e78ff84fdc95",
     "skill.md": "71e6160bdb7678dc236af619e78ae9001aa07958b2c23e772405c9a8e4fcf12c",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }

@@ -220,8 +220,8 @@ into one thread, oldest first.
   `"outcomes"`. In the gallery the thread renders in the settled entry right
   under the note, with a plain no-script reply form, `id="note-<decision>"`, a
   "new reply" tag and the entry open when an agent wrote since his previous
-  visit. A thread whose root predates the decision's current answer (he
-  re-answered) is labelled "About an earlier answer". The comment drawer, its
+  visit. A thread whose root predates the decision's answer (he asked back
+  before answering) is labelled "About this question". The comment drawer, its
   open-thread count and the all-pages view leave these threads out; a closed
   answered decision with a thread stays visible, one without stays hidden.
 - **Telling people.** His reply raises `comment_added` for the page's owner and

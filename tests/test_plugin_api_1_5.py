@@ -176,9 +176,10 @@ def test_a_slack_press_leaves_his_page_tap_standing(db, world):
     assert (err.value.row.answer, err.value.row.answer_source) == ("a", "page")
     assert _stored(db, q.id) == ("a", "mine", "page", None)
     assert _answered_events(db) == before and ran == []
-    # He may still change his mind on the page.
-    decisions.answer(db, q.id, letter="b", by="owner")
-    assert _stored(db, q.id) == ("b", "", "page", None)
+    # And so does it against a second press on the page.
+    with pytest.raises(decisions.AlreadyDecided):
+        decisions.answer(db, q.id, letter="b", by="owner")
+    assert _stored(db, q.id) == ("a", "mine", "page", None)
 
 
 def test_a_slack_press_still_replaces_an_earlier_slack_press(db, world):
