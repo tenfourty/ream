@@ -39,11 +39,18 @@ def _card_at(pg, n=30):
     _frame_height_settled(pg)
     pg.frames[1].locator("p").nth(n).scroll_into_view_if_needed()
     _marks_painted(pg.frames[1], 1)
-    # Pressed, so that it stays: one that came by resting goes with the pointer.
-    pg.frames[1].locator("p").nth(n).click(position={"x": 20, "y": 8})
+    # Pressed, so that it stays: one that came by resting goes with the pointer. And the
+    # cursor put in it: a scroll closes a card nobody is in, and a test's click scrolls.
     card = pg.locator(".hovercard")
-    card.wait_for()
-    return card
+    for _ in range(5):
+        pg.frames[1].locator("p").nth(n).click(position={"x": 20, "y": 8})
+        card.wait_for()
+        if pg.evaluate("""() => {
+            const box = document.querySelector(".hovercard [name=body]");
+            if (box) box.focus({preventScroll: true});
+            return !!box}"""):
+            return card
+    raise AssertionError("the card did not stay")
 
 
 def _held(pg, ident):
