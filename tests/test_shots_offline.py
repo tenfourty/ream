@@ -208,6 +208,13 @@ SPIN_WEBRTC = (
 # when it is failing; 3 missed every time once (run 109439, the shot path).
 CONTROL_TRIES = 8
 
+# Said by every control that needs STUN: WebRTC gathers nothing on a machine, or in a
+# network namespace, whose only interface is loopback, although the listener is on it.
+STUN_NEEDS = (
+    " (WebRTC sends nothing where loopback is the only network interface: add one,"
+    " a `dummy` one is enough)"
+)
+
 
 IN_FLIGHT_SECONDS = 0.5  # a connection still in flight as the browser exits
 
@@ -288,7 +295,9 @@ def test_the_probe_fires_with_the_block_off(path, way, block_off):
         ok = any(x != "GET /hold" for x in seen)
     else:
         ok = ("<udp>" in seen) if hold else bool(seen)
-    assert ok, f"{path} {way}: the probe never reached the listener"
+    assert ok, f"{path} {way}: the probe never reached the listener" + (
+        STUN_NEEDS if hold else ""
+    )
 
 
 @needs_browser
@@ -310,7 +319,7 @@ def test_a_page_reaches_nothing(path, way, monkeypatch):
 @pytest.mark.parametrize("path", PATHS)
 def test_the_spin_page_sends_stun_with_the_block_off(path, block_off):
     assert "<udp>" in _try_spin(path, CONTROL_TRIES), (
-        f"{path}: no STUN from the spin page"
+        f"{path}: no STUN from the spin page{STUN_NEEDS}"
     )
 
 
@@ -348,7 +357,7 @@ def test_stun_leaves_without_the_webrtc_flags(path, monkeypatch):
     monkeypatch.setattr(rendercore, "_Offline", _Open)
     monkeypatch.setattr(rendercore, "_NO_REACH_FLAGS", [*OTHER_FLAGS, NO_POPUP_BLOCKER])
     assert "<udp>" in _try_spin(path, CONTROL_TRIES), (
-        f"{path}: no STUN without the WebRTC flags"
+        f"{path}: no STUN without the WebRTC flags{STUN_NEEDS}"
     )
 
 
