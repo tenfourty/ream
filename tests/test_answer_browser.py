@@ -16,6 +16,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
 )
 
 from ream import comments, decisions, store, thumbs
+from ream import db as dbmod
 
 pytestmark = [
     pytest.mark.skipif(
@@ -29,6 +30,7 @@ pytestmark = [
 ]
 
 IDLE = "Nothing is sent until you press Send."
+GONE = "Your mark is gone, your words are still here."
 
 
 def _ask(db, ident, question="Where should the key live?"):
@@ -113,12 +115,38 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
                 _form(other, row).locator("[name=note]").input_value() == "half a thou"
             )
         assert _answer(db, row) == (None, "")
-        # Answered elsewhere meanwhile: the old draft must not come back over it.
+        # Answered elsewhere meanwhile: the old mark does not come back over it, the words do.
         decisions.answer(db, row.id, letter="a", by="jeremy")
         other.goto(f"{origin}/a/{ident}")
         _open_settled(other)
         assert _form(other, row).locator("input[value=a]").is_checked()
-        assert _form(other, row).locator("[name=note]").input_value() == ""
+        assert _form(other, row).locator("[name=note]").input_value() == "half a thou"
+        _said(other, row, f"This question was answered or has changed. {GONE}")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_kept_mark_does_not_move_to_another_option(browser, served, db):
+    """The same question with other words behind the letter he had marked."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("half a thou")
+        other = [{**o, "label": "Something else"} for o in row.options]
+        with db.connect() as conn:
+            conn.execute(
+                "update decision set options = %s where id = %s",
+                (dbmod.jsonb(other), row.id),
+            )
+        pg.reload()
+        _said(pg, row, f"This question was answered or has changed. {GONE}")
+        assert _form(pg, row).locator("input:checked").count() == 0
+        assert _form(pg, row).locator("[name=note]").input_value() == "half a thou"
+        assert _answer(db, row) == (None, "")
         assert not errors, errors
     finally:
         ctx.close()

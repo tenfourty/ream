@@ -372,7 +372,9 @@ def test_a_reply_whose_card_is_gone_goes_to_the_panel_when_its_picture_fails(
         go()
         hint = pg.locator(".cchordhint", has_text="Not sent.")
         hint.wait_for()
-        assert hint.inner_text() == "Not sent. Your reply is in the comments."
+        assert hint.inner_text() == (
+            "Not sent. The picture was not sent. Your reply is in the comments."
+        )
         pg.click(".cbtn")
         reply = pg.locator("#comments li.thread form.creply")
         assert reply.locator("[name=body]").input_value() == "half an answer"

@@ -294,8 +294,10 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
     const g = build({ fetchImpl: bad });
     const f = g.form; f.className = "creply"; f.action = "/c/abc"; f.submitted = 0; f.submit = () => { f.submitted++; };
     const btn = { disabled: false }; f.querySelectorAll = () => [btn];
-    g.submit(f); await tick(); await tick(); await tick();
-    ok(f.submitted === 1 && btn.disabled === false, "a failed post falls back to the plain form submit"); } }
+    const sayEl = { textContent: "" }, base = f.querySelector; f.querySelector = (q) => (q === ".cpics-say" ? sayEl : base(q));
+    g.body.value = "hello"; g.submit(f); await tick(); await tick(); await tick();
+    ok(f.submitted === 0 && btn.disabled === false && g.body.value === "hello" && sayEl.textContent.startsWith("Not sent. The "),
+       "a failed post is never sent again by itself: the words stay, with the reason"); } }
 
 // "Unfinished" holds twenty. A page can open a card and put a key in it over and over, so an
 // entry nobody typed in goes first, whatever its age; then the oldest.
@@ -341,11 +343,11 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
     ok(r.f.submitted === 0 && r.btn.disabled === false, "no native submit, and the form is usable again"); }
   { const r = rig(() => Promise.resolve({ status: 422, json: async () => ({ detail: { field: "image", detail: "send PNG, JPEG or WebP" } }) }));
     r.choose([pic("a")]); r.g.submit(r.f); await tick(); await tick(); await tick(); await tick();
-    ok(r.calls.length === 1 && r.sayEl.textContent === "send PNG, JPEG or WebP", "a refused picture is said on the form: " + r.sayEl.textContent);
+    ok(r.calls.length === 1 && r.sayEl.textContent === "Not sent. Send PNG, JPEG or WebP.", "a refused picture is said on the form: " + r.sayEl.textContent);
     ok(r.f.submitted === 0 && r.btn.disabled === false, "and the words are not sent without it"); }
   { const r = rig((url) => Promise.resolve(url.endsWith("/image") ? { status: 201, json: async () => ({ image_id: "img" }) } : { status: 422, json: async () => ({ detail: "not one of yours" }) }));
     r.choose([pic("a")]); r.g.submit(r.f); await tick(); await tick(); await tick(); await tick(); await tick(); await tick();
-    ok(r.sayEl.textContent === "not one of yours" && r.f.submitted === 0, "a refused comment with pictures is told, never re-sent as a plain form"); }
+    ok(r.sayEl.textContent === "Not sent. Not one of yours." && r.f.submitted === 0, "a refused comment with pictures is told, never re-sent as a plain form"); }
   // A file's declared size is read from its header before anything is decoded.
   const header = (w, h) => { const b = new Uint8Array(33); b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
     const v = new DataView(b.buffer); v.setUint32(16, w); v.setUint32(20, h); return b.buffer; };
@@ -393,15 +395,6 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
   ok(reloads === 1, "a 201 with reload reloads the page");
   ok(f.submitted === 0, "and never submits the form again"); }
 // The all-pages view has no new-comment form, and replies still post in place.
-{ const g = build({ fetchImpl: () => Promise.resolve(OKRESP([])), noForm: true });
-  const f = el("form"); f.className = "creply"; f.action = "/c/other"; f.submitted = 0; f.submit = () => { f.submitted++; };
-  f.querySelectorAll = () => []; f.querySelector = () => null;
-  const li = el("li"); li.parentNode = { replaced: null, replaceChild(n, o) { this.replaced = n; } };
-  f.closest = (sel) => (sel === "li.thread" ? li : null);
-  const ev = g.submit(f); await tick(); await tick(); await tick();
-  ok(ev.prevented === true && li.parentNode.replaced && li.parentNode.replaced.html === "<li>t</li>" && f.submitted === 0,
-     "a reply in the all-pages view is posted in place"); }
-
 // THE DOCKED PANEL. The bar's button and the close control toggle a class on
 // <body>; nothing navigates, so no fragment, no history entry, no reflow of a
 // tall page under a blurred backdrop. Escape closes it; the state is kept per
@@ -508,6 +501,11 @@ const HMARKS = JSON.stringify([
   { id: "m2", kind: "comment", quote: "the rest", anchor: SEL.anchor },
   { id: "h1", kind: "", quote: "held one", anchor: SEL.anchor, held: true },
   { id: "m9", kind: "comment", quote: "no thread here", anchor: SEL.anchor }]);
+{ const li = threadLi("o1"), g = build({ fetchImpl: () => Promise.resolve(OKRESP([])), noForm: true, threads: [li] });
+  const f = li.querySelector("form.creply"); f.action = "/c/other"; f.submitted = 0; f.submit = () => { f.submitted++; };
+  const ev = g.submit(f); await tick(); await tick(); await tick();
+  ok(ev.prevented === true && g.tlist.children.length === 1 && g.tlist.children[0].html === "<li>t</li>" && f.submitted === 0,
+     "a reply in the all-pages view is posted in place"); }
 const hthreads = () => [threadLi("m1", { kind: "remove", note: "" }), threadLi("m2", { note: "Say more", settle: true }),
                         threadLi("h1", { held: true, note: "Parked for later" })];
 const HOV = (id, rect = { top: 30, left: 10, width: 60, height: 18 }) => ({ type: "artifact-mark-hover", id, rect });
@@ -636,8 +634,8 @@ const btnOf = (c, label) => c.querySelectorAll("button").find((b) => b.textConte
   g.submit(fm); g.key("Escape");
   ok(g.card().length === 0, "the card can go while its reply is in flight");
   rejectIt(new Error("net")); await tick(); await tick(); await tick();
-  ok(pf.submitted === 1 && pf.querySelector("[name=body]").value === "Keep this" && fm.submitted === 0,
-     "a failed send from a card that is gone falls back through the panel's copy, text and all"); }
+  ok(pf.submitted === 0 && fm.submitted === 0 && pf.querySelector("[name=body]").value === "Keep this" && !pf.dataset.busy,
+     "a failed send from a card that is gone leaves its words in the list, sent by nobody"); }
 { const g = build({ marks: HMARKS, threads: hthreads() });
   g.send(HOV("m2", { top: 30, left: 1e9, width: 10, height: 18 })); g.clk.advance(150);
   ok(parseFloat(g.card()[0].style.left) <= 812, "the card stops at the frame's right edge, clear of the docked panel"); }

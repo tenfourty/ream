@@ -24,7 +24,7 @@ ALL=(tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_mar
   tests/test_runtime_write_browser.py tests/test_link_live_browser.py
   tests/test_answer_browser.py tests/test_write_card_browser.py
   tests/test_edge_line_browser.py tests/test_comment_list_browser.py
-  tests/test_reply_options_browser.py)
+  tests/test_reply_options_browser.py tests/test_reply_once_browser.py)
 SHARDS=7
 
 # Test items, so a file can be dealt across shards (a function id selects all its parameters; the check
@@ -59,7 +59,8 @@ shard_args() {
     3) printf '%s\n' "${BATCH}[scripting-on-2]" "${BATCH}[scripting-on-3]" "${BATCH}[scripting-on-4]" \
          tests/test_write_card_browser.py tests/test_edge_line_browser.py ;;
     4) printf '%s\n' "${BATCH}[scripting-off-0]" "${BATCH}[scripting-off-1]" "${BATCH}[scripting-off-2]" \
-         tests/test_comment_list_browser.py tests/test_reply_options_browser.py ;;
+         tests/test_comment_list_browser.py tests/test_reply_options_browser.py \
+         tests/test_reply_once_browser.py ;;
     5) printf '%s\n' "${BATCH}[scripting-off-3]" "${BATCH}[scripting-off-4]" tests/test_panel_browser.py \
          "$SO::test_the_offline_emulation_alone_stops_stun" ;;
     6) printf '%s\n' tests/test_browser_session_cookie.py \

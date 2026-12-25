@@ -1850,7 +1850,10 @@ document.querySelectorAll("form.choose").forEach(function(f){
   var radios=Array.prototype.slice.call(f.querySelectorAll('input[name="letter"]'));
   var note=f.querySelector('[name="note"]'),send=f.querySelector(".send"),say=f.querySelector(".unsent");
   var idle=say.textContent,sent=false;
-  function marked(){var r=radios.filter(function(x){return x.checked})[0];return r?r.value:""}
+  function on(){return radios.filter(function(x){return x.checked})[0]}
+  function marked(){var r=on();return r?r.value:""}
+  // The option's own words, without its tags: a letter alone may be another option by now.
+  function label(r){var s=r&&r.parentNode.querySelector("span");return s&&s.firstChild?s.firstChild.nodeValue:""}
   function show(){
     var l=marked(),n=note.value.trim(),mark=l&&l!==was?"("+l+")":"";
     var text=mark&&n?mark+" and your remark are not sent yet.":mark?mark+" is not sent yet.":
@@ -1862,15 +1865,19 @@ document.querySelectorAll("form.choose").forEach(function(f){
   }
   function changed(){
     if(!show()){drop(key);return}
-    try{localStorage.setItem(key,JSON.stringify({l:marked(),n:note.value,was:was,t:Date.now()}))}catch(e){}
+    try{localStorage.setItem(key,JSON.stringify({l:marked(),o:label(on()),n:note.value,was:was,t:Date.now()}))}catch(e){}
   }
   function mark(r){r.checked=true;r.focus();changed()}
   var d=get(key);
-  if(d&&d.was===was&&!(d.sent&&d.l===was)){
-    radios.forEach(function(r){if(r.value===d.l)r.checked=true});
-    note.value=String(d.n||"");
+  // A mark comes back only to the option it was put on, the words always.
+  var moved=false,words=d?String(d.n||""):"";
+  if(d&&!(d.sent&&d.l===was)){
+    var m=radios.filter(function(r){return !!d.l&&r.value===d.l&&label(r)===d.o})[0];
+    moved=d.was!==was||!!d.l&&!m;
+    if(m&&!moved)m.checked=true;
+    if(moved&&!words.trim())drop(key);else note.value=words;
   }else if(d)drop(key);
-  show();
+  if(show()&&moved)say.textContent="This question was answered or has changed. Your mark is gone, your words are still here.";
   f.addEventListener("change",changed);
   f.addEventListener("input",changed);
   f.addEventListener("submit",function(e){
@@ -3214,7 +3221,7 @@ function text(e){return e?String(e.textContent||"").replace(/\\s+/g," ").trim():
 // The groups of the page being looked at: with all pages listed, those under its name.
 function here(){return P.querySelector('.cgroup[data-page="'+P.getAttribute("data-page")+'"]')||
   (P.querySelector(".cgroup")?null:P)}
-function file(li){var r=here();if(!r)return false;
+function file(li,at){var r=at||here();if(!r)return false;
   var g=r.querySelector(li.classList.contains("settled")?".cpane-resolved":li.classList.contains("yours")?".cg-you":".cg-sent"),
     ul=g&&g.querySelector("ul.threads");
   // A refresh may have brought the same thread while this answer was on its way.
@@ -3247,10 +3254,10 @@ function asked(){var r=here(),seen=Object.create(null);if(!r)return;
   rows.reverse().forEach(function(li){if(!file(li))return;var ul=li.parentNode;ul.insertBefore(li,ul.firstChild);
     if(seen.focus===li.getAttribute("data-ask"))li.firstChild.focus({preventScroll:true})})}
 // A reply begun and not sent shows on its row.
-function begun(li){var d=box(li),i=li.querySelector("[name=body]"),t=li.querySelector(".clast");if(!d||!t)return;
+function begun(li){var d=box(li),t=li.querySelector(".clast"),w=wip[li.getAttribute("data-mark-id")];if(!d||!t)return;
   if(li.said===undefined)li.said=t.textContent;
-  var v=i?i.value.trim():"",l=radios(li).filter(function(x){return x.checked})[0];
-  if(l)v=text(l.parentNode)+(v?" "+v:"");t.textContent=v?"Not sent yet: "+v:li.said;t.classList.toggle("unsent-row",!!v)}
+  var v=w&&li.querySelector("[name=body]")?(w.o+" "+w.t).trim()||(w.p.length?"a picture":""):"";
+  t.textContent=v?(w.sent?"Sending: ":"Not sent yet: ")+v:li.said;t.classList.toggle("unsent-row",!!v)}
 function sift(){var w=find?find.value.trim().toLowerCase():"",any=0;
   function hit(e){var t=e.card?text(e)+" "+text(e.card):e.classList.contains("thread")?
       all(".cquote,.cwhole,.cmt p,.cwas,.clast",e).map(text).join(" "):text(e);
@@ -3270,7 +3277,7 @@ function count(){var r=here(),c=document.querySelector(".cbtn");if(!r||!c)return
   if(!n){if(s)s.remove();c.classList.remove("has");return}
   if(!s){s=document.createElement("span");c.appendChild(s)}
   c.classList.add("has");s.className=y?"cn you":"cn";s.textContent=y?y+" for you":String(n)}
-function list(){if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
+function list(){Object.keys(wip).forEach(settle);if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
 if(P&&B&&B.classList){
   B.classList.add("cjs");
   var x0=P.querySelector(".cclose");
@@ -3334,20 +3341,65 @@ var hc=null,hid=null,stay=false,hr=null,want=null,ht=0,hg=0,pend=null;
 var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
 function busy(){var i=hc&&hc.querySelector?hc.querySelector("[name=body]"):null;
-  return !!(i&&(document.activeElement===i||i.value||pick(hc)))}
+  return !!(i&&(document.activeElement===i||i.value||pick(hc)||begunHere(hid)))}
+// A REPLY BEGUN is one record for each thread: its words, its mark with the question it belongs
+// to, its pictures, why it was not sent, and whether it is on its way. The card at the words and
+// the list's row only show it. So closing one, a refresh or a failure cannot lose a part of it,
+// a mark never moves to another question, and while it is on its way neither place can send or
+// change it.
+var wip=Object.create(null);
+function root(fm){if(!fm||!/(^|\\s)creply(\\s|$)/.test(fm.className||""))return "";
+  var n=fm;while(n&&!(n.getAttribute&&n.getAttribute("data-mark-id")))n=n.parentNode;
+  return n?n.getAttribute("data-mark-id"):""}
+function reply(id){return wip[id]||(wip[id]={t:"",l:"",q:"",o:"",p:[],why:"",sent:false,about:null})}
+function begunHere(id){var w=id&&wip[id];return !!w&&(w.sent||!!w.l||!!w.t.trim()||w.p.length>0)}
+function words(fm){return fm.querySelector("[name=body]")}
+function asking(fm){var h=fm.querySelector("input[name=answer_to]");return h?h.value:""}
+function views(id){var li=thread(id);return [li&&li.querySelector("form.creply"),hc&&hid===id?hc.querySelector("form.creply"):null].filter(Boolean)}
+// What was typed or marked in one place goes into the record, and from there to the other.
+function take(fm){var id=root(fm),i=id&&words(fm);if(!i)return;
+  var w=reply(id),r=radios(fm.parentNode).filter(function(x){return x.checked})[0];
+  if(w.sent){fill(fm);return}
+  // A box that was just replaced still reports its last change.
+  if(views(id).indexOf(fm)<0||w.t===i.value&&w.l===(r?r.value:""))return;
+  w.t=i.value;w.l=r?r.value:"";w.q=r?asking(fm):"";w.o=r?text(r.parentNode):"";w.why="";place0(id,w);
+  views(id).forEach(function(x){if(x!==fm)fill(x)});tell(fm,"");asks(fm);var li=thread(id);if(li)begun(li)}
+// Where its thread points, for the day the thread is gone.
+function place0(id,w){var m=marks.filter(function(x){return x.id===id})[0],li=thread(id),q=li&&li.querySelector(".cquote");
+  if(m)w.about={quote:String(m.quote||""),anchor:m.anchor,rect:hid===id?hr:null,name:q?String(q.textContent||"").trim():""}}
+function fill(fm){var id=root(fm),w=wip[id]||{t:"",l:"",p:[],why:"",sent:false},i=words(fm),rs=radios(fm.parentNode);if(!id||!i)return;
+  function same(r){return !!w.l&&r.value===w.l&&w.q===asking(fm)}
+  if(w.l&&!w.sent&&!rs.some(same)){w.l=w.q=w.o="";
+    w.why=(w.why||"The question has changed.")+(w.t.trim()||w.p.length?" Your mark is gone, your words are still here.":" Your mark is gone.")}
+  if(i.value!==w.t){i.value=w.t;grow(i)}
+  rs.forEach(function(r){r.checked=same(r)});
+  if((fm.dataset.busy==="1")!==w.sent)lock(fm,w.sent);
+  tell(fm,w.why);show1(fm);asks(fm)}
+// After anything was drawn anew: both places show the record, or its thread is gone.
+function settle(id){var w=wip[id];if(!w)return;
+  if(!begunHere(id)&&!w.why){delete wip[id];return}
+  if(thread(id))views(id).forEach(fill);else if(!w.sent)orphan(id)}
+// A reply with no thread left waits as an unfinished comment on the same words; one about the
+// whole page, in the box at the end of the list.
+function orphan(id,no){var w=wip[id],m=w.about;if(!ds||!form||!m&&form.dataset.busy)return;delete wip[id];
+  var t=(w.l?"("+w.l+") ":"")+w.t;if(!t.trim()&&!w.p.length)return;
+  no=no||"The comment you were answering is gone. ";
+  if(m){keep({quote:m.quote,anchor:m.anchor,rect:m.rect,name:m.name,text:t,p:w.p,hand:1});
+    hint(no+"Your reply is under Unfinished in the comments.",9000);return}
+  var i=words(form);i.value=(i.value.trim()?i.value+"\\n":"")+t;grow(i);w.p.forEach(function(p){pics(form).push(p)});paint(form);
+  hint(no+"Your reply is in the box at the end of the comments.",9000)}
 // AN AGENT'S QUESTION WITH OPTIONS stands on top of the thread's reply box. Marking one sends
 // nothing; pressing the marked one again takes it back; Send sends it with the remark, and a
-// remark alone is a plain reply. The mark is kept with the words wherever those are.
+// remark alone is a plain reply.
 function radios(n){return n&&n.querySelectorAll?Array.prototype.slice.call(n.querySelectorAll(".creply input[name=letter]")):[]}
 function pick(n){var r=radios(n).filter(function(x){return x.checked})[0];return r?r.value:""}
-function setPick(n,l){if(!l)return;radios(n).forEach(function(r){r.checked=r.value===l})}
 function asks(fm){var s=fm&&fm.querySelector?fm.querySelector(".unsent"):null;if(!s)return;
   var l=pick(fm.parentNode),v=!!fm.querySelector("[name=body]").value.trim(),b=fm.querySelector("button[type=submit]"),p=pics(fm).length>0;
   s.textContent=l?v?"("+l+") and your remark are not sent yet.":"("+l+") is not sent yet.":v?"Not sent yet. You can mark an option too.":"";
   s.classList.toggle("on",!!s.textContent);if(b&&!(fm.dataset&&fm.dataset.busy))b.disabled=!l&&!v&&!p}
 if(document.addEventListener){
   ["input","change"].forEach(function(n){document.addEventListener(n,function(e){
-    var fm=e.target.closest?e.target.closest("form.creply"):null;if(fm)asks(fm)})});
+    var fm=e.target.closest?e.target.closest("form.creply"):null;if(fm&&e.target.type!=="file"){take(fm);asks(fm)}})});
   document.addEventListener("keydown",function(e){var r=e.target,fm=r&&r.type==="radio"&&r.closest?r.closest("form.creply"):null;
     if(!fm||e.isComposing||e.ctrlKey&&e.key!=="Enter"||e.altKey||e.metaKey&&e.key!=="Enter")return;
     var x=e.key==="Enter"&&!(e.ctrlKey||e.metaKey)?r:radios(fm.parentNode).filter(function(y){return y.value===e.key.toLowerCase()})[0];
@@ -3376,20 +3428,7 @@ if(document.addEventListener){
     e.preventDefault();var b=t.form.querySelector("button[type=submit]");
     if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length&&!pick(t.form.parentNode)))return;
     if(t.form.requestSubmit)t.form.requestSubmit(b||undefined);else t.form.submit()})}
-// Half-written words and a mark outlive the card: they go to the list's copy of the thread
-// (whose row then says "Not sent yet") and come back with the next card.
-function carry(from,to){var a=from&&from.querySelector?from.querySelector("[name=body]"):null,b=to&&to.querySelector?to.querySelector("[name=body]"):null;
-  if(!a||!b||a.value===b.value&&pick(from)===pick(to))return;
-  // The list's copy is sending words of its own: these go to "Unfinished", unless they are
-  // being sent too.
-  if(b.form&&b.form.dataset.busy){if(!a.form.dataset.busy)stow(from);return}
-  b.value=a.value;grow(b);var l=pick(from);radios(to).forEach(function(r){r.checked=r.value===l});
-  try{b.dispatchEvent(new Event("input",{bubbles:true}))}catch(x){}}
-// A reply with nowhere of its own to wait is kept as an unfinished comment on the same words.
-function stow(c){var m=c.about,fm=c.querySelector("form.creply"),l=pick(c),t=fm?fm.querySelector("[name=body]").value:"",p=fm?pics(fm).slice():[];
-  if(!m||!ds||!l&&!t.trim()&&!p.length)return false;
-  keep({quote:m.quote,anchor:m.anchor,rect:m.rect,name:m.name,text:(l?"("+l+") ":"")+t,p:p,hand:1});return true}
-function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){carry(hc,thread(hid));drop(hc);hc=null;hid=null;tellCard();lift(null)}pr=false;rs=false}
+function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){var li=thread(hid),fm=hc.querySelector("form.creply");if(fm&&!fm.dataset.busy)take(fm);drop(hc);hc=null;hid=null;if(li)begun(li);tellCard();lift(null)}pr=false;rs=false}
 // The frame is told what the cards are open on, so it can draw that part's line thicker.
 var told="";
 function tellCard(){var w=bar&&!bar.hidden&&last?{quote:last.quote,anchor:last.anchor}:null,
@@ -3404,21 +3443,16 @@ function grace(){clearTimeout(hg);if(stay)return;hg=setTimeout(function(){hg=0;i
 var order=[],nav=null,navT=0;
 // RESOLVING. `foc` is the thread whose button takes the keyboard once the refreshed panel is
 // in ("" for none left), `back` the one whose card opens again after an Undo, once the frame
-// has placed its mark, and `half` a reply that was half typed when its thread was resolved:
-// it comes back with the thread.
-var foc=null,back=null,half=Object.create(null);
+// has placed its mark. A reply half typed when its thread was resolved comes back with it.
+var foc=null,back=null;
 function next(id){var s=seq(),i=s.indexOf(id);if(i<0)return null;s=s.slice(i+1).concat(s.slice(0,i));return s.length?s[0]:null}
-function typed(id){var li=thread(id),i=li&&li.querySelector?li.querySelector("[name=body]"):null;
-  var c=hc&&hid===id&&hc.querySelector?hc.querySelector("[name=body]"):null;return (c&&c.value)||(i&&i.value)||""}
 // Which thread follows this one in the panel's own open list, for a press made there.
 function below(id){var ls=P&&P.querySelectorAll?P.querySelectorAll(".cpane-open li.thread"):[],ids=[];
   for(var i=0;i<ls.length;i++)ids.push(ls[i].getAttribute("data-mark-id"));
   var at=ids.indexOf(id);ids=ids.slice(at+1).concat(ids.slice(0,Math.max(0,at)));return at>=0&&ids.length?ids[0]:""}
 function landed(){if(foc!==null){var id=foc;foc=null;var li=id?thread(id):null,b=li&&li.querySelector?li.querySelector("form.cresolve button,form.creopen button"):null;
     if(b&&box(li))box(li).open=true;
-    if(!b)b=document.querySelector(".cbtn");if(b&&b.focus)b.focus({preventScroll:true})}
-  Object.keys(half).forEach(function(k){var li=thread(k),i=li&&li.querySelector?li.querySelector("[name=body]"):null;
-    if(i){if(!i.value&&!pick(li)){i.value=half[k].t;grow(i);setPick(li,half[k].l);asks(i.form)}delete half[k]}})}
+    if(!b)b=document.querySelector(".cbtn");if(b&&b.focus)b.focus({preventScroll:true})}}
 function isOpenThread(li){return !!li&&!(li.classList&&li.classList.contains("settled"))&&
   !(li.closest&&li.closest(".cpane-resolved"))}
 // THE PANEL IN PAGE ORDER. The server lists threads oldest first and cannot know where
@@ -3455,8 +3489,6 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   var k=li.querySelector(".ckind"),lab=document.createElement("span");
   var sl=li.querySelector(".cstate"),yo=li.classList&&li.classList.contains("yours");
   lab.className=k?k.className:yo?"ckind cst cyours":"ckind cst";lab.textContent=k?k.textContent:sl?sl.textContent:"Comment";
-  var mm=marks.filter(function(m){return m.id===id})[0],mq=li.querySelector(".cquote");
-  if(mm)c.about={quote:String(mm.quote||""),anchor:mm.anchor,rect:r,name:mq?mq.textContent.trim():""};
   var hd=document.createElement("div");hd.className="hchead";hd.appendChild(lab);c.appendChild(hd);
   var sq=seq(),ix=sq.indexOf(id);
   if(ix>=0){var nv=document.createElement("span");nv.className="hcnav";
@@ -3481,7 +3513,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
   c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;tellCard();carry(li,c);asks(rf&&c.querySelector("form.creply"));
+  host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
@@ -3506,26 +3538,25 @@ function plain(af){if(af&&af.submit)af.submit();else location.reload()}
 function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelector("form."+cls):null;
   if(!af)return;
   if(typeof fetch!=="function"){plain(af);return}
-  var card=!!hc&&hid===id,done=cls==="cresolve",to=done?(card?next(id):below(id)):id,tx=typed(id),lt=pick(card?hc:li);
+  var card=!!hc&&hid===id,done=cls==="cresolve",to=done?(card?next(id):below(id)):id;
   if(b)b.disabled=true;
   fetch(af.action,{method:"POST",redirect:"manual",credentials:"same-origin"})
   .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
     if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
-    if(tx||lt)half[id]={t:tx,l:lt};
     undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
     if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
     else if(!card)foc=to;
     refreshPanel(null)})
   .catch(function(){if(b)b.disabled=false;want=null;plain(af)})}
 // The panel was swapped (an action here, a reply by the agent): redraw the open card from
-// it, keeping a reply being written. A card with a draft is left alone unless it asked
-// for the refresh itself.
-function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,i=hc.querySelector("[name=body]"),
-    dv=i?i.value:"",dl=pick(hc),fo=!!i&&document.activeElement===i;
-  if(want!==id&&(dv||fo||dl))return;want=null;
-  if(!thread(id)){hide();return}
-  show(id,hr);var n=hc&&hc.querySelector("[name=body]");
-  if(n&&(dv||dl)){n.value=dv;grow(n);setPick(hc,dl);asks(n.form);if(fo&&n.focus)n.focus()}}catch(x){}}
+// it, keeping a reply being written. A card with a draft is left alone unless it asked for the
+// refresh itself, or the question it shows is no longer the thread's.
+function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,li=thread(id),a=hc.querySelector("form.creply"),
+    b=li&&li.querySelector("form.creply"),i=a&&words(a),fo=!!i&&document.activeElement===i,at=fo?[i.selectionStart,i.selectionEnd]:null,st=stay;
+  if(!li){hide();return}
+  if(want!==id&&i&&(fo||i.value||pick(hc)||begunHere(id))&&(!b||asking(a)===asking(b)))return;want=null;
+  show(id,hr);stay=st;var n=hc&&hc.querySelector("form.creply")&&words(hc.querySelector("form.creply"));
+  if(n&&fo&&n.focus){n.focus();if(n.setSelectionRange)n.setSelectionRange(at[0],at[1])}}catch(x){}}
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
@@ -3560,8 +3591,8 @@ var form=document.querySelector("form.cnew");
 // POSTING IN PLACE. A comment or reply is sent with fetch and the thread it
 // comes back in is put where it belongs; the page, the open drawer and the
 // scroll position are not touched. Delegated on the document because a reply
-// form arrives with an in-place thread. ANY failure falls back to the plain
-// form submit, so a comment is never lost, and the form is disabled while a
+// form arrives with an in-place thread. A failure says why and keeps everything
+// (`refused`), and the form is disabled while a
 // post is in flight so a fast Enter plus a click cannot post twice.
 // PICTURES ON A COMMENT. Up to four, pasted, dropped or chosen; a removable
 // thumbnail for each; sent to POST /c/{id}/image one at a time when the comment
@@ -3573,9 +3604,12 @@ var form=document.querySelector("form.cnew");
 // server supplies goes in by textContent. With scripts off the form is the
 // plain one: the control stays hidden (.cpics-on is set below).
 var MAXN=4,MAXB=5*1024*1024,MAXF=25*1024*1024,MAXS=4000,MAXP=16000000,MAXD=300000000,held=typeof WeakMap==="function"?new WeakMap():null;
-function pics(fm){var a=held&&held.get(fm);if(!a){a=[];if(held)held.set(fm,a)}return a}
-function say(fm,t){var p=fm.querySelector?fm.querySelector(".cpics-say"):null;if(p)p.textContent=t||""}
-function paint(fm){var s=fm.querySelector?fm.querySelector(".cpics"):null;if(!s)return;
+function pics(fm){var id=root(fm);if(id)return reply(id).p;var a=held&&held.get(fm);if(!a){a=[];if(held)held.set(fm,a)}return a}
+function tell(fm,t){var p=fm.querySelector?fm.querySelector(".cpics-say"):null;if(p&&p.textContent!==(t||""))p.textContent=t||""}
+function say(fm,t){var id=root(fm);if(id){reply(id).why=t||"";views(id).forEach(function(x){tell(x,t)})}tell(fm,t)}
+function paint(fm){var id=root(fm);(id&&views(id).length?views(id):[fm]).forEach(function(x){show1(x);if(id)asks(x)});
+  var li=id&&thread(id);if(li)begun(li)}
+function show1(fm){var s=fm.querySelector?fm.querySelector(".cpics"):null;if(!s)return;
   while(s.firstChild)s.removeChild(s.firstChild);
   pics(fm).forEach(function(p,i){
     var w=document.createElement("span");w.className="cpic";var t;
@@ -3644,9 +3678,9 @@ async function shrink(p){
     if(out&&out.size<=MAXB)return out;
     s*=0.75}
   return f}
-async function refusal(r){var m="";
+async function refusal(r,plain){var m="";
   try{var e=await r.json(),d=e&&e.detail;m=typeof d==="string"?d:(d&&typeof d.detail==="string"?d.detail:"")}catch(x){}
-  return m||"The picture was not accepted."}
+  return m||plain||"The picture was not accepted."}
 async function upload(fm,list){
   var ids=[];
   for(var i=0;i<list.length;i++){var p=list[i];
@@ -3682,97 +3716,86 @@ if(document.addEventListener){
 function controls(fm){return fm.querySelectorAll?fm.querySelectorAll("button,input[type=submit]"):[]}
 // On its way the form takes nothing more: what is typed or attached then could not be told from
 // what is being sent, and would go with it.
-function setBusy(fm,on){fm.dataset.busy=on?"1":"";
+function lock(fm,on){fm.dataset.busy=on?"1":"";
   var b=fm.querySelector?fm.querySelector("[name=body]"):null;if(b)b.readOnly=on;
   Array.prototype.forEach.call(controls(fm),function(c){c.disabled=on});if(!on)asks(fm)}
+function setBusy(fm,on){var id=root(fm),li=id&&thread(id);if(!id){lock(fm,on);return}
+  reply(id).sent=on;views(id).concat(fm).forEach(function(x){lock(x,on)});if(li)begun(li)}
 function drop(x){if(x&&x.parentNode&&x.parentNode.removeChild)x.parentNode.removeChild(x)}
-function place(fm,html,root){
+function place(fm,html){
   var t=document.createElement("template");t.innerHTML=html;
   var li=t.content&&t.content.firstElementChild;if(!li)throw new Error("no thread");
-  var old=fm.closest?fm.closest("li.thread"):null,hx=fm.closest?fm.closest(".hovercard"):null;
-  var hid2=null,hr2=null;
-  if(hx){hid2=hx.getAttribute("data-mark-id");hr2=hx===hc?hr:null;old=thread(hid2);if(hx===hc)hide();if(!old)throw new Error("gone")}
-  if(old&&old.parentNode){var od=box(old),nd=box(li);old.parentNode.replaceChild(li,old);
-    if(od&&nd)nd.open=od.open;file(li);list();sortPanel();
-    // A reply sent from the card: the card is drawn again from the thread as it now is.
-    if(hr2&&hid2){show(hid2,hr2);var ni=hc&&hc.querySelector("[name=body]");if(ni&&!touch&&ni.focus)ni.focus()}
-    return}
-  // A new thread goes to the end of its list.
-  file(li);list()}
+  var id=root(fm),inCard=!!(hc&&fm.closest&&fm.closest(".hovercard")===hc),old=id?thread(id):null;
+  if(id&&!old)throw new Error("gone");
+  // A new thread goes to the end of its list, a known one stays with its page.
+  if(!old){file(li);list();return}
+  var od=box(old),nd=box(li),g=old.closest?old.closest(".cgroup"):null;
+  old.parentNode.replaceChild(li,old);if(od&&nd)nd.open=od.open;file(li,g);list();sortPanel();
+  // A card open on it is drawn again from the thread as it now is.
+  if(hc&&hid===id){var r=hr,st=stay;hide();show(id,r);stay=st;
+    var ni=inCard&&hc?hc.querySelector("[name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
 function cleared(fm){
   var b=fm.querySelector("[name=body]");if(b){b.value="";grow(b)}clearPics(fm);
   if(fm===wf){last=null;bar.hidden=true;hint("Sent to the agent.")}}
-// A reply from a hover card that has since gone is sent through the panel's
-// own copy of that thread, text and all: a detached form cannot submit, and a
-// comment is never silently lost.
-function fail(fm){setBusy(fm,false);
-  var hx=fm.closest?fm.closest(".hovercard"):null;
-  if(hx&&hx!==hc){var t=thread(hx.getAttribute("data-mark-id")),pf=t&&t.querySelector("form.creply");
-    if(pf){var a=fm.querySelector("[name=body]"),b=pf.querySelector("[name=body]");
-      if(a&&b)b.value=a.value;setPick(pf.parentNode,pick(fm.parentNode));pf.submit();return}
-    fm.hidden=true;document.body.appendChild(fm)}
-  fm.submit()}
-// A send with pictures that did not work: the words and the pictures stay, and it says why. If
-// its card has been closed meanwhile they go where they can be found: a new comment's to
-// "Unfinished", a reply's to the panel's own copy of that thread.
-function refused(fm,why,plain){setBusy(fm,false);
-  var no="Not sent. "+(why?why+" ":"");
-  var hx=fm.closest?fm.closest(".hovercard"):null;
-  if(fm===wf&&bar.hidden){putBy();hint(no+"It is under Unfinished in the comments.",9000);return}
-  if(hx&&hx!==hc){var li=thread(hx.getAttribute("data-mark-id")),pf=li&&li.querySelector("form.creply"),
-      a=fm.querySelector("[name=body]"),b=pf&&pf.querySelector("[name=body]");
-    if(a&&b&&!pf.dataset.busy){
-      // A closed card has already left its words there, and they may have been added to since.
-      if(b.value.indexOf(a.value)!==0)b.value=(b.value.trim()?b.value+"\\n":"")+a.value;grow(b);
-      pics(fm).forEach(function(p){pics(pf).push(p)});paint(pf);setPick(pf.parentNode,pick(fm.parentNode));asks(pf);
-      hint(no+"Your reply is in the comments.",9000);fm=pf}
-    else if(stow(hx)){hint(no+"It is under Unfinished in the comments.",9000);return}}
-  say(fm,why||plain)}
+// NOT SENT. Nothing is ever posted a second time by itself, and the page is not left: the words,
+// the mark and the pictures stay where they are and the reason stands with them. If their card
+// has been closed, a new comment is under "Unfinished" and a reply is in the list.
+function refused(fm,why){var id=root(fm),no="Not sent. "+why.charAt(0).toUpperCase()+why.slice(1)+(/[.!?]$/.test(why)?"":".");
+  setBusy(fm,false);
+  if(id){var li=thread(id);reply(id).why=no;
+    if(!li){orphan(id,no+" ");return}
+    fill(fm);list();if(!(hc&&hid===id)&&!(isOpen()&&box(li)&&box(li).open))hint(no+" Your reply is in the comments.",9000);
+    fresh();return}
+  if(fm===wf&&bar.hidden){putBy();hint(no+" It is under Unfinished in the comments.",9000);return}
+  say(fm,no);if(fm!==wf)fresh()}
+var LOST="The answer did not come back. If it is not in the comments, send it again.";
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;
   if(!fm||!/(^|\\s)(cnew|creply)(\\s|$)/.test(fm.className||"")||typeof fetch!=="function"||typeof FormData!=="function")return;
-  e.preventDefault();if(fm.dataset&&fm.dataset.busy)return;
+  e.preventDefault();var id=root(fm);if(fm.dataset&&fm.dataset.busy||id&&wip[id]&&wip[id].sent)return;
   // The card: Send and Enter are a plain comment and need words; its other buttons do not.
   if(fm===wf){if(e.submitter)field("kind","comment");
     if(fm.querySelector("input[name=kind]").value==="comment"&&!wf.querySelector("[name=body]").value.trim())return}
-  var mine=pics(fm).slice(),saved=false;setBusy(fm,true);
+  if(id)take(fm);
+  // What is sent is what the form says now, whatever is drawn before the pictures are up.
+  var mine=pics(fm).slice(),saved=false,body=new FormData(fm);setBusy(fm,true);
   function go(ids){
-    var body=new FormData(fm);ids.forEach(function(i){body.append("image",i)});
+    ids.forEach(function(i){body.append("image",i)});
     fetch(fm.action,{method:"POST",body:body,headers:{"Accept":"application/json"},credentials:"same-origin"})
     .then(function(r){
       if(r.status===201){saved=true;return r.json()}
-      // With pictures, a refusal is told to the user: the plain submit below
-      // would send the words without them.
-      if(!ids.length)throw new Error("status "+r.status);
-      return refusal(r).then(function(m){var x=new Error(m);x.say=m;throw x})})
+      if(r.redirected||r.status===401)return "You are signed out. Sign in in another tab, then send it again.";
+      return refusal(r,r.status<500?"The server did not take it.":"The server could not save it. Try again in a moment.")})
     .then(function(d){
+      if(!saved){mine.forEach(function(p){p.id=null});refused(fm,d);return}
       if(d&&d.reload){location.reload();return}
       if(!d||typeof d.html!=="string"||!Array.isArray(d.marks))throw new Error("shape");
-      place(fm,d.html,d.thread_root);
+      if(id)delete wip[id];
+      place(fm,d.html);
       // In the all-pages view a reply may belong to another page: the frame's
       // marks are this page's, so they are only replaced where this page is.
       if(form){marks=d.marks;known=Object.create(null);
         marks.forEach(function(m){if(m&&typeof m.id==="string")known[m.id]=1});
         sent=false}
-      cleared(fm);setBusy(fm,false);sendMarks()})
-    .catch(function(err){
+      if(!id){cleared(fm);setBusy(fm,false)}sendMarks()})
+    .catch(function(){
       // Once the server has said 201 the comment IS saved: never post it again.
-      if(saved){location.reload();return}
-      if(ids.length){mine.forEach(function(p){p.id=null});
-        refused(fm,err&&err.say,"The comment was not sent. Your pictures are still here.");return}
-      fail(fm)})}
+      if(saved){if(id){delete wip[id];views(id).forEach(fill)}else{cleared(fm);setBusy(fm,false)}
+        if(!fresh())location.reload();return}
+      mine.forEach(function(p){p.id=null});refused(fm,LOST)})}
   if(!mine.length){go([]);return}
   upload(fm,mine).then(go,function(err){
     // A TypeError is the connection's; its words are the browser's own, not for a reader.
-    refused(fm,err&&!(err instanceof TypeError)&&err.message,"The picture was not sent.")})});
+    refused(fm,err&&!(err instanceof TypeError)&&err.message||"The picture was not sent.")})});
 // DELETING YOUR OWN COMMENT: the Delete form in a bubble (the panel's, or the card's copy of
 // it) is posted with fetch, then the panel is refreshed like a settle; a toast offers Undo
 // for a few seconds (the server allows ten minutes). Any failure falls back to a plain submit.
 var tt=null,tm=0;
 function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode)tt.parentNode.removeChild(tt);tt=null}
-function refreshPanel(tid){want=tid;var ev={detail:{handled:false}};
+function fresh(){var ev={detail:{handled:false}};
   try{ev=new CustomEvent("ream-refresh",{detail:{handled:false}});document.dispatchEvent(ev)}catch(x){}
-  if(!ev.detail||!ev.detail.handled)location.reload()}
+  return !!(ev.detail&&ev.detail.handled)}
+function refreshPanel(tid){want=tid;if(!fresh())location.reload()}
 function undoToast(did,url,then){dropToast();
   var t=document.createElement("div");t.className="newer ctoast";t.setAttribute("role","status");
   var s=document.createElement("span");s.textContent=did+" \\u00b7";t.appendChild(s);
@@ -4156,16 +4179,14 @@ var HAS=!!(P&&mk);
 var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
 var KEEP=/(^|\\s)(chead|cunplaced|cfoot|cdrafts)(\\s|$)/;
 function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
-function drafts(){var out=Object.create(null),ae=document.activeElement;
-  Array.prototype.forEach.call(P.querySelectorAll("li.thread"),function(li){
-    var i=li.querySelector("[name=body]"),r=li.querySelector(".creply input:checked");
-    if(i&&(i.value||r||i===ae))out[li.id]={v:i.value,f:i===ae,r:r&&r.value}});
-  return out}
+// The reply being written in the list: /comments.js has its words, this keeps the cursor.
+function cursor(){var i=document.activeElement,li=i&&i.name==="body"&&P.contains(i)&&i.closest("li.thread");
+  return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd}:null}
 function apply(d){
   var t=document.createElement("template");t.innerHTML=d.panel;
   var na=t.content&&t.content.firstElementChild;if(!na)return;
   // What is open in the list stays open.
-  var keep=drafts(),open=Array.prototype.map.call(P.querySelectorAll("li.thread details[open]"),function(d){return d.parentNode.id}),
+  var at=cursor(),open=Array.prototype.map.call(P.querySelectorAll("li.thread details[open]"),function(d){return d.parentNode.id}),
     done=Array.prototype.map.call(P.querySelectorAll(".cpane-resolved"),function(d){return d.open});
   var foot=null;
   Array.prototype.slice.call(P.children).forEach(function(c){
@@ -4175,13 +4196,11 @@ function apply(d){
     if(kept(c))return;P.insertBefore(c,foot)});
   open.forEach(function(id){var li=document.getElementById(id),x=li&&li.querySelector("details");if(x)x.open=true});
   Array.prototype.forEach.call(P.querySelectorAll(".cpane-resolved"),function(x,i){if(done[i])x.open=true});
-  Object.keys(keep).forEach(function(id){
-    var li=document.getElementById(id),i=li&&li.querySelector("[name=body]");
-    var r=keep[id].r&&li&&li.querySelector('.creply input[value="'+keep[id].r+'"]');if(r)r.checked=true;
-    if(i){i.value=keep[id].v;try{i.dispatchEvent(new Event("input",{bubbles:true}))}catch(x){}
-      if(keep[id].f&&i.focus)i.focus()}});
+  var li=at&&document.getElementById(at.id),i=li&&li.querySelector("[name=body]");
+  if(i&&i.focus)i.focus();
   mk.textContent=JSON.stringify(d.marks||[]);
-  document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}))}
+  document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}));
+  if(i&&i.setSelectionRange)i.setSelectionRange(at.a,at.b)}
 function again(ms){clearTimeout(timer);timer=setTimeout(ask,ms)}
 // THE ONE HELD READ (1 Dec 2026): `/a/{id}/live` waits on the page's version and its
 // comments together and answers when either moves, so a tab holds one connection, not
@@ -5317,25 +5336,36 @@ def _bubble(
     )
 
 
+def _whole(old: list[str], new: list[str]) -> str:
+    return f'<del class="all">{escape(" ".join(old))}</del>' + (
+        f'<ins class="all">{escape(" ".join(new))}</ins>' if new else ""
+    )
+
+
 def _before_after(was: str, now: str) -> str:
     """The words that went and the words that came, marked in one line and escaped. Two
     passages that share little are shown whole, one after the other."""
     old, new = was.split()[:400], now.split()[:400]
-    same, out = 0, []
-    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    # Comparing takes up to the square of the length, so only what differs is compared.
+    n = min(len(old), len(new))
+    head = next((i for i in range(n) if old[i] != new[i]), n)
+    tail = next((i for i in range(n - head) if old[-1 - i] != new[-1 - i]), n - head)
+    left, right = old[head : len(old) - tail], new[head : len(new) - tail]
+    if max(len(left), len(right)) > 120:
+        return _whole(old, new)
+    same = head + tail
+    out = [escape(" ".join(old[:head]))] if head else []
+    matcher = difflib.SequenceMatcher(None, left, right, autojunk=False)
     for op, a, b, c, d in matcher.get_opcodes():
-        gone, come = escape(" ".join(old[a:b])), escape(" ".join(new[c:d]))
+        gone, come = escape(" ".join(left[a:b])), escape(" ".join(right[c:d]))
         if op == "equal":
             same += b - a
             out.append(gone)
             continue
         out += [f"<del>{gone}</del>"] if gone else []
         out += [f"<ins>{come}</ins>"] if come else []
-    if same < 0.6 * max(1, len(old)):
-        return f'<del class="all">{escape(" ".join(old))}</del>' + (
-            f'<ins class="all">{escape(" ".join(new))}</ins>' if new else ""
-        )
-    return " ".join(out)
+    out += [escape(" ".join(old[len(old) - tail :]))] if tail else []
+    return " ".join(out) if same >= 0.6 * max(1, len(old)) else _whole(old, new)
 
 
 def _render_comments(
@@ -10692,7 +10722,7 @@ def gallery_router(db: Database) -> APIRouter:
             raise HTTPException(
                 409,
                 "this question no longer waits for an answer: you answered it or wrote "
-                "under it already, or the agent took it back. Reload the page.",
+                "under it already, or the agent took it back.",
             ) from exc
         except decisions.InvalidAnswer as exc:
             raise HTTPException(422, "not one of this question's options") from exc

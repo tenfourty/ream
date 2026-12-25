@@ -304,16 +304,13 @@ def test_a_mark_goes_to_the_panel_with_the_reply_when_its_picture_fails(
         ctx.close()
 
 
-@pytest.mark.parametrize("why", ["the thread is gone", "its other box is sending"])
-def test_a_failed_reply_with_nowhere_to_go_is_kept_as_unfinished(
-    browser, served, db, why
-):
-    """Its card is closed, and the panel's copy of the thread cannot take it: the mark, the
+def test_a_failed_reply_with_nowhere_to_go_is_kept_as_unfinished(browser, served, db):
+    """Its card is closed and its thread is no longer in the list: the mark, the
     words and the picture become an unfinished comment on the same words."""
     origin, ident = served
     _asked(db, ident)
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
-    go = _slow_picture(ctx, ["gone", "gone"])
+    go = _slow_picture(ctx, ["gone"])
     try:
         _frame_height_settled(pg)
         pg.frames[1].locator("p").nth(30).scroll_into_view_if_needed()
@@ -326,23 +323,9 @@ def test_a_failed_reply_with_nowhere_to_go_is_kept_as_unfinished(
         _until(pg, lambda: go.held)
         pg.keyboard.press("Escape")
         assert card.count() == 0
-        reply = pg.locator("#comments li.thread form.creply")
-        if why == "the thread is gone":
-            pg.evaluate("document.querySelector('#comments li.thread').remove()")
-        else:
-            pg.click(".cbtn")
-            pg.locator("#comments li.thread .crow").click()
-            _with_picture(reply, "something else")
-            reply.locator("button[type=submit]").first.click()
-            _until(pg, lambda: len(go.held) == 2)
-            pg.click(".cbtn")
+        pg.evaluate("document.querySelector('#comments li.thread').remove()")
         go()
-        pg.locator(".cchordhint", has_text="It is under Unfinished").wait_for()
-        if why != "the thread is gone":
-            go()
-            _until(pg, lambda: reply.locator("[name=body]").is_editable())
-            assert reply.locator("[name=body]").input_value() == "something else"
-            assert reply.locator(".cpic").count() == 1
+        pg.locator(".cchordhint", has_text="Your reply is under Unfinished").wait_for()
         pg.click(".cbtn")
         kept = pg.locator(".cdrafts button")
         assert kept.count() == 1 and "(b) Not on Friday" in kept.inner_text()

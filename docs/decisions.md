@@ -2494,3 +2494,27 @@ the note is where a reader looks for what the person said.
 **`--answers` writes the agent's reply in the version's own transaction,** so there is never a version without it or a reply
 about a version that was not written. The comments are checked before anything is published. The words before and after are read
 after the commit, because reading a page may wait for a scan slot; where they cannot be told, only the version is named.
+
+## A reply being written is one record, and a mark belongs to one question (25 Dec 2026)
+
+A reply shows in two places: in the card beside the words and in its row of the list. Each had
+its own box, and the text was copied between them when a card closed, a refresh came or a send
+failed. Every copy was a chance to lose or repeat something: a mark kept as a letter only moved
+to the next question's option, a card closed while sending left its words behind as unsent, a
+failure wrote old words over newer ones, and a picture had no copy at all.
+
+Now the page's script holds one record for each thread (`wip` in `/comments.js`): the words, the
+marked option with its question and its own text, the pictures, why it was not sent, and whether
+it is on its way. The card and the row only show it.
+
+- A mark returns only to the same option of the same question. Otherwise it is gone, the words
+  stay, and the page says so. A page's own questions keep the option's text for the same reason.
+- While a reply is on its way neither place can send it or be written in.
+- Nothing is ever posted a second time by itself, and a failure does not leave the page. The plain
+  form post that used to follow one is gone: after a refusal it replaced the page, and after a lost
+  answer it could post twice. The reason stands with the words instead. With scripts off
+  the forms work as before.
+- A thread taken away while its reply was being written leaves the words under "Unfinished".
+
+The words live in the page and are gone after a reload, as before; only an unfinished new comment
+is kept over one.
