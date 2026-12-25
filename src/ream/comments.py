@@ -1928,7 +1928,7 @@ def _older_than(cursor: str) -> tuple[str, tuple]:
         moment = datetime.fromisoformat(at)
     except ValueError:
         return "", ()
-    if not ident or moment.tzinfo is None:
+    if not ident.isalnum() or moment.tzinfo is None:
         return "", ()
     return (
         " where (t.last_at < %s or (t.last_at = %s and t.id < %s))",

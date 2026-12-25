@@ -5116,7 +5116,7 @@ def _after_cursor(cursor: str, person: str) -> tuple[str, tuple]:
         at = datetime.fromisoformat(updated)
     except ValueError:
         return "", ()
-    if not ident or waiting not in ("0", "1") or unread not in ("0", "1"):
+    if not ident.isalnum() or waiting not in ("0", "1") or unread not in ("0", "1"):
         return "", ()
     tail = "(a.updated_at < %s or (a.updated_at = %s and a.id < %s))"
     params: list = [at, at, ident]
