@@ -1960,7 +1960,8 @@ document.addEventListener("click",function(e){
 function arrived(d,f,was){return !!d.sent&&(d.l||"")===was&&
   String(d.n||"").trim()===(f.getAttribute("data-note")||"").trim()}
 // The box for a remark under an answer: its words are kept like an unsent choice.
-document.querySelectorAll(".nreply[data-draft]").forEach(function(f){
+function hold(f){
+  if(f.reamHeld)return;f.reamHeld=true;
   var key=P+f.getAttribute("data-draft"),t=f.querySelector("textarea"),d=get(key),sent=false;
   // An answer begun here when the question was answered elsewhere: its mark is gone, its words
   // wait as a remark.
@@ -1975,11 +1976,11 @@ document.querySelectorAll(".nreply[data-draft]").forEach(function(f){
       p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}}
   function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
     try{localStorage.setItem(key,JSON.stringify({n:t.value,sent:sent?1:0,t:Date.now()}))}catch(e){}}
-  if(d&&!arrived(d,f,""))t.value=String(d.n||"");else if(d)drop(key);
+  if(d&&!arrived(d,f,"")){if(!t.value)t.value=String(d.n||"")}else if(d)drop(key);
   f.addEventListener("input",keep);
   f.addEventListener("submit",function(e){if(sent){e.preventDefault();return}sent=true;keep()});
   window.addEventListener("pageshow",function(e){if(e.persisted&&sent)location.reload()});
-});
+}
 function wire(f){
   if(f.reamWired)return;f.reamWired=true;
   var key=P+f.getAttribute("data-draft"),was=f.getAttribute("data-answer")||"";
@@ -2034,7 +2035,8 @@ function wire(f){
     if(r){e.preventDefault();mark(r)}
   });
 }
-function wireAll(){document.querySelectorAll("form.choose").forEach(wire);boxes()}
+function wireAll(){document.querySelectorAll("form.choose").forEach(wire);
+  document.querySelectorAll(".nreply[data-draft]").forEach(hold);boxes()}
 wireAll();
 // A question asked, or changed, while the page is open (gallery.js has put its card in).
 document.addEventListener("ream-asked",wireAll);
@@ -6749,6 +6751,11 @@ def _hub_remark(r: dict) -> str:
     )
 
 
+def _hub_last(c) -> str:
+    """The remark the person wrote last under a hub question, without an answer or after one."""
+    return next((r["text"] for r in reversed(c.remarks) if not r.get("answer")), "")
+
+
 def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tuple:
     """The card's classes and what is in it: the form, the answer as it stands, or only that
     the question was withdrawn."""
@@ -6776,7 +6783,9 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         )
         return "ask done", (
             f'<div class="opts sent">{rows}</div>{talk}{said}'
-            f'<form class="nreply" method="post" action="/pq/{escape(c.qid)}/answer">'
+            f'<form class="nreply" method="post" action="/pq/{escape(c.qid)}/answer"'
+            f' data-draft="{escape(person)}:remark:pq:{escape(c.qid)}"'
+            f' data-note="{escape(_hub_last(c))}">'
             f'{to}<textarea name="note" rows="1" placeholder="Add a remark"'
             ' aria-label="Add a remark" required></textarea><button type="submit">Send</button></form>'
         )
@@ -6790,6 +6799,7 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         draft=f"{person}:pq:{c.qid}",
         recommended=c.recommended,
         remark_alone=True,
+        noted=_hub_last(c),
         hidden=to,
         typed=back,
     )

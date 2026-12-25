@@ -252,3 +252,36 @@ def test_a_lost_press_at_a_place_puts_the_question_above_the_page(tab, hub, pape
     assert _card(pg).evaluate("e => e.parentNode.id") == "open-asks"
     assert _y(pg, "#after")[0] - _y(pg, "h2")[1] < 40  # and its room is gone
     assert not pg.errors, pg.errors
+
+
+def test_a_remark_is_kept_when_it_could_not_be_saved(tab, hub, paper, db):
+    """In the open question's box, and in the one under its answer, which came while the page
+    was open."""
+    hub("asked", page=at(paper, PLACE))
+    pg = tab()
+    here = pg.url
+    _lifted(pg)
+    note = _card(pg).locator("[name=note]")
+    for words in ("Which port?", "And until when?"):
+        note.fill(words)
+        pg.context.route(
+            "**/pq/*/answer",
+            lambda route: route.fulfill(
+                status=503, content_type="text/html", body="Not saved"
+            ),
+            times=1,
+        )
+        with pg.expect_navigation():
+            _card(pg).get_by_role("button", name="Send").click()
+        assert "Not saved" in pg.content()
+        pg.goto(here)
+        _lifted(pg)
+        assert note.input_value() == words
+        with pg.expect_navigation():
+            _card(pg).get_by_role("button", name="Send").click()
+        _lifted(pg)
+        assert words in _card(pg).inner_text() and note.input_value() == ""
+        hub("answered", answer="a", answer_source="slack", answered_by={"name": "Jeremy"})  # fmt: skip
+        _card(pg).get_by_text("You answered in").wait_for()
+    assert [r[2] for r in _outbox(db)] == ["message_added"] * 2
+    assert not pg.errors, pg.errors
