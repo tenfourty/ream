@@ -2572,6 +2572,10 @@ its command or its MCP tools. Where one stumbled, the words or the answer at tha
   already had until they acknowledged it. The id of one question is now enough, and only that question ends the wait.
 - The first help named the verbs for comments and for finding a page only in a list of twenty, or not at all.
 
+**Looking through old answers takes none from anyone.** `questions` with `include_answered` shows the answers of every
+session under the key. It marks as picked up only those to questions the calling session asked, by its whole label, and
+nothing when no session is named: an answer shown once too often is harmless, one taken from another session's wait is lost.
+
 An option's own letter stays fenced over MCP although that is noisy: an agent chose it.
 
 ## A change on the security list waits for its approval, as a check (25 Dec 2026)

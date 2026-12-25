@@ -2677,13 +2677,18 @@ def acknowledge_read(
                 _acknowledge(conn, agent, decision_id, session=session)
 
 
-def acknowledge_shown(
-    db: Database, agent: str, shown, *, session: str | None = None
-) -> None:
+def acknowledge_shown(db: Database, agent: str, shown, *, session: str | None) -> None:
     """Acknowledge the answers a listing just gave `agent` in full: `shown` is
     `(question id, answered_at as its row says it)` of each (the MCP `questions` with `include_answered`). As
     `acknowledge_read`, only `agent`'s own questions, and only while the answer shown is
-    still the current one."""
+    still the current one.
+
+    A listing shows every session's answers under the key, whoever still waits for them, so
+    it marks only those to questions `session` itself asked, compared by the whole label. No
+    session named, or a question that names none: nothing is marked. An answer shown once
+    too often is harmless; one taken from another session's wait is lost."""
+    if not session:
+        return
     for decision_id, answered_at in shown:
         with db.connect() as conn, conn.transaction():
             due = conn.execute(
@@ -2692,8 +2697,8 @@ def acknowledge_shown(
                 f" where decision.id = %s and {_ASKER} = %s"
                 " and decision.kind <> 'form'"
                 " and decision.acknowledged_at is null"
-                + conn.for_update(" of decision"),
-                (decision_id, agent),
+                " and decision.session = %s" + conn.for_update(" of decision"),
+                (decision_id, agent, session),
             ).fetchone()
             if due and due[0] and due[0].isoformat() == answered_at:
                 _acknowledge(conn, agent, decision_id, session=session)

@@ -1183,7 +1183,8 @@ def _questions(call: Call, arguments: dict[str, Any]) -> dict:
         call.db, call.agent, scope, include_set_aside, include_answered
     )
     views = views[:limit] if (truncated := len(views) > limit) else views
-    # Given an answer here, the agent has it, as one that read it in whats_new has.
+    # The session that asked has its answer now, as after whats_new. Another session's
+    # answer stays unread: that one may still be waiting for it.
     decisions.acknowledge_shown(
         call.db,
         call.agent,

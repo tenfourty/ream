@@ -4,9 +4,11 @@ the words at that spot have to be enough (docs/decisions.md, 25 Dec 2026)."""
 import pytest
 from test_mcp import (  # noqa: F401
     FENCED,
+    LEGACY_HEADERS,
     PAGE,
     call_tool,
     client,
+    headers,
     on,
     seat,
     token,
@@ -84,8 +86,63 @@ def test_questions_can_list_what_was_answered(client, on, token, db, asked):
     # The person's own letter and words go back bare; what an agent wrote stays fenced.
     assert (row["answer"], row["answer_note"]) == ("b", "after March")
     assert all(FENCED.fullmatch(o["letter"]) for o in row["options"])
-    # The agent has the answer now, as after whats_new.
-    assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_by == "mcp-seat"
+    # No session named: whoever else shares the key may still be waiting for it.
+    assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_at is None
+
+
+def _listed_by(client, token, session):
+    """`questions` with the answered ones, asked for by one session of the key."""
+    extra = {"x-ream-session": session} if session else {}
+    result = client.post(
+        "/mcp",
+        headers=headers(token, **LEGACY_HEADERS, **extra),
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "questions", "arguments": {"include_answered": True}},
+        },
+    ).json()["result"]
+    assert not result["isError"], result
+    return {q["id"]: q["answer"] for q in result["structuredContent"]["questions"]}
+
+
+@pytest.mark.parametrize("asker_looks_first", [True, False])
+def test_a_listing_takes_no_other_sessions_answer(
+    client, on, token, db, seat, asker_looks_first
+):
+    """Two sessions, one key: each marks its own question's answer and leaves the other's to
+    that one's wait, whoever looks first. Two of one team count as two."""
+    ids = {}
+    for session in ("cove/one", "cove/two", None):
+        ids[session] = decisions.ask(
+            db,
+            agent="mcp-seat",
+            artifact_id=seat["mine"].id,
+            question=f"For {session}?",
+            options=OPTIONS,
+            session=session,
+        ).id
+        _answer(db, ids[session])
+
+    def unread():
+        waiting = decisions.uncollected(db, stuck_after_seconds=0, agent="mcp-seat")
+        return {row.decision.id for row in waiting}
+
+    everything = dict.fromkeys(ids.values(), "b")
+    order = ["cove/one", "cove/two"]
+    if not asker_looks_first:
+        order.reverse()
+    # A look with no session, or by one that asked nothing, takes nothing from anyone.
+    for stranger in (None, "ops/x", "cove"):
+        assert _listed_by(client, token, stranger) == everything
+        assert unread() == set(ids.values())
+    left = set(ids.values())
+    for session in order:
+        assert _listed_by(client, token, session) == everything
+        left.remove(ids[session])
+        assert unread() == left
+    assert left == {ids[None]}, "asked with no session: only its own reader marks it"
 
 
 def test_a_relayed_answers_note_is_its_recorders(client, on, token, db, asked):
@@ -104,15 +161,25 @@ def test_a_relayed_answers_note_is_its_recorders(client, on, token, db, asked):
     )
 
 
-def test_an_answer_shown_after_a_newer_one_came_is_not_marked(db, asked):
+def test_an_answer_shown_after_a_newer_one_came_is_not_marked(db, seat):
+    asked = decisions.ask(
+        db,
+        agent="mcp-seat",
+        artifact_id=seat["mine"].id,
+        question="Which?",
+        options=OPTIONS,
+        session="cove/one",
+    )
     _answer(db, asked.id)
     old = decisions.get_owned(db, "mcp-seat", asked.id).answered_at
     _answer(db, asked.id, letter="a")
-    decisions.acknowledge_shown(db, "mcp-seat", [(asked.id, old)])
+    decisions.acknowledge_shown(db, "mcp-seat", [(asked.id, old)], session="cove/one")
     assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_at is None
     now = decisions.get_owned(db, "mcp-seat", asked.id).answered_at
-    decisions.acknowledge_shown(db, "other", [(asked.id, now)])
+    decisions.acknowledge_shown(db, "other", [(asked.id, now)], session="cove/one")
     assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_at is None
+    decisions.acknowledge_shown(db, "mcp-seat", [(asked.id, now)], session="cove/one")
+    assert decisions.get_owned(db, "mcp-seat", asked.id).acknowledged_by == "mcp-seat"
 
 
 @pytest.mark.parametrize("name", ["whats_new", "wait_for_answer"])
