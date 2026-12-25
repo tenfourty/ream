@@ -1010,16 +1010,21 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
         # acknowledgement it is (final review, Item 4b).
         raw_body = m.get("body") or ""
         lines.append(f"  {who}: {raw_body if raw_body.strip() else '(no note)'}")
+    # A thread a person started is theirs to resolve: the service refuses an agent (403).
+    done = (
+        ""
+        if thread["messages"][0].get("author_kind") == "human"
+        else f"   · done: artifacts-decide settle {thread['id']}"
+    )
     if thread["needs_reply"] and thread.get("decision_id"):
         lines.append(
-            f'  reply: artifacts-decide reply-note {thread["decision_id"]} "..."'
-            f"   · done: artifacts-decide settle {thread['id']}"
+            f'  reply: artifacts-decide reply-note {thread["decision_id"]} "..."{done}'
         )
     elif thread["needs_reply"]:
         lines.append(
             f'  reply: artifacts-decide reply {thread["id"]} "..."'
             + (f" --page {thread['artifact_id']}" if on_page else "")
-            + f"   · done: artifacts-decide settle {thread['id']}"
+            + done
         )
     return "\n".join(lines)
 
@@ -2663,7 +2668,10 @@ def build_parser() -> argparse.ArgumentParser:
         " checked for secrets: do not attach a screenshot of one",
     )
     comment.add_argument("--idempotency-key", metavar="KEY", help=_IDEMPOTENCY_HELP)
-    settle = subs.add_parser("settle", help="mark a comment thread done")
+    settle = subs.add_parser(
+        "settle",
+        help="mark a comment thread an agent started as done (a person resolves their own)",
+    )
     settle.add_argument("thread", metavar="THREAD-ID")
     reopen = subs.add_parser(
         "reopen",

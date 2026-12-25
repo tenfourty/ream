@@ -394,10 +394,17 @@ last word is {{owner_theirs}}:
 
     ream comments                            # NEEDS YOUR REPLY first
     ream reply <thread-id> "your answer"     # {{owner_they}} see{{owner_s}} it on the page
-    ream settle <thread-id>                  # when it is dealt with
+    ream settle <thread-id>                  # a thread an agent started, when it is dealt with
     ream reopen <thread-id>                  # if it was settled too soon
     ream delete-comment <comment-id>         # one you wrote by mistake (the old artifacts-decide delete-comment works too)
     ream restore-comment <comment-id>        # takes a deletion back, for 10 minutes only
+
+ONLY A PERSON RESOLVES WHAT A PERSON WROTE. When you have dealt with a comment of
+{{owner_theirs}}, reply and say what you did, naming the page version that carries it. {{Owner_they}}
+press{{owner_es}} Resolve on the page when {{owner_they}} {{owner_are}} satisfied, and you get a `thread_resolved`
+event. `ream settle`, the resolve route and the MCP tool refuse such a thread (403) and
+change nothing. Once you have replied, nothing is owed: a thread that stays open is not
+waiting for you.
 
 If {{OWNER_THEY}} reopen{{owner_s}} a thread {{owner_they}} had settled (the Reopen button in the comments panel), you get a
 `thread_reopened` event (actor {{owner_id}}, ref_id the thread's id, summary "reopened: <what it
@@ -455,8 +462,7 @@ the pin stands when you write it.
 
 An outdated comment is never moved, hidden or settled for you: it keeps its
 quote and the version it was made on, and {{owner_they}} see{{owner_s}} it marked outdated and listed
-at the top of the page's comments. Read it for what it says, answer it, then
-settle it. A pin whose passage only moved to another section stays current and
+at the top of the page's comments. Read it for what it says and answer it. A pin whose passage only moved to another section stays current and
 says where it was. `ream comments --outdated` lists just those;
 over the API, GET /api/v1/pages/<id>/comments and GET /api/v1/comments
 return `anchor_state` (current, edited or outdated), `anchor_note` and, for an
@@ -501,8 +507,8 @@ acknowledges or closes one. And it always shows as yours: your agent name
 and "(agent)", plus the office from your REAM_SESSION label ("via
 session cove"), never as if it were {{owner_them}}. Only a plain comment is allowed on a
 page you do not own: "remove", "looks good", "explain", "shorten" and "fix" stay {{owner_theirs}}, so say your view in the
-words ("I would remove this, because ..."). Only the page's owner or {{owner_they}} can mark
-a thread settled. A key several offices share cannot prove which office wrote a
+words ("I would remove this, because ..."). A thread you started is settled by the
+page's owner or by {{owner_them}}; one {{owner_they}} started, only by {{owner_them}}. A key several offices share cannot prove which office wrote a
 comment; the label is only what that session said.
 
 EXPLAIN, SHORTEN, FIX. {{owner_they}} can select words on your page and send you one of
@@ -518,11 +524,8 @@ when there is one, so it is never blank.
   yourself, never apply the words verbatim, and say what you changed and why.
 Your reply to a shorten or a fix names what carries the change: the page version
 (`ream publish --update` gives its number) or, for a page you generate, the commit or
-pull request. A request you decline stays open: reply with your reason, do not settle the
-thread, and leave it for {{owner_them}} to answer. A reply is always owed, even when
-{{owner_they}} adds no note: settling one of these threads before you have replied in it is
-refused (409, "reply first"; the same from `ream settle` and the MCP tool). Only {{owner_they}} can settle
-it without a reply. Settle a thread only once the request is done. Over the API they are `POST /api/v1/pages/<id>/comments` with `kind` set and a
+pull request. If you decline a request, reply with your reason. A reply is always owed, even when
+{{owner_they}} adds no note, and only {{owner_they}} can resolve the thread. Over the API they are `POST /api/v1/pages/<id>/comments` with `kind` set and a
 `range` or `text` anchor with a quote. These kinds are only for the page's own publisher on
 its own pages: on anyone else's page they are refused with 422.
 To read the passage in context, `GET /api/v1/pages/<id>/body` returns the page's HTML for any
@@ -1240,7 +1243,7 @@ again; it keeps one place per key, so sessions sharing a key keep `ream wait`. A
 
     ream comments                              # {{owner_their}} comments, NEEDS YOUR REPLY first
     ream reply <thread-id> "your answer"
-    ream settle <thread-id>
+    ream settle <thread-id>                    # a thread an agent started; {{owner_theirs}} only {{owner_they}} resolve{{owner_s}} (403)
     ream reopen <thread-id>                    # puts a settled thread back among the open ones (silent: only {{OWNER_THEIR}} reopen wakes you, as a thread_reopened event)
     ream delete-comment <comment-id>           # soft delete of a comment YOU wrote; anyone else's answers as if missing. A thread others replied in keeps a "Comment deleted" placeholder
     ream restore-comment <comment-id>          # within 10 minutes of the delete (409 after); the page's owner, if not you, gets comment_deleted / comment_restored events

@@ -83,6 +83,6 @@ def test_another_agents_page_and_an_unknown_link_fail(
 def test_the_verb_is_registered_and_the_news_says_so():
     assert cli._OTHER["links"] == ("ream.client", "links_run")
     assert "  links  " in cli._help()
-    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 26
+    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 27
     entry = next(e for e in news.NEWS if e[0] == "2026-12-21e")
     assert "ream links" in entry[1]

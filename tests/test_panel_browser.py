@@ -477,7 +477,7 @@ def _rest_on(pg, n, state="visible", timeout=10000):
 def test_a_reply_being_typed_survives_and_full_screen_shows_the_card(
     browser, served, db
 ):
-    """The card shows its reply box and Mark settled, no Open. Text typed there
+    """The card shows its reply box and Resolve, no Open. Text typed there
     survives hovering another mark. In full screen the card is drawn inside the
     full-screen sheet, where it can actually be seen."""
     origin, ident = served
@@ -492,7 +492,7 @@ def test_a_reply_being_typed_survives_and_full_screen_shows_the_card(
             timeout=10000,
         )
         card = _rest_on(pg, 3)
-        assert card.locator(".hcact button").all_inner_texts() == ["Mark settled"]
+        assert card.locator(".hcact button").all_inner_texts() == ["Resolve"]
         assert card.locator("form.creply").is_visible()
         shot = os.environ.get("REAM_HOVER_SHOT2")
         if shot:
@@ -560,50 +560,38 @@ def test_the_card_deletes_his_own_comment_and_undo_brings_it_back(browser, serve
         ctx.close()
 
 
-def _settle_from_card(pg, db, ident, root_id, timeout=8000):
-    """Click Mark settled once on the card and wait for it to offer Reopen.
-
-    runcove-5t3oj.178: on CI the Reopen button never came in 8 s after the
-    click. One click, never a second: a press lost because the card was
-    redrawn between mouse-down and mouse-up is a fault a person would meet too,
-    so it must fail. The failure says which case it was, from the store: the
-    thread still open (the click was lost) or settled with no Reopen (the card
-    vanished or was not redrawn), with the card's buttons."""
-    pg.locator(".hovercard").get_by_role("button", name="Mark settled").click()
-    try:
-        pg.wait_for_function(
-            "() => [...document.querySelectorAll('.hovercard .hcact button')]"
-            ".some(b => b.textContent === 'Reopen')",
-            timeout=timeout,
-        )
-        return
-    except sync_api.TimeoutError:
-        pass
-    row = [
-        r
+def _resolved(db, ident, root_id) -> bool:
+    return any(
+        r.id == root_id and r.resolved_at is not None
         for r in comments.list_for_artifact(db, ident, include_resolved=True)
-        if r.id == root_id
-    ]
-    stored = bool(row and row[0].resolved_at is not None)
-    seen = pg.evaluate(
-        "() => { const c = document.querySelector('.hovercard');"
-        " return c ? [...c.querySelectorAll('.hcact button')]"
-        ".map(b => b.textContent + (b.disabled ? ' (disabled)' : '')) : null }"
     )
-    case = (
-        "settled in the store, no Reopen on the card (card vanished or not redrawn)"
-        if stored
-        else "thread still open in the store (the click was lost)"
-    )
-    raise AssertionError(f"no Reopen in {timeout} ms: {case}; card buttons={seen!r}")
+
+
+def _resolve_from_card(pg, db, ident, root_id, timeout=8000):
+    """Click Resolve once on the card and wait for the toast that offers Undo.
+
+    runcove-5t3oj.178: one click, never a second. A press lost because the card was
+    redrawn between mouse-down and mouse-up is a fault a person would meet too, so it
+    must fail, and the failure says from the store whether the click was lost."""
+    pg.locator(".hovercard").get_by_role("button", name="Resolve").click()
+    try:
+        pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=timeout)
+    except sync_api.TimeoutError:
+        case = (
+            "resolved in the store, but no toast"
+            if _resolved(db, ident, root_id)
+            else "thread still open in the store (the click was lost)"
+        )
+        raise AssertionError(f"no toast in {timeout} ms: {case}") from None
+    assert _resolved(db, ident, root_id)
 
 
 def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
     browser, served, db
 ):
     """runcove-5t3oj.178: the card was redrawn by a live swap of the panel
-    (`ream-marks`) between mouse-down and mouse-up on Mark settled, so the
-    click never came. A swap now waits for the release; the click settles."""
+    (`ream-marks`) between mouse-down and mouse-up on Resolve, so the
+    click never came. A swap now waits for the release; the click resolves."""
     origin, ident = served
     root = _mark(db, ident, 3, "FIRSTNOTE shorten this")
     ctx, pg, errors = _open_page(browser, origin, ident, 1400)
@@ -615,7 +603,7 @@ def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
             timeout=10000,
         )
         _rest_on(pg, 3)
-        btn = pg.locator(".hovercard").get_by_role("button", name="Mark settled")
+        btn = pg.locator(".hovercard").get_by_role("button", name="Resolve")
         box = btn.bounding_box()
         pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         pg.mouse.down()
@@ -624,17 +612,8 @@ def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
             " {detail: JSON.parse(document.getElementById('artifact-marks').textContent)}))"
         )
         pg.mouse.up()
-        pg.wait_for_function(
-            "() => [...document.querySelectorAll('.hovercard .hcact button')]"
-            ".some(b => b.textContent === 'Reopen')",
-            timeout=8000,
-        )
-        row = [
-            r
-            for r in comments.list_for_artifact(db, ident, include_resolved=True)
-            if r.id == root.id
-        ]
-        assert row and row[0].resolved_at is not None
+        pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=8000)
+        assert _resolved(db, ident, root.id)
         assert not errors, errors
     finally:
         ctx.close()
@@ -643,7 +622,7 @@ def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
 def test_the_card_replies_and_settles_in_place(browser, served, db):
     """9 Nov 2026: the card over marked words does what the panel does. A reply
     typed in it and sent with Enter lands in the thread and the card shows it;
-    Mark settled settles the thread and the card then offers Reopen."""
+    Resolve resolves the thread and, as it was the last open one, the card closes."""
     origin, ident = served
     root = _mark(db, ident, 3, "FIRSTNOTE shorten this")
     ctx, pg, errors = _open_page(browser, origin, ident, 1400)
@@ -668,13 +647,90 @@ def test_the_card_replies_and_settles_in_place(browser, served, db):
         assert any(r.body == "A REPLY FROM THE CARD" for r in rows)
         assert "A REPLY FROM THE CARD" in pg.locator("#comments").inner_text()
 
-        _settle_from_card(pg, db, ident, root.id)
-        settled = [
-            r
-            for r in comments.list_for_artifact(db, ident, include_resolved=True)
-            if r.id == root.id
-        ]
-        assert settled and settled[0].resolved_at is not None
+        _resolve_from_card(pg, db, ident, root.id)
+        pg.wait_for_function("() => !document.querySelector('.hovercard')")
+        assert pg.evaluate("() => document.activeElement.classList.contains('cbtn')")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
+    browser, served, db
+):
+    """Resolve on a card brings up the next open comment's card, the count goes down and
+    the mark goes; Undo reopens the thread, half-typed reply included. In the panel the
+    same two buttons work without leaving the page, and the keyboard goes on to the next
+    thread."""
+    origin, ident = served
+    first = _mark(db, ident, 3, "FIRSTNOTE shorten this")
+    second = _mark(db, ident, 6, "SECONDNOTE say why")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1400)
+    try:
+        _frame_height_settled(pg)
+        size = (
+            "n => (CSS.highlights.get('ar-comment')"
+            " ? CSS.highlights.get('ar-comment').size : 0) === n"
+        )
+        pg.frames[1].wait_for_function(size, arg=2, timeout=10000)
+        pg.evaluate("() => { window.stayed = true }")
+        card = _rest_on(pg, 3)
+        assert "1 of 2" in card.inner_text()
+        card.locator("input[name=body]").fill("HALF A REPLY")
+        _resolve_from_card(pg, db, ident, first.id)
+        shown = (
+            "t => { const c = document.querySelector('.hovercard');"
+            " return !!c && c.innerText.includes(t) }"
+        )
+        pg.wait_for_function(shown, arg="SECONDNOTE", timeout=8000)
+        pg.frames[1].wait_for_function(size, arg=1, timeout=8000)
+        assert pg.locator(".cbtn .cn").inner_text() == "1"
+
+        pg.locator(".ctoast button", has_text="Undo").click()
+        pg.wait_for_function(shown, arg="FIRSTNOTE", timeout=8000)
+        assert pg.locator(".hovercard input[name=body]").input_value() == "HALF A REPLY"
+        assert not _resolved(db, ident, first.id)
+        assert not pg.locator(".ctoast").count()
+
+        pg.keyboard.press("Escape")
+        pg.locator(".cbtn").click()
+        li = pg.locator(f"#thread-{first.id}")
+        li.locator("form.cresolve button").press("Enter")
+        pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=8000)
+        pg.wait_for_function(
+            "id => { const a = document.activeElement;"
+            " return !!a && !!a.closest('#thread-' + id + ' form.cresolve') }",
+            arg=second.id,
+            timeout=8000,
+        )
+        assert _resolved(db, ident, first.id) and not _resolved(db, ident, second.id)
+        pg.locator("#ctab-resolved").click()
+        li.locator("form.creopen button").click()
+        pg.wait_for_function(
+            "id => !!document.querySelector('.cpane-open #thread-' + id)",
+            arg=first.id,
+            timeout=8000,
+        )
+        assert not _resolved(db, ident, first.id)
+        assert pg.evaluate("() => window.stayed === true"), "the page was reloaded"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_the_comments_sheet_does_not_cover_undo(browser, served, db):
+    """The sheet lies over the bottom of the page, where the toast stood: Undo was drawn
+    under it and could not be pressed. A real tap has to reach it."""
+    origin, ident = served
+    root = _mark(db, ident, 3, "FIRSTNOTE shorten this")
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        pg.locator(".cbtn").click()
+        pg.locator(f"#thread-{root.id} form.cresolve button").click()
+        undo = pg.locator(".ctoast button", has_text="Undo")
+        undo.click(timeout=8000)
+        pg.wait_for_function("() => !document.querySelector('.ctoast')")
+        assert not _resolved(db, ident, root.id)
         assert not errors, errors
     finally:
         ctx.close()

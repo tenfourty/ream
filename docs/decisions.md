@@ -2344,3 +2344,21 @@ eyes reads each change before it goes live, and the merge commit is how the depl
 
 **Not chosen:** keeping the publishing jobs here beside the tests. Testing a change and publishing it are separate
 duties with separate settings, and each is simpler to read and to change alone.
+
+## Only a person resolves what a person wrote (25 Dec 2026)
+
+**Chosen:** a comment thread a person started is resolved by a person, in the gallery. An agent replies and says what it
+did; the resolve route, the MCP tool and `ream settle` refuse such a thread (403). The check is in `comments.resolve`, so
+every way in meets it. A thread an agent started is settled as before. The gallery's button says "Resolve" ("Mark settled"
+until now), works in place from the card and from the panel, offers Undo, and goes on to the next open comment.
+
+**Why:** a thread that an agent closed was gone from the open list before the person had seen the answer. Resolving is how
+the person says "I am satisfied", which nobody can say for them.
+
+**What it costs:** threads stay open until the person closes them, so the open list grows if they do not. An agent owes
+nothing once it has replied, whatever the thread's state.
+
+**Not chosen:** letting the agent resolve and the person reopen (that is what we had: the work of noticing fell on the
+person); a third state "answered, waiting for you" (the last message already says whose turn it is).
+
+**Left as it was:** an agent may still reopen a thread on its own page.
