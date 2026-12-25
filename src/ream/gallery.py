@@ -512,6 +512,10 @@ body:not(.cjs) .wrap.full:has(.cpanel:target){margin-right:min(24rem,100%)}
 .chead h2{font:600 var(--text-md)/1.4 var(--sans-short);margin:0}
 #cfind{flex:1 1 auto;min-width:0;height:2.1rem;box-sizing:border-box;padding:0 .65rem;border:1px solid var(--line);
   border-radius:.5rem;background:var(--paper);color:var(--ink);font:var(--text-md)/1.4 var(--sans-short)}
+/* The browser's own clear cross is blue in the dark theme: this one has the text's colour. */
+#cfind::-webkit-search-cancel-button{appearance:none;width:.8rem;height:.8rem;cursor:pointer;
+  background:linear-gradient(45deg,transparent 44%,var(--muted) 44% 56%,transparent 56%),
+    linear-gradient(-45deg,transparent 44%,var(--muted) 44% 56%,transparent 56%)}
 body:not(.cjs) #cfind,body.cjs .chead h2{display:none}
 body.ctouch #cfind{height:2.75rem;font-size:1rem}
 body.ctouch .cclose{width:2.75rem;height:2.75rem}
