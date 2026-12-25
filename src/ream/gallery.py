@@ -1877,6 +1877,20 @@ document.addEventListener("pointerdown",function(e){
 document.addEventListener("click",function(e){
   if(!pressed||e.target!==pressed)return;pressed=null;e.target.checked=false;
   e.target.dispatchEvent(new Event("change",{bubbles:true}))});
+// What was sent is dropped only once the server shows it. A save that failed looks the same
+// here (the letter may well be the one that stood there), so the words are compared.
+function arrived(d,f,was){return !!d.sent&&(d.l||"")===was&&
+  String(d.n||"").trim()===(f.getAttribute("data-note")||"").trim()}
+// The box for a remark under an answer: its words are kept like an unsent choice.
+document.querySelectorAll(".nreply[data-draft]").forEach(function(f){
+  var key=P+f.getAttribute("data-draft"),t=f.querySelector("textarea"),d=get(key),sent=false;
+  function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
+    try{localStorage.setItem(key,JSON.stringify({n:t.value,sent:sent?1:0,t:Date.now()}))}catch(e){}}
+  if(d&&!arrived(d,f,""))t.value=String(d.n||"");else if(d)drop(key);
+  f.addEventListener("input",keep);
+  f.addEventListener("submit",function(e){if(sent){e.preventDefault();return}sent=true;keep()});
+  window.addEventListener("pageshow",function(e){if(e.persisted&&sent)location.reload()});
+});
 document.querySelectorAll("form.choose").forEach(function(f){
   var key=P+f.getAttribute("data-draft"),was=f.getAttribute("data-answer")||"";
   var radios=Array.prototype.slice.call(f.querySelectorAll('input[name="letter"]'));
@@ -1896,6 +1910,7 @@ document.querySelectorAll("form.choose").forEach(function(f){
     return !!text;
   }
   function changed(){
+    if(sent)return;  // leaving the box after Ctrl+Enter: a change event, once it is on its way
     if(!show()){drop(key);return}
     try{localStorage.setItem(key,JSON.stringify({l:marked(),o:label(on()),n:note.value,was:was,t:Date.now()}))}catch(e){}
   }
@@ -1903,9 +1918,7 @@ document.querySelectorAll("form.choose").forEach(function(f){
   var d=get(key);
   // A mark comes back only to the option it was put on, the words always.
   var moved=false,words=d?String(d.n||""):"";
-  // A remark sent alone leaves the question open: the way back names the question.
-  var back=d&&d.sent&&!d.l&&location.hash.slice(-26)===key.slice(-26);
-  if(d&&!back&&!(d.sent&&d.l&&d.l===was)){
+  if(d&&!arrived(d,f,was)){
     var m=radios.filter(function(r){return !!d.l&&r.value===d.l&&label(r)===d.o})[0];
     moved=d.was!==was||!!d.l&&!m;
     if(m&&!moved)m.checked=true;
@@ -6272,6 +6285,7 @@ def _answer_form(
     chosen: str | None = None,
     hidden: str = "",
     remark_alone: bool = False,
+    noted: str = "",
 ) -> str:
     """The one form every question is answered with: mark an option, add a remark, Send.
 
@@ -6279,7 +6293,8 @@ def _answer_form(
     submit button, so a browser without scripts does the same. With nothing marked it
     refuses to send, unless `remark_alone`: then the remark goes to the agent and the
     question stays open. `draft` names the unsent choice `_ASKS_JS` keeps in this browser: the
-    person, the question and, for a review, its round.
+    person, the question and, for a review, its round. `noted` is the remark the server holds:
+    a draft that was sent is dropped only when it is that one, so a failed save loses nothing.
     """
     state = "" if remark_alone else "required"
     rows = "".join(_option(o, recommended, chosen, state) for o in options)
@@ -6287,7 +6302,7 @@ def _answer_form(
     return (
         f'<form class="choose" method="post" action="{escape(action)}"'
         f' autocomplete="off" data-draft="{escape(draft)}"'
-        f' data-answer="{escape(chosen or "")}"'
+        f' data-answer="{escape(chosen or "")}" data-note="{escape(noted)}"'
         f"{' data-alone' if remark_alone else ''}>{hidden}"
         f'<div class="opts" role="radiogroup" aria-label="{escape(question)}">'
         f"{rows}</div>"
@@ -6442,6 +6457,11 @@ def _render_slack_status(pending: list, settled: list) -> str:
     return '<ul class="inbox">' + "".join(out) + "</ul>" if out else ""
 
 
+def _last_remark(thread: list) -> str:
+    """The words the person wrote last under a question, as the server holds them."""
+    return next((m.body for m in reversed(thread) if m.author_kind == "human"), "")
+
+
 def _open_talk(thread: list) -> str:
     """What was said under a question that is still open: the person asked back."""
     if not thread:
@@ -6490,6 +6510,7 @@ def _render_inbox(
                 chosen=d.answer,
                 hidden='<input type="hidden" name="next" value="inbox">',
                 remark_alone=True,
+                noted=_last_remark((threads or {}).get(d.id) or []),
             )
             talk = _open_talk((threads or {}).get(d.id) or [])
             out.append(
@@ -6615,7 +6636,8 @@ def _render_decisions(
             anchor = json.dumps({"kind": "decision", "decision_id": row.id})
             return (
                 f'<div class="nthread" id="note-{escape(row.id)}">'
-                f'<form class="nreply" method="post" action="/c/{escape(row.artifact_id)}">'
+                f'<form class="nreply" method="post" action="/c/{escape(row.artifact_id)}"'
+                f' data-draft="{escape(person or "")}:remark:{escape(row.id)}">'
                 f'<input type="hidden" name="anchor" value="{escape(anchor)}">'
                 '<textarea name="body" rows="1" placeholder="Add a remark" aria-label="Add a remark"'
                 ' required></textarea><button type="submit">Send</button></form></div>'
@@ -6637,7 +6659,9 @@ def _render_decisions(
         )
         root = first.thread_root or first.id
         form = (
-            f'<form class="nreply" method="post" action="/c/{escape(row.artifact_id)}">'
+            f'<form class="nreply" method="post" action="/c/{escape(row.artifact_id)}"'
+            f' data-draft="{escape(person or "")}:remark:{escape(row.id)}"'
+            f' data-note="{escape(_last_remark(thread))}">'
             f'<input type="hidden" name="thread_root" value="{escape(root)}">'
             f'<textarea name="body" rows="1" placeholder="Reply" aria-label="Reply under {under}">'
             "</textarea>"
@@ -6873,6 +6897,9 @@ def _render_decisions(
             + (f":{int(round_n)}" if round_n is not None else ""),
             recommended=row.recommended,
             chosen=row.answer,
+            noted=row.answer_note
+            if row.answer is not None
+            else _last_remark((note_threads or {}).get(row.id) or []),
             hidden=round_field,
         )
         if inner:

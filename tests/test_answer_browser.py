@@ -485,3 +485,119 @@ def test_an_answered_question_stays_at_its_place(browser, served, db):
             assert not errors, errors
         finally:
             ctx.close()
+
+
+def _refuse_posts(ctx, times=1):
+    """The next `times` posts are answered 503, as when the save fails."""
+    ctx.route(
+        lambda url: "/d/" in url or "/c/" in url,
+        lambda route: (
+            route.fulfill(status=503, content_type="text/html", body="Not saved")
+            if route.request.method == "POST"
+            else route.fallback()
+        ),
+        times=times,
+    )
+
+
+def _send_refused(ctx, pg, box):
+    _refuse_posts(ctx)
+    with pg.expect_navigation():
+        box.locator("xpath=ancestor::form").get_by_role("button", name="Send").click()
+    assert "Not saved" in pg.content()
+
+
+def test_a_remark_with_the_same_letter_is_kept_when_the_save_fails(browser, served, db):
+    """An agent wrote (a) down for him; he adds only a remark. The letter on the server is
+    then the one he sent, whether the save worked or not: the remark tells the two apart."""
+    origin, ident = served
+    row = _ask(db, ident)
+    decisions.record_elsewhere(
+        db,
+        row.id,
+        letter="a",
+        note="as he said",
+        source="terminal",
+        recorded_by="seat",
+    )
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _open_settled(pg)
+        note = _form(pg, row).locator("[name=note]")
+        note.fill('only "until" spring\n& no longer')
+        _send_refused(ctx, pg, note)
+        pg.goto(f"{origin}/a/{ident}")
+        _open_settled(pg)
+        _said(pg, row, "Your remark is not sent yet.")
+        assert note.input_value() == 'only "until" spring\n& no longer'
+        with pg.expect_navigation():
+            note.press("Control+Enter")
+        assert _answer(db, row) == ("a", 'only "until" spring\n& no longer')
+        assert pg.evaluate("Object.keys(localStorage).length") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_remark_alone_is_kept_when_the_save_fails(browser, served, db):
+    """Also on the address that names the question, where a sent remark leads too."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390, hash_=f"#note-{row.id}")
+    try:
+        note = _form(pg, row).locator("[name=note]")
+        note.fill("which house?")
+        _send_refused(ctx, pg, note)
+        pg.goto(f"{origin}/a/{ident}#note-{row.id}")
+        _said(pg, row, "Your remark is not sent yet.")
+        assert note.input_value() == "which house?"
+        with pg.expect_navigation():
+            note.press("Control+Enter")
+        # Saved: gone from the box on every way back, with the agent's reply after it too.
+        root = comments.note_threads(db, ident)[row.id][-1]
+        comments.add(
+            db,
+            artifact_id=ident,
+            author_kind="agent",
+            author="seat",
+            body="the old one",
+            thread_root=root.id,
+        )
+        for path in (f"/a/{ident}", "/inbox"):
+            pg.goto(f"{origin}{path}")
+            _said(pg, row, IDLE)
+            assert note.input_value() == ""
+        assert [m.body for m in comments.note_threads(db, ident)[row.id]] == [
+            "which house?",
+            "the old one",
+        ]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_remark_under_an_answer_is_kept_when_the_save_fails(browser, served, db):
+    """The box under a final answer, for the first remark and for the next one."""
+    origin, ident = served
+    row = _ask(db, ident)
+    decisions.answer(db, row.id, letter="a", by="jeremy")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    said = []
+    try:
+        for words in ("b after all", "or c"):
+            box = pg.locator(f"#note-{row.id} .nreply textarea")
+            _open_settled(pg)
+            box.fill(words)
+            _send_refused(ctx, pg, box)
+            pg.goto(f"{origin}/a/{ident}")
+            _open_settled(pg)
+            assert box.input_value() == words
+            with pg.expect_navigation():
+                box.press("Control+Enter")
+            said.append(words)
+            thread = comments.note_threads(db, ident)[row.id]
+            assert [m.body for m in thread] == said
+            assert box.input_value() == ""
+        assert not errors, errors
+    finally:
+        ctx.close()
