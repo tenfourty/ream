@@ -275,15 +275,37 @@ main{display:block}
   padding:.44rem .8rem;border:1px solid var(--line);background:transparent;color:var(--ink);
   text-align:left}
 .ask button:hover{border-color:var(--accent);color:var(--accent-ink)}
-/* RECOMMENDED is a hint: tinted, outlined, never solid. */
-.ask button.rec{border-color:var(--accent);background:var(--accent-soft);
-  color:var(--accent-ink)}
-/* CHOSEN is a fact, and must outrank the hint: solid, so the eye lands on the
-   answer Jeremy actually gave rather than on the one the agent suggested. The
-   first version filled the RECOMMENDED button instead, and he read the filled
-   button as his selection -- "better but I can't change selection", 19 Sep. */
-.ask button.chosen,.ask button.rec.chosen{background:var(--accent);
+/* AN OPTION IS MARKED, THEN SENT (25 Dec 2026): a press on one sends nothing, so there is
+   time for a remark. Real radio buttons, so it all works with scripts off. */
+.ask form.choose{display:block}
+.opts{display:grid;gap:var(--space-45)}
+.opt{display:flex;gap:var(--space-5);align-items:baseline;cursor:pointer;font-size:.92rem;
+  padding:var(--space-5) var(--space-6);border:1px solid var(--line);border-radius:.45rem}
+.opt > span{flex:1;min-width:0}
+.opt input{margin:0;flex:none;accent-color:var(--accent);color-scheme:light dark;
+  transform:translateY(.1em)}
+.opt.chosen input{accent-color:var(--on-chosen)}
+.opt:hover{border-color:var(--accent)}
+.opt:has(input:checked){border-color:var(--accent);background:var(--accent-soft);
+  box-shadow:inset 0 0 0 1px var(--accent)}
+.opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.opt input:focus-visible{outline:none}
+/* RECOMMENDED is a word, never a tint: tinted is what MARKED looks like. CHOSEN is the
+   answer that was sent, and outranks both: solid. Jeremy once read a filled button as his
+   selection -- "better but I can't change selection", 19 Sep. */
+.opt.chosen,.opt.chosen:has(input:checked){background:var(--accent);
   border-color:var(--accent);color:var(--on-chosen);font-weight:600}
+/* Send stays in sight on a phone while the options scroll. */
+.sendrow{display:flex;gap:var(--space-45);position:sticky;bottom:0;background:var(--card);
+  padding:var(--space-6) 0 0}
+.ask button.send{border-color:var(--accent);background:var(--accent);color:var(--on-accent);
+  font-weight:500}
+.ask button.send:hover{color:var(--on-accent);filter:brightness(.94)}
+.ask button.send:disabled{opacity:.5;cursor:default;filter:none}
+/* One line whatever it says: a card laid over the page must not grow under the reader. */
+.unsent{margin:var(--space-3) 0 0;font-size:.82rem;line-height:1.4;min-height:1.4em;
+  color:var(--muted)}
+.unsent.on{color:var(--now);font-weight:600}
 .rtag{font:600 .7rem var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--accent)}
 .rhint{font-size:.85rem;color:var(--muted);margin:var(--space-2) 0}
 .htag{font:600 .7rem var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-left:var(--space-5)}
@@ -309,7 +331,7 @@ main{display:block}
 .carried .cstate{font:600 .68rem var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-right:var(--space-4)}
 .carried .cstate.still{color:var(--accent)}
 /* An option's preview: the agent's text, shown as text, small and scrollable. */
-.ask button .pv{display:block;margin-top:var(--space-3);padding:var(--space-3) var(--space-4);
+.opt .pv{display:block;margin-top:var(--space-3);padding:var(--space-3) var(--space-4);
   font:.78rem/1.4 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;
   overflow:auto;border:1px solid var(--line);border-radius:.3rem;background:var(--paper);
   color:var(--ink);font-weight:400}
@@ -338,9 +360,8 @@ main{display:block}
 .ask.readonly button,.ask.readonly form{display:none}
 .byother{font:.68rem/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;
   color:var(--muted);margin-left:var(--space-5)}
-.ask .qroute{margin:0 0 .65rem;font-size:.82rem;color:var(--muted)}
+.ask .qsays{margin:0 0 .65rem;font-size:.82rem;color:var(--muted)}
 .ask .qasker,.settled-body .qasker{margin:0 0 .65rem;font-size:.82rem;color:var(--muted)}
-.ask .qroute.waiting_now{color:var(--ok)}
 .ask .qctx{margin:0 0 var(--space-6);font-size:.9rem;color:var(--muted);white-space:pre-line}
 .ask .qmeta{margin:0 0 .65rem;font:.74rem/1.5 var(--mono);color:var(--muted);
   display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-7)}
@@ -1497,6 +1518,7 @@ try{contentOrigin=new URL(iframe.src).origin}catch(e){return}
 var decisionEls=new Map();var lastSent="";
 var asksSection=document.getElementById("open-asks");
 var othersSection=document.getElementById("other-asks");
+var openList=document.getElementById("open-list");
 document.querySelectorAll("[data-decision-id]").forEach(function(el){
   decisionEls.set(el.getAttribute("data-decision-id"),el);
 });
@@ -1620,11 +1642,29 @@ window.addEventListener("message",function(event){
       // what keeps this from oscillating with the watcher on the page's side:
       // the page reserves room, its height changes, it reports again, the
       // controls measure the same, the set is identical, nothing is sent.
-      var payload=JSON.stringify(sizes);
+      //
+      // `above`: slots whose question stays in the block above the page (a phone), so
+      // the page can say so at the empty place.
+      var above=[];
+      seen.clear();
+      data.slots.forEach(function(slot){
+        var el=slot&&typeof slot.id==="string"&&!seen.has(slot.id)&&decisionEls.get(slot.id);
+        if(el&&el.parentNode!==sheet){seen.add(slot.id);above.push(slot.id)}
+      });
+      var payload=JSON.stringify([sizes,above]);
       if(payload!==lastSent){
         lastSent=payload;
         iframe.contentWindow.postMessage(
-          {type:"artifact-slot-sizes",sizes:sizes},contentOrigin);
+          {type:"artifact-slot-sizes",sizes:sizes,above:above},contentOrigin);
+      }
+      // The list at the top names only the questions that stand further down.
+      if(openList){
+        var some=false;
+        openList.querySelectorAll("[data-for]").forEach(function(li){
+          var el=decisionEls.get(li.getAttribute("data-for"));
+          li.hidden=!(el&&el.parentNode===sheet);some=some||!li.hidden;
+        });
+        openList.hidden=!some;
       }
       // A heading with nothing under it reads as a fault. When every open
       // question has been lifted into the page, the section they came from is
@@ -1719,6 +1759,67 @@ document.querySelectorAll(".mlink input").forEach(function(i){
   b.addEventListener("click",function(){navigator.clipboard.writeText(i.value).then(
     function(){b.textContent="Copied"},function(){i.focus();i.select()})});
   i.parentNode.appendChild(b);
+});
+})();
+"""
+
+
+# The answer forms' script (`_answer_form`), served with the menus' one because a question can
+# stand on a page and in the inbox. Everything works without it; it adds: the unsent choice
+# is kept in this browser and said to be unsent, a letter marks its option, Ctrl/Cmd+Enter
+# sends, Enter on an option marks it instead of sending, and Send is grey until one is marked.
+# A draft goes when the answer on the server is no longer the one it was made against (sent
+# from here, given in Slack, relayed by an agent), and after 30 days.
+_ASKS_JS = """(function(){
+"use strict";
+var P="ream-answer:",DAY=864e5;
+function get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
+function drop(k){try{localStorage.removeItem(k)}catch(e){}}
+try{Object.keys(localStorage).forEach(function(k){
+  if(k.indexOf(P)===0){var d=get(k);if(!d||!(Date.now()-d.t<30*DAY))drop(k)}})}catch(e){}
+document.querySelectorAll("form.choose").forEach(function(f){
+  var key=P+f.getAttribute("data-draft"),was=f.getAttribute("data-answer")||"";
+  var radios=Array.prototype.slice.call(f.querySelectorAll('input[name="letter"]'));
+  var note=f.querySelector('input[name="note"]'),send=f.querySelector(".send"),say=f.querySelector(".unsent");
+  var idle=say.textContent,sent=false;
+  function marked(){var r=radios.filter(function(x){return x.checked})[0];return r?r.value:""}
+  function show(){
+    var l=marked(),n=note.value.trim(),mark=l&&l!==was?"("+l+")":"";
+    var text=mark&&n?mark+" and your remark are not sent yet.":mark?mark+" is not sent yet.":
+      n?"Your remark is not sent yet."+(l?"":" Mark an option first."):"";
+    if(say.textContent!==(text||idle))say.textContent=text||idle;
+    say.classList.toggle("on",!!text);
+    send.disabled=!l||!!was&&!text;
+    return !!text;
+  }
+  function changed(){
+    if(!show()){drop(key);return}
+    try{localStorage.setItem(key,JSON.stringify({l:marked(),n:note.value,was:was,t:Date.now()}))}catch(e){}
+  }
+  function mark(r){r.checked=true;r.focus();changed()}
+  var d=get(key);
+  if(d&&d.was===was&&!(d.sent&&d.l===was)){
+    radios.forEach(function(r){if(r.value===d.l)r.checked=true});
+    note.value=String(d.n||"");
+  }else if(d)drop(key);
+  show();
+  f.addEventListener("change",changed);
+  f.addEventListener("input",changed);
+  f.addEventListener("submit",function(e){
+    if(sent){e.preventDefault();return}
+    sent=true;
+    var x=get(key);if(x){x.sent=1;try{localStorage.setItem(key,JSON.stringify(x))}catch(q){}}
+  });
+  // Back to a page the browser kept whole: it still shows the choice as unsent. Ask again.
+  window.addEventListener("pageshow",function(e){if(e.persisted&&sent)location.reload()});
+  f.addEventListener("keydown",function(e){
+    if(e.isComposing)return;
+    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();if(!send.disabled)f.requestSubmit(send);return}
+    if(radios.indexOf(e.target)<0||e.ctrlKey||e.metaKey||e.altKey)return;
+    if(e.key==="Enter"){e.preventDefault();mark(e.target);return}
+    var r=radios.filter(function(x){return x.value.toLowerCase()===e.key.toLowerCase()})[0];
+    if(r){e.preventDefault();mark(r)}
+  });
 });
 })();
 """
@@ -5664,26 +5765,14 @@ def _provenance(row, hosts: dict[str, agents.Shown] | None = None) -> str:
     )
 
 
-def _has_looked_since(listening_since: str | None, answered_at: str | None) -> bool:
-    """Has this page's agent asked for its events since Jeremy answered?
-
-    Compared as moments, never as strings: both come from the same database and
-    would usually compare correctly as text, but "usually" is not a property to
-    build a message to Jeremy on. An unparseable stamp reads as "has not looked",
-    which is the safe way round -- it points at an agent that may be fine, rather
-    than staying silent about one that is gone.
-    """
-    if not listening_since or not answered_at:
-        return False
-    try:
-        return datetime.fromisoformat(listening_since) > datetime.fromisoformat(
-            answered_at
-        )
-    except ValueError:
-        return False
+def _left_lying(answered_at: str | None, now: datetime) -> bool:
+    """Whether an answer nobody has picked up is old enough to say so: after a day.
+    Before that nothing is wrong, and the page says nothing."""
+    answered = _moment(answered_at)
+    return answered is not None and now - answered > timedelta(days=1)
 
 
-def _button(option: dict, row: decisions.DecisionRow) -> str:
+def _option(option: dict, recommended: str | None, chosen: str | None) -> str:
     """One option, carrying two independent marks whose ORDER matters.
 
     "You chose this" is what Jeremy is looking for when he comes back to a page, so
@@ -5692,18 +5781,17 @@ def _button(option: dict, row: decisions.DecisionRow) -> str:
     his own selection -- "better but I can't change selection", 19 Sep 2026, on a
     decision he had in fact already answered with a different letter.
     """
-    chosen = option["letter"] == row.answer
-    recommended = option["letter"] == row.recommended
-    classes = " ".join(
-        c for c in ("rec" if recommended else "", "chosen" if chosen else "") if c
-    )
-    if chosen:
+    letter = escape(option["letter"])
+    is_chosen = option["letter"] == chosen
+    is_recommended = option["letter"] == recommended
+    classes = "opt" + (" rec" if is_recommended else "")
+    classes += " chosen" if is_chosen else ""
+    if is_chosen:
         tag = '<span class="tag">&check; your answer</span>'
-    elif recommended:
+    elif is_recommended:
         tag = '<span class="tag">recommended</span>'
     else:
         tag = ""
-    attr = f' class="{classes}"' if classes else ""
     # The agent's preview of this choice, beside its label: always escaped text in a
     # monospace block, never rendered as markup (it is the agent's, as the label is).
     preview = option.get("preview")
@@ -5711,8 +5799,41 @@ def _button(option: dict, row: decisions.DecisionRow) -> str:
         f'<span class="pv">{escape(preview)}</span>' if isinstance(preview, str) else ""
     )
     return (
-        f'<button type="submit" name="letter" value="{escape(option["letter"])}"{attr}>'
-        f"({escape(option['letter'])}) {escape(option['label'])}{tag}{shown}</button>"
+        f'<label class="{classes}"><input type="radio" name="letter" value="{letter}"'
+        f" required{' checked' if is_chosen else ''}>"
+        f"<span>({letter}) {escape(option['label'])}{tag}{shown}</span></label>"
+    )
+
+
+def _answer_form(
+    action: str,
+    options: list[dict],
+    *,
+    question: str,
+    draft: str,
+    recommended: str | None = None,
+    chosen: str | None = None,
+    hidden: str = "",
+) -> str:
+    """The one form every question is answered with: mark an option, add a remark, Send.
+
+    Pressing an option sends nothing. The options are radio buttons and Send is the only
+    submit button, so a browser without scripts does the same and refuses to send with
+    nothing marked. `draft` names the unsent choice `_ASKS_JS` keeps in this browser: the
+    person, the question and, for a review, its round.
+    """
+    rows = "".join(_option(o, recommended, chosen) for o in options)
+    said = "" if chosen else "Nothing is sent until you press Send."
+    return (
+        f'<form class="choose" method="post" action="{escape(action)}"'
+        f' autocomplete="off" data-draft="{escape(draft)}"'
+        f' data-answer="{escape(chosen or "")}">{hidden}'
+        f'<div class="opts" role="radiogroup" aria-label="{escape(question)}">'
+        f"{rows}</div>"
+        '<div class="sendrow"><input name="note" placeholder="Remark (optional)"'
+        ' aria-label="Remark (optional)">'
+        '<button type="submit" class="send">Send</button></div>'
+        f'<p class="unsent" role="status">{said}</p></form>'
     )
 
 
@@ -5784,25 +5905,6 @@ def _receipt_strip(receipt: dict, now: datetime) -> str:
     )
 
 
-def _slack_button(option: dict, copy, chosen: str | None = None) -> str:
-    recommended = option["letter"] == copy.recommended
-    is_chosen = option["letter"] == chosen
-    classes = " ".join(
-        c for c in ("rec" if recommended else "", "chosen" if is_chosen else "") if c
-    )
-    if is_chosen:
-        tag = '<span class="tag">&check; your answer</span>'
-    elif recommended:
-        tag = '<span class="tag">recommended</span>'
-    else:
-        tag = ""
-    attr = f' class="{classes}"' if classes else ""
-    return (
-        f'<button type="submit" name="letter" value="{escape(option["letter"])}"{attr}>'
-        f"({escape(option['letter'])}) {escape(option['label'])}{tag}</button>"
-    )
-
-
 def _partner() -> str:
     """The partner's name in a sentence: the label its answer source registered
     (`slack` is core's until the Slack plug-in moves out), escaped."""
@@ -5832,17 +5934,22 @@ def _slack_head(copy, label: str = "Question") -> str:
     )
 
 
-def _render_slack_question(copy, now: datetime) -> str:
+def _render_slack_question(copy, now: datetime, person: str = "") -> str:
     meta = " &middot; ".join(_question_meta(copy, now))
     ctx = f'<p class="qctx">{escape(copy.context)}</p>' if copy.context else ""
-    buttons = "".join(_slack_button(o, copy) for o in copy.options)
+    form = _answer_form(
+        f"/pq/{copy.qid}/answer",
+        copy.options,
+        question=copy.title,
+        draft=f"{person}:pq:{copy.qid}",
+        recommended=copy.recommended,
+        hidden='<input type="hidden" name="next" value="inbox">',
+    )
     return (
         f'<li class="ask" id="i-{escape(copy.id)}">{_slack_head(copy)}'
         f'<p class="q">{escape(copy.title)}</p>{ctx}'
         f'<p class="qmeta">{meta}</p>'
-        f'<form method="post" action="/pq/{escape(copy.qid)}/answer">'
-        f'<input type="hidden" name="next" value="inbox">{buttons}'
-        '<input name="note" placeholder="note (optional)"></form>'
+        f"{form}"
         f'<p class="ilink">{_slack_link(copy)}</p></li>'
     )
 
@@ -5875,7 +5982,10 @@ def _render_slack_status(pending: list, settled: list) -> str:
 
 
 def _render_inbox(
-    rows: list[inbox.Item], now: datetime, outcomes: dict | None = None
+    rows: list[inbox.Item],
+    now: datetime,
+    outcomes: dict | None = None,
+    person: str = "",
 ) -> str:
     """His inbox: one list, already in inbox order, each item with what he needs
     to act. Every agent-supplied string is escaped here."""
@@ -5887,11 +5997,19 @@ def _render_inbox(
         title = escape(item.page_title)
         d = item.decision
         if inbox.kind_matches(item, "partner_question") and item.copy is not None:
-            out.append(_render_slack_question(item.copy, now))
+            out.append(_render_slack_question(item.copy, now, person))
         elif item.kind == "question" and d is not None:
             meta = " &middot; ".join(_question_meta(d, now))
             ctx = f'<p class="qctx">{escape(d.context)}</p>' if d.context else ""
-            buttons = "".join(_button(o, d) for o in d.options)
+            form = _answer_form(
+                f"/d/{d.id}/answer",
+                d.options,
+                question=d.question,
+                draft=f"{person}:{d.id}",
+                recommended=d.recommended,
+                chosen=d.answer,
+                hidden='<input type="hidden" name="next" value="inbox">',
+            )
             out.append(
                 f'<li class="ask" id="i-{escape(d.id)}">'
                 f'<p class="ihead"><span>Question</span>'
@@ -5900,9 +6018,7 @@ def _render_inbox(
                 f'<p class="q">{escape(d.question)}</p>{ctx}'
                 f'<p class="qmeta">{meta}</p>'
                 f"{_since_block(d, (outcomes or {}).get(d.id) or [])}"
-                f'<form method="post" action="/d/{escape(d.id)}/answer">'
-                f'<input type="hidden" name="next" value="inbox">{buttons}'
-                '<input name="note" placeholder="note (optional)"></form>'
+                f"{form}"
                 f'<p class="ilink"><a href="{page}#q-{escape(d.id)}">Open the page</a></p>'
                 "</li>"
             )
@@ -5932,8 +6048,8 @@ def _render_inbox(
 
 def _render_decisions(
     rows: list[decisions.DecisionRow],
-    listening_since: str | None = None,
     outcomes: dict[str, list] | None = None,
+    routes: dict[str, listening.Route] | None = None,
     held_count: int = 0,
     rounds: dict[str, int] | None = None,
     shown_version: int | None = None,
@@ -5941,25 +6057,20 @@ def _render_decisions(
     presence: dict | None = None,
     note_threads: dict[str, list] | None = None,
     prev_read_at: datetime | str | None = None,
-    routes: dict[str, listening.Route] | None = None,
     app_hosts: dict[str, agents.Shown] | None = None,
     person: str | None = None,
     page_owners: tuple[str, ...] | None = None,
 ) -> tuple[str, str]:
-    """The asks block: one `<form>` per open-or-answered decision, each with a submit
-    button per lettered option -- the whole interaction the MVP exists to offer, and
+    """The asks block: one `<form>` per open-or-answered decision, each with a radio
+    button per lettered option and one Send -- the whole interaction the MVP exists to offer, and
     (per the "no JavaScript" rule) EVERY bit of it works with scripts off.
 
     Returned empty when there is nothing to ask, so the block, its heading and its
     hint only ever appear on a page that actually has a decision to show.
 
-    Every button shares `name="letter"`; a browser includes only the clicked button's
-    own value in the submitted form, which is how a script-free form reports WHICH
-    option was chosen. The recommended option is marked BOTH in the button's own text
-    (which survives a stylesheet that never loads) and with a class that makes it the
-    filled, primary-looking one -- Jeremy answers by reaching for the recommendation
-    first, so it should look like the default, not like the leftmost of a row of
-    identical grey boxes.
+    Pressing an option only marks it; Send sends the marked one with the remark
+    (`_answer_form`). The recommended option is marked in words, which survive a
+    stylesheet that never loads, and never by a fill: a filled one is the answer given.
 
     This block is drawn by the GALLERY, not by the agent's page, and that is a trust
     boundary rather than a layout choice: the page is sandboxed on its own origin and
@@ -6155,18 +6266,14 @@ def _render_decisions(
         line = f'<p class="qmeta">{"".join(meta)}</p>' if meta else ""
         return ctx + line
 
-    def _route_line(row: decisions.DecisionRow) -> str:
-        """Where his answer goes and whether anyone waits for it: one line under
-        an OPEN question, worded in `listening.WORDING`. Nothing when the caller
-        gave no route (a settled card, a review, a page that does not look)."""
+    def _says_line(row: decisions.DecisionRow) -> str:
+        """When the agent says it acts on answers, in its own words, under an OPEN
+        question. Who listens and by which way an answer travels is not the reader's."""
         route = (routes or {}).get(row.id)
-        if route is None or row.answer is not None or getattr(row, "asked_by", None):
+        said = listening.says(route) if route is not None else ""
+        if not said or row.answer is not None or getattr(row, "asked_by", None):
             return ""
-        return (
-            f'<p class="qroute {escape(route.state)}"'
-            f' title="{escape(listening.SEEN_TITLE)}">'
-            f"{escape(listening.line(route, now))}</p>"
-        )
+        return f'<p class="qsays">{escape(said)}</p>'
 
     def _card(row: decisions.DecisionRow, anchorable: bool = True) -> str:
         """`anchorable` carries the id the page's script matches a slot against.
@@ -6230,7 +6337,6 @@ def _render_decisions(
                 f'<p class="verdict">Your verdict: <b>{escape(label)}</b>'
                 f" &middot; {escape(_when(row.answered_at or ''))}</p></div>"
             )
-        buttons = "".join(_button(option, row) for option in row.options)
         # The round this form was drawn for: a tab left open while a republish
         # opened the next round must not have its verdict land on that one.
         round_n = (rounds or {}).get(row.id) if is_review else None
@@ -6245,17 +6351,25 @@ def _render_decisions(
             round_field += (
                 f'<input type="hidden" name="version" value="{int(shown_version)}">'
             )
+        form = _answer_form(
+            f"/d/{row.id}/answer",
+            row.options,
+            question=row.question,
+            draft=f"{person or ''}:{row.id}"
+            + (f":{int(round_n)}" if round_n is not None else ""),
+            recommended=row.recommended,
+            chosen=row.answer,
+            hidden=round_field,
+        )
         return (
             f'<div class="ask"{anchor}>'
             f'<p class="q">{tag}{escape(row.question)}</p>'
             f"{_context_block(row)}"
             f"{_asker_line(row, app_hosts, person)}"
-            f"{_route_line(row)}"
+            f"{_says_line(row)}"
             f"{_since(row)}"
             f"{hint}"
-            f'<form method="post" action="/d/{escape(row.id)}/answer">'
-            f"{round_field}{buttons}"
-            '<input name="note" placeholder="note (optional)"></form></div>'
+            f"{form}</div>"
         )
 
     # TWO blocks, not one, and the caller puts them either side of the page.
@@ -6278,19 +6392,33 @@ def _render_decisions(
         key=lambda r: _inbox_key(r, now),
     )
     if answerable:
-        # Its own element, outside #open-asks: gallery.js hides that section once
-        # every question has been lifted into the page, and this list must stay.
+        # A QUESTION STANDS ONCE. Its card is either right below, in #open-asks, or at
+        # its place in the page, where gallery.js lifts it; only for the second does this
+        # list say anything the card does not. So it is served hidden, and gallery.js shows
+        # the lines of the lifted ones. Its own element, outside #open-asks, which is
+        # hidden once every question has been lifted.
         items = "".join(
-            f'<li><a href="#q-{escape(r.id)}">{escape(r.question)}</a>'
+            f'<li hidden data-for="{escape(r.id)}">'
+            f'<a href="#q-{escape(r.id)}">{escape(r.question)}</a>'
             f'<span class="lmeta">{" &middot; ".join(_question_meta(r, now))}</span></li>'
             for r in answerable
         )
         above.append(
-            '<nav class="openlist" id="open-list" aria-label="Open questions">'
-            f"<h2>Open questions ({len(answerable)})</h2><ul>{items}</ul></nav>"
+            '<nav class="openlist" id="open-list" hidden'
+            ' aria-label="Open questions further down">'
+            f"<h2>Waiting on you, further down</h2><ul>{items}</ul></nav>"
         )
 
-    mine_open = [r for r in open_rows if _mine(r)]
+    # The cards stand in the inbox's order, overdue first: a review, then the questions
+    # that can be answered, then the ones that wait on another.
+    mine_open = sorted(
+        (r for r in open_rows if _mine(r)),
+        key=lambda r: (
+            (0,)
+            if getattr(r, "kind", "question") == "review"
+            else (2 if r.held_by else 1, _inbox_key(r, now))
+        ),
+    )
     others_open = [r for r in open_rows if not _mine(r)]
     if mine_open:
         # A review's first verdict is final, so the "pick a different one" hint
@@ -6302,9 +6430,9 @@ def _render_decisions(
                 for r in mine_open
             )
             else (
-                '<p class="hint">Pick a letter and it is saved straight away; add a note '
-                "if the options do not fit. Your answer is the filled button &mdash; pick "
-                "a different one to change it, as often as you like.</p>"
+                '<p class="hint">Mark an option, add a remark if you like (also when none '
+                "of them fits), then press Send. You can change your answer later, as "
+                "often as you like.</p>"
             )
         )
         above.append(
@@ -6341,11 +6469,7 @@ def _render_decisions(
                 else ""
             )
             # Jeremy answering and the agent COLLECTING the answer are two different
-            # events, and until tonight the page only ever showed the first. An answer
-            # that nobody picked up looks exactly like one that was acted on an hour
-            # ago, which is the failure this whole listener arc exists to end. So the
-            # summary line carries a mark only in the bad case -- an answer sitting
-            # uncollected -- and the opened card says plainly who took it and when.
+            # events: an answer nobody picked up must not look like one acted on.
             if person is not None and row.answered_by not in (None, person):
                 # What an agent did with SOMEONE ELSE's answer (receipts, pickup) is not said
                 # to you (people design, slice 3: a receipt is about one person's answer).
@@ -6367,21 +6491,16 @@ def _render_decisions(
                     f"picked this up {escape(_when(row.acknowledged_at))}</p>"
                 )
             else:
-                unread = '<span class="unread">not picked up yet</span>'
-                # Two very different situations, and saying which one costs one
-                # comparison. An agent that has not looked since he answered is
-                # not running; one that has looked and still not taken the answer
-                # is running and stuck. Telling him "uncollected" and leaving him
-                # to guess which is how an alert earns being ignored.
-                pickup = (
-                    '<p class="pickup">Nothing has looked for this answer since you '
-                    "gave it, so the agent is probably not running. It is waiting "
-                    "for them, not for you.</p>"
-                    if not _has_looked_since(listening_since, row.answered_at)
-                    else '<p class="pickup">The agent has looked since you answered '
-                    "and still has not taken it. It is waiting for them, not for "
-                    "you.</p>"
+                # One plain sentence, on the closed line where it is seen, and only once
+                # the answer has lain for a day. Who listens, and since when, is the
+                # agents' business (`GET /listening`, `ream listening`), not the reader's.
+                unread = (
+                    '<span class="unread">The agent has not picked up your answer '
+                    "yet</span>"
+                    if _left_lying(row.answered_at, now)
+                    else ""
                 )
+                pickup = ""
             # <details>, not a script: it collapses and expands with scripts off,
             # costs nothing, and keeps the page as fast as Jeremy said he liked.
             # A RELAYED ANSWER IS MARKED, ALWAYS AND VISIBLY (homelab-ij8.78).
@@ -6456,8 +6575,8 @@ def _render_decisions(
                     if row.closed_at is not None or not _mine(row)
                     else '<p class="hint">Your first verdict is final.</p>'
                     if getattr(row, "kind", "question") == "review"
-                    else '<p class="hint">Tap a different letter to change this '
-                    "&mdash; it replaces your answer, and the note with it.</p>"
+                    else '<p class="hint">To change this, mark a different option and press '
+                    "Send. It replaces your answer, and the remark with it.</p>"
                 )
                 + (
                     ""
@@ -6536,7 +6655,7 @@ def gallery_router(db: Database) -> APIRouter:
     @router.get("/menus.js")
     def menus_script() -> Response:
         return Response(
-            _MENUS_JS,
+            _MENUS_JS + _ASKS_JS,
             media_type="text/javascript; charset=utf-8",
             headers={**gallery_headers(), "cache-control": "no-cache"},
         )
@@ -7585,7 +7704,8 @@ def gallery_router(db: Database) -> APIRouter:
         return HTMLResponse(
             _shell(
                 "Inbox",
-                _render_inbox(rows, datetime.now(UTC), outcomes) + slack_status,
+                _render_inbox(rows, datetime.now(UTC), outcomes, person.id)
+                + slack_status,
                 meta=meta,
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
@@ -8703,7 +8823,6 @@ def gallery_router(db: Database) -> APIRouter:
             prev_read_at=prev_read_at,
             round_view=round_view,
             presence=presence,
-            listening_since=events.last_read(db, row[2]),
             page_owners=page_owners,
             app_hosts=app_hosts,
             routes=listening.for_decisions(

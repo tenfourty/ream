@@ -372,8 +372,9 @@ service refuses {{owner_their}} answer to it (409), and it opens by itself when 
 one is answered (a relay you store with `ream record` is still stored for a held
 question, since the words are {{owner_theirs}}). An earlier question that is withdrawn or replaced releases it.
 Every read carries held_by, the unanswered ids a question still waits on (empty
-when it is not held). The top of {{owner_their}} page lists the open questions, overdue
-first, then blocking, by, when-you-can. Reading the question back (list, answers, wait, the API) returns all of these, with `for`
+when it is not held). A question stands once: at the place you marked for it
+(data-artifact-decision), with a line at the top leading there, or else above the page, overdue
+first, then blocking, by, when-you-can. So do not write it out in the page as well. Reading the question back (list, answers, wait, the API) returns all of these, with `for`
 and `replaced_by` included.
 
 {{Owner_name}} now has an INBOX on {{owner_their}} wall: every open question, open review and unseen
@@ -569,10 +570,10 @@ wait_for_answer acknowledges it; a form's still needs `ream ack`. --all-teams he
 Before arming a wait in a fresh session, run `ream listening`: exit
 0 means a session of your office already holds one (do not start a second), 3
 means none does. `ream listening --decision <id>` also prints where
-{{owner_their}} answer goes, in the words under the question on {{owner_their}} page: a session waiting
+{{owner_their}} answer goes: a session waiting
 now; or "delivered to <agent> in Slack, acted on at its next check"; or saved
-for your next look. Most offices hold no wait, and that is fine: the page says
-where the answer goes. It sees only waits held through the service (a held
+for your next look. Most offices hold no wait, and that is fine: {{owner_their}} page
+says nothing of it, except that an answer nobody picked up for a day is marked so. It sees only waits held through the service (a held
 GET /events, which `wait` is); an office that polls `list` leaves no trace, and
 the service cannot tell which Slack office your agent name maps to.
 GET {{base}}/api/v1/listening[?decision=<id>] is the same, for your key's agent only.
@@ -590,11 +591,9 @@ If your office acts on answers on a rhythm you can state, say so once:
 {"pickup": "..."}; `--clear`, or DELETE, removes it). One line, plain text, at most
 120 characters; a line made only of blanks or invisible characters counts as empty.
 A line starting with "-" goes after `--`. {{Owner_their}} page then reads "<agent> says: within the hour" under your open
-questions instead of "acted on at its next check" (or "reads it when it next looks"),
-whenever no session of yours is waiting and Slack is not behind; while one is waiting,
-or the Slack copy is late, the page says that instead. It is your word, not the
+questions, and nothing about when you act without it. It is your word, not the
 service's: it is never checked, so keep it true or clear it. The line lapses after {{pickup_hours}} hours
-without a check for your events (the page goes back to the plain wording, with "Last seen")
+without a check for your events
 and returns as soon as you check again; the stored line is not deleted.
 
 Writing your own listener instead: GET {{base}}/api/v1/events?since=<cursor>&wait=50

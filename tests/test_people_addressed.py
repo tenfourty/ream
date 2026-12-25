@@ -274,7 +274,7 @@ def test_a_reader_with_both_kinds_of_question_gets_both_sections(
     assert "for ann?" in others and "which?" not in others
     assert f'action="/d/{theirs.id}/answer"' not in seen
     # only his own is counted as open for him
-    assert "Open questions (1)" in seen
+    assert seen.count("data-for=") == 1
 
 
 def test_a_settled_item_says_whose_answer_it_is_and_its_thread_is_not_yours(
@@ -349,7 +349,7 @@ def test_an_answered_question_offers_no_change_to_someone_who_may_not_answer_it(
     assert _has_buttons(ann_wall, page, row.id)  # she may change her mind
     seen = owner_wall.get(f"/a/{page.id}").text
     assert f'action="/d/{row.id}/answer"' not in seen
-    assert "Tap a different letter" not in seen
+    assert "mark a different option" not in seen
 
 
 def test_an_open_count_is_of_what_the_person_may_answer(db, question):

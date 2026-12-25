@@ -735,7 +735,21 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         "Array.prototype.forEach.call("
         'document.querySelectorAll("[data-artifact-decision]"),function(el){'
         'var id=el.getAttribute("data-artifact-decision");'
-        'el.style.minHeight=(want[id]||0)+"px"})});'
+        'el.style.minHeight=(want[id]||0)+"px"});'
+        # `above`: marked places whose question stands above the page instead (a phone
+        # has no room beside the text). An EMPTY one says so, or a heading like "A question
+        # for you" has nothing under it. Said by a stylesheet of the shim's own, never by
+        # writing into the page: a comment's anchor counts the page's text.
+        "var up=(Array.isArray(d.above)?d.above:[]).slice(0,64).filter(function(i){"
+        'return typeof i==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(i)}).map(function(i){'
+        "return '[data-artifact-decision=\"'+i+'\"]'}).filter(function(q){"
+        "var el=document.querySelector(q);return el&&!el.textContent.trim()});"
+        'var sa=document.getElementById("ar-above-style");'
+        'if(!sa&&up.length){sa=document.createElement("style");sa.id="ar-above-style";'
+        "(document.head||document.documentElement).appendChild(sa)}"
+        'if(sa)sa.textContent=up.length?up.join("::before,")+'
+        '"::before{content:\\"This question stands above the page.\\";display:block;'
+        'opacity:.75;font-size:.875em}":""});'
         # MARKS ON THE PAGE (page review step 1, homelab-ij8.108). The gallery
         # posts the open marks -- id, kind, quote and anchor, NEVER the note
         # (comments.marks_for_page) -- and each is painted where its text is

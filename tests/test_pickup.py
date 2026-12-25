@@ -156,7 +156,7 @@ def test_the_page_shows_it_escaped(db, client, bridge):
     html = TestClient(create_gallery_app(db)).get(f"/a/{page.id}").text
     assert "<script>alert(1)</script>" not in html
     assert "cove says: &lt;script&gt;alert(1)&lt;/script&gt; &amp;" in html
-    assert "acted on at its next check" not in html
+    assert "session is waiting" not in html and "in Slack" not in html
 
 
 def test_one_agents_line_never_shows_on_anothers_question(db, bridge):

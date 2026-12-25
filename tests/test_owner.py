@@ -685,8 +685,9 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt re-taken on 23 Dec 2026 for answers read over MCP (runcove-5t3oj.160.21: one sentence after the ack line says that read acknowledges, and a form's still needs `ream ack`); skill.md, agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 25 Dec 2026 for the readers a closed page names (half a sentence in each: the words every publish and update answers with now list them); agent.json and the help digests did not move.
 # agents.txt, skill.md and the artifacts-decide help re-taken on 25 Dec 2026 for who resolves a comment (a person's thread is resolved by a person: a paragraph in agents.txt, the `settle` lines in all three); agent.json did not move.
+# agents.txt and the artifacts-decide help re-taken on 25 Dec 2026 for where a question stands and what its card no longer says (at its place in the page or above it, never both; nothing of sessions or listeners but the `pickup` line); skill.md and agent.json did not move.
 GOLDEN = {
-    "agents.txt": "6ba959e28eb5a2efc3a30124b55b30073de19b99e73635bce47f12ed14d2f8ab",
+    "agents.txt": "4cb362793d179b81a806a305217e1bae3680962f6c2f103f55881a02dd397ebd",
     "skill.md": "10a15ba1d6b65c7fdab307bd2131a01eb47f78ae95f018e8db8b2aef690dab7c",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
@@ -732,7 +733,7 @@ NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these ne
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
     "artifacts-publish": "b35542edb6461c82d8dbd45678ee4a9e415786cea24217ff96f5864476903bf9",
-    "artifacts-decide": "66d7b8eb72a836fa7a1672dde35f4c042861c46931a20f098083c609e98302b0",
+    "artifacts-decide": "5034b941f3e1ed22df94fadbb39da36e0a5e8ddc98acb0fdb745e43c6412fa32",
 }
 
 

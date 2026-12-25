@@ -264,13 +264,19 @@ def test_another_persons_answer_shows_the_owner_no_receipt_and_no_pickup(
         follow_redirects=False,
     )
     assert answered.status_code in (200, 303)
-    # Ann sees her own answer as not picked up; the owner sees nothing said of it
-    assert "not picked up yet" in ann_wall.get(f"/a/{page.id}").text
+    # After a day Ann reads that nobody picked up her answer; the owner reads nothing of it
+    with db.connect() as conn:
+        conn.execute(
+            "update decision set answered_at = %s where id = %s",
+            (datetime.now(UTC) - timedelta(days=2), row.id),
+        )
+    assert "not picked up your answer" in ann_wall.get(f"/a/{page.id}").text
+    assert "not picked up" not in owner_wall.get(f"/a/{page.id}").text
     receipts.declare_on(db, None, "ops", row.id, state="working", note="on it")
     seen_by_ann = ann_wall.get(f"/a/{page.id}").text
     assert 'class="pickup rstrip' in seen_by_ann
     seen_by_owner = owner_wall.get(f"/a/{page.id}").text
-    assert "not picked up yet" not in seen_by_owner
+    assert "not picked up" not in seen_by_owner
     assert 'class="pickup rstrip' not in seen_by_owner
     assert "picked this up" not in seen_by_owner
 

@@ -1,8 +1,9 @@
 """Where Jeremy's answer to a question goes, and whether anyone is waiting for it.
 
-One source for the question card on a page, `GET /api/v1/listening` and
-`artifacts-decide listening`, so the three cannot disagree. Every sentence a
-reader sees is in `WORDING`, in one place; `line` is the only thing that fills it.
+One source for `GET /api/v1/listening` and `artifacts-decide listening`, so the two
+cannot disagree. The question's card on a page shows only `says`, the agent's own words:
+sessions and waits are not the reader's business (25 Dec 2026). Every sentence a
+caller sees is in `WORDING`, in one place; `line` is the only thing that fills it.
 
 What this service can know, and what it cannot (docs/agent/specs/
 2026-10-29-where-an-answer-goes.md):
@@ -12,7 +13,7 @@ What this service can know, and what it cannot (docs/agent/specs/
     (`seat_read.last_read_at`); that the question was announced to the partner
     and that the announcement was delivered (`partner_outbox`).
   * NOT KNOWN: which Slack office the partner maps an agent to, whether that
-    office is running, and when it acts. So the page says "sent", names the
+    office is running, and when it acts. So the line says "sent", names the
     artifacts agent, and claims only "at its next check". An office that polls
     `list` and holds no wait leaves no trace here at all.
 
@@ -324,23 +325,29 @@ def for_decision(db: Database, agent: str, decision_id: str) -> Route | None:
     return for_decisions(db, agent, [decision_id]).get(decision_id)
 
 
+def says(route: Route) -> str:
+    """What the agent itself declared about when it acts (`set_pickup`), or "". The only
+    part of a route the page shows: the rest is about sessions, for agents to read."""
+    if not route.pickup:
+        return ""
+    stop = "" if route.pickup[-1] in ".!?" else "."
+    return SAYS.format(agent=route.agent, pickup=route.pickup, stop=stop)
+
+
 def line(route: Route, now: datetime | None = None) -> str:
-    """The sentence for this route, plain text (the page escapes it)."""
+    """The sentence for this route, plain text, as the API and the commands carry it."""
     now = now or datetime.now(UTC)
     last = _moment(route.last_seen)
     seen = SEEN.format(age=_age(last, now)) if last else NEVER_SEEN
     session = f" ({route.waiting_session})" if route.waiting_session else ""
     key = route.state
-    says = ""
     if route.pickup and key in (SENT_TO_PARTNER, NOT_SENT):
         key = SENT_TO_PARTNER_PICKUP if key == SENT_TO_PARTNER else NOT_SENT_PICKUP
-        stop = "" if route.pickup[-1] in ".!?" else "."
-        says = SAYS.format(agent=route.agent, pickup=route.pickup, stop=stop)
     return WORDING[key].format(
         agent=route.agent,
         session=session,
         seen=seen,
-        says=says,
+        says=says(route),
         partner=decisions.source_label(PARTNER_SOURCE),
     )
 

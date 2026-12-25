@@ -2362,3 +2362,37 @@ nothing once it has replied, whatever the thread's state.
 person); a third state "answered, waiting for you" (the last message already says whose turn it is).
 
 **Left as it was:** an agent may still reopen a thread on its own page.
+
+## A question's option is marked, then sent (25 Dec 2026)
+
+**Chosen:** pressing an option on a page or in the inbox only marks it. A remark can be added, and one Send sends both.
+The options are radio buttons and Send is the form's only submit button, so it works with scripts off, and nothing can be
+sent with no option marked. An unsent choice is kept in that browser (`localStorage`, 30 days, per person, question and
+review round), says that it is not sent yet, and goes when the question is answered in any other way. An answered question
+opens with its answer marked. Send is grey until an option is marked, and there until something is changed.
+
+**Why:** a press used to send at once: there was no time for a remark, and a slip was an answer. Enter in the remark sent
+whichever option came first.
+
+**What it costs:** one more press for every answer. The recommended option is no longer tinted, only named: tinted now
+means marked.
+
+**Not chosen:** sending at once with an Undo (the agent may already have acted on it); sending after a pause (nobody
+knows when it has gone). A button in a chat still answers at once.
+
+## A question stands on its page once (25 Dec 2026)
+
+**Chosen:** a question's card stands at the place the agent marked for it, or above the page, never both. The list at the
+top names only the questions that stand further down in the page, one line each, and is not there otherwise. On a phone,
+where no card is laid over the page, the empty place says "This question stands above the page." The cards above the page
+stand in the inbox's order: a review, then overdue, blocking, by, when-you-can, and those that wait on another question last.
+
+**The card says nothing of sessions, waits or Slack delivery.** Only the agent's own line about when it acts (`ream
+pickup`) stays. An answer nobody has picked up for a day is marked so, in one sentence on its closed line. The state is
+still in `GET /listening` and `ream listening`.
+
+**Why:** the list repeated, word for word, the card right below it. The line about sessions told the reader about
+machinery they cannot act on, and an answer a minute old was already called "not picked up yet".
+
+**Not chosen:** a button at the empty place on a phone that scrolls to the question: the page would be able to move the
+gallery around it.
