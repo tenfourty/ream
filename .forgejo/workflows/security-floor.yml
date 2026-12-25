@@ -1,0 +1,102 @@
+name: security-floor
+
+# A pull request that changes a path on the security list merges only with the security reviewer's approval at its exact
+# head (.forgejo/scripts/security-floor.py). The status to require on main:
+#   security-floor / approval (pull_request_target)
+#
+# Why: such a change merged without that approval, the forge takes no review afterwards, and the release waited for good.
+#
+# `approval` runs on the pull request's own events. pull_request_target runs main's copy of this file and of the script,
+# so a pull request cannot change its own check. Nothing of the pull request is checked out or run: its head is fetched
+# as data and compared.
+#
+# `sweep` runs from main every five minutes: the forge starts no run when a review is given, withdrawn or dismissed, so
+# this is what turns the check green after a late approval, without a push. To have it at once, start this workflow by
+# hand (workflow_dispatch), or add or remove a label on the pull request.
+#
+# What this cannot do: the forge takes a commit status from any token that may write here, so someone acting in bad faith
+# could post this name as passed. Whatever builds or releases must ask the forge for the approval itself, as it does.
+#
+# Set on the repository: the variables FLOOR_REPO (owner/name), FLOOR_PATH and FLOOR_APPROVER (a login), and the secret
+# FLOOR_READ_TOKEN, which may only read FLOOR_REPO. Anyone who can push here can reach that secret, so it must open
+# nothing they cannot already read. Without them every pull request is red.
+
+"on":
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    branches: [main]
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: security-floor-${{ github.event.pull_request.number || 'sweep' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  statuses: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  approval:
+    runs-on: docker-light
+    timeout-minutes: 10
+    if: "github.repository == 'runcove/ream' && github.event_name == 'pull_request_target'"
+    steps:
+      - name: a change to a listed path has the approval at the head
+        env:
+          SERVER_URL: "${{ github.server_url }}"
+          REPO: "${{ github.repository }}"
+          PR: "${{ github.event.pull_request.number }}"
+          HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+          JOB_TOKEN: "${{ github.token }}"
+          FLOOR_REPO: "${{ vars.FLOOR_REPO }}"
+          FLOOR_PATH: "${{ vars.FLOOR_PATH }}"
+          FLOOR_APPROVER: "${{ vars.FLOOR_APPROVER }}"
+          FLOOR_TOKEN: "${{ secrets.FLOOR_READ_TOKEN }}"
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::this run is not of main's own workflow"; exit 1; }
+          [[ "$PR" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::the event names no pull request"; exit 1; }
+          export GIT_DIR="$RUNNER_TEMP/change.git"
+          git init -q --bare "$GIT_DIR"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)" \
+            timeout 300 git fetch -q --no-tags "$SERVER_URL/$REPO.git" \
+              '+refs/heads/main:refs/heads/main' "+refs/pull/$PR/head:refs/pull/$PR/head"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/heads/main \
+            || { echo "::error::this run's commit is not on main"; exit 1; }
+          git show "$GITHUB_SHA:.forgejo/scripts/security-floor.py" > "$RUNNER_TEMP/security-floor.py"
+          python3 -I "$RUNNER_TEMP/security-floor.py" approval
+
+  sweep:
+    runs-on: docker-light
+    timeout-minutes: 10
+    if: "github.repository == 'runcove/ream' && github.event_name != 'pull_request_target'"
+    steps:
+      - name: every open pull request says what its approvals say now
+        env:
+          SERVER_URL: "${{ github.server_url }}"
+          REPO: "${{ github.repository }}"
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_number }}"
+          JOB_TOKEN: "${{ github.token }}"
+          FLOOR_REPO: "${{ vars.FLOOR_REPO }}"
+          FLOOR_PATH: "${{ vars.FLOOR_PATH }}"
+          FLOOR_APPROVER: "${{ vars.FLOOR_APPROVER }}"
+          FLOOR_TOKEN: "${{ secrets.FLOOR_READ_TOKEN }}"
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::the sweep runs from main only"; exit 1; }
+          export GIT_DIR="$RUNNER_TEMP/change.git"
+          git init -q --bare "$GIT_DIR"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)" \
+            timeout 300 git fetch -q --no-tags "$SERVER_URL/$REPO.git" '+refs/heads/main:refs/heads/main'
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/heads/main \
+            || { echo "::error::this run's commit is not on main"; exit 1; }
+          git show "$GITHUB_SHA:.forgejo/scripts/security-floor.py" > "$RUNNER_TEMP/security-floor.py"
+          python3 -I "$RUNNER_TEMP/security-floor.py" sweep
