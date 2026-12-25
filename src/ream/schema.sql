@@ -1682,3 +1682,12 @@ alter table frame_pass add column if not exists link_ref text;
 -- The page's version that was live when a thread was settled (`comments.resolve`); null while it
 -- is open and on threads settled before this was kept. SQLite: step 51. An older image ignores it.
 alter table comment add column if not exists resolved_version integer;
+
+-- An agent's reply that asks with options (`options`: [{"letter", "label"}]); a person's reply
+-- to it (`answer_to`: that comment's id, `answer`: the letter, null when it was only words); and
+-- an agent's reply that says which version answers the thread (`changed`: {"version", "was",
+-- "now"}). SQLite: step 52. An older image ignores the columns.
+alter table comment add column if not exists options jsonb;
+alter table comment add column if not exists answer_to text;
+alter table comment add column if not exists answer text;
+alter table comment add column if not exists changed jsonb;

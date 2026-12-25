@@ -1635,6 +1635,7 @@ def patch_section(
     note: str | None = None,
     notify: bool = False,
     session: str | None = None,
+    on_version=None,
 ) -> SectionResult:
     """Apply one operation to one element of the LIVE page and store the
     whole result as a new version, through `patch` -- so the size limit, the
@@ -1716,6 +1717,7 @@ def patch_section(
                 notify=notify,
                 guard=guard,
                 scanned=scanned,
+                on_version=on_version,
             )
         except RevisionMismatch:
             if if_revision is not None or attempt == _SECTION_RETRIES - 1:
@@ -1770,7 +1772,7 @@ def patch_edits(
     write, this re-reads and re-applies -- unless the caller pinned `expected_revision`
     (the revision hash, a prefix of it, or the version number), in which case the page
     moving IS the refusal it asked for (`PageChanged`). `kept` is `patch`'s title, folder,
-    folder_title, refresh_every and comments. Returns the write and the new body.
+    folder_title, refresh_every, comments and on_version. Returns the write and the new body.
 
     An edit that removes the slot of a question still open is refused
     (`OpenDecisionDropped`), as a section update is: the page is read as a browser reads

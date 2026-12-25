@@ -236,6 +236,8 @@ _REAM: dict[str, Callable[[str, dict], bool]] = {
             "decision_id",
             "image_id",
             "comment_id",
+            "answer_to",
+            "answered",
         ),
         _ID,
     ),
@@ -300,6 +302,7 @@ _REAM: dict[str, Callable[[str, dict], bool]] = {
     "visibility": one_of("private", "link", "public"),
     "check_status": one_of("ok", "failed"),
     "author_kind": one_of("agent", "human"),
+    "answer": one_of(*"abcdefghijklmnopqrstuvwxyz"),
     "quote_state": one_of("current", "changed"),
     "anchor_state": one_of("current", "edited", "outdated"),
     "urgency": one_of(*decisions.URGENCIES),
@@ -1732,6 +1735,7 @@ _PAGE_FIELDS = {
         "comments",
         "edits",
         "db",
+        "answers",
     )
 }
 _SECTION_FIELDS = {
@@ -1742,6 +1746,7 @@ _SECTION_FIELDS = {
     "note": "note",
     "notify": "notify",
     "format": "format",
+    "answers": "answers",
 }
 
 
@@ -1805,6 +1810,12 @@ _SECTION_FIELDS = {
             "refresh_every": _REFRESH,
             "comments": _COMMENTS,
             "db": _DB,
+            "answers": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 20,
+                "description": "Ids of the open comments on this page that the new version answers: each gets your reply with the words before and after (note, if given, is what it says).",
+            },
             "session": SESSION,
         },
         ("page_id",),
@@ -2521,7 +2532,8 @@ def _transfer_page(call: Call, arguments: dict[str, Any]) -> ToolOutput:
 
 
 _COMMENT_FIELDS = {
-    k: k for k in ("body", "quote", "anchor", "thread_root", "kind", "images")
+    k: k
+    for k in ("body", "quote", "anchor", "thread_root", "kind", "images", "options")
 }
 _COMMENT_ACTIONS = ("comment", "resolve", "reopen", "delete", "restore", "upload_image")
 
@@ -2601,6 +2613,21 @@ def _upload_image(call: Call, arguments: dict[str, Any]) -> dict:
                 "items": {"type": "string"},
                 "maxItems": images.PER_COMMENT,
                 "description": "Ids from action upload_image, at most four, named within the hour (action comment).",
+            },
+            "options": {
+                "type": "array",
+                "description": "With thread_root, under a comment a person made on your page: the options, two or more; body is the question. They answer with one press and it reaches you as a reply. Only about that comment, one open at a time; any other choice goes through the hub's ask, or the ask tool where there is no hub.",
+                "minItems": 2,
+                "maxItems": decisions.MAX_OPTIONS,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "letter": {"type": "string", "pattern": "^[a-z]$"},
+                        "label": {"type": "string"},
+                    },
+                    "required": ["letter", "label"],
+                    "additionalProperties": False,
+                },
             },
             "data": {
                 "type": "string",

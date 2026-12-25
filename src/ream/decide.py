@@ -969,6 +969,61 @@ def _picture_line(pic: dict) -> str:
     return f"  image: {where}  ({sized})"
 
 
+def _reply_words(args) -> tuple[str, list[dict] | None]:
+    """`reply TEXT`, or `reply --ask QUESTION --option a=... --option b=...`: the body, and the
+    options to send with it."""
+    if args.ask is None:
+        if args.option:
+            raise UsageError("--option goes with --ask QUESTION")
+        if not (args.text or "").strip():
+            raise UsageError("say something: TEXT, or --ask QUESTION with --option")
+        return args.text, None
+    if args.text is not None:
+        raise UsageError("give TEXT or --ask QUESTION, not both")
+    if len(args.option) < 2:
+        raise UsageError(
+            '--ask needs two or more options: --option a="..." --option b="..."'
+        )
+    options = []
+    for given in args.option:
+        letter, sep, label = given.partition("=")
+        if not (sep and re.fullmatch("[a-z]", letter.strip()) and label.strip()):
+            raise UsageError(
+                f'--option {given!r} is not LETTER=LABEL, as a="Nights only"'
+            )
+        options.append({"letter": letter.strip(), "label": label.strip()})
+    if len({o["letter"] for o in options}) < len(options):
+        raise UsageError("each --option needs a letter of its own")
+    return args.ask, options
+
+
+def _message_lines(m: dict, thread: dict, who: str) -> list[str]:
+    """One message of a thread: a question with its options, the answer to one, the version
+    that answers the comment, or only words."""
+    body = (m.get("body") or "").strip()
+    asked = {q.get("id"): q for q in thread["messages"] if q.get("options")}
+    if m.get("options"):
+        options = ", ".join(f"({o['letter']}) {o['label']}" for o in m["options"])
+        return [f"  {who}: {body}", f"    options: {options}"]
+    if m.get("answer"):
+        question = asked.get(m.get("answer_to")) or {}
+        label = next(
+            (
+                o["label"]
+                for o in question.get("options") or []
+                if o["letter"] == m["answer"]
+            ),
+            "",
+        )
+        return [f"  {who}: ANSWER ({m['answer']}) {label}".rstrip()] + (
+            [f"    remark: {body}"] if body else []
+        )
+    if m.get("changed"):
+        line = f"changed the page in version {m['changed'].get('version')}"
+        return [f"  {who}: {line}" + (f": {body}" if body else "")]
+    return [f"  {who}: {m.get('body') if body else '(no note)'}"]
+
+
 def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
     head = "NEEDS YOUR REPLY" if thread["needs_reply"] else "replied"
     lines = [
@@ -1008,8 +1063,7 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
         # `remove`/`looks_good` can carry no note at all -- "HE SAID: " with
         # nothing after the colon reads as a rendering bug, not as the
         # acknowledgement it is (final review, Item 4b).
-        raw_body = m.get("body") or ""
-        lines.append(f"  {who}: {raw_body if raw_body.strip() else '(no note)'}")
+        lines.extend(_message_lines(m, thread, who))
     # A thread a person started is theirs to resolve: the service refuses an agent (403).
     done = (
         ""
@@ -2597,7 +2651,22 @@ def build_parser() -> argparse.ArgumentParser:
         " another office's page you can read",
     )
     reply.add_argument("thread", metavar="THREAD-ID")
-    reply.add_argument("text", metavar="TEXT")
+    reply.add_argument("text", metavar="TEXT", nargs="?")
+    reply.add_argument(
+        "--ask",
+        metavar="QUESTION",
+        help="instead of TEXT, when you need the person's answer to THEIR comment on your"
+        " page: with two or more --option, they answer with one press. One question open at a"
+        " time in a thread, and only about that comment: any other question goes through"
+        " the hub's ask, or `ream ask` where there is no hub",
+    )
+    reply.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        metavar="LETTER=LABEL",
+        help='an option of --ask, as a="Nights only"; repeat for each',
+    )
     reply.add_argument(
         "--page",
         metavar="ARTIFACT-ID",
@@ -3056,6 +3125,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             thread = mine.get(args.thread)
             pictures = _read_pictures(getattr(args, "image", None))
+            text, options = _reply_words(args) if args.cmd == "reply" else ("", None)
             if thread is None:
                 where = "on that page" if page else "on your pages"
                 hint = (
@@ -3076,8 +3146,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"{base}/pages/{thread['artifact_id']}/comments",
                 key,
                 {
-                    "body": args.text,
+                    "body": text,
                     "thread_root": args.thread,
+                    **({"options": options} if options else {}),
                     **(
                         {
                             "images": _upload_pictures(
@@ -3092,7 +3163,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(
                 f"replied on {args.thread}; "
-                + _w("{{owner_they}} see{{owner_s}} it in the page's comments")
+                + _w(
+                    "{{owner_they}} answer{{owner_s}} it with one press in the comment, and"
+                    " the answer comes as a reply: `ream wait` wakes for it"
+                    if options
+                    else "{{owner_they}} see{{owner_s}} it in the page's comments"
+                )
             )
             return 0
         if args.cmd == "receipt":

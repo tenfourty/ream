@@ -610,6 +610,11 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
   font:var(--text-sm)/1.4 var(--sans-system);text-decoration:underline}
 .cmt.gone p{color:var(--muted);font-style:italic}
 .cnew,.creply{flex-wrap:wrap}
+.creply > .opts,.creply > .unsent{flex:1 1 100%}
+.creply > .opts{margin:0 0 var(--space-2)}
+.creply .opt input{flex:none;width:auto;min-width:0;padding:0}
+.creply > .unsent{order:1;margin:0}
+.creply button:disabled{opacity:.55;cursor:default}
 .cattach{display:none;flex:1 1 100%;flex-wrap:wrap;align-items:center;gap:var(--space-4)}
 .cpics-on .cattach{display:flex}
 .cattach .cattachbtn{background:var(--chip);color:var(--ink);border-color:var(--line)}
@@ -666,6 +671,9 @@ details[open] > summary.cgh::after{content:"hide"}
 .cwas p:first-child{font-size:var(--text-xs);color:var(--muted)}
 .cwas del{color:var(--danger);text-decoration-thickness:1px}
 .cwas ins{color:var(--accent);text-decoration:none;font-weight:600}
+.cmt .cwas p{font-size:var(--text-sm)}
+.cmt .cwas p:first-child{font-size:var(--text-xs)}
+.cwas a{color:inherit}
 .cwas .all{display:block}
 .cwas .all + .all{margin-top:.4rem}
 .cnone{margin:.4rem .95rem;color:var(--muted);font-size:var(--text-md)}
@@ -1816,6 +1824,14 @@ document.addEventListener("input",function(e){if(box(e.target))grow(e.target)});
 document.addEventListener("keydown",function(e){var t=e.target;
   if(e.key!=="Enter"||!(e.ctrlKey||e.metaKey)||e.isComposing||e.defaultPrevented||!box(t))return;
   e.preventDefault();t.form.requestSubmit()});
+// Pressing the marked option again takes the mark back (a comment's options too).
+var pressed=null;
+document.addEventListener("pointerdown",function(e){
+  var l=e.target.closest&&e.target.closest("label.opt"),r=l&&l.querySelector('input[name="letter"]');
+  pressed=r&&r.checked&&!r.disabled?r:null},true);
+document.addEventListener("click",function(e){
+  if(!pressed||e.target!==pressed)return;pressed=null;e.target.checked=false;
+  e.target.dispatchEvent(new Event("change",{bubbles:true}))});
 document.querySelectorAll("form.choose").forEach(function(f){
   var key=P+f.getAttribute("data-draft"),was=f.getAttribute("data-answer")||"";
   var radios=Array.prototype.slice.call(f.querySelectorAll('input[name="letter"]'));
@@ -3217,7 +3233,8 @@ function asked(){var r=here(),seen=Object.create(null);if(!r)return;
 // A reply begun and not sent shows on its row.
 function begun(li){var d=box(li),i=li.querySelector("[name=body]"),t=li.querySelector(".clast");if(!d||!t)return;
   if(li.said===undefined)li.said=t.textContent;
-  var v=i?i.value.trim():"";t.textContent=v?"Not sent yet: "+v:li.said;t.classList.toggle("unsent-row",!!v)}
+  var v=i?i.value.trim():"",l=radios(li).filter(function(x){return x.checked})[0];
+  if(l)v=text(l.parentNode)+(v?" "+v:"");t.textContent=v?"Not sent yet: "+v:li.said;t.classList.toggle("unsent-row",!!v)}
 function sift(){var w=find?find.value.trim().toLowerCase():"",any=0;
   function hit(e){var t=e.card?text(e)+" "+text(e.card):e.classList.contains("thread")?
       all(".cquote,.cwhole,.cmt p,.cwas,.clast",e).map(text).join(" "):text(e);
@@ -3237,7 +3254,7 @@ function count(){var r=here(),c=document.querySelector(".cbtn");if(!r||!c)return
   if(!n){if(s)s.remove();c.classList.remove("has");return}
   if(!s){s=document.createElement("span");c.appendChild(s)}
   c.classList.add("has");s.className=y?"cn you":"cn";s.textContent=y?y+" for you":String(n)}
-function list(){if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("li.thread").forEach(begun);sift();count()}
+function list(){if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
 if(P&&B&&B.classList){
   B.classList.add("cjs");
   var x0=P.querySelector(".cclose");
@@ -3301,7 +3318,25 @@ var hc=null,hid=null,stay=false,hr=null,want=null,ht=0,hg=0,pend=null;
 var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
 function busy(){var i=hc&&hc.querySelector?hc.querySelector("[name=body]"):null;
-  return !!(i&&(document.activeElement===i||i.value))}
+  return !!(i&&(document.activeElement===i||i.value||pick(hc)))}
+// AN AGENT'S QUESTION WITH OPTIONS stands on top of the thread's reply box. Marking one sends
+// nothing; pressing the marked one again takes it back; Send sends it with the remark, and a
+// remark alone is a plain reply. The mark is kept with the words wherever those are.
+function radios(n){return n&&n.querySelectorAll?Array.prototype.slice.call(n.querySelectorAll(".creply input[name=letter]")):[]}
+function pick(n){var r=radios(n).filter(function(x){return x.checked})[0];return r?r.value:""}
+function setPick(n,l){if(!l)return;radios(n).forEach(function(r){r.checked=r.value===l})}
+function asks(fm){var s=fm&&fm.querySelector?fm.querySelector(".unsent"):null;if(!s)return;
+  var l=pick(fm.parentNode),v=!!fm.querySelector("[name=body]").value.trim(),b=fm.querySelector("button[type=submit]"),p=pics(fm).length>0;
+  s.textContent=l?v?"("+l+") and your remark are not sent yet.":"("+l+") is not sent yet.":v?"Not sent yet. You can mark an option too.":"";
+  s.classList.toggle("on",!!s.textContent);if(b&&!(fm.dataset&&fm.dataset.busy))b.disabled=!l&&!v&&!p}
+if(document.addEventListener){
+  ["input","change"].forEach(function(n){document.addEventListener(n,function(e){
+    var fm=e.target.closest?e.target.closest("form.creply"):null;if(fm)asks(fm)})});
+  document.addEventListener("keydown",function(e){var r=e.target,fm=r&&r.type==="radio"&&r.closest?r.closest("form.creply"):null;
+    if(!fm||e.isComposing||e.ctrlKey&&e.key!=="Enter"||e.altKey||e.metaKey&&e.key!=="Enter")return;
+    var x=e.key==="Enter"&&!(e.ctrlKey||e.metaKey)?r:radios(fm.parentNode).filter(function(y){return y.value===e.key.toLowerCase()})[0];
+    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();fm.requestSubmit(fm.querySelector("button[type=submit]"));return}
+    if(x){e.preventDefault();x.checked=true;x.focus();x.dispatchEvent(new Event("change",{bubbles:true}))}})}
 function thread(id){if(!P||!P.querySelectorAll)return null;var ls=P.querySelectorAll("li.thread");
   for(var i=0;i<ls.length;i++)if(ls[i].getAttribute("data-mark-id")===id)return ls[i];return null}
 function fin(v){return typeof v==="number"&&isFinite(v)}
@@ -3323,7 +3358,7 @@ if(document.addEventListener){
   document.addEventListener("keydown",function(e){var t=e.target;
     if(e.key!=="Enter"||e.shiftKey||e.isComposing||touch||!ours(t))return;
     e.preventDefault();var b=t.form.querySelector("button[type=submit]");
-    if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length))return;
+    if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length&&!pick(t.form.parentNode)))return;
     if(t.form.requestSubmit)t.form.requestSubmit(b||undefined);else t.form.submit()})}
 function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){drop(hc);hc=null;hid=null;tellCard();lift(null)}pr=false;rs=false}
 // The frame is told what the cards are open on, so it can draw that part's line thicker.
@@ -3354,7 +3389,7 @@ function landed(){if(foc!==null){var id=foc;foc=null;var li=id?thread(id):null,b
     if(b&&box(li))box(li).open=true;
     if(!b)b=document.querySelector(".cbtn");if(b&&b.focus)b.focus({preventScroll:true})}
   Object.keys(half).forEach(function(k){var li=thread(k),i=li&&li.querySelector?li.querySelector("[name=body]"):null;
-    if(i){if(!i.value){i.value=half[k];grow(i)}delete half[k]}})}
+    if(i){if(!i.value&&!pick(li)){i.value=half[k].t;grow(i);setPick(li,half[k].l);asks(i.form)}delete half[k]}})}
 function isOpenThread(li){return !!li&&!(li.classList&&li.classList.contains("settled"))&&
   !(li.closest&&li.closest(".cpane-resolved"))}
 // THE PANEL IN PAGE ORDER. The server lists threads oldest first and cannot know where
@@ -3402,7 +3437,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
     var cnt=document.createElement("span");cnt.className="hccount";cnt.textContent=(ix+1)+" of "+sq.length;nv.appendChild(cnt);
     arrow("\\u203a","Next comment",ix+1);hd.appendChild(nv)}
   var bu=li.querySelector(".bubbles");if(bu)c.appendChild(bu.cloneNode(true));
-  var cw=li.querySelector(".cwas");if(cw)c.appendChild(cw.cloneNode(true));
+  var cw=li.querySelector(".cbody > .cwas");if(cw)c.appendChild(cw.cloneNode(true));
   var rf=li.querySelector("form.creply");if(rf)c.appendChild(rf.cloneNode(true));
   var row=document.createElement("div");row.className="hcact";
   function btn(t,fn){var b=document.createElement("button");b.type="button";b.textContent=t;
@@ -3412,7 +3447,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
   c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;tellCard();
+  host().appendChild(c);hc=c;hid=id;tellCard();asks(rf&&c.querySelector("form.creply"));
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
@@ -3437,12 +3472,12 @@ function plain(af){if(af&&af.submit)af.submit();else location.reload()}
 function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelector("form."+cls):null;
   if(!af)return;
   if(typeof fetch!=="function"){plain(af);return}
-  var card=!!hc&&hid===id,done=cls==="cresolve",to=done?(card?next(id):below(id)):id,tx=typed(id);
+  var card=!!hc&&hid===id,done=cls==="cresolve",to=done?(card?next(id):below(id)):id,tx=typed(id),lt=pick(card?hc:li);
   if(b)b.disabled=true;
   fetch(af.action,{method:"POST",redirect:"manual",credentials:"same-origin"})
   .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
     if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
-    if(tx)half[id]=tx;
+    if(tx||lt)half[id]={t:tx,l:lt};
     undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
     if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
     else if(!card)foc=to;
@@ -3452,11 +3487,11 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
 // it, keeping a reply being written. A card with a draft is left alone unless it asked
 // for the refresh itself.
 function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,i=hc.querySelector("[name=body]"),
-    dv=i?i.value:"",fo=!!i&&document.activeElement===i;
-  if(want!==id&&(dv||fo))return;want=null;
+    dv=i?i.value:"",dl=pick(hc),fo=!!i&&document.activeElement===i;
+  if(want!==id&&(dv||fo||dl))return;want=null;
   if(!thread(id)){hide();return}
   show(id,hr);var n=hc&&hc.querySelector("[name=body]");
-  if(n&&dv){n.value=dv;grow(n);if(fo&&n.focus)n.focus()}}catch(x){}}
+  if(n&&(dv||dl)){n.value=dv;grow(n);setPick(hc,dl);asks(n.form);if(fo&&n.focus)n.focus()}}catch(x){}}
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
@@ -3615,7 +3650,7 @@ function controls(fm){return fm.querySelectorAll?fm.querySelectorAll("button,inp
 // what is being sent, and would go with it.
 function setBusy(fm,on){fm.dataset.busy=on?"1":"";
   var b=fm.querySelector?fm.querySelector("[name=body]"):null;if(b)b.readOnly=on;
-  Array.prototype.forEach.call(controls(fm),function(c){c.disabled=on})}
+  Array.prototype.forEach.call(controls(fm),function(c){c.disabled=on});if(!on)asks(fm)}
 function drop(x){if(x&&x.parentNode&&x.parentNode.removeChild)x.parentNode.removeChild(x)}
 function place(fm,html,root){
   var t=document.createElement("template");t.innerHTML=html;
@@ -3640,7 +3675,7 @@ function fail(fm){setBusy(fm,false);
   var hx=fm.closest?fm.closest(".hovercard"):null;
   if(hx&&hx!==hc){var t=thread(hx.getAttribute("data-mark-id")),pf=t&&t.querySelector("form.creply");
     if(pf){var a=fm.querySelector("[name=body]"),b=pf.querySelector("[name=body]");
-      if(a&&b)b.value=a.value;pf.submit();return}
+      if(a&&b)b.value=a.value;setPick(pf.parentNode,pick(fm.parentNode));pf.submit();return}
     fm.hidden=true;document.body.appendChild(fm)}
   fm.submit()}
 // A send with pictures that did not work: the words and the pictures stay, and it says why. If
@@ -4080,8 +4115,8 @@ var KEEP=/(^|\\s)(chead|cunplaced|cfoot|cdrafts)(\\s|$)/;
 function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
 function drafts(){var out=Object.create(null),ae=document.activeElement;
   Array.prototype.forEach.call(P.querySelectorAll("li.thread"),function(li){
-    var i=li.querySelector("[name=body]");
-    if(i&&(i.value||i===ae))out[li.id]={v:i.value,f:i===ae}});
+    var i=li.querySelector("[name=body]"),r=li.querySelector(".creply input:checked");
+    if(i&&(i.value||r||i===ae))out[li.id]={v:i.value,f:i===ae,r:r&&r.value}});
   return out}
 function apply(d){
   var t=document.createElement("template");t.innerHTML=d.panel;
@@ -4099,6 +4134,7 @@ function apply(d){
   Array.prototype.forEach.call(P.querySelectorAll(".cpane-resolved"),function(x,i){if(done[i])x.open=true});
   Object.keys(keep).forEach(function(id){
     var li=document.getElementById(id),i=li&&li.querySelector("[name=body]");
+    var r=keep[id].r&&li&&li.querySelector('.creply input[value="'+keep[id].r+'"]');if(r)r.checked=true;
     if(i){i.value=keep[id].v;try{i.dispatchEvent(new Event("input",{bubbles:true}))}catch(x){}
       if(keep[id].f&&i.focus)i.focus()}});
   mk.textContent=JSON.stringify(d.marks||[]);
@@ -5151,9 +5187,37 @@ def _pictures(row, tokens: dict[str, str] | None) -> str:
     return f'<div class="cpicsrow">{"".join(out)}</div>'
 
 
-def _bubble(row, tokens: dict[str, str] | None = None) -> str:
+def _said_in(row, options: list | None) -> str:
+    """The words of a message, after the option it chose (`(b) All day. Not on Friday`)."""
+    chose = comments.label_of(options, getattr(row, "answer", None))
+    body = row.body.strip()
+    if chose and body:
+        chose += " " if chose[-1] in ".!?" else ". "
+    return chose + body
+
+
+def _version_block(row) -> str:
+    """On a reply that says which version answers the thread: the way to that version with what
+    it changed marked, and the words at the spot before and after."""
+    done = getattr(row, "changed", None)
+    if not done:
+        return ""
+    n = int(done["version"])
+    words = (
+        f"<p>{_before_after(done['was'], done['now'])}</p>" if done.get("was") else ""
+    )
+    return (
+        f'<div class="cwas"><p><a href="/a/{escape(row.artifact_id)}?version={n}">'
+        f"Changed in version {n}</a></p>{words}</div>"
+    )
+
+
+def _bubble(
+    row, tokens: dict[str, str] | None = None, options: list | None = None
+) -> str:
     """One message in a thread: who, via which session, when, and what. With `tokens` (one
-    per picture id, minted together by the caller), the pictures it carries."""
+    per picture id, minted together by the caller), the pictures it carries. `options` are
+    those of the question it answers, if it chose one."""
     who = "Jeremy" if row.author_kind == "human" else escape(row.author) + " (agent)"
     # The office is the part of the caller's session label before the first
     # "/", and only what the caller said: a key several offices share cannot
@@ -5178,7 +5242,7 @@ def _bubble(row, tokens: dict[str, str] | None = None) -> str:
     # not a rendering of anything anyone said, so a bodiless mark gets no
     # paragraph at all; what it IS is already the tag on its quote, in
     # `quoted()` below (final review, Item 4a).
-    note = f"<p>{escape(row.body)}</p>" if row.body.strip() else ""
+    note = f"<p>{escape(_said_in(row, options))}</p>" if _said_in(row, options) else ""
     held = '<span class="htag">held</span>' if getattr(row, "held", False) else ""
     if getattr(row, "deleted_at", None):
         # Its author took it back out; replies under it keep the thread whole. No words,
@@ -5188,7 +5252,12 @@ def _bubble(row, tokens: dict[str, str] | None = None) -> str:
             "<p>Comment deleted</p></li>"
         )
     # Delete is his own comments only (the route answers 404 to anything else).
-    own = row.author_kind == "human" and row.author == settings.owner_id()
+    # An answer is final, so it has none.
+    own = (
+        row.author_kind == "human"
+        and row.author == settings.owner_id()
+        and not getattr(row, "answer", None)
+    )
     delete = (
         f'<form class="cdel" method="post" action="/c/{escape(row.id)}/delete">'
         '<button type="submit">Delete</button></form>'
@@ -5201,7 +5270,7 @@ def _bubble(row, tokens: dict[str, str] | None = None) -> str:
         f"{via}"
         f'<span class="cwhen">{escape(when)}</span>'
         f"{held}{delete}"
-        f"{note}{_pictures(row, tokens)}</li>"
+        f"{note}{_version_block(row)}{_pictures(row, tokens)}</li>"
     )
 
 
@@ -5220,9 +5289,8 @@ def _before_after(was: str, now: str) -> str:
         out += [f"<del>{gone}</del>"] if gone else []
         out += [f"<ins>{come}</ins>"] if come else []
     if same < 0.6 * max(1, len(old)):
-        return (
-            f'<del class="all">{escape(" ".join(old))}</del>'
-            f'<ins class="all">{escape(" ".join(new))}</ins>'
+        return f'<del class="all">{escape(" ".join(old))}</del>' + (
+            f'<ins class="all">{escape(" ".join(new))}</ins>' if new else ""
         )
     return " ".join(out)
 
@@ -5271,8 +5339,33 @@ def _render_comments(
             db, [p["id"] for r in shown for p in getattr(r, "images", None) or []]
         )
 
+    asked = {r.id: r.options for r in rows if getattr(r, "options", None)}
+    for page in everywhere or []:
+        asked.update({r.id: r.options for r in page.rows if r.options})
+
+    def options_of(row) -> list | None:
+        return asked.get(getattr(row, "answer_to", None))
+
     def bubble(row) -> str:
-        return _bubble(row, tokens)
+        return _bubble(row, tokens, options_of(row))
+
+    def question(root):
+        """The question with options that waits in this thread, or None: the person's next
+        reply ends it (`comments.open_question` is the rule, on the rows)."""
+        said = replies.get(root.id, [])
+        ended = {
+            r.answer_to
+            for r in said
+            if getattr(r, "answer_to", None) and not getattr(r, "deleted_at", None)
+        }
+        return next(
+            (
+                r
+                for r in reversed(said)
+                if getattr(r, "options", None) and r.id not in ended
+            ),
+            None,
+        )
 
     def element_spot(pin: dict) -> str:
         """What an element pin is on, in the page's terms and escaped: a cell by
@@ -5331,6 +5424,12 @@ def _render_comments(
         now = getattr(root, "anchor_current", "")
         if getattr(root, "anchor_state", "") != "edited" or not (now and root.quote):
             return ""
+        # Said already, by the reply that names the version.
+        if any(
+            (getattr(r, "changed", None) or {}).get("now") == now
+            for r in replies.get(root.id, [])
+        ):
+            return ""
         return (
             f'<div class="cwas"><p>Changed since version {int(root.version_n)}</p>'
             f"<p>{_before_after(root.quote, now)}</p></div>"
@@ -5379,6 +5478,16 @@ def _render_comments(
         """An agent wrote last, so the thread waits for the person."""
         return messages(root)[-1].author_kind != "human"
 
+    def choices(asks) -> str:
+        """The options, on top of the thread's own reply box: marking one sends nothing, Send
+        sends it with the remark. A remark alone is a plain reply."""
+        rows_ = "".join(_option(o, None, None) for o in asks.options)
+        return (
+            f'<input type="hidden" name="answer_to" value="{escape(asks.id)}">'
+            f'<div class="opts" role="radiogroup" aria-label="{escape(asks.body[:200])}">'
+            f"{rows_}</div>"
+        )
+
     def thread(root) -> str:
         """A row of the list: what it is about and the last thing said. It opens in place
         (a <details>, so it does with scripts off too) to the whole thread."""
@@ -5387,11 +5496,20 @@ def _render_comments(
         yours = not resolved and waits(root)
         last = messages(root)[-1]
         ask = comments.LABEL.get(getattr(last, "kind", "comment"), "")
-        words = "Comment deleted" if getattr(last, "deleted_at", None) else last.body
-        line = escape(words.strip() or ask or "A picture")
+        done = getattr(last, "changed", None)
+        words = (
+            "Comment deleted"
+            if getattr(last, "deleted_at", None)
+            else _said_in(last, options_of(last))
+            or (f"Changed in version {int(done['version'])}" if done else "")
+        )
+        line = escape(words or ask or "A picture")
+        waiting = None if resolved else question(root)
         state_line = (
             "Resolved"
             if resolved
+            else "Needs your answer"
+            if waiting
             else "The agent answered"
             if yours
             else "With the agent"
@@ -5405,6 +5523,7 @@ def _render_comments(
                 '<button type="submit">Resolve</button></form>'
             )
         )
+        prompt = "Add a remark (optional)" if waiting else "Reply"
         reply = (
             ""
             if resolved
@@ -5415,9 +5534,12 @@ def _render_comments(
             else (
                 f'<form class="creply" method="post" action="/c/{escape(root.artifact_id)}">'
                 f'<input type="hidden" name="thread_root" value="{escape(root.id)}">'
-                '<textarea name="body" rows="1" placeholder="Reply" aria-label="Reply">'
-                "</textarea>"
-                f'<button type="submit">Send</button>{_ATTACH}</form>'
+                + (choices(waiting) if waiting else "")
+                + f'<textarea name="body" rows="1" placeholder="{prompt}"'
+                f' aria-label="{prompt}"></textarea>'
+                f'<button type="submit">Send</button>{_ATTACH}'
+                + ('<p class="unsent" role="status"></p>' if waiting else "")
+                + "</form>"
             )
         )
         state = getattr(root, "anchor_state", "")
@@ -5949,7 +6071,9 @@ def _left_lying(answered_at: str | None, now: datetime) -> bool:
     return answered is not None and now - answered > timedelta(days=1)
 
 
-def _option(option: dict, recommended: str | None, chosen: str | None) -> str:
+def _option(
+    option: dict, recommended: str | None, chosen: str | None, state: str = ""
+) -> str:
     """One option, carrying two independent marks whose ORDER matters.
 
     "You chose this" is what Jeremy is looking for when he comes back to a page, so
@@ -5977,7 +6101,7 @@ def _option(option: dict, recommended: str | None, chosen: str | None) -> str:
     )
     return (
         f'<label class="{classes}"><input type="radio" name="letter" value="{letter}"'
-        f" required{' checked' if is_chosen else ''}>"
+        f"{' ' + state if state else ''}{' checked' if is_chosen else ''}>"
         f"<span>({letter}) {escape(option['label'])}{tag}{shown}</span></label>"
     )
 
@@ -5999,7 +6123,7 @@ def _answer_form(
     nothing marked. `draft` names the unsent choice `_ASKS_JS` keeps in this browser: the
     person, the question and, for a review, its round.
     """
-    rows = "".join(_option(o, recommended, chosen) for o in options)
+    rows = "".join(_option(o, recommended, chosen, "required") for o in options)
     said = "" if chosen else "Nothing is sent until you press Send."
     return (
         f'<form class="choose" method="post" action="{escape(action)}"'
@@ -10487,6 +10611,9 @@ def gallery_router(db: Database) -> APIRouter:
         kind: str = Form("comment"),
         # Pictures staged through POST /c/{id}/image, one repeated field each.
         image: Annotated[list[str] | None, Form()] = None,
+        # An option marked under the agent's question in this thread (`_render_comments`).
+        letter: str = Form(""),
+        answer_to: str = Form(""),
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
@@ -10495,7 +10622,8 @@ def gallery_router(db: Database) -> APIRouter:
         # A reply is always talk (comments.add forces its kind to `comment`), so
         # it needs words whatever kind the form named.
         access.require_page_read(db, person, artifact_id)
-        if (kind == "comment" or thread_root) and not body.strip():
+        answer = (answer_to, letter) if thread_root and answer_to and letter else None
+        if (kind == "comment" or thread_root) and not body.strip() and not answer:
             raise HTTPException(422, "a comment needs some words")
         parsed_anchor = None
         if anchor:
@@ -10515,7 +10643,16 @@ def gallery_router(db: Database) -> APIRouter:
                 anchor=parsed_anchor,
                 kind=kind,
                 image_ids=image,
+                answer=answer,
             )
+        except comments.QuestionGone as exc:
+            raise HTTPException(
+                409,
+                "this question no longer waits for an answer: you answered it or wrote "
+                "under it already, or the agent took it back. Reload the page.",
+            ) from exc
+        except decisions.InvalidAnswer as exc:
+            raise HTTPException(422, "not one of this question's options") from exc
         except store.BodyTooLarge as exc:
             raise HTTPException(413, f"{exc.field} exceeds the size limit") from exc
         except store.InvalidText as exc:
@@ -10646,6 +10783,10 @@ def gallery_router(db: Database) -> APIRouter:
             row = comments.delete(db, comment_id, author_kind="human", author=person.id)
         except store.NotFound as exc:
             raise HTTPException(404, "no such comment") from exc
+        except comments.AnswerFinal as exc:
+            raise HTTPException(
+                409, "an answer stays: write a reply if it has changed"
+            ) from exc
         return _delete_answer(request, row)
 
     @router.post("/c/{comment_id}/restore")

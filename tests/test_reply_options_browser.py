@@ -1,0 +1,204 @@
+"""An agent's question inside a comment, in a REAL browser: marking an option sends nothing,
+the mark survives what a half-written reply survives, and Send answers in place.
+
+Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
+"""
+
+import pytest
+from test_panel_browser import (  # noqa: F401  (fixtures)
+    _forward,
+    _mark,
+    _open_page,
+    _rest_on,
+    browser,
+    served,
+)
+
+from ream import comments, thumbs
+
+pytestmark = [
+    pytest.mark.skipif(
+        not thumbs.available(),
+        reason="no headless browser: set REAM_BROWSER to a chrome binary, or put "
+        "chromium on PATH; these browser tests do NOT run without one",
+    ),
+    pytest.mark.slow(
+        reason="a real browser against a live server: seconds, not milliseconds"
+    ),
+]
+
+
+def _asked(db, ident, n=30):
+    """His comment on paragraph `n`, with the agent's question under it."""
+    root = _mark(db, ident, n, "Is that enough?")
+    _ask(db, ident, root)
+    return root
+
+
+def _ask(db, ident, root, body="Which one?"):
+    return comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="agent",
+        author="seat",
+        agent="seat",
+        body=body,
+        thread_root=root.id,
+        options=[
+            {"letter": "a", "label": "Nights only"},
+            {"letter": "b", "label": "All day"},
+        ],
+    )
+
+
+def _said(db, ident):
+    """Every reply of his: (the option, the words)."""
+    return [
+        (r.answer, r.body)
+        for r in comments.list_for_artifact(db, ident, include_resolved=True)
+        if r.author_kind == "human" and r.thread_root
+    ]
+
+
+def _row(pg, root):
+    pg.locator(".cbtn").click()
+    row = pg.locator(f"#thread-{root.id}")
+    row.locator(".crow").click()
+    row.locator("label.opt").first.wait_for(state="visible", timeout=5000)
+    return row
+
+
+def test_marking_sends_nothing_and_send_answers_in_place(browser, served, db):
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        assert pg.inner_text(".cbtn .cn") == "1 for you"
+        row = _row(pg, root)
+        assert row.locator(".cstate").inner_text() == "Needs your answer"
+        send, note = (
+            row.locator("form.creply > button[type=submit]"),
+            row.locator(".unsent"),
+        )
+        assert send.is_disabled() and not note.inner_text().strip()
+        opts = row.locator("label.opt")
+        assert opts.nth(1).locator("input").bounding_box()["width"] < 30
+        opts.nth(1).click()
+        assert note.inner_text() == "(b) is not sent yet." and send.is_enabled()
+        assert "Not sent yet" in row.locator(".clast").text_content()
+        opts.nth(1).click()
+        assert not row.locator("input:checked").count(), "pressed again, taken back"
+        assert send.is_disabled()
+        opts.nth(1).click()
+        row.locator("[name=body]").fill("Not on Friday")
+        assert note.inner_text() == "(b) and your remark are not sent yet."
+        assert _said(db, ident) == []
+        address = pg.url
+        send.click()
+        row.locator(".bubbles").get_by_text("(b) All day. Not on Friday").wait_for(
+            timeout=10000
+        )
+        assert pg.url == address, "sent in place"
+        assert _said(db, ident) == [("b", "Not on Friday")]
+        assert not pg.locator(f"#thread-{root.id} label.opt").count()
+        assert pg.locator(f"#thread-{root.id} form.creply").is_visible()
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_letters_mark_and_enter_sends_with_words_or_without(browser, served, db):
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        row = _row(pg, root)
+        row.locator("input[name=letter]").first.focus()
+        pg.keyboard.press("b")
+        assert row.locator("input:checked").get_attribute("value") == "b"
+        row.locator("[name=body]").press("Enter")
+        row.locator(".bubbles").get_by_text("(b) All day").wait_for(timeout=10000)
+        assert _said(db, ident) == [("b", "")]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_words_alone_are_a_reply_and_the_options_go(browser, served, db):
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        row = _row(pg, root)
+        row.locator("[name=body]").fill("Neither, really")
+        assert "You can mark an option too" in row.locator(".unsent").inner_text()
+        row.locator("[name=body]").press("Enter")
+        pg.locator(f"#thread-{root.id} label.opt").first.wait_for(
+            state="detached", timeout=10000
+        )
+        assert _said(db, ident) == [(None, "Neither, really")]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_mark_survives_what_arrives_meanwhile(browser, served, db):
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        row = _row(pg, root)
+        row.locator("label.opt").nth(1).click()
+        comments.add(
+            db, artifact_id=ident, author_kind="human", author="jeremy", body="Another"
+        )
+        pg.locator("#comments").get_by_text("Another").first.wait_for(timeout=40000)
+        assert row.locator("input:checked").get_attribute("value") == "b"
+        assert row.locator(".unsent").inner_text() == "(b) is not sent yet."
+        assert _said(db, ident) == []
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_the_card_at_the_words_answers_too(browser, served, db):
+    origin, ident = served
+    _asked(db, ident, 2)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _rest_on(pg, 2)
+        card = pg.locator(".hovercard")
+        card.locator("label.opt").first.click()
+        assert card.locator(".unsent").inner_text() == "(a) is not sent yet."
+        # The mark holds the card: the pointer leaves, the card stays.
+        pg.mouse.move(5, 300)
+        pg.wait_for_timeout(800)
+        assert card.is_visible()
+        card.locator("form.creply > button[type=submit]").click()
+        card.locator(".bubbles").get_by_text("(a) Nights only").wait_for(timeout=10000)
+        assert _said(db, ident) == [("a", "")]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_it_all_fits(browser, served, db):
+    origin, ident = served
+    root = _asked(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        pg.locator(".cbtn").click()
+        pg.locator(f"#thread-{root.id} .crow").click()
+        # Words on the page are read in the sheet at the foot, and answered there.
+        sheet = pg.locator(".hovercard")
+        sheet.locator("label.opt").nth(1).click()
+        assert sheet.locator(".unsent").inner_text() == "(b) is not sent yet."
+        assert pg.evaluate(
+            "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+        )
+        sheet.locator("form.creply > button[type=submit]").click()
+        sheet.locator(".bubbles").get_by_text("(b) All day").wait_for(timeout=10000)
+        assert _said(db, ident) == [("b", "")]
+        assert not errors, errors
+    finally:
+        ctx.close()

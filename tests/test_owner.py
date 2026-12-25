@@ -689,8 +689,8 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 25 Dec 2026 for the writing card ("comment pill" reads "comment box" in three and one places); agent.json and the help digests did not move.
 # agents.txt re-taken on 25 Dec 2026 for the line at the edge (parts of a page picked by a line or a tap; the three requests may be about one).
 GOLDEN = {
-    "agents.txt": "12f153a0a89e7e9619356d64ab6f7db22c40cf07573eff321d2d6409ec476aad",
-    "skill.md": "5b6b5ff3a679c70125bab2b79654746bf32fce75dafecebfce0f0aa85a7e0060",
+    "agents.txt": "1da5878038f46e95b7fd2ab27267d71f9fe17cc865dce1c956dcb4c053a1f9e2",
+    "skill.md": "afa04c26f14e51e48898cc7c27475fe0b41ed130d5f98ad7cd9a577c3e4a0b35",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -734,8 +734,8 @@ FOOTER = "<footer>Published from BABA through the homelab artifacts service.</fo
 NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these never move
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
-    "artifacts-publish": "b35542edb6461c82d8dbd45678ee4a9e415786cea24217ff96f5864476903bf9",
-    "artifacts-decide": "5034b941f3e1ed22df94fadbb39da36e0a5e8ddc98acb0fdb745e43c6412fa32",
+    "artifacts-publish": "f9135a63c8e2c5ca805694135bb2708038c8eddee7744ce0cf74e7a769bf43f0",
+    "artifacts-decide": "05d650f5efba6775ff2171a05cf8c36455dd28ab79d7ac7260db1f5dad12a9e7",
 }
 
 

@@ -2474,3 +2474,23 @@ and no words from the message are shown. It is remembered for that one page, so 
 sideways inside it; everywhere, a page that asks for a window-high frame.
 
 **Not known:** whether today's iPhones still lose a press. No test here can show it; only a press on a real one can.
+
+## An agent asks inside a comment, and says which version answers one (25 Dec 2026)
+
+**Chosen:** an agent's reply in a thread a person started may carry options (`ream reply --ask --option`). They stand on top of
+the thread's own reply box: mark one, add a remark if you like, Send. The answer is a reply in that thread (`answer`,
+`answer_to`), wakes the agent as any reply does, and leaves the thread open for the person to resolve. It is final, for
+both sides, as every answer is.
+
+**It belongs to that comment and is not a second way to ask.** So: only the page's own agent, only under a person's
+comment, one open at a time, and never as a new thread. Every other question goes through the hub's `ask`.
+
+**The person's next reply ends the question,** with an option or only words. A question an agent got wrong must never be in
+the way: the person says so, and the agent asks again.
+
+**The event says the option in its summary and only the person's words in its note.** The label is the agent's own text, and
+the note is where a reader looks for what the person said.
+
+**`--answers` writes the agent's reply in the version's own transaction,** so there is never a version without it or a reply
+about a version that was not written. The comments are checked before anything is published. The words before and after are read
+after the commit, because reading a page may wait for a scan slot; where they cannot be told, only the version is named.
