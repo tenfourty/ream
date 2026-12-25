@@ -536,8 +536,8 @@ def test_the_review_carries_its_own_created_at(client, db):
 
 
 _CHANGE_HINTS = (
-    "pick a different one",
-    "Tap a different letter",
+    "You can change your answer later",
+    "mark a different option",
     "nothing here is locked",
 )
 
@@ -573,10 +573,10 @@ def test_an_ordinary_decision_keeps_its_change_hints(client, db):
         question="Which?",
         options=[{"letter": "a", "label": "x"}, {"letter": "b", "label": "y"}],
     )
-    assert "pick a different one" in client.get(f"/a/{page.id}").text
+    assert "You can change your answer later" in client.get(f"/a/{page.id}").text
     decisions.answer(db, q.id, letter="a", by="jeremy")
     settled = client.get(f"/a/{page.id}").text
-    assert "Tap a different letter" in settled and "nothing here is locked" in settled
+    assert "mark a different option" in settled and "nothing here is locked" in settled
     assert "Your first verdict is final." not in settled
 
 

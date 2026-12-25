@@ -388,10 +388,10 @@ def test_the_pick_a_letter_hint_is_hidden_when_every_open_card_is_held(db, clien
     html = view(client, here)
     assert "Waiting on an earlier question" in html
     assert "on another page" in html
-    assert "Pick a letter" not in html
+    assert "Mark an option" not in html
     assert open_list(html) is None
     # And the hint is there when a card is answerable.
-    assert "Pick a letter" in view(client, elsewhere)
+    assert "Mark an option" in view(client, elsewhere)
 
 
 def test_a_relay_is_still_stored_for_a_held_question(db, page):

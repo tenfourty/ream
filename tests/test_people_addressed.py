@@ -349,7 +349,7 @@ def test_an_answered_question_offers_no_change_to_someone_who_may_not_answer_it(
     assert _has_buttons(ann_wall, page, row.id)  # she may change her mind
     seen = owner_wall.get(f"/a/{page.id}").text
     assert f'action="/d/{row.id}/answer"' not in seen
-    assert "Tap a different letter" not in seen
+    assert "mark a different option" not in seen
 
 
 def test_an_open_count_is_of_what_the_person_may_answer(db, question):

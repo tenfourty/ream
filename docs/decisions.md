@@ -2362,3 +2362,20 @@ nothing once it has replied, whatever the thread's state.
 person); a third state "answered, waiting for you" (the last message already says whose turn it is).
 
 **Left as it was:** an agent may still reopen a thread on its own page.
+
+## A question's option is marked, then sent (25 Dec 2026)
+
+**Chosen:** pressing an option on a page or in the inbox only marks it. A remark can be added, and one Send sends both.
+The options are radio buttons and Send is the form's only submit button, so it works with scripts off, and nothing can be
+sent with no option marked. An unsent choice is kept in that browser (`localStorage`, 30 days, per person, question and
+review round), says that it is not sent yet, and goes when the question is answered in any other way. An answered question
+opens with its answer marked, and Send is off until something is changed.
+
+**Why:** a press used to send at once: there was no time for a remark, and a slip was an answer. Enter in the remark sent
+whichever option came first.
+
+**What it costs:** one more press for every answer. The recommended option is no longer tinted, only named: tinted now
+means marked.
+
+**Not chosen:** sending at once with an Undo (the agent may already have acted on it); sending after a pause (nobody
+knows when it has gone). A button in a chat still answers at once.

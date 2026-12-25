@@ -364,12 +364,13 @@ def test_the_decisions_block_marks_the_recommended_option(db):
         recommended="a",
     )
     page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
-    # Marked twice on purpose: in words, so it still reads correctly with no
-    # stylesheet, and with the class that makes it the filled primary button.
+    # In words, so it still reads correctly with no stylesheet.
     assert '(a) yes<span class="tag">recommended</span>' in page
     assert '(b) no<span class="tag">recommended</span>' not in page
-    assert 'value="a" class="rec"' in page
-    assert 'value="b" class="rec"' not in page
+    assert '<label class="opt rec"><input type="radio" name="letter" value="a"' in page
+    assert (
+        '<label class="opt rec"><input type="radio" name="letter" value="b"' not in page
+    )
 
 
 def test_a_page_with_no_decisions_shows_no_decisions_block(db):
@@ -390,6 +391,21 @@ def test_the_decisions_block_escapes_a_hostile_question(db):
     assert "&lt;script&gt;" in page
 
 
+def test_an_option_is_marked_and_only_send_sends(db):
+    """The form with scripts off: radio buttons, required, and one submit button. Enter in
+    the remark used to send whichever option came first."""
+    published, row = _publish_and_ask(db)
+    page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
+    form = page[page.index(f'action="/d/{row.id}/answer"') :]
+    form = form[: form.index("</form>")]
+    assert form.count('type="radio" name="letter"') == 2
+    assert form.count(" required>") == 2 and " checked" not in form
+    assert form.count("<button") == 1
+    assert '<button type="submit" class="send">Send</button>' in form
+    assert "Nothing is sent until you press Send." in form
+    assert f'data-draft="jeremy:{row.id}"' in form
+
+
 def test_an_answered_decision_still_offers_every_button(db):
     """He can change his mind -- re-answering is allowed, so the form must not
     disappear or drop a button just because a decision already has an answer."""
@@ -402,7 +418,10 @@ def test_an_answered_decision_still_offers_every_button(db):
     assert '<span class="sa">(a) yes</span>' in page
     # The mark that says WHICH one is his, distinct from the recommendation:
     # the chosen button is solid and tagged, and no other button is.
-    assert 'value="a" class="chosen"' in page
+    assert (
+        '<label class="opt chosen"><input type="radio" name="letter" value="a"'
+        " required checked>" in page
+    )
     assert "&check; your answer" in page
     assert page.count("&check; your answer") == 1
     assert "go ahead" in page
@@ -586,11 +605,13 @@ def test_the_chosen_option_outranks_the_recommended_one(db):
     page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
 
     # The answered decision: (b) is his, and it is the solid one.
-    assert 'value="b" class="chosen"' in page
+    assert (
+        '<label class="opt chosen"><input type="radio" name="letter" value="b"' in page
+    )
     # The still-open decision keeps its recommendation as a hint, NOT as a
     # selection -- it must never carry the chosen class or the chosen tag.
-    assert 'value="a" class="rec"' in page
-    assert 'class="rec chosen"' not in page
+    assert '<label class="opt rec"><input type="radio" name="letter" value="a"' in page
+    assert 'class="opt rec chosen"' not in page
     assert page.count("&check; your answer") == 1
 
 
@@ -833,7 +854,10 @@ def test_the_whole_answer_path_still_works_with_gallery_js_never_fetched(db):
     assert response.status_code == 303
 
     second = client.get(f"/a/{published.id}").text
-    assert 'value="a" class="chosen"' in second
+    assert (
+        '<label class="opt chosen"><input type="radio" name="letter" value="a"'
+        in second
+    )
     assert "go ahead" in second
 
 
@@ -1026,11 +1050,11 @@ def test_a_settled_card_says_on_itself_that_it_can_be_changed(db):
 
     body = page[page.index('<div class="settled-body">') :]
     card = body[: body.index("</details>")]
-    assert "Tap a different letter to change this" in card, (
+    assert "mark a different option and press Send" in card, (
         "the affordance belongs inside the opened card, not only under the list"
     )
-    assert card.index("Tap a different letter") < card.index("<button"), (
-        "and above the buttons it describes"
+    assert card.index("mark a different option") < card.index("<form"), (
+        "and above the options it describes"
     )
     # The section-level line stays: it is what tells him before he opens
     # anything that none of this is final.
