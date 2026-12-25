@@ -483,6 +483,10 @@ def test_an_answer_that_did_not_count_is_back_in_the_form(world, paper):
     assert "with an answer that did not count" in text
     lost = "The agent did not get this."
     assert text.count(lost) == 1, "said of the words that were lost, and of no others"
+    # Sent again and taken: the words stand once, and nothing says that they were lost.
+    again = {"text": "why <i>", "at": "", "answer": "b"}
+    _, text = card(remarks=(*said, again), pending_answer="b", pending_at="")
+    assert text.count("why &lt;i&gt;") == 1 and lost not in text
     # The hub tells how it really stands: answered by somebody else, or withdrawn.
     _, text = card(remarks=tuple(said), state="answered", answer="a", answered_by="Ada")
     assert "Ada answered in" in text and "This answer did not count." not in text

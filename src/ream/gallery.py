@@ -6712,12 +6712,27 @@ def _hub_cards(copies: list, page_id: str, now: datetime, person: str) -> list:
     return out
 
 
+def _hub_remarks(copy) -> list:
+    """What to show of the reader's remarks: words sent again after a refusal, and taken then,
+    stand once, as the ones the agent got."""
+    kept = [r for r in copy.remarks if r["text"].strip()]
+    return [
+        r
+        for i, r in enumerate(kept)
+        if r.get("counted") is not False
+        or not any(
+            s["text"].strip() == r["text"].strip()
+            and (s.get("counted") is not False or j > i)
+            for j, s in enumerate(kept)
+            if j != i
+        )
+    ]
+
+
 def _hub_remark(r: dict) -> str:
     """One remark the reader wrote under a hub question. Words sent with an answer that did not
     count never reached the agent (the hub refuses the whole event), so they say it, with the
     way out: a comment on the page (`/comments.js` opens the box with the words in it)."""
-    if not r["text"].strip():
-        return ""
     lost = r.get("counted") is False
     return (
         '<li class="cmt human"><span class="cwho">You</span>'
@@ -6739,7 +6754,9 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
     the question was withdrawn."""
     said = f'<p class="qsent">{_hub_said(c, copies, now)}</p>'
     if c.state == "withdrawn":
-        lost = "".join(_hub_remark(r) for r in c.remarks if r.get("counted") is False)
+        lost = "".join(
+            _hub_remark(r) for r in _hub_remarks(c) if r.get("counted") is False
+        )
         return "ask off", said + (
             f'<div class="nthread"><ul class="bubbles">{lost}</ul></div>'
             if lost
@@ -6747,7 +6764,7 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         )
     to = f'<input type="hidden" name="page" value="{escape(page_id)}">'
     back = hubpage.not_counted(c)
-    talk = "".join(_hub_remark(r) for r in c.remarks if r is not back)
+    talk = "".join(_hub_remark(r) for r in _hub_remarks(c) if r is not back)
     if talk:
         talk = f'<div class="nthread"><ul class="bubbles">{talk}</ul></div>'
     if not _hub_waits(c):
