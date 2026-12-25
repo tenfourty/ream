@@ -344,6 +344,7 @@ main{display:block}
   color:var(--ink);font-weight:400}
 .opt .tag{font:.68rem/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
   opacity:.8;margin-left:var(--space-45);white-space:nowrap}
+.opt.chosen .tag{color:inherit;opacity:1}
 .ask [name=note]{font:inherit;font-size:.9rem;flex:1 1 11rem;min-width:8rem;
   padding:.42rem var(--space-6);border:1px solid var(--line);border-radius:.45rem;
   background:var(--paper);color:var(--ink)}
