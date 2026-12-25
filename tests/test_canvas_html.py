@@ -19,11 +19,12 @@ from ream import rendercore, renderwire, thumbs
 # paint the div is drawn into the canvas, then a half-opaque red rectangle over its
 # right half: green stays (0, 255, 0) on the left, and the right is the blend of
 # the two, about (128, 128, 0). A canvas that did not draw is the white page.
+# The div carries `drawable`: Chrome 159 refuses to draw a child without it.
 PAGE = """<!doctype html>
 <body style="margin:0;background:#fff">
 <canvas id="c" width="200" height="100" layoutsubtree content="drawable"
   style="display:block;width:200px;height:100px">
-  <div id="d" style="width:200px;height:100px;background:#00ff00;font:12px sans-serif">hello</div>
+  <div id="d" drawable style="width:200px;height:100px;background:#00ff00;font:12px sans-serif">hello</div>
 </canvas>
 <script>
 const c = document.getElementById("c"), d = document.getElementById("d");

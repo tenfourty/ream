@@ -22,7 +22,9 @@ whole route; the rest of this file is reference, so search it for the file you a
    (`uv run pytest -q tests/test_x.py`); on your own machine the whole suite is fine too, and CI runs it in any
    case. Only the homelab's management node (the machine that runs homelab's timers and many offices' sessions)
    is off limits beyond one named file. **If the machine holds a real Ream key,** run the tests away from it: an
-   empty `HOME`, no `REAM_*` or `ARTIFACTS_*` variable set, and no network but loopback.
+   empty `HOME`, no `REAM_*` or `ARTIFACTS_*` variable set, and no network but loopback. In a network
+   namespace of its own, add a `dummy` interface with an address and a default route beside loopback: the browser
+   sends no WebRTC without one, and six tests that must see it leave fail.
 4. **Push a branch named `ci/<topic>`.** Only `main` and `ci/**` start CI. **Merging publishes:** `main` and the
    tags are copied to public GitHub, history included. So no secret, no private detail and no unreleased
    security fix ("An embargoed security fix" in the table) ever goes into a branch.
