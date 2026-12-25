@@ -245,7 +245,7 @@ def test_an_answered_question_has_a_box_for_a_remark(client, db, page):
     )
     assert got.headers["location"] == f"/a/{page.id}#note-{ask.id}"
     html = client.get(f"/a/{page.id}").text
-    assert html.count("b after all") == 1 and html.count('class="nreply"') == 1
+    assert html.count(">b after all<") == 1 and html.count('class="nreply"') == 1
 
 
 def _remark_only(client, decision_id, **data):
