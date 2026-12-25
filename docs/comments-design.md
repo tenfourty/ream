@@ -250,6 +250,8 @@ the owner.
 
 ## As built: Open and Resolved tabs, and reopening (5 Nov 2026)
 
+> Replaced on 25 Dec 2026 by one list in groups with a search (`docs/decisions.md`). Reopening is as described here.
+
 The comments panel opens on an **Open** tab and has a **Resolved** tab beside it,
 each with its count; the old "Settled" fold is gone. Both lists are always in the
 page's markup, so a resolved thread is one tap away and never hidden. With scripts

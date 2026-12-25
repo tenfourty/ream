@@ -267,7 +267,7 @@ def test_on_a_wide_window_the_panel_docks_in_place_and_is_remembered(
         ctx.close()
 
 
-def test_on_a_phone_a_sheet_and_with_scripts_off_still_docked(
+def test_on_a_phone_the_whole_window_and_with_scripts_off_still_docked(
     browser, served, tmp_path
 ):
     origin, ident = served
@@ -280,7 +280,7 @@ def test_on_a_phone_a_sheet_and_with_scripts_off_still_docked(
         assert sheet["open"] and sheet["shown"]
         assert sheet["panelWidth"] == 390 and sheet["panelLeft"] == 0
         assert sheet["panelBottom"] == sheet["innerHeight"]
-        assert abs(sheet["panelHeight"] - 0.7 * sheet["innerHeight"]) <= 1
+        assert sheet["panelHeight"] == sheet["innerHeight"] - 48, "under the bar"
         assert sheet["frameWidth"] == before["frameWidth"], (
             "a phone's page must not narrow"
         )
@@ -692,6 +692,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         pg.keyboard.press("Escape")
         pg.locator(".cbtn").click()
         li = pg.locator(f"#thread-{first.id}")
+        li.locator(".crow").click()
         li.locator("form.cresolve button").press("Enter")
         pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=8000)
         pg.wait_for_function(
@@ -701,7 +702,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
             timeout=8000,
         )
         assert _resolved(db, ident, first.id) and not _resolved(db, ident, second.id)
-        pg.locator("#ctab-resolved").click()
+        pg.locator("#cpane-resolved > summary").click()
         li.locator("form.creopen button").click()
         pg.wait_for_function(
             "id => !!document.querySelector('.cpane-open #thread-' + id)",
@@ -715,14 +716,22 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         ctx.close()
 
 
-def test_on_a_phone_the_comments_sheet_does_not_cover_undo(browser, served, db):
-    """The sheet lies over the bottom of the page, where the toast stood: Undo was drawn
-    under it and could not be pressed. A real tap has to reach it."""
+def test_on_a_phone_the_list_does_not_cover_undo(browser, served, db):
+    """The list lies over the bottom of the page, where the toast stood: Undo was drawn
+    under it and could not be pressed. A real tap has to reach it. A comment on the whole
+    page has no place to show, so its row opens in the list."""
     origin, ident = served
-    root = _mark(db, ident, 3, "FIRSTNOTE shorten this")
+    root = comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="human",
+        author="jeremy",
+        body="FIRSTNOTE shorten this",
+    )
     ctx, pg, errors = _open_page(browser, origin, ident, 390)
     try:
         pg.locator(".cbtn").click()
+        pg.locator(f"#thread-{root.id} .crow").click()
         pg.locator(f"#thread-{root.id} form.cresolve button").click()
         undo = pg.locator(".ctoast button", has_text="Undo")
         undo.click(timeout=8000)
@@ -1178,17 +1187,18 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
         )
         pg.wait_for_selector(f"#thread-{root.id}", timeout=10000)
         assert "AGENT-ONE" in pg.inner_text(f"#thread-{root.id}")
-        assert pg.inner_text(".cbtn .cn") == "1"
+        assert pg.inner_text(".cbtn .cn") == "1 for you"
         _marks_painted(frame, 1)
 
         # He starts typing a reply; then a second thread arrives from the agent.
+        pg.click(f"#thread-{root.id} .crow")
         pg.click(f"#thread-{root.id} [name=body]")
         pg.keyboard.type("half a rep")
         second = _agent_mark(
             db, ident, "AGENT-TWO", "Paragraph 9: a sentence that wraps", 10
         )
         pg.wait_for_selector(f"#thread-{second.id}", timeout=10000)
-        assert pg.inner_text(".cbtn .cn") == "2"
+        assert pg.inner_text(".cbtn .cn") == "2 for you"
         _marks_painted(frame, 2)
         assert pg.input_value(f"#thread-{root.id} [name=body]") == "half a rep"
 
@@ -1229,14 +1239,14 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
             arg=f"thread-{root.id}",
             timeout=10000,
         )
-        assert pg.inner_text(".cbtn .cn") == "1"
+        assert pg.inner_text(".cbtn .cn") == "1 for you"
         assert pg.locator(f"#cpane-resolved #thread-{root.id}").count() == 1
         _marks_painted(frame, 1)
 
         # And reopening brings both back.
         comments.reopen(db, root.id, agent="seat")
         pg.wait_for_selector(f"#cpane-open #thread-{root.id}", timeout=10000)
-        assert pg.inner_text(".cbtn .cn") == "2"
+        assert pg.inner_text(".cbtn .cn") == "2 for you"
         _marks_painted(frame, 2)
 
         assert pg.evaluate("window.__same_document") is True, "the page reloaded"

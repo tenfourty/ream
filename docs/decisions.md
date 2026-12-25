@@ -2433,6 +2433,21 @@ review, whose line was dashed until now, has a dotted one, like the underline of
 The remark under a question is now the same growing box as every other. Enter is a new line in it
 and Ctrl+Enter sends.
 
+## One list of comments, with a search, in place of the Open and Resolved tabs (25 Dec 2026)
+
+**Chosen:** the comments panel is one list in three groups: what waits for the person ("For you"), what is with the agent,
+and what is resolved, folded with its count. A row says what the comment is about and the last thing said; it opens in place
+to the thread and takes the page to the words. The search looks through all three, unsent comments included. The page's
+questions have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
+ones only when nothing does.
+
+**Before and after:** where the page now says something else at the spot, the thread shows the words that went and the ones
+that came. Ream works this out from the pin; the agent does not declare it, and nothing says the change answers the comment.
+
+**Dropped:** the box "Outdated pins" on top. Those comments stay in their group with the quote struck through, so each is
+listed once. **Kept:** "This page / All pages", now at the foot. On a phone the list fills the window, and a row closes it
+and opens the comment at its place.
+
 ## Comment mode and "How to comment" are gone (25 Dec 2026)
 
 **Chosen:** the Comment control opens and closes the panel. Selecting words, pressing the line at a part's edge, or a tap on

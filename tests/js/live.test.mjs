@@ -29,9 +29,8 @@ function build({ hidden = false, search = "", version = "3", comments = true } =
     removeChild(c) { body.children = body.children.filter((x) => x !== c); c.parentNode = null; } };
   const reloads = { n: 0 };
   const P = el("aside", "cpanel"); P.id = "comments";
-  const head = el("div", "chead"), form = el("form", "cnew"); form.id = "cwhole";
+  const head = el("div", "chead"), form = el("div", "cfoot"); form.id = "cwhole";
   P.children.push(head, form); head.parentNode = form.parentNode = P;
-  P.attrs["data-ctab"] = "open";
   const mk = el("script"); mk.id = "artifact-marks";
   const sheet = el("div"); sheet.attrs["data-csig"] = "s1"; sheet.attrs["data-version"] = version;
   const doc = {
@@ -87,7 +86,7 @@ function build({ hidden = false, search = "", version = "3", comments = true } =
   await g.answer({ n: 3, sig: "s2", panel: "<aside>NEW</aside>", open: 2, marks: [{ id: "m1" }] });
   ok(g.P.children.some((c) => c.className === "cpane" && c.textContent.indexOf("NEW") >= 0), "the new lists are in the panel");
   ok(g.P.children.indexOf(g.P.children.find((c) => c.id === "cwhole")) === g.P.children.length - 1,
-     "the new-comment form is kept, still last");
+     "the foot with the new-comment form is kept, still last");
   ok(g.events.length === 1 && g.events[0].type === "ream-marks" && g.events[0].detail[0].id === "m1",
      "the marks are handed on for the frame");
   ok(g.mk.textContent === JSON.stringify([{ id: "m1" }]), "the marks block holds the new marks");

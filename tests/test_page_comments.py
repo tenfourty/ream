@@ -167,38 +167,52 @@ def test_the_bar_carries_a_comments_control_with_a_count(client, db, page):
         db, artifact_id=page.id, author_kind="agent", author="seat", body="hello"
     )
     with_one = client.get(f"/a/{page.id}").text
-    assert '<span class="cn">1</span>' in with_one
+    assert '<span class="cn you">1 for you</span>' in with_one, "the agent wrote last"
 
 
-def test_the_panel_has_open_and_resolved_tabs_with_counts(client, db, page):
-    """Resolved is one tap away, never hidden: the tab names how many are in it,
-    exactly as the old fold did, and the threads are in the page either way."""
-    root = comments.add(
-        db, artifact_id=page.id, author_kind="human", author="jeremy", body="old thing"
-    )
-    comments.add(
-        db, artifact_id=page.id, author_kind="human", author="jeremy", body="live one"
-    )
-    comments.resolve(db, root.id, by="jeremy", agent=None)
+def _group(body: str, cls: str) -> str:
+    """The markup of one group of the list, up to the next one."""
+    start = body.index(cls)
+    ends = [body.find(c, start + 1) for c in ('class="cg ', 'id="cpane-resolved"')]
+    return body[start : min(e for e in [*ends, len(body)] if e > start)]
+
+
+def test_the_panel_is_one_list_in_groups_with_resolved_folded(client, db, page):
+    """What waits for the person first, then what is with the agent, then the resolved
+    ones, folded and counted, never hidden: all of them are in the page."""
+
+    def say(body, *replies):
+        root = comments.add(
+            db, artifact_id=page.id, author_kind="human", author="jeremy", body=body
+        )
+        for kind, words in replies:
+            comments.add(
+                db,
+                artifact_id=page.id,
+                author_kind=kind,
+                author="seat" if kind == "agent" else "jeremy",
+                body=words,
+                thread_root=root.id,
+            )
+        return root
+
+    old = say("old thing")
+    say("only mine")
+    say("asked", ("agent", "which one?"))
+    say("answered back", ("agent", "which one?"), ("human", "the second"))
+    comments.resolve(db, old.id, by="jeremy", agent=None)
     body = client.get(f"/a/{page.id}").text
-    assert 'role="tablist"' in body
-    open_tab = re.search(
-        r'<button[^>]*id="ctab-open"[^>]*>(.*?)</button>', body, re.DOTALL
-    )
-    done_tab = re.search(
-        r'<button[^>]*id="ctab-resolved"[^>]*>(.*?)</button>', body, re.DOTALL
-    )
-    assert open_tab and ">1<" in open_tab.group(1) and "Open" in open_tab.group(1)
-    assert done_tab and ">1<" in done_tab.group(1) and "Resolved" in done_tab.group(1)
-    assert 'aria-selected="true"' in open_tab.group(0)
-    assert 'aria-selected="false"' in done_tab.group(0)
-    assert "old thing" in body, "a resolved conversation was thrown away"
-    assert "settled-cmts" not in body, "the fold is gone"
-    resolved_pane = body[body.index('id="cpane-resolved"') :]
-    assert "old thing" in resolved_pane and "live one" not in resolved_pane
-    open_pane = body[body.index('id="cpane-open"') : body.index('id="cpane-resolved"')]
-    assert "live one" in open_pane and "old thing" not in open_pane
-    assert '<span class="cn">1</span>' in body, "the bar counts only the open ones"
+    you, sent = _group(body, "cg-you"), _group(body, "cg-sent")
+    done = _group(body, 'id="cpane-resolved"')
+    assert "asked" in you and "only mine" not in you and "answered back" not in you
+    assert "only mine" in sent and "answered back" in sent and "asked" not in sent
+    assert "old thing" in done and "only mine" not in done
+    assert body.index("cg-you") < body.index("cg-sent") < body.index("cpane-resolved")
+    assert '<details class="cpane cpane-resolved cg" id="cpane-resolved">' in body
+    assert 'Resolved<span class="tn">1</span>' in body
+    # The row says the last thing said; the bar says how many wait for him.
+    assert '<span class="clast">the second</span>' in sent
+    assert '<span class="cn you">1 for you</span>' in body
 
 
 def test_a_resolved_thread_has_a_reopen_button_and_an_open_one_does_not(
@@ -217,10 +231,14 @@ def test_a_resolved_thread_has_a_reopen_button_and_an_open_one_does_not(
     assert f"/c/{live.id}/resolve" in body and f"/c/{done.id}/resolve" not in body
 
 
-def test_an_empty_tab_says_so(client, db, page):
+def test_an_empty_group_is_hidden(client, db, page):
+    comments.add(
+        db, artifact_id=page.id, author_kind="human", author="jeremy", body="one"
+    )
     body = client.get(f"/a/{page.id}").text
-    assert "Nothing yet" in body
-    assert "Nothing resolved yet" in body
+    assert '<section class="cg cg-you" hidden>' in body
+    assert '<section class="cg cg-sent">' in body
+    assert 'id="cpane-resolved" hidden>' in body
 
 
 def test_agent_text_is_escaped_into_his_signed_in_origin(client, db, page):
@@ -322,7 +340,7 @@ def test_scripts_off_still_shows_the_panel_docked_and_unblurred():
     from ream import gallery
 
     css = gallery._CSS
-    target = [r for r in _rules(css, ".cpanel:target") if "display:block" in r]
+    target = [r for r in _rules(css, ".cpanel:target") if "display:flex" in r]
     assert target, "with scripts off, #comments must still open the panel"
     for rule in _rules(css, "cpanel"):
         assert "backdrop-filter" not in rule and "blur" not in rule, rule
@@ -333,7 +351,7 @@ def test_scripts_off_still_shows_the_panel_docked_and_unblurred():
     )
 
 
-def test_an_open_panel_narrows_the_page_and_is_a_sheet_on_a_phone():
+def test_an_open_panel_narrows_the_page_and_covers_it_on_a_phone():
     from ream import gallery
 
     css = gallery._CSS
@@ -345,8 +363,8 @@ def test_an_open_panel_narrows_the_page_and_is_a_sheet_on_a_phone():
     assert "top:48px" in docked and "right:0" in docked and "bottom:0" in docked
     phone = css[css.index("/* THE PANEL ON A PHONE") :]
     phone = phone[: phone.index("/* END THE PANEL ON A PHONE")]
-    assert "@media (max-width:34rem)" in phone and "height:70vh" in phone
-    assert "margin-right:0" in phone, "on a phone the sheet slides over the page"
+    assert "@media (max-width:40rem)" in phone and "left:0" in phone
+    assert "margin-right:0" in phone, "on a phone the list slides over the page"
 
 
 def test_the_script_never_navigates_to_open_the_panel():
@@ -377,11 +395,11 @@ def test_the_drawer_offers_both_scopes_and_says_which_one_is_on(client, db, page
     assert f'href="/a/{page.id}#comments">This page' in body
     assert f'href="/a/{page.id}?comments=all#comments">All pages' in body
     # The one you are looking at is marked, the same way a wall tab is.
-    drawer = body[body.index('id="comments"') :][:900]
+    drawer = body[body.index('class="tabs cscope"') :][:900]
     assert '<a class="tab on" href="/a/' in drawer
 
     everywhere = client.get(f"/a/{page.id}?comments=all").text
-    drawer = everywhere[everywhere.index('id="comments"') :][:900]
+    drawer = everywhere[everywhere.index('class="tabs cscope"') :][:900]
     assert f'class="tab on" href="/a/{page.id}?comments=all#comments"' in drawer
 
 
@@ -461,7 +479,7 @@ def test_an_archived_pages_conversations_are_here_and_flagged(client, db, page, 
     assert 'class="carch"' in everywhere
 
 
-def test_resolved_conversations_are_under_the_resolved_tab_in_the_all_pages_view(
+def test_resolved_conversations_are_under_resolved_in_the_all_pages_view(
     client, db, page, other
 ):
     root = comments.add(
@@ -476,7 +494,7 @@ def test_resolved_conversations_are_under_the_resolved_tab_in_the_all_pages_view
     everywhere = client.get(f"/a/{page.id}?comments=all").text
 
     assert "settled elsewhere" in everywhere
-    assert 'id="ctab-resolved"' in everywhere
+    assert "settled elsewhere" in _group(everywhere, "cpane-resolved")
     assert f"/c/{root.id}/reopen" in everywhere
     assert "settled-cmts" not in everywhere
 
@@ -510,7 +528,7 @@ def test_the_page_you_are_looking_at_is_not_shown_twice_over(client, db, page):
 
     everywhere = client.get(f"/a/{page.id}?comments=all").text
 
-    assert everywhere.count("the one and only reply") == 1
+    assert everywhere.count("<p>the one and only reply</p>") == 1
 
 
 def test_a_page_with_something_open_comes_before_one_that_is_all_settled(

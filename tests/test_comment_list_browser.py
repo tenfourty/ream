@@ -1,0 +1,249 @@
+"""The one list of comments, in a REAL browser.
+
+One list in place of the Open and Resolved tabs: what waits for the person, what is with the
+agent, and what is resolved. These hold what markup cannot show: a row opens in place and
+takes the page to its words, the search looks everywhere, the page's questions have rows
+too, and all of it stays right while the page is open.
+
+Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
+"""
+
+import pytest
+from test_panel_browser import (  # noqa: F401  (fixtures)
+    _forward,
+    _mark,
+    _open_page,
+    browser,
+    served,
+)
+
+from ream import comments, decisions, thumbs
+
+pytestmark = [
+    pytest.mark.skipif(
+        not thumbs.available(),
+        reason="no headless browser: set REAM_BROWSER to a chrome binary, or put "
+        "chromium on PATH; these browser tests do NOT run without one",
+    ),
+    pytest.mark.slow(
+        reason="a real browser against a live server: seconds, not milliseconds"
+    ),
+]
+
+
+def _say(db, ident, body, *replies, at=None):
+    """A thread of the person's, with the agent's replies under it."""
+    root = (
+        _mark(db, ident, at, body)
+        if at
+        else comments.add(
+            db, artifact_id=ident, author_kind="human", author="jeremy", body=body
+        )
+    )
+    for words in replies:
+        comments.add(
+            db,
+            artifact_id=ident,
+            author_kind="agent",
+            author="seat",
+            body=words,
+            agent="seat",
+            thread_root=root.id,
+        )
+    return root
+
+
+def _ask(db, ident, question):
+    return decisions.ask(
+        db,
+        agent="seat",
+        artifact_id=ident,
+        question=question,
+        options=[
+            {"letter": "a", "label": "In the house"},
+            {"letter": "b", "label": "Split in two"},
+        ],
+    )
+
+
+def _rows(pg, group):
+    return [
+        t.strip()
+        for t in pg.locator(
+            f"#comments .{group} .threads > li:visible"
+        ).all_inner_texts()
+    ]
+
+
+def _panel(pg):
+    pg.locator(".cbtn").click()
+    pg.locator("#cfind").wait_for(state="visible", timeout=5000)
+
+
+def test_the_list_has_what_waits_for_him_first_and_a_row_opens_in_place(
+    browser, served, db
+):
+    origin, ident = served
+    far = _say(db, ident, "Why so much?", "Because.", at=30)
+    mine = _say(db, ident, "Thanks for this")
+    done = _say(db, ident, "Old matter")
+    comments.resolve(db, done.id, by="jeremy", agent=None)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        assert pg.inner_text(".cbtn .cn") == "1 for you"
+        _panel(pg)
+        (you,), (sent,) = _rows(pg, "cg-you"), _rows(pg, "cg-sent")
+        assert "Paragraph 30" in you and "Because." in you
+        assert "Thanks for this" in sent
+        assert not pg.locator(f"#thread-{done.id}").is_visible()
+
+        before = pg.evaluate("scrollY")
+        li = pg.locator(f"#thread-{far.id}")
+        assert not li.locator("form.creply").is_visible()
+        li.locator(".crow").click()
+        assert li.locator(".cstate").inner_text() == "The agent answered"
+        # Every open thread has its own reply box, picture button and note, and Resolve.
+        for part in ("[name=body]", ".cattach", "form.cresolve button"):
+            assert li.locator(part).first.is_visible(), part
+        pg.wait_for_function("b => Math.abs(scrollY - b) > 400", arg=before)
+        # One open at a time, and pressing the row again shuts it where it is.
+        pg.locator(f"#thread-{mine.id} .crow").click()
+        assert not li.locator("[name=body]").is_visible()
+        pg.locator(f"#thread-{mine.id} .crow").click()
+        assert not pg.locator(f"#thread-{mine.id} [name=body]").is_visible()
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_the_search_looks_in_everything_and_escape_empties_it_first(
+    browser, served, db
+):
+    origin, ident = served
+    _say(db, ident, "About the backup", "It runs at night")
+    _say(db, ident, "Something else")
+    done = _say(db, ident, "The backup of last year")
+    comments.resolve(db, done.id, by="jeremy", agent=None)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        find = pg.locator("#cfind")
+        find.fill("BACKUP")
+        assert len(_rows(pg, "cg-you")) == 1
+        assert _rows(pg, "cg-sent") == []
+        assert not pg.locator(".cg-sent").is_visible(), "an empty group has no heading"
+        assert len(_rows(pg, "cpane-resolved")) == 1, "resolved ones are found too"
+        find.fill("at night")
+        assert len(_rows(pg, "cg-you")) == 1 and not _rows(pg, "cpane-resolved")
+        find.fill("zebra")
+        assert (
+            pg.inner_text("#comments .cnone")
+            == "No comment has \u201czebra\u201d in it."
+        )
+        find.press("Escape")
+        assert find.input_value() == "" and find.is_visible()
+        assert len(_rows(pg, "cg-sent")) == 1
+        assert _rows(pg, "cpane-resolved") == [], "the fold is shut again"
+        find.press("Escape")
+        assert not find.is_visible(), "the second one closes the list"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_question_has_a_row_that_leads_to_its_card(browser, served, db):
+    origin, ident = served
+    row = _ask(db, ident, "Where should the key live?")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        assert pg.inner_text(".cbtn .cn") == "1 for you"
+        _panel(pg)
+        ask = pg.locator(f'#comments li[data-ask="{row.id}"]')
+        assert "Where should the key live?" in ask.inner_text()
+        assert "Answer it on the page." in ask.inner_text()
+        ask.locator("button").click()
+        card = pg.locator(f'form.choose[action="/d/{row.id}/answer"]')
+        pg.wait_for_function(
+            "() => document.activeElement && document.activeElement.type === 'radio'"
+        )
+        card.locator("label.opt").nth(1).click()
+        ask.get_by_text("(b) is not sent yet.").wait_for(timeout=5000)
+        with pg.expect_navigation():
+            card.get_by_role("button", name="Send").click()
+        assert pg.locator(".cbtn .cn").count() == 0
+        # Answered: it stands in the list below the page, no longer here.
+        assert ask.count() == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_half_typed_reply_shows_on_its_row_and_an_answer_moves_it_up(
+    browser, served, db
+):
+    """The agent's reply arrives while the page is open: the thread moves under "For you",
+    stays open, and what was being typed is still there."""
+    origin, ident = served
+    root = _say(db, ident, "Say more here")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        li.locator("[name=body]").fill("half a rep")
+        comments.add(
+            db,
+            artifact_id=ident,
+            author_kind="agent",
+            author="seat",
+            body="MORE SAID",
+            agent="seat",
+            thread_root=root.id,
+        )
+        pg.locator(f".cg-you #thread-{root.id}").wait_for(timeout=10000)
+        assert li.locator("[name=body]").input_value() == "half a rep"
+        assert li.locator("[name=body]").is_visible(), "it is still open"
+        assert pg.inner_text(".cbtn .cn") == "1 for you"
+        li.locator(".crow").click()
+        assert li.locator(".clast").inner_text() == "Not sent yet: half a rep"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_a_row_shows_the_comment_at_its_place(browser, served, db):
+    origin, ident = served
+    far = _say(db, ident, "Why so much?", "Because.", at=30)
+    whole = _say(db, ident, "Good page")
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        _panel(pg)
+        # The whole page has no place to go to: that one opens in the list.
+        pg.locator(f"#thread-{whole.id} .crow").click()
+        assert pg.locator(f"#thread-{whole.id} [name=body]").is_visible()
+        pg.locator(f"#thread-{far.id} .crow").click()
+        card = pg.locator(".hovercard")
+        card.wait_for(state="visible", timeout=8000)
+        assert "Because." in card.inner_text()
+        assert not pg.locator("#cfind").is_visible(), "the list closed"
+        assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_with_scripts_off_the_list_still_opens_and_its_rows_too(browser, served, db):
+    origin, ident = served
+    root = _say(db, ident, "Say more here")
+    ctx, pg, _errors = _open_page(
+        browser, origin, ident, 1280, js=False, hash_="#comments"
+    )
+    try:
+        assert not pg.locator("#cfind").is_visible(), "a search that cannot search"
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        assert li.locator("form.creply [name=body]").is_visible()
+        assert pg.locator("#cwhole [name=body]").is_visible()
+        assert pg.locator("#comments .cscope a", has_text="All pages").is_visible()
+    finally:
+        ctx.close()

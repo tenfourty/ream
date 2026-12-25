@@ -91,17 +91,16 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const panel = el("aside"); panel.id = "comments";
   const close = el("a"); close.className = "cclose"; close.textContent = "\u00d7";
   panel.appendChild(close);
-  panel.querySelector = (q) => (q === ".cclose" ? panel.children.find((c) => c.className === "cclose") || null : null);
+  // The groups of the list: a new thread is filed into "With the agent" (`extra.sent`, or the one list here).
+  panel.querySelector = (q) => (q === ".cclose" ? panel.children.find((c) => c.className === "cclose") || null
+    : q === ".cg-sent" ? { querySelector: (x) => (x === "ul.threads" ? extra.sent || tlist : null) } : null);
   const tlist = el("ul"); tlist.className = "threads"; threads.forEach((t) => tlist.appendChild(t)); panel.appendChild(tlist);
-  const tabBtns = ["open", "resolved"].map((n) => { const b = el("button"); b.className = "ctab"; b.attrs["data-ctab"] = n;
-    b.attrs["aria-selected"] = n === "open" ? "true" : "false"; return b; });
-  panel.setAttribute("data-ctab", "open");
   if (commentsDefault) panel.setAttribute("data-comments-default", commentsDefault);
   // The real list sits in a `.cpane-open` pane; insertBefore is the real one's (the stub above only prepends).
   tlist.insertBefore = (c, ref) => { const i = tlist.children.indexOf(c); if (i >= 0) tlist.children.splice(i, 1);
     const j = ref ? tlist.children.indexOf(ref) : -1; if (j >= 0) tlist.children.splice(j, 0, c); else tlist.children.push(c); c.parentNode = tlist; };
   panel.querySelectorAll = (q) => (q === "li.thread" || q === ".cpane-open li.thread" ? tlist.children.slice()
-    : q === ".cpane-open ul.threads" ? [tlist] : q === ".ctab" ? tabBtns : []);
+    : q === ".cpane-open ul.threads" ? [tlist] : []);
   const cbtn = el("a"); cbtn.className = "cbtn";
   const byId = { "artifact-frame": iframe, "artifact-marks": marksEl, "marks-unplaced": unplacedEl, comments: noPanel ? null : panel };
   const pagebtn = el("a"); pagebtn.className = "pagecbtn";
@@ -109,7 +108,7 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const sw = el("input"); sw.id = "coffer"; sw.checked = true; byId.coffer = sw;
   const docOn = {}, extra = { ".cbtn": cbtn }, dispatched = [];
   const doc = { getElementById: (id) => byId[id] || null,
-                createElement: (t) => { const n = el(t); if (t === "template") Object.defineProperty(n, "innerHTML", { set(h) { n.content = { firstElementChild: TPLS.get(h) || { html: h, getAttribute: () => null } }; } }); return n; },
+                createElement: (t) => { const n = el(t); if (t === "template") Object.defineProperty(n, "innerHTML", { set(h) { n.content = { firstElementChild: TPLS.get(h) || { html: h, getAttribute: () => null, classList: classes(), querySelector: () => null } }; } }); return n; },
                 dispatchEvent: (ev) => { dispatched.push(ev); (docOn[ev.type] || []).forEach((fn) => fn(ev)); return true; },
                 body: docBody,
                 addEventListener: (t, f) => ((docOn[t] ||= []).push(f)),
@@ -154,7 +153,7 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const card = () => docBody.children.filter((c) => c.className === "hovercard");
   const scroll = () => (listeners.scroll || []).concat(capture.scroll || []).forEach((fn) => fn({}));
   return { scrolls, bar, buttons, wform, quick, field, iframe, session, form, body, location, send, click, framePosts, states, unplacedEl, reload, submit, extra, doc,
-           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, tabBtns, sw, setTouch, matchMedia, mqList };
+           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, sw, setTouch, matchMedia, mqList };
 }
 const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
               anchor: { kind: "range", path: "body>p:nth-of-type(1)", start: 4, end: 12 },
@@ -273,7 +272,7 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
   const f = g.form; f.className = "cnew"; f.action = "/c/abc"; f.submitted = 0; f.submit = () => { f.submitted++; };
   const btn = { disabled: false }; f.querySelectorAll = () => [btn];
   const list = el("ul"); list.appended = []; list.appendChild = (c) => list.appended.push(c);
-  g.extra["#comments .cpane-open > ul.threads"] = list;
+  g.extra.sent = list;
   g.body.value = "hello";
   g.send({ type: "artifact-state" });
   const before = g.framePosts.length;
@@ -285,7 +284,7 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
   ok(calls[0][0] === "/c/abc" && calls[0][1].method === "POST" && calls[0][1].headers.Accept === "application/json"
      && calls[0][1].credentials === "same-origin", "it posts JSON-accepting, same-origin, to the form's action");
   await tick(); await tick(); await tick();
-  ok(list.appended.length === 1 && list.appended[0].html === "<li>t</li>", "a new root thread is appended to the open threads");
+  ok(list.appended.length === 1 && list.appended[0].html === "<li>t</li>", "a new root thread is appended to the ones with the agent");
   ok(g.body.value === "" && btn.disabled === false, "the input clears and the form is usable again");
   ok(f.submitted === 0, "no native submit on success");
   const last = g.framePosts[g.framePosts.length - 1][0];
@@ -309,7 +308,7 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
     const f = g.form; f.className = "cnew"; f.action = "/c/abc"; f.submitted = 0; f.submit = () => { f.submitted++; };
     const btn = { disabled: false }; f.querySelectorAll = () => [btn];
     const list = el("ul"); list.appended = []; list.appendChild = (c) => list.appended.push(c);
-    g.extra["#comments .cpane-open > ul.threads"] = list;
+    g.extra.sent = list;
     const sayEl = { textContent: "" }, base = f.querySelector;
     f.querySelector = (q) => (q === ".cpics-say" ? sayEl : base(q));
     const choose = (files) => { const t = { files, value: "x", closest: (sel) => (sel.includes("input.cfile") ? t : sel.includes("form.cnew") ? f : null) };
@@ -379,14 +378,6 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
   g.submit(f); await tick(); await tick(); await tick();
   ok(reloads === 1, "a 201 with reload reloads the page");
   ok(f.submitted === 0, "and never submits the form again"); }
-// The count on the bar goes up when a new root comes back, not for a reply.
-{ const g = build({ fetchImpl: () => Promise.resolve(OKRESP([])) });
-  const f = g.form; f.className = "cnew"; f.action = "/c/abc";
-  f.querySelectorAll = () => [];
-  const cn = { textContent: "2" }; g.extra[".cbtn .cn"] = cn;
-  const list = el("ul"); g.extra["#comments .cpane-open > ul.threads"] = list;
-  g.submit(f); await tick(); await tick(); await tick();
-  ok(cn.textContent === "3", "a new root thread bumps the count on the bar"); }
 // The all-pages view has no new-comment form, and replies still post in place.
 { const g = build({ fetchImpl: () => Promise.resolve(OKRESP([])), noForm: true });
   const f = el("form"); f.className = "creply"; f.action = "/c/other"; f.submitted = 0; f.submit = () => { f.submitted++; };
@@ -470,37 +461,13 @@ const OKRESP = (marks) => ({ status: 201, json: async () => ({ html: "<li>t</li>
   g.send(SEL); g.tap(g.cbtn);
   ok(g.bar.hidden === true, "toggling the panel hides a selection bar whose position the reflow just made wrong"); }
 
-// OPEN / RESOLVED tabs: a press picks the list by `data-ctab` on the panel and
-// says so with aria-selected; the panel's open state and memory are untouched.
-{ const g = build();
-  const [open, done] = g.tabBtns;
-  let ev = g.tap(done);
-  ok(ev.prevented && g.panel.getAttribute("data-ctab") === "resolved", "the Resolved tab shows the resolved list");
-  ok(done.attrs["aria-selected"] === "true" && open.attrs["aria-selected"] === "false", "and is the selected tab");
-  ok(!g.isOpen() && g.store.size === 0, "without opening, closing or remembering the panel");
-  g.tap(open);
-  ok(g.panel.getAttribute("data-ctab") === "open" && open.attrs["aria-selected"] === "true", "the Open tab brings the open list back");
-  const bad = el("button"); bad.className = "ctab"; bad.attrs["data-ctab"] = "evil";
-  g.tap(bad);
-  ok(g.panel.getAttribute("data-ctab") === "open", "a tab name that is not one of the two is ignored"); }
-// A new comment lands in the open list, so the panel goes back to it.
-{ const g = build({ fetchImpl: () => Promise.resolve(OKRESP([])) });
-  const f = g.form; f.className = "cnew"; f.action = "/c/abc"; f.querySelectorAll = () => [];
-  const list = el("ul"); g.extra["#comments .cpane-open > ul.threads"] = list;
-  const cn = { textContent: "0" }, tn = { textContent: "2" };
-  g.extra["#ctab-open .tn"] = tn; g.extra[".cbtn .cn"] = cn;
-  g.tap(g.tabBtns[1]);
-  g.submit(f); await tick(); await tick(); await tick();
-  ok(g.panel.getAttribute("data-ctab") === "open", "posting a comment shows the Open tab");
-  ok(tn.textContent === "3", "and the Open tab's count goes up"); }
-// Pointing at a thread lights its spot whichever tab it is in.
+// Pointing at a thread lights its spot.
 { const g = build({ marks: JSON.stringify([{ id: "e1", kind: "comment", quote: "", anchor: { kind: "element", id: "plans" } }]),
                     threads: [threadLi("e1")] });
   g.send({ type: "artifact-marks-placed", placed: ["e1"], unplaced: [], rects: [{ id: "e1", top: 100, left: 10, width: 300, height: 50 }] });
-  g.tap(g.tabBtns[1]);
   g.panel.on.mouseover({ target: g.tlist.children[0] });
   const o = g.docBody.children.find((c) => c.className === "pinout");
-  ok(o && o.hidden === false, "a thread's spot still lights up with the Resolved tab showing"); }
+  ok(o && o.hidden === false, "pointing at a thread lights its spot"); }
 
 // HOVER CARDS. The page says only WHICH mark the pointer rests on and WHERE;
 // the card is the panel's own (already escaped) thread markup, cloned, drawn
@@ -693,11 +660,10 @@ const outlineOf = (g) => g.docBody.children.find((c) => c.className === "pinout"
 
 // THE COMMENT CONTROL: it opens the panel and closes it, and there is no mode to be in
 { const g = build();
-  g.panel.setAttribute("data-ctab", "resolved");
   g.send(SEL);
   const ev = g.tap(g.cbtn);
   ok(ev.prevented, "the link's jump is replaced by the script");
-  ok(g.isOpen() && g.panel.getAttribute("data-ctab") === "open" && g.cbtn.attrs["aria-expanded"] === "true", "the panel opens on the Open tab");
+  ok(g.isOpen() && g.cbtn.attrs["aria-expanded"] === "true", "the panel opens");
   ok(g.bar.hidden === true, "and the writing card goes");
   g.tap(g.cbtn);
   ok(!g.isOpen() && g.cbtn.attrs["aria-expanded"] === "false", "pressing it again closes the panel");

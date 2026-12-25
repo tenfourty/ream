@@ -17,6 +17,7 @@ a request reaches this app, so the one subject it ever admits is named outright 
 of read from something a request could forge.
 """
 
+import difflib
 import functools
 import gzip
 import hashlib
@@ -404,16 +405,16 @@ body.ctouch .ask [name=note],body.ctouch .nreply textarea{font-size:1rem}
   width:0;height:0;border:.3rem solid transparent;border-left-color:currentColor;
   vertical-align:.05em;transition:transform .12s}
 .settled-list[open] > summary::before{transform:rotate(90deg)}
-.settled{border:1px solid var(--line);border-radius:.55rem;background:var(--card);
+details.settled{border:1px solid var(--line);border-radius:.55rem;background:var(--card);
   margin:0 0 var(--space-35)}
-.settled summary{cursor:pointer;list-style:none;padding:var(--space-5) .8rem;display:flex;
+details.settled > summary{cursor:pointer;list-style:none;padding:var(--space-5) .8rem;display:flex;
   gap:var(--space-6);align-items:baseline;flex-wrap:wrap;font-size:.92rem}
-.settled summary::-webkit-details-marker{display:none}
-.settled summary::before{content:"";display:inline-block;width:0;height:0;
+details.settled > summary::-webkit-details-marker{display:none}
+details.settled > summary::before{content:"";display:inline-block;width:0;height:0;
   border:.28rem solid transparent;border-left-color:var(--muted);
   vertical-align:.05em;flex:0 0 auto;transition:transform .12s}
-.settled[open] summary::before{transform:rotate(90deg)}
-.settled summary:hover{border-color:var(--accent)}
+details.settled[open] > summary::before{transform:rotate(90deg)}
+details.settled > summary:hover{border-color:var(--accent)}
 .settled .sq{flex:1 1 14rem;color:var(--muted)}
 .settled .sa{color:var(--ok);font-weight:600}
 .settled .settled-body{padding:0 .55rem .55rem}
@@ -485,6 +486,7 @@ body.ctouch .ask [name=note],body.ctouch .nreply textarea{font-size:1rem}
 .cbtn.has{color:var(--ink)}
 .cn{font:600 var(--text-2xs)/1 var(--mono);color:var(--on-accent);
   background:var(--accent);border-radius:.6rem;padding:.1rem var(--space-3)}
+.cn.you{background:var(--now);font:600 var(--text-xs)/1 var(--sans-short);padding:.22rem .45rem;white-space:nowrap}
 
 /* A PANEL, opened from the bar -- the reference keeps the conversation beside
    the page rather than under it, and so does this: DOCKED on the right, below
@@ -498,15 +500,26 @@ body.ctouch .ask [name=note],body.ctouch .nreply textarea{font-size:1rem}
    so no click navigates. Without them the fragment still does the whole job:
    `:target` shows the same docked panel, and `:has()` narrows the page. */
 .cpanel{display:none;position:fixed;top:48px;right:0;bottom:0;z-index:30;
-  width:min(24rem,100%);background:var(--paper);border-left:1px solid var(--line);
-  padding:.9rem 1.1rem 1.6rem;overflow-y:auto;overscroll-behavior:contain}
-body:not(.cjs) .cpanel:target,body.cpanel-open .cpanel{display:block}
+  width:min(24rem,100%);background:var(--card);border-left:1px solid var(--line);
+  flex-direction:column;overflow-y:auto;overscroll-behavior:contain}
+.cpanel > *{flex:none}
+body:not(.cjs) .cpanel:target,body.cpanel-open .cpanel{display:flex}
 body.cpanel-open .wrap.full{margin-right:min(24rem,100%)}
 body:not(.cjs) .wrap.full:has(.cpanel:target){margin-right:min(24rem,100%)}
-.chead{display:flex;align-items:center;justify-content:space-between;
-  gap:var(--space-5);margin:0 0 .9rem}
-.cpanel h2{font:600 .74rem/1.4 var(--mono);letter-spacing:.14em;
-  text-transform:uppercase;color:var(--muted);margin:0}
+/* The search on top and the box at the foot stay while the list between them scrolls. */
+.chead{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:2;
+  background:var(--card);gap:var(--space-5);padding:.7rem .8rem .5rem .95rem}
+.chead h2{font:600 var(--text-md)/1.4 var(--sans-short);margin:0}
+#cfind{flex:1 1 auto;min-width:0;height:2.1rem;box-sizing:border-box;padding:0 .65rem;border:1px solid var(--line);
+  border-radius:.5rem;background:var(--paper);color:var(--ink);font:var(--text-md)/1.4 var(--sans-short)}
+body:not(.cjs) #cfind,body.cjs .chead h2{display:none}
+body.ctouch #cfind{height:2.75rem;font-size:1rem}
+body.ctouch .cclose{width:2.75rem;height:2.75rem}
+.cfoot{position:sticky;bottom:0;z-index:2;margin-top:auto;padding:.6rem .8rem .7rem;background:var(--card);
+  border-top:1px solid var(--line)}
+.cfoot .cnew{margin:0}
+.cunplaced{padding:0 .95rem}
+.cdrafts{padding:0 .95rem}
 .cclose{display:inline-flex;align-items:center;justify-content:center;
   width:1.75rem;height:1.75rem;border:0;border-radius:.45rem;background:transparent;
   color:var(--muted);font:400 1.2rem/1 var(--sans-short);
@@ -520,58 +533,48 @@ body:not(.cjs) .wrap.full:has(.cpanel:target){margin-right:min(24rem,100%)}
 body.ctouch .cbtn{height:2.5rem;padding:0 var(--space-7);gap:var(--space-4)}
 /* The switch at the top of the panel. Script-only. */
 body:not(.cjs) .coffer{display:none}
-.coffer{display:flex;align-items:center;gap:var(--space-4);margin:0 0 .9rem;font-size:var(--text-sm);
+.coffer{display:flex;align-items:center;gap:var(--space-4);margin:.55rem 0 0;font-size:var(--text-sm);
   color:var(--muted);cursor:pointer}
 body.ctouch .coffer{min-height:2.5rem}
 body.ctouch .coffer input{width:1.25rem;height:1.25rem}
-/* THE PANEL ON A PHONE: a bottom sheet, 70vh, sliding up over the page. The one
-   place it may cover the page, because a 24rem column beside a 390px page is
-   two columns of two-word lines -- and it still has no backdrop and no blur. */
-@media (max-width:34rem){
-  .cpanel{top:auto;left:0;width:auto;height:70vh;border-left:0;
-    border-top:1px solid var(--line);border-radius:12px 12px 0 0;
-    box-shadow:var(--shadow);z-index:45;animation:cup .18s ease-out}
+/* THE PANEL ON A PHONE: the whole window under the bar. The one place it may cover the
+   page, because a 24rem column beside a 390px page is two columns of two-word lines.
+   Pressing a comment closes it and shows the comment at its place. */
+@media (max-width:40rem){
+  .cpanel{left:0;width:auto;border-left:0;z-index:45;animation:cup .18s ease-out}
   body.cpanel-open .wrap.full,
   body:not(.cjs) .wrap.full:has(.cpanel:target){margin-right:0}
 }
 @keyframes cup{from{transform:translateY(100%)}}
 @media (prefers-reduced-motion:reduce){.cpanel{animation:none}}
 /* END THE PANEL ON A PHONE */
-.cempty{font-size:var(--text-md);line-height:1.55;color:var(--muted);margin:0 0 .9rem}
+.cempty{font-size:var(--text-md);line-height:1.55;color:var(--muted);margin:.4rem .95rem .9rem}
 /* This page / All pages. The wall's own .tab, so the two switches in this
    product read as one idea; only the spacing is local to the panel. */
-.cscope{margin:0 0 .9rem}
+.cscope{margin:.5rem 0 0}
 /* Which page a conversation belongs to, in the all-pages view. Quieter than
    the thread itself: it is a label on the group, not the thing being read. */
 .cpage{font:600 .7rem/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;
-  color:var(--muted);margin:1.1rem 0 var(--space-5);display:flex;align-items:center;gap:var(--space-5)}
+  color:var(--muted);margin:1.1rem .95rem var(--space-5);display:flex;align-items:center;gap:var(--space-5)}
 .cpage:first-of-type{margin-top:0}
 .cpage a{color:var(--muted);text-decoration:none}
 .cpage a:hover{color:var(--ink)}
 .carch{font:500 .62rem/1 var(--sans-short);letter-spacing:.06em;
   color:var(--muted);background:var(--paper);border-radius:999px;
   padding:.16rem var(--space-4);box-shadow:inset 0 0 0 1px var(--line)}
-.threads{list-style:none;margin:0 0 var(--space-10);padding:0}
-.thread{background:var(--card);border:1px solid var(--line);
-  border-radius:.6rem;padding:var(--space-7) .85rem;margin:0 0 var(--space-7)}
-.thread.settled{background:transparent}
+.threads{list-style:none;margin:0;padding:0}
+.threads > li{margin:0;padding:0;border-bottom:1px solid var(--line)}
 .bubbles{list-style:none;margin:0;padding:0}
 /* What a thread is ABOUT, above what was said about it -- the passage is the
    subject of the conversation, so it reads first, set apart and quieter. */
-.cquote{margin:0 0 var(--space-5);padding:var(--space-35) 0 var(--space-35) var(--space-7);
-  border-left:3px solid var(--chip);font-size:var(--text-sm);line-height:1.5;
-  color:var(--muted);font-style:italic;overflow-wrap:anywhere}
+.thread .cquote{margin:0;padding:0;border:0;opacity:1;white-space:normal;font-size:var(--text-sm);line-height:1.5;
+  color:var(--muted);overflow-wrap:anywhere}
 /* Said plainly rather than in a warning colour: the comment is not wrong and
    nothing is broken -- the page moved on, and he is being told which version
    the words were on. */
 .cmoved{display:block;margin-top:var(--space-3);font-style:normal;font-size:var(--text-xs);
   color:var(--muted)}
 .cwhere{margin-right:var(--space-4)}
-.coutdated-list{margin:0 0 var(--space-75);padding:var(--space-5) var(--space-7);border:1px solid var(--line);
-  border-radius:.4rem;font-size:var(--text-sm)}
-.coutdated-list h3{margin:0 0 var(--space-3);font-size:var(--text-sm)}
-.coutdated-list ul{margin:0;padding-left:var(--space-10)}
-.coutdated-list span{color:var(--muted);font-size:var(--text-xs)}
 .cmt{padding:var(--space-35) 0;border-left:2px solid var(--line);padding-left:var(--space-7);
   margin:0 0 var(--space-35)}
 .cmt.human{border-left-color:var(--accent)}
@@ -624,27 +627,44 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .nthread{margin:var(--space-2) var(--space-35) var(--space-6)}
 .nthread .nhead{font-size:var(--text-sm);color:var(--muted);margin:0 0 var(--space-3)}
 .nthread .ntag{margin-left:var(--space-5);color:var(--now);font-weight:600}
-/* OPEN / RESOLVED. Both lists are in the markup. With scripts (body.cjs) the
-   tabs show and `data-ctab` on the panel picks the list; without them the tabs
-   are hidden and both lists show, each under its small label. A resolved
-   thread is one tap away and never hidden: the count is on its tab. */
-.ctabs{display:none;gap:.15rem;margin:0 0 .9rem}
-body.cjs .ctabs{display:flex}
-.ctab{display:inline-flex;align-items:center;gap:var(--space-4);height:32px;padding:0 var(--space-75);
-  border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;
-  font:500 var(--text-md)/1.25rem var(--sans-system)}
-.ctab:hover{color:var(--ink);background:var(--card)}
-.ctab[aria-selected="true"]{color:var(--ink);background:var(--card);
-  box-shadow:inset 0 0 0 1px var(--line)}
-.ctab .tn{font-size:var(--text-xs);color:var(--muted);background:var(--paper);
-  border-radius:999px;padding:.05rem .36rem;box-shadow:inset 0 0 0 1px var(--line)}
-.cpane-h{font:600 .7rem/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;
-  color:var(--muted);margin:.8rem 0 var(--space-5)}
-body.cjs .cpane-h{display:none}
-body.cjs .cpanel[data-ctab="open"] .cpane-resolved,
-body.cjs .cpanel[data-ctab="resolved"] .cpane-open{display:none}
-body.cjs .cpanel[data-ctab="open"] .cgroup:not(:has(.cpane-open)),
-body.cjs .cpanel[data-ctab="resolved"] .cgroup:not(:has(.cpane-resolved)){display:none}
+/* ONE LIST. A row is what the comment is about and the last thing said, and opens in place to
+   the thread. A row is a <details>, so it does all of this with scripts off as well. */
+.cpanel [hidden]{display:none!important}
+.cg{margin:0}
+.cgh{display:flex;align-items:baseline;gap:var(--space-4);margin:.55rem 0 .2rem;padding:0 .95rem;
+  font:600 var(--text-sm)/1.4 var(--sans-short);color:var(--muted)}
+.cg-you > .cgh{color:var(--now)}
+summary.cgh{cursor:pointer;padding-top:.35rem;padding-bottom:.35rem;list-style:none}
+summary.cgh::-webkit-details-marker,.crow::-webkit-details-marker{display:none}
+summary.cgh::after{content:"show";font-weight:400;font-size:var(--text-xs)}
+details[open] > summary.cgh::after{content:"hide"}
+.cgh .tn{font-weight:400}
+.crow{display:block;box-sizing:border-box;width:100%;padding:.55rem .95rem .6rem;border:0;background:none;
+  color:var(--ink);font:var(--text-md)/1.45 var(--sans-short);text-align:left;cursor:pointer;list-style:none}
+.crow:hover{background:var(--chip)}
+.crow:focus-visible,summary.cgh:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.clast{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.clast.unsent-row{color:var(--now)}
+.cwhole,.cabout{display:block;color:var(--muted);font-size:var(--text-sm);overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.cit:not([open]) .cquote.cquote{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cit:not([open]) .cmoved{display:none}
+.thread[data-outdated] .cq{text-decoration:line-through}
+.cit[open]{background:var(--paper);box-shadow:inset 3px 0 0 var(--accent)}
+.cit[open] > .crow:hover{background:none}
+.cit[open] .clast{display:none}
+.cbody{padding:0 .95rem .8rem}
+.cstate{margin:0 0 var(--space-4);font-size:var(--text-sm);color:var(--muted)}
+.yours .cstate{color:var(--now);font-weight:600}
+.cwas{margin:var(--space-4) 0 0;padding:.5rem .65rem;border:1px solid var(--line);border-radius:.5rem;
+  background:var(--card);font-size:var(--text-md);line-height:1.5;overflow-wrap:anywhere}
+.cwas p{margin:0}
+.cwas p:first-child{font-size:var(--text-xs);color:var(--muted)}
+.cwas del{color:var(--danger);text-decoration-thickness:1px}
+.cwas ins{color:var(--accent);text-decoration:none;font-weight:600}
+.cwas .all{display:block}
+.cwas .all + .all{margin-top:.4rem}
+.cnone{margin:.4rem .95rem;color:var(--muted);font-size:var(--text-md)}
 .cgroup + .cgroup{margin-top:1.1rem}
 .cgroup > .cpage{margin-top:0}
 .creopen{margin:var(--space-5) 0 0}
@@ -1193,9 +1213,9 @@ body.ctouch .hovercard .creply [name=body]{min-height:2.5rem;font-size:1rem}
   font:500 var(--text-sm)/1.25 var(--sans-system)}
 .newer button.ghost{background:var(--chip);color:var(--ink);border-color:var(--line)}
 /* Undo after Resolve or Delete: over the hover card, and on a phone above the comments
-   sheet (70vh, z-index 45), which would otherwise cover it. */
+   panel (z-index 45), which would otherwise cover it. */
 .ctoast{z-index:75}
-@media (max-width:34rem){body.cpanel-open .ctoast{bottom:calc(70vh + .6rem)}}
+@media (max-width:40rem){body.cpanel-open .ctoast{bottom:9.5rem}}
 
 /* --- the list view ---------------------------------------------------------
    Measured off the reference's own list: a 12px/17px weight-500 muted heading
@@ -3106,7 +3126,7 @@ function sendMarks(){if(sent||!marks.length)return;sent=true;
 if(document.addEventListener)document.addEventListener("ream-marks",function(e){
   var m=e&&e.detail;if(!Array.isArray(m))return;
   marks=m.filter(function(x){return x&&typeof x.id==="string"});known=Object.create(null);
-  marks.forEach(function(x){known[x.id]=1});sent=true;landed();sortPanel();resync();
+  marks.forEach(function(x){known[x.id]=1});sent=true;list();landed();sortPanel();resync();
   try{f.contentWindow.postMessage({type:"artifact-marks",marks:marks},o)}catch(x){}});
 function unplacedLine(ids,overflow){var p=document.getElementById("marks-unplaced");if(!p)return;
   var n=0,seen=Object.create(null);
@@ -3150,11 +3170,70 @@ function panel(on,keep){if(!P)return;B.classList.toggle("cpanel-open",on);
   // a writing card placed against the old layout would point at nothing.
   if(shutCard)shutCard();if(!busy())hide();
   if(!keep)try{window.localStorage.setItem(K,on?"1":"0")}catch(x){}}
-// OPEN / RESOLVED: which list the panel shows is `data-ctab` on the panel, and the
-// tab buttons say so with aria-selected. Not remembered: a visit starts on Open.
-function tab(n){if(!P||(n!=="open"&&n!=="resolved"))return;P.setAttribute("data-ctab",n);
-  var bs=P.querySelectorAll?P.querySelectorAll(".ctab"):[];
-  for(var i=0;i<bs.length;i++)bs[i].setAttribute("aria-selected",bs[i].getAttribute("data-ctab")===n?"true":"false")}
+// THE LIST. One row for each comment, in the group it belongs in (the server's markup); the
+// page's questions have a row each too, made here from their cards, which leads to the card.
+// `list()` puts all of that right after anything changed: the questions' rows, what the
+// search hides, which groups have anything to show, and the number on the bar's button.
+var find=P&&P.querySelector?P.querySelector("#cfind"):null,wasOpen=null;
+function all(q,r){return Array.prototype.slice.call((r||P).querySelectorAll(q))}
+function box(li){return li&&li.querySelector?li.querySelector("details.cit"):null}
+function text(e){return e?String(e.textContent||"").replace(/\\s+/g," ").trim():""}
+// The groups of the page being looked at: with all pages listed, those under its name.
+function here(){return P.querySelector('.cgroup[data-page="'+P.getAttribute("data-page")+'"]')||
+  (P.querySelector(".cgroup")?null:P)}
+function file(li){var r=here();if(!r)return false;
+  var g=r.querySelector(li.classList.contains("settled")?".cpane-resolved":li.classList.contains("yours")?".cg-you":".cg-sent"),
+    ul=g&&g.querySelector("ul.threads");
+  if(!ul)return false;if(li.parentNode!==ul)ul.appendChild(li);return true}
+function asked(){var r=here(),seen=Object.create(null);if(!r)return;
+  all("li.cask").forEach(function(li){if(document.activeElement&&li.contains(document.activeElement))seen.focus=li.getAttribute("data-ask");li.remove()});
+  var rows=[];
+  document.querySelectorAll("[data-decision-id]").forEach(function(el){
+    var id=el.getAttribute("data-decision-id"),q=el.querySelector(".q");
+    if(!q||seen["q "+id]||el.closest("#comments"))return;seen["q "+id]=1;
+    var fm=el.querySelector("form.choose"),off=el.classList.contains("off"),
+      done=off||!fm||!!fm.getAttribute("data-answer"),un=el.querySelector(".unsent.on"),
+      ch=el.querySelector(".opt.chosen"),tag=ch&&ch.querySelector(".tag"),
+      th=el.querySelectorAll(".nthread .cmt"),mine=th.length&&th[th.length-1].classList.contains("human");
+    var li=document.createElement("li"),b=document.createElement("button"),a=document.createElement("span"),t=document.createElement("span");
+    li.className="cask"+(done?" settled":mine?"":" yours");li.setAttribute("data-ask",id);
+    b.type="button";b.className="crow";a.className="cabout";a.textContent=text(q);
+    t.className="clast"+(un?" unsent-row":"");
+    t.textContent=off?"Withdrawn by the agent.":un?text(un):done?"Your answer: "+(ch?text(ch).slice(0,text(ch).length-text(tag).length).trim():""):
+      mine?"Your remark is with the agent. The question is still open.":"The agent asks. Answer it on the page.";
+    b.addEventListener("click",function(){
+      if((window.innerWidth||0)<640)panel(false);
+      for(var p=el;p;p=p.parentElement)if(p.tagName==="DETAILS")p.open=true;
+      el.scrollIntoView({block:"center",behavior:"smooth"});
+      var f1=el.querySelector('input[type="radio"]:checked:enabled,input[type="radio"]:enabled');if(f1)f1.focus({preventScroll:true})});
+    b.appendChild(a);b.appendChild(t);li.appendChild(b);li.card=el;rows.push(li)});
+  // Before the comments of the same group, in the order they stand on the page.
+  rows.reverse().forEach(function(li){if(!file(li))return;var ul=li.parentNode;ul.insertBefore(li,ul.firstChild);
+    if(seen.focus===li.getAttribute("data-ask"))li.firstChild.focus({preventScroll:true})})}
+// A reply begun and not sent shows on its row.
+function begun(li){var d=box(li),i=li.querySelector("[name=body]"),t=li.querySelector(".clast");if(!d||!t)return;
+  if(li.said===undefined)li.said=t.textContent;
+  var v=i?i.value.trim():"";t.textContent=v?"Not sent yet: "+v:li.said;t.classList.toggle("unsent-row",!!v)}
+function sift(){var w=find?find.value.trim().toLowerCase():"",any=0;
+  function hit(e){var t=e.card?text(e)+" "+text(e.card):e.classList.contains("thread")?
+      all(".cquote,.cwhole,.cmt p,.cwas,.clast",e).map(text).join(" "):text(e);
+    var on=!w||t.toLowerCase().indexOf(w)>=0;e.hidden=!on;if(on)any++;return on}
+  all("li.thread,li.cask,.cdrafts button").forEach(hit);
+  all(".cg,.cgroup,.cdrafts").forEach(function(g){g.hidden=!g.querySelector(".threads > li:not([hidden]),.cdrafts > button:not([hidden])")});
+  all(".cpane-resolved").forEach(function(d){var n=d.querySelector(".tn");if(n)n.textContent=String(d.querySelectorAll(".threads > li:not([hidden])").length);
+    // Looking for something looks in the resolved ones too; afterwards the fold is as it was.
+    if(w){if(d.was===undefined)d.was=d.open;d.open=true}else if(d.was!==undefined){d.open=d.was;delete d.was}});
+  var no=P.querySelector(".cnone");
+  if(w&&!any){if(!no){no=document.createElement("p");no.className="cnone";no.setAttribute("role","status");P.insertBefore(no,P.querySelector(".cfoot"))}
+    no.textContent="No comment has \u201c"+find.value.trim()+"\u201d in it."}
+  else if(no)no.remove();
+  var em=P.querySelector(".cempty");if(em)em.hidden=!!w||!!P.querySelector("li.thread,li.cask")}
+function count(){var r=here(),c=document.querySelector(".cbtn");if(!r||!c)return;
+  var y=r.querySelectorAll(".cg-you .threads > li").length,n=y+r.querySelectorAll(".cg-sent .threads > li").length,s=c.querySelector(".cn");
+  if(!n){if(s)s.remove();c.classList.remove("has");return}
+  if(!s){s=document.createElement("span");c.appendChild(s)}
+  c.classList.add("has");s.className=y?"cn you":"cn";s.textContent=y?y+" for you":String(n)}
+function list(){if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("li.thread").forEach(begun);sift();count()}
 if(P&&B&&B.classList){
   B.classList.add("cjs");
   var x0=P.querySelector(".cclose");
@@ -3165,8 +3244,7 @@ if(P&&B&&B.classList){
   if(linked)try{window.history.replaceState(null,"",location.pathname+location.search)}catch(x){}
   panel(linked||st==="1",true);
   document.addEventListener("click",function(e){
-    var t=e.target&&e.target.closest?e.target.closest(".cbtn,.cclose,.ctab"):null;
-    if(t&&t.getAttribute("data-ctab")){e.preventDefault();tab(t.getAttribute("data-ctab"));return}
+    var t=e.target&&e.target.closest?e.target.closest(".cbtn,.cclose"):null;
     if(t){e.preventDefault();var shut=t.className==="cclose";
       if(!shut&&openBtn&&String(t.className).indexOf("cbtn")>=0){openBtn();return}
       panel(!shut&&!isOpen());
@@ -3184,6 +3262,8 @@ if(P&&B&&B.classList){
     if(e.key==="Escape"&&escHook&&!document.querySelector(".dlg:target,details.menu[open]")&&escHook()){
       if(e.stopPropagation)e.stopPropagation();return}
     if(e.key!=="Escape"||!isOpen()||document.querySelector(".dlg:target,details.menu[open]"))return;
+    // The search is emptied first; the panel stays until the next one.
+    if(find&&find.value&&document.activeElement===find){e.preventDefault();find.value="";sift();return}
     var back=P.contains(document.activeElement);panel(false);
     if(back){var c=document.querySelector(".cbtn");if(c&&c.focus)c.focus()}},true)}
 // HOVER CARDS. When the pointer rests 150 ms on marked text, the page says
@@ -3267,7 +3347,8 @@ function below(id){var ls=P&&P.querySelectorAll?P.querySelectorAll(".cpane-open 
   for(var i=0;i<ls.length;i++)ids.push(ls[i].getAttribute("data-mark-id"));
   var at=ids.indexOf(id);ids=ids.slice(at+1).concat(ids.slice(0,Math.max(0,at)));return at>=0&&ids.length?ids[0]:""}
 function landed(){if(foc!==null){var id=foc;foc=null;var li=id?thread(id):null,b=li&&li.querySelector?li.querySelector("form.cresolve button,form.creopen button"):null;
-    if(!b)b=document.querySelector("#ctab-open");if(b&&b.focus)b.focus({preventScroll:true})}
+    if(b&&box(li))box(li).open=true;
+    if(!b)b=document.querySelector(".cbtn");if(b&&b.focus)b.focus({preventScroll:true})}
   Object.keys(half).forEach(function(k){var li=thread(k),i=li&&li.querySelector?li.querySelector("[name=body]"):null;
     if(i){if(!i.value){i.value=half[k];grow(i)}delete half[k]}})}
 function isOpenThread(li){return !!li&&!(li.classList&&li.classList.contains("settled"))&&
@@ -3304,7 +3385,8 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   var c=document.createElement("div");c.className="hovercard";c.setAttribute("role","dialog");
   c.setAttribute("aria-label","Comment");c.setAttribute("data-mark-id",id);
   var k=li.querySelector(".ckind"),lab=document.createElement("span");
-  lab.className=k?k.className:"ckind";lab.textContent=k?k.textContent:"Comment";
+  var sl=li.querySelector(".cstate"),yo=li.classList&&li.classList.contains("yours");
+  lab.className=k?k.className:yo?"ckind cyours":"ckind";lab.textContent=k?k.textContent:sl?sl.textContent:"Comment";
   var hd=document.createElement("div");hd.className="hchead";hd.appendChild(lab);c.appendChild(hd);
   var sq=seq(),ix=sq.indexOf(id);
   if(ix>=0){var nv=document.createElement("span");nv.className="hcnav";
@@ -3316,6 +3398,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
     var cnt=document.createElement("span");cnt.className="hccount";cnt.textContent=(ix+1)+" of "+sq.length;nv.appendChild(cnt);
     arrow("\\u203a","Next comment",ix+1);hd.appendChild(nv)}
   var bu=li.querySelector(".bubbles");if(bu)c.appendChild(bu.cloneNode(true));
+  var cw=li.querySelector(".cwas");if(cw)c.appendChild(cw.cloneNode(true));
   var rf=li.querySelector("form.creply");if(rf)c.appendChild(rf.cloneNode(true));
   var row=document.createElement("div");row.className="hcact";
   function btn(t,fn){var b=document.createElement("button");b.type="button";b.textContent=t;
@@ -3536,21 +3619,13 @@ function place(fm,html,root){
   var old=fm.closest?fm.closest("li.thread"):null,hx=fm.closest?fm.closest(".hovercard"):null;
   var hid2=null,hr2=null;
   if(hx){hid2=hx.getAttribute("data-mark-id");hr2=hx===hc?hr:null;old=thread(hid2);if(hx===hc)hide();if(!old)throw new Error("gone")}
-  if(old&&old.parentNode){old.parentNode.replaceChild(li,old);
+  if(old&&old.parentNode){var od=box(old),nd=box(li);old.parentNode.replaceChild(li,old);
+    if(od&&nd)nd.open=od.open;file(li);list();sortPanel();
     // A reply sent from the card: the card is drawn again from the thread as it now is.
     if(hr2&&hid2){show(hid2,hr2);var ni=hc&&hc.querySelector("[name=body]");if(ni&&!touch&&ni.focus)ni.focus()}
-    return false}
-  // A new thread goes to the end of the OPEN list, and the panel shows that list.
-  var list=document.querySelector("#comments .cpane-open > ul.threads");
-  if(!list){list=document.createElement("ul");list.className="threads";
-    var pane=document.querySelector("#comments .cpane-open");
-    if(pane)pane.appendChild(list);else form.parentNode.insertBefore(list,form)}
-  drop(document.querySelector("#comments .cpane-open .cempty"));
-  tab("open");list.appendChild(li);return true}
-function bump(){var c=document.querySelector(".cbtn .cn");
-  if(c){var n=parseInt(c.textContent,10);c.textContent=String((isFinite(n)?n:0)+1)}
-  var o=document.querySelector("#ctab-open .tn");
-  if(o){var m=parseInt(o.textContent,10);o.textContent=String((isFinite(m)?m:0)+1)}}
+    return}
+  // A new thread goes to the end of its list.
+  file(li);list()}
 function cleared(fm){
   var b=fm.querySelector("[name=body]");if(b){b.value="";grow(b)}clearPics(fm);
   if(fm===wf){last=null;bar.hidden=true;hint("Sent to the agent.")}}
@@ -3597,8 +3672,7 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
     .then(function(d){
       if(d&&d.reload){location.reload();return}
       if(!d||typeof d.html!=="string"||!Array.isArray(d.marks))throw new Error("shape");
-      var isRoot=place(fm,d.html,d.thread_root);
-      if(isRoot)bump();
+      place(fm,d.html,d.thread_root);
       // In the all-pages view a reply may belong to another page: the frame's
       // marks are this page's, so they are only replaced where this page is.
       if(form){marks=d.marks;known=Object.create(null);
@@ -3646,6 +3720,14 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target,m=/(^|\\s)(cresolve|creopen)(\\s|$)/.exec(fm&&fm.className||"");if(!m||typeof fetch!=="function")return;
   var li=fm.closest?fm.closest("li.thread"):null,id=li?li.getAttribute("data-mark-id"):null;if(!id||!thread(id))return;
   e.preventDefault();var b=fm.querySelector("button");if(b&&b.disabled)return;act(id,m[2],b)});
+if(P&&P.querySelectorAll){
+  if(find){find.addEventListener("input",sift)}
+  P.addEventListener("input",function(e){var li=e.target.closest?e.target.closest("li.thread"):null;if(li)begun(li)});
+  // Marking an option or writing a remark under a question shows on the question's row.
+  ["input","change"].forEach(function(n){document.addEventListener(n,function(e){
+    if(e.target.closest&&e.target.closest("form.choose"))setTimeout(list,0)})});
+  document.addEventListener("ream-asked",list);
+  list()}
 if(!form)return;
 // THE WRITING CARD (25 Dec 2026, in place of the pill and the box in the panel). Selected
 // words, or a picked chart, open it beside them: a box to write in, Send, and three requests
@@ -3700,14 +3782,15 @@ function drafted(){tellDrafts();
     return{quote:d.quote,anchor:d.anchor,rect:d.rect,edge:d.edge,el:d.el,name:d.name,text:d.text}})))}catch(x){}
   if(!P)return;
   if(!dbox){if(!ds.length)return;dbox=document.createElement("div");dbox.className="cdrafts";
-    P.insertBefore(dbox,P.querySelector(".cpane-open")||form)}
+    P.insertBefore(dbox,P.querySelector(".cpane-open")||P.querySelector(".cfoot"))}
   dbox.textContent="";dbox.hidden=!ds.length;
   var h=document.createElement("p");h.textContent="Unfinished";dbox.appendChild(h);
   ds.forEach(function(d){var b=document.createElement("button"),q=document.createElement("span");
     b.type="button";q.textContent=String(d.name||d.quote||"");b.appendChild(q);
     var t=document.createElement("b");t.textContent=String(d.text||"");b.appendChild(t);
     b.addEventListener("click",function(){resume(d)});
-    dbox.appendChild(b)})}
+    dbox.appendChild(b)});
+  sift()}
 function putBy(){
   var p=pics(wf).slice();
   if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;ds.push(last);drafted()}
@@ -3849,11 +3932,13 @@ function gone(li){if(li.querySelector(".cgone"))return;
   var p=document.createElement("p");p.className="cgone";p.setAttribute("role","status");
   p.textContent="The words this comment pointed at are no longer on the page.";
   var q=li.querySelector(".cquote");
-  if(q&&q.nextSibling&&li.insertBefore)li.insertBefore(p,q.nextSibling);else li.appendChild(p)}
+  if(q&&q.parentNode)q.parentNode.insertBefore(p,q.nextSibling);else li.appendChild(p)}
 if(P&&document.addEventListener)document.addEventListener("click",function(e){try{
-  var t=e.target,li=t&&t.closest?t.closest("#comments li.thread"):null,id;
-  if(!li||t.closest("a,button,input,textarea,select,form,summary,label"))return;
-  id=li.getAttribute("data-mark-id");if(!id)return;
+  var t=e.target,li=t&&t.closest?t.closest("#comments li.thread"):null,id,row=t&&t.closest?t.closest(".crow"):null;
+  if(!li||!row&&t.closest("a,button,input,textarea,select,form,summary,label"))return;
+  id=li.getAttribute("data-mark-id");if(!id||row&&box(li).open)return;
+  // On a phone the list covers the page: it closes, and the comment opens at its place.
+  if(row&&(window.innerWidth||0)<640&&known[id]&&order.indexOf(id)>=0){e.preventDefault();panel(false);go(id);return}
   if(!known[id]){if(li.getAttribute("data-outdated")==="1")gone(li);return}
   f.contentWindow.postMessage({type:"artifact-mark-show",id:id},o)}catch(x){}});
 window.addEventListener("message",function(e){try{
@@ -3900,7 +3985,7 @@ openBtn=function(){
   // On a page that starts with commenting off, pressing Comment turns it fully on for this
   // page, and that is remembered for this page only.
   if(offPage&&(!offer||mine!=="1")){chooseHere(true);tellFrame()}
-  tab("open");panel(true)};
+  panel(true)};
 // Escape: the card first; the panel stays until the next Escape.
 escHook=function(){return shutCard()};
 touchNow();drafted();
@@ -3987,8 +4072,8 @@ var offer=function(){
 var P=document.getElementById("comments"),mk=document.getElementById("artifact-marks");
 var HAS=!!(P&&mk);
 var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
-var KEEP=/(^|\\s)(chead|cunplaced|coffer|cscope|cnew|cdrafts)(\\s|$)/;
-function kept(el){return el.nodeType===1&&(KEEP.test(el.className||"")||el.id==="cwhole")}
+var KEEP=/(^|\\s)(chead|cunplaced|cfoot|cdrafts)(\\s|$)/;
+function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
 function drafts(){var out=Object.create(null),ae=document.activeElement;
   Array.prototype.forEach.call(P.querySelectorAll("li.thread"),function(li){
     var i=li.querySelector("[name=body]");
@@ -3997,23 +4082,21 @@ function drafts(){var out=Object.create(null),ae=document.activeElement;
 function apply(d){
   var t=document.createElement("template");t.innerHTML=d.panel;
   var na=t.content&&t.content.firstElementChild;if(!na)return;
-  var keep=drafts(),tabSel=P.getAttribute("data-ctab")||"open";
-  var form=null;
+  // What is open in the list stays open.
+  var keep=drafts(),open=Array.prototype.map.call(P.querySelectorAll("li.thread details[open]"),function(d){return d.parentNode.id}),
+    done=Array.prototype.map.call(P.querySelectorAll(".cpane-resolved"),function(d){return d.open});
+  var foot=null;
   Array.prototype.slice.call(P.children).forEach(function(c){
-    if(c.id==="cwhole"){form=c;return}
+    if((c.className||"")==="cfoot")foot=c;
     if(!kept(c))P.removeChild(c)});
   Array.prototype.slice.call(na.children).forEach(function(c){
-    if(kept(c))return;P.insertBefore(c,form)});
-  Array.prototype.forEach.call(P.querySelectorAll(".ctab"),function(b){
-    b.setAttribute("aria-selected",b.getAttribute("data-ctab")===tabSel?"true":"false")});
+    if(kept(c))return;P.insertBefore(c,foot)});
+  open.forEach(function(id){var li=document.getElementById(id),x=li&&li.querySelector("details");if(x)x.open=true});
+  Array.prototype.forEach.call(P.querySelectorAll(".cpane-resolved"),function(x,i){if(done[i])x.open=true});
   Object.keys(keep).forEach(function(id){
     var li=document.getElementById(id),i=li&&li.querySelector("[name=body]");
     if(i){i.value=keep[id].v;try{i.dispatchEvent(new Event("input",{bubbles:true}))}catch(x){}
       if(keep[id].f&&i.focus)i.focus()}});
-  var b=document.querySelector(".cbtn"),n=b&&b.querySelector(".cn"),c=+d.open||0;
-  if(b){if(c){if(!n){n=document.createElement("span");n.className="cn";b.appendChild(n)}
-      n.textContent=String(c);b.classList.add("has")}
-    else{if(n)n.parentNode.removeChild(n);b.classList.remove("has")}}
   mk.textContent=JSON.stringify(d.marks||[]);
   document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}))}
 function again(ms){clearTimeout(timer);timer=setTimeout(ask,ms)}
@@ -5118,6 +5201,28 @@ def _bubble(row, tokens: dict[str, str] | None = None) -> str:
     )
 
 
+def _before_after(was: str, now: str) -> str:
+    """The words that went and the words that came, marked in one line and escaped. Two
+    passages that share little are shown whole, one after the other."""
+    old, new = was.split()[:400], now.split()[:400]
+    same, out = 0, []
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for op, a, b, c, d in matcher.get_opcodes():
+        gone, come = escape(" ".join(old[a:b])), escape(" ".join(new[c:d]))
+        if op == "equal":
+            same += b - a
+            out.append(gone)
+            continue
+        out += [f"<del>{gone}</del>"] if gone else []
+        out += [f"<ins>{come}</ins>"] if come else []
+    if same < 0.6 * max(1, len(old)):
+        return (
+            f'<del class="all">{escape(" ".join(old))}</del>'
+            f'<ins class="all">{escape(" ".join(new))}</ins>'
+        )
+    return " ".join(out)
+
+
 def _render_comments(
     rows: list,
     artifact_id: str,
@@ -5137,12 +5242,10 @@ def _render_comments(
     newest-first is right for a list of pages, where you want what changed, and
     wrong for a thread, where you want what was said.
 
-    A RESOLVED THREAD HAS ITS OWN TAB, NOT A HIDING PLACE. The panel opens on
-    Open and Resolved is one tap away, with the count on the tab so "out of the
-    way" never becomes "gone" (it was a fold until 5 Nov 2026, with the same
-    rule). Both lists are always in the markup; with scripts a class on the
-    panel shows one, without them both show, each under its own label. A
-    resolved thread carries a Reopen button, the twin of Resolve.
+    ONE LIST, in groups (25 Dec 2026, in place of the Open and Resolved tabs): what
+    waits for the person, what is with the agent, and what is resolved, folded with its
+    count, so "out of the way" never becomes "gone". A resolved thread carries a Reopen
+    button, the twin of Resolve.
 
     Always renders the composer, even with nothing to show -- an empty section
     with a box is an invitation; an empty section with no box is a fault.
@@ -5210,9 +5313,6 @@ def _render_comments(
             )
         elif state == "edited":
             what = f"Text edited since version {version}."
-            now = getattr(root, "anchor_current", "")
-            if now:
-                what += f" Now: &ldquo;{escape(now)}&rdquo;"
         else:
             what = ""
         moved = getattr(root, "anchor_note", "")
@@ -5221,6 +5321,16 @@ def _render_comments(
             return f'<span class="cmoved">{where}</span>' if where else ""
         cls = " coutdated" if state == "outdated" or not state else ""
         return f'<span class="cmoved{cls}">{where}{" " if where else ""}{what}{extra}</span>'
+
+    def changed(root) -> str:
+        """Before and after, where the page now says something else at this spot."""
+        now = getattr(root, "anchor_current", "")
+        if getattr(root, "anchor_state", "") != "edited" or not (now and root.quote):
+            return ""
+        return (
+            f'<div class="cwas"><p>Changed since version {int(root.version_n)}</p>'
+            f"<p>{_before_after(root.quote, now)}</p></div>"
+        )
 
     def quoted(root) -> str:
         """What the thread is about, when it is about a particular passage.
@@ -5252,11 +5362,36 @@ def _render_comments(
             if spot and root.quote and pin.get("kind") == "element"
             else ""
         )
-        return f'<blockquote class="cquote">{tag}{of}{shown}{note}</blockquote>'
+        return (
+            f'<blockquote class="cquote">{tag}{of}<span class="cq">{shown}</span>'
+            f"{note}</blockquote>"
+        )
+
+    def messages(root) -> list:
+        said = [r for r in [root, *replies.get(root.id, [])]]
+        return [r for r in said if not getattr(r, "deleted_at", None)] or said[:1]
+
+    def waits(root) -> bool:
+        """An agent wrote last, so the thread waits for the person."""
+        return messages(root)[-1].author_kind != "human"
 
     def thread(root) -> str:
+        """A row of the list: what it is about and the last thing said. It opens in place
+        (a <details>, so it does with scripts off too) to the whole thread."""
         kids = "".join(bubble(r) for r in replies.get(root.id, []))
         resolved = root.resolved_at is not None
+        yours = not resolved and waits(root)
+        last = messages(root)[-1]
+        ask = comments.LABEL.get(getattr(last, "kind", "comment"), "")
+        words = "Comment deleted" if getattr(last, "deleted_at", None) else last.body
+        line = escape(words.strip() or ask or "A picture")
+        state_line = (
+            "Resolved"
+            if resolved
+            else "The agent answered"
+            if yours
+            else "With the agent"
+        )
         action = (
             f'<form class="creopen" method="post" action="/c/{escape(root.id)}/reopen">'
             '<button type="submit">Reopen</button></form>'
@@ -5290,37 +5425,39 @@ def _render_comments(
         return (
             # `data-mark-id` is what a hover card is copied by: the page names
             # a mark, and comments.js clones THIS escaped markup for it.
-            f'<li class="thread{" settled" if resolved else ""}"'
+            f'<li class="thread{" settled" if resolved else ""}{" yours" if yours else ""}"'
             f' data-mark-id="{escape(root.id)}" id="thread-{escape(root.id)}"{gone}>'
-            f"{quoted(root)}"
-            f'<ul class="bubbles">{bubble(root)}{kids}</ul>{reply}{action}</li>'
+            f'<details class="cit" name="cit"><summary class="crow">'
+            f"{quoted(root) or '<span class=cwhole>The whole page</span>'}"
+            f'<span class="clast">{line}</span></summary>'
+            f'<div class="cbody"><p class="cstate">{state_line}</p>'
+            f'<ul class="bubbles">{bubble(root)}{kids}</ul>{changed(root)}{reply}{action}'
+            "</div></details></li>"
         )
 
-    def tabs(n_open: int, n_resolved: int) -> str:
-        """Open and Resolved, switched by script (`data-ctab` on the panel).
-        Hidden until the script has marked the page `.cjs`."""
+    def lists(open_: list, settled_: list, page: str = "") -> str:
+        """The one list, in its groups: what waits for the person, what is with the agent,
+        and what is resolved, folded. An empty group is there and hidden, so that a
+        comment sent in place, or a question's row, has somewhere to go (/comments.js)."""
 
-        def one(name: str, label: str, n: int, on: bool) -> str:
+        def group(cls: str, head: str, rows_: list) -> str:
             return (
-                f'<button type="button" role="tab" class="ctab" id="ctab-{name}"'
-                f' data-ctab="{name}" aria-controls="cpane-{name}"'
-                f' aria-selected="{"true" if on else "false"}">{label}'
-                f'<span class="tn">{n}</span></button>'
+                f'<section class="cg {cls}"{"" if rows_ else " hidden"}>'
+                f'<h3 class="cgh">{head}</h3><ul class="threads">'
+                f"{''.join(thread(r) for r in rows_)}</ul></section>"
             )
 
-        return (
-            '<div class="ctabs" role="tablist" aria-label="Comments">'
-            + one("open", "Open", n_open, True)
-            + one("resolved", "Resolved", n_resolved, False)
-            + "</div>"
-        )
+        def ident_of(name: str) -> str:
+            return "" if page else f' id="cpane-{name}"'
 
-    def pane(name: str, inner: str) -> str:
-        label = "Open" if name == "open" else "Resolved"
         return (
-            f'<div class="cpane cpane-{name}" id="cpane-{name}" role="tabpanel"'
-            f' aria-labelledby="ctab-{name}"><h3 class="cpane-h">{label}</h3>'
-            f"{inner}</div>"
+            f'<div class="cpane cpane-open"{ident_of("open")}>'
+            + group("cg-you", "For you", [r for r in open_ if waits(r)])
+            + group("cg-sent", "With the agent", [r for r in open_ if not waits(r)])
+            + f'</div><details class="cpane cpane-resolved cg"{ident_of("resolved")}'
+            f'{"" if settled_ else " hidden"}><summary class="cgh">Resolved'
+            f'<span class="tn">{len(settled_)}</span></summary><ul class="threads">'
+            f"{''.join(thread(r) for r in settled_)}</ul></details>"
         )
 
     if only_thread is not None:
@@ -5328,13 +5465,6 @@ def _render_comments(
 
     open_roots = [r for r in roots if r.resolved_at is None]
     settled = [r for r in roots if r.resolved_at is not None]
-
-    if everywhere is not None:
-        every_roots = [r for page in everywhere for r in page.rows if not r.thread_root]
-        n_open = sum(1 for r in every_roots if r.resolved_at is None)
-        n_resolved = len(every_roots) - n_open
-    else:
-        n_open, n_resolved = len(open_roots), len(settled)
 
     ident = escape(artifact_id)
     # THIS PAGE / ALL PAGES, the filter the reference's comments panel carries
@@ -5367,21 +5497,26 @@ def _render_comments(
     # real button. No backdrop link: there is no backdrop.
     out = [
         (
-            '<aside class="cpanel" id="comments" aria-label="Comments" data-ctab="open"'
+            '<aside class="cpanel" id="comments" aria-label="Comments"'
+            f' data-page="{ident}"'
             + (' data-comments-default="off"' if comments_default == "off" else "")
             + ">"
             '<div class="chead"><h2>Comments</h2>'
+            # Script-only: it hides the rows that do not have the words in them.
+            '<input type="search" id="cfind" placeholder="Find a comment"'
+            ' aria-label="Find a comment" autocomplete="off">'
             '<a class="cclose" href="#_" aria-label="Close comments">\u00d7</a></div>'
             # Filled by /comments.js from the page's own report of the marks
             # it could not place; empty and hidden until then.
             '<p class="cunplaced" id="marks-unplaced" hidden></p>'
-            # Whether this page offers a comment on what is selected or pointed at
-            # (/comments.js; remembered in the browser).
-            '<label class="coffer"><input type="checkbox" id="coffer" checked>'
-            "<span>Offer to comment when I select words or point at a part.</span></label>"
-            f"{scope}{tabs(n_open, n_resolved)}"
         )
     ]
+    # Whether this page offers a comment on what is selected or pointed at
+    # (/comments.js; remembered in the browser).
+    offer = (
+        '<label class="coffer"><input type="checkbox" id="coffer" checked>'
+        "<span>Offer a comment when I select words</span></label>"
+    )
     if on_all:
         # Grouped by page, most recently active first, each group naming the
         # page it belongs to and linking to it -- a remark with no page is as
@@ -5399,26 +5534,11 @@ def _render_comments(
             page_open = [r for r in page_roots if r.resolved_at is None]
             page_settled = [r for r in page_roots if r.resolved_at is not None]
             flag = '<span class="carch">archived</span>' if page.archived else ""
-            # One group per page; each tab hides the lists of the other, and a
-            # group with nothing in the tab shown hides itself (`:has` in the CSS).
             out.append(
-                '<section class="cgroup">'
+                f'<section class="cgroup" data-page="{escape(page.artifact_id)}">'
                 f'<h3 class="cpage"><a href="/a/{escape(page.artifact_id)}#comments">'
                 f"{escape(page.artifact_title)}</a>{flag}</h3>"
-                + (
-                    '<ul class="threads cpane-open">'
-                    + "".join(thread(r) for r in page_open)
-                    + "</ul>"
-                    if page_open
-                    else ""
-                )
-                + (
-                    '<ul class="threads cpane-resolved">'
-                    + "".join(thread(r) for r in page_settled)
-                    + "</ul>"
-                    if page_settled
-                    else ""
-                )
+                + lists(page_open, page_settled, page.artifact_id)
                 + "</section>"
             )
         if not everywhere:
@@ -5426,78 +5546,43 @@ def _render_comments(
                 '<p class="cempty">No conversations on any page yet. Open a page '
                 "and say something; the agent that published it will read it.</p>"
             )
-        else:
-            if not n_open:
-                out.append('<p class="cempty cpane-open">Nothing open on any page.</p>')
-            if not n_resolved:
-                out.append(
-                    '<p class="cempty cpane-resolved">Nothing resolved on any page yet.</p>'
-                )
+        out.append(f'<div class="cfoot">{offer}{scope}</div>')
         out.append("</aside>")
         return "".join(out)
-    gone = [r for r in open_roots if getattr(r, "anchor_state", "") == "outdated"]
-    open_html = ""
-    if gone:
-        # Page level, always at the top, so a pin whose spot a republish
-        # removed cannot be missed. Each thread is also in its place below.
-        open_html += (
-            '<section class="coutdated-list" aria-label="Outdated pins">'
-            f"<h3>Outdated pins ({len(gone)})</h3><ul>"
-            + "".join(
-                f'<li><a href="#thread-{escape(r.id)}">&ldquo;{escape(r.quote[:120])}'
-                f"&rdquo;</a> <span>"
-                + (
-                    f"under {escape(r.anchor['heading'])}, "
-                    if (r.anchor or {}).get("heading")
-                    else ""
-                )
-                + f"version {int(r.version_n)}</span></li>"
-                for r in gone
-            )
-            + "</ul></section>"
-        )
-    if open_roots:
-        open_html += (
-            '<ul class="threads">' + "".join(thread(r) for r in open_roots) + "</ul>"
-        )
-    elif not settled:
-        open_html += (
+    out.append(lists(open_roots, settled))
+    if not roots:
+        out.append(
             '<p class="cempty">Nothing yet. Select words on the page, or point at a '
             "part and press the line beside it. The agent that published the page reads "
             "what you write.</p>"
         )
-    else:
-        open_html += '<p class="cempty">Nothing open. Everything is under Resolved.</p>'
-    out.append(pane("open", open_html))
     out.append(
-        pane(
-            "resolved",
-            '<ul class="threads">' + "".join(thread(r) for r in settled) + "</ul>"
-            if settled
-            else '<p class="cempty">Nothing resolved yet.</p>',
-        )
-    )
-    out.append(
-        f'<form class="cnew" id="cwhole" method="post" action="/c/{ident}">'
-        '<textarea name="body" rows="1" placeholder="Comment on this page" '
-        'aria-label="Comment on this page"></textarea>'
-        f'<button type="submit">Send</button>{_ATTACH}</form>'
+        f'<div class="cfoot"><form class="cnew" id="cwhole" method="post" action="/c/{ident}">'
+        '<textarea name="body" rows="1" placeholder="Comment on the whole page" '
+        'aria-label="Comment on the whole page"></textarea>'
+        f'<button type="submit">Send</button>{_ATTACH}</form>{offer}{scope}</div>'
     )
     out.append("</aside>")
     return "".join(out)
 
 
-def _comments_button(artifact_id: str, open_count: int) -> str:
+def _comments_button(artifact_id: str, open_count: int, yours: int = 0) -> str:
     """The bar control. The reference groups a Comment toggle and a menu under
     an aria-label of "Comments" in the page bar; this is the half that has
     something to open, and it carries the count because a control that does not
     say whether there is anything behind it gets pressed once and then never
-    again."""
-    count = f'<span class="cn">{open_count}</span>' if open_count else ""
+    again. What waits for the person comes first; /comments.js adds the questions."""
+    count = (
+        f'<span class="cn you">{yours} for you</span>'
+        if yours
+        else f'<span class="cn">{open_count}</span>'
+        if open_count
+        else ""
+    )
     return (
         f'<a class="cbtn{" has" if open_count else ""}" href="#comments"'
-        f' aria-controls="comments" aria-label="Comment">{_icon("comment")}'
-        f'<span class="cw">Comment</span>{count}</a>'
+        f' aria-controls="comments" aria-label="Comments">{_icon("comment")}'
+        f'<span class="cw">Comments</span>{count}</a>'
     )
 
 
@@ -8986,6 +9071,18 @@ def gallery_router(db: Database) -> APIRouter:
         open_threads = sum(
             1 for c in comment_rows if c.thread_root is None and c.resolved_at is None
         )
+        last_by = {
+            c.thread_root or c.id: c.author_kind
+            for c in comment_rows
+            if not c.deleted_at
+        }
+        for_him = sum(
+            1
+            for c in comment_rows
+            if c.thread_root is None
+            and c.resolved_at is None
+            and last_by.get(c.id) == "agent"
+        )
         # Only when he asks for it. `across_pages` reads the CURRENT BODY of
         # every page that has a quoting comment, to say whether each quote is
         # still there, and doing that on every page view to render a drawer
@@ -9065,7 +9162,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # screen (revealed by script), then the profile.
                 actions=(
                     '<span class="acts">'
-                    + _comments_button(artifact_id, open_threads)
+                    + _comments_button(artifact_id, open_threads, for_him)
                     + _share_button(artifact_id)
                     + _FS_BUTTON
                     + "</span>"

@@ -23,7 +23,7 @@ ALL=(tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_mar
   tests/test_pdf_browser.py tests/test_renderd_pdf.py tests/test_runtime_browser.py
   tests/test_runtime_write_browser.py tests/test_link_live_browser.py
   tests/test_answer_browser.py tests/test_write_card_browser.py
-  tests/test_edge_line_browser.py)
+  tests/test_edge_line_browser.py tests/test_comment_list_browser.py)
 SHARDS=7
 
 # Test items, so a file can be dealt across shards (a function id selects all its parameters; the check
@@ -47,7 +47,7 @@ SO=tests/test_shots_offline.py
 #   1  workers_held, canvas, answer (~25), batch on-0                ~488
 #   2  reaches_nothing, split, batch on-1                            ~465
 #   3  batches on-2 on-3 on-4, write card (~25), edge line (~25)      ~506
-#   4  batches off-0 off-1 off-2                                     ~456
+#   4  batches off-0 off-1 off-2, comment list (~30)                 ~486
 #   5  batches off-3 off-4, panel, stun offline                      ~467
 #   6  session cookie, cheap scan, probe/shows/framed-shows, line-feed on, renderd, shots   ~486
 #   7  not_drawn and the other shots_offline, line-feed off, menus..findings, foster, three stun   ~479
@@ -57,7 +57,8 @@ shard_args() {
     2) printf '%s\n' "$SO::test_a_page_reaches_nothing" "$SPLIT" "${BATCH}[scripting-on-1]" ;;
     3) printf '%s\n' "${BATCH}[scripting-on-2]" "${BATCH}[scripting-on-3]" "${BATCH}[scripting-on-4]" \
          tests/test_write_card_browser.py tests/test_edge_line_browser.py ;;
-    4) printf '%s\n' "${BATCH}[scripting-off-0]" "${BATCH}[scripting-off-1]" "${BATCH}[scripting-off-2]" ;;
+    4) printf '%s\n' "${BATCH}[scripting-off-0]" "${BATCH}[scripting-off-1]" "${BATCH}[scripting-off-2]" \
+         tests/test_comment_list_browser.py ;;
     5) printf '%s\n' "${BATCH}[scripting-off-3]" "${BATCH}[scripting-off-4]" tests/test_panel_browser.py \
          "$SO::test_the_offline_emulation_alone_stops_stun" ;;
     6) printf '%s\n' tests/test_browser_session_cookie.py \

@@ -193,7 +193,7 @@ def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served
             author_kind="agent",
             anchor={"kind": "decision", "decision_id": row.id},
         )
-        pg.goto(f"{origin}/a/{ident}#note-{row.id}")
+        pg.reload()
         more = pg.locator(f"#note-{row.id} .nreply [name=body]")
         more.evaluate(
             "e => {for (let p = e; p; p = p.parentElement) if (p.tagName === 'DETAILS')"
