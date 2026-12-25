@@ -290,9 +290,25 @@ This section supersedes "Comment on page" and the per-element corner button abov
 - **Touch layout** is chosen by `matchMedia("(pointer: coarse), (hover: none)")`, not by
   screen size.
 
+## The writing card (25 Dec 2026)
+
+It replaces the pill above selected words, and the trip to the box in the panel.
+
+- **Select words and type.** The card opens beside the passage, or under it where there is no room, and as a sheet at the
+  bottom of a window under 640px. It holds a box, Send, Explain, Shorten, Fix and Attach pictures. A chart, table cell or
+  picture picked in comment mode opens the same card, with its name on it and without the three requests.
+- **Its form is a copy of the panel's own,** so pictures, posting in place and failures are the same code. After Send the
+  card closes and a line says "Sent to the agent."; the panel is not opened.
+- **Nothing typed is lost.** A click in the page, Escape, or another selection closes the card and keeps the words under
+  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload).
+- **Typing without a click.** With words selected the keyboard is in the page's frame, so the page's shim passes on the
+  first keys (`artifact-comment-type`). The page is not trusted: at most four single characters, only into an open card
+  nobody has typed in, only while the frame has the keyboard, and nothing is ever sent by it. While the keyboard is in the
+  card, no message from the page moves, closes or refills it (`artifact-comment-press` closes it otherwise).
+
 ## Explain, shorten, fix (9 Nov 2026)
 
-Three more kinds, sent from the comment pill to the page's agent: `explain`, `shorten` and `fix`.
+Three more kinds, sent from the writing card to the page's agent: `explain`, `shorten` and `fix`.
 They are kinds of message, not a convention in the body, so an agent acts on `kind` and never
 parses the words. Like `remove` and `looks_good` they need a `range` anchor and a quote, and
 they are his: refused with 422 on a page the caller does not own. Unlike those two they always

@@ -499,6 +499,14 @@ function ownClick(t){for(var e=t;e&&e.nodeType===1;e=e.parentNode){var n=String(
      n==="TEXTAREA"||n==="SUMMARY"||n==="LABEL"||n==="AREA")return 1;
   if(e.getAttribute&&e.getAttribute("contenteditable")!==null)return 1}
   return 0}
+// A click in the page closes a card the gallery has open; the page says only that it was
+// clicked. Then the first key pressed with words selected: the gallery puts it in the card.
+addEventListener("click",function(){try{parent.postMessage({type:"artifact-comment-press"},__ORIGIN__)}catch(x){}},true);
+addEventListener("keydown",function(e){try{
+  if(!e||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||typeof e.key!=="string"||e.key.length!==1||e.key===" ")return;
+  if(e.target&&e.target.nodeType===1&&ownClick(e.target))return;
+  var s=getSelection();if(!s||s.isCollapsed||!String(s).trim())return;
+  parent.postMessage({type:"artifact-comment-type",key:e.key},__ORIGIN__)}catch(x){}},true);
 addEventListener("click",function(e){try{
   if(!cmode||!e||!e.target||e.target.nodeType!==1||ownClick(e.target))return;
   var s=getSelection();if(s&&String(s).trim())return;
@@ -1117,7 +1125,12 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         "if(suffix.charCodeAt(suffix.length-1)>=0xd800&&"
         "suffix.charCodeAt(suffix.length-1)<=0xdbff)suffix=suffix.slice(0,-1);"
         "var b=r.getBoundingClientRect();"
+        # `edge`: where the passage's own block ends, so the card can stand beside it.
+        "var eb=r.startContainer;if(eb.nodeType!==1)eb=eb.parentElement;"
+        "while(eb&&eb!==document.body&&!isBlock(eb))eb=eb.parentElement;"
+        'var et=eb&&eb.closest?eb.closest("table,figure"):null;eb=et||eb||n;'
         'parent.postMessage({type:"artifact-selection",quote:t.slice(0,500),'
+        "edge:eb.getBoundingClientRect().right+scrollX,"
         'anchor:ctx({kind:"range",path:path,start:a,end:z,prefix:prefix,suffix:suffix},n),'
         # vt/vl: where the frame SHOWS it, for full screen, where the frame
         # scrolls itself and top/left (page offsets) cannot place the bar.

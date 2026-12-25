@@ -829,10 +829,9 @@ def test_a_mark_made_across_a_deletion_stores_the_live_words(browser, served, db
                      r.setStart(first, 0); r.setEnd(last, ' sentence'.length);
                      const s = getSelection(); s.removeAllRanges(); s.addRange(r);}"""
         )
-        pg.locator(".selbar").wait_for(state="visible", timeout=5000)
-        pg.click(".selbar button[data-kind=comment]")
-        pg.fill("form.cnew input[name=body]", "a note on the words")
-        pg.press("form.cnew input[name=body]", "Enter")
+        pg.locator(".wcard").wait_for(state="visible", timeout=5000)
+        pg.fill(".wcard input[name=body]", "a note on the words")
+        pg.press(".wcard input[name=body]", "Enter")
         for _ in range(50):
             rows = [
                 c
@@ -938,15 +937,14 @@ def test_with_comment_lit_pointing_at_a_chart_boxes_it_and_a_click_starts_a_comm
         assert "Comment" not in frame.evaluate("() => document.body.innerText")
         # The box lets the click through to the chart itself.
         pg.mouse.click(box["x"] + rect["l"] + 120, box["y"] + rect["t"] + 90)
-        quote = pg.locator(".cquote")
-        quote.wait_for(state="visible", timeout=5000)
-        assert "Latency" in quote.inner_text()
-        anchor = json.loads(
-            pg.locator("form input[name=anchor]").first.get_attribute("value")
-        )
+        card = pg.locator(".wcard")
+        card.wait_for(state="visible", timeout=5000)
+        assert "Latency" in card.locator(".wabout").inner_text()
+        anchor = json.loads(card.locator("input[name=anchor]").get_attribute("value"))
         assert anchor["kind"] == "element" and anchor["id"] == "chart"
-        assert "pinned" in pg.locator("form input[name=body]").first.get_attribute(
-            "placeholder"
+        # The reader pointed at it in the page, so the box has the keyboard.
+        assert pg.evaluate(
+            "() => document.activeElement === document.querySelector('.wcard input[name=body]')"
         )
         assert not errors, errors
     finally:
@@ -965,8 +963,8 @@ FAR_PAGE = (
 
 
 def test_selecting_text_far_down_a_page_shows_the_bar_under_it(browser, served, db):
-    """runcove-5t3oj.85: the wall's select-mode bar once shared the class `.selbar`
-    with this bar, and its later `position:sticky` rule won, so the page-coordinate
+    """runcove-5t3oj.85: the wall's select-mode bar once shared its class
+    with the bar that is now the writing card, and its later `position:sticky` rule won, so the page-coordinate
     `top` set here pushed the bar off screen for any selection more than about one
     window down. Playwright's "visible" ignores the viewport, so the box is checked."""
     origin, _ = served
@@ -982,9 +980,9 @@ def test_selecting_text_far_down_a_page_shows_the_bar_under_it(browser, served, 
                      const r = document.createRange(); r.selectNodeContents(h);
                      const s = getSelection(); s.removeAllRanges(); s.addRange(r);}"""
         )
-        pg.locator(".selbar").wait_for(state="visible", timeout=5000)
+        pg.locator(".wcard").wait_for(state="visible", timeout=5000)
         got = pg.evaluate(
-            """() => { const bar = document.querySelector('.selbar');
+            """() => { const bar = document.querySelector('.wcard');
                       const b = bar.getBoundingClientRect();
                       const h = document.getElementById('artifact-frame')
                         .getBoundingClientRect().top + window.scrollY;
@@ -1364,7 +1362,7 @@ def test_the_comment_box_sits_round_the_thing_pointed_at_on_a_long_page(
             line = fb["y"] + r["t"]
             bar = None
             for _ in range(30):  # the bar moves when the new selection arrives
-                bar = pg.locator(".selbar").bounding_box()
+                bar = pg.locator(".wcard").bounding_box()
                 if bar and line - 60 <= bar["y"] <= line + r["h"] + 40:
                     break
                 pg.wait_for_timeout(100)

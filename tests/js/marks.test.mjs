@@ -752,7 +752,17 @@ const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentEl
   const c = clickAt(g, 30, 105);
   ok(c.prevented === 0 && pins(g).length === 0, "the old pin-mode message still does nothing");
   for (const k of ["c", "C", "Escape", "ArrowUp", "ArrowDown"]) g.fire("keydown", ev({ key: k, target: E("p") }));
-  ok(g.posted.length === 0, "unlit, no single-letter key, Escape or arrow says anything to the gallery");
+  ok(g.posted.map((p) => p[0].type).join() === "artifact-comment-press", "unlit, a click says it was one and nothing about where; no single-letter key, Escape or arrow says anything");
+  // JUST TYPE: with words selected a plain key goes to the gallery, which has the box for it
+  g.posted.length = 0;
+  g.setSelection({ rangeCount: 1, isCollapsed: false, toString: () => "Pro", getRangeAt: () => null });
+  const typed = () => g.posted.filter((p) => p[0].type === "artifact-comment-type").map((p) => p[0].key).join("");
+  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }]) g.fire("keydown", ev({ key: "c", target: E("p"), ...more }));
+  for (const k of [" ", "Enter", "Tab"]) g.fire("keydown", ev({ key: k, target: E("p") }));
+  g.fire("keydown", ev({ key: "c", target: E("input") }));
+  ok(typed() === "", "not a shortcut (copying still works), a space, a named key, or a key in the page's own field");
+  g.fire("keydown", ev({ key: "w", target: E("p") }));
+  ok(typed() === "w", "a plain letter is passed on");
   ok(!/artifact-pin-(mode|toggle|exit|hover)|crosshair/.test(src), "the old pin-mode messages and the cursor style are not in the shim");
 }
 

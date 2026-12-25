@@ -2396,3 +2396,16 @@ machinery they cannot act on, and an answer a minute old was already called "not
 
 **Not chosen:** a button at the empty place on a phone that scrolls to the question: the page would be able to move the
 gallery around it.
+
+## Comments are written beside the words (25 Dec 2026)
+
+**Chosen:** selecting words opens a card beside them with a box to write in. Typing goes straight into it, Enter sends, and
+the panel stays as it was. Words typed and left are kept under "Unfinished". This replaces the pill of 9 Nov and the box in
+the panel, which took the reader away from the passage and needed two presses before the first letter.
+
+**Why the first keys come from the page:** taking the keyboard when words are selected would break copying them. So the
+card opens without it, and the page's shim passes on the first keys. That lets a page put up to four characters into a card
+that is open and empty; it can neither send them nor touch words the reader typed.
+
+**Not chosen:** a second draft store on the server. Unfinished words are the reader's own, not yet said to anyone, so they
+stay in the browser tab.

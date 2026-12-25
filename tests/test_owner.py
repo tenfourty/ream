@@ -686,9 +686,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 25 Dec 2026 for the readers a closed page names (half a sentence in each: the words every publish and update answers with now list them); agent.json and the help digests did not move.
 # agents.txt, skill.md and the artifacts-decide help re-taken on 25 Dec 2026 for who resolves a comment (a person's thread is resolved by a person: a paragraph in agents.txt, the `settle` lines in all three); agent.json did not move.
 # agents.txt and the artifacts-decide help re-taken on 25 Dec 2026 for where a question stands and what its card no longer says (at its place in the page or above it, never both; nothing of sessions or listeners but the `pickup` line); skill.md and agent.json did not move.
+# agents.txt and skill.md re-taken on 25 Dec 2026 for the writing card ("comment pill" reads "comment box" in three and one places); agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "4cb362793d179b81a806a305217e1bae3680962f6c2f103f55881a02dd397ebd",
-    "skill.md": "10a15ba1d6b65c7fdab307bd2131a01eb47f78ae95f018e8db8b2aef690dab7c",
+    "agents.txt": "4e04cda58a014e23743d4f63d55ca2785414ff9eeb7f1d739a50adc438ff171f",
+    "skill.md": "5b6b5ff3a679c70125bab2b79654746bf32fce75dafecebfce0f0aa85a7e0060",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
