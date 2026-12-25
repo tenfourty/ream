@@ -1141,8 +1141,11 @@ def test_the_connect_page_fits_a_phone_without_clipping_its_boxes(browser, serve
 
 
 def _marks_painted(frame, n):
+    """Green for a comment that is with the agent, amber where the agent wrote last."""
     frame.wait_for_function(
-        f"() => {{const h = CSS.highlights.get('ar-comment'); return (h ? h.size : 0) === {n}}}",
+        "n => ['ar-comment', 'ar-yours'].reduce("
+        "(t, k) => t + (CSS.highlights.get(k)?.size || 0), 0) === n",
+        arg=n,
         timeout=10000,
     )
 
