@@ -16,6 +16,7 @@ An agent with an office asks in the hub, so that one question has one home (`ref
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -145,6 +146,20 @@ def signature(copies: list[readside.Copy]) -> str:
     """Moves when anything the page shows of its questions does."""
     seen = "|".join(state_of(c) for c in copies)
     return hashlib.sha256(seen.encode()).hexdigest()[:16]
+
+
+def asked_as(copy: readside.Copy) -> str:
+    """A name for what is asked, its words and its options: a letter means nothing without."""
+    options = [[o["letter"], o["label"]] for o in copy.options]
+    said = json.dumps([copy.title, options], ensure_ascii=True)
+    return hashlib.sha256(said.encode()).hexdigest()[:16]
+
+
+def still_asks(db: Database, qid: str, asked: str) -> bool:
+    """Whether the open question `qid` is the one a form was drawn for. One that is not open
+    is not judged here: whoever takes the answer refuses it."""
+    copies = (c for c in readside.open_copies(db) if c.qid == qid)
+    return all(asked_as(c) == asked for c in copies)
 
 
 def late(copy: readside.Copy, now: datetime) -> bool:

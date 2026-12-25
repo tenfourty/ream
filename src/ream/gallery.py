@@ -1975,7 +1975,7 @@ function hold(f){
       var p=document.createElement("p");p.className="unsent on";p.setAttribute("role","status");
       p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}}
   function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
-    try{localStorage.setItem(key,JSON.stringify({n:t.value,sent:sent?1:0,t:Date.now()}))}catch(e){}}
+    try{localStorage.setItem(key,JSON.stringify({n:t.value,p:at,sent:sent?1:0,t:Date.now()}))}catch(e){}}
   if(d&&!arrived(d,f,"")){if(!t.value)t.value=String(d.n||"")}else if(d)drop(key);
   f.addEventListener("input",keep);
   f.addEventListener("submit",function(e){if(sent){e.preventDefault();return}sent=true;keep()});
@@ -2003,14 +2003,19 @@ function wire(f){
   function changed(){
     if(sent)return;  // leaving the box after Ctrl+Enter: a change event, once it is on its way
     if(!show()){drop(key);return}
-    try{localStorage.setItem(key,JSON.stringify({l:marked(),o:label(on()),n:note.value,was:was,t:Date.now()}))}catch(e){}
+    try{localStorage.setItem(key,JSON.stringify({l:marked(),o:label(on()),q:asked(),p:at||d&&d.p,n:note.value,was:was,t:Date.now()}))}catch(e){}
   }
   function mark(r){r.checked=true;r.focus();changed()}
-  var d=get(key);
+  // What the form asks, where the server gives it a name: another question has another.
+  function asked(){var h=f.querySelector('input[name="asked"]');return h?h.value:""}
+  var d=get(key),from=f.getAttribute("data-before"),e=!d&&from&&get(P+from);
+  // This question took the place of one he had begun to answer: the words come along.
+  if(e){drop(P+from);if(!e.sent&&String(e.n||"").trim()){
+    e.q="-";e.was=was;d=e;try{localStorage.setItem(key,JSON.stringify(e))}catch(x){}}}
   // A mark comes back only to the option it was put on, the words always.
   var moved=false,words=d?String(d.n||""):"";
   if(d&&!arrived(d,f,was)){
-    var m=radios.filter(function(r){return !!d.l&&r.value===d.l&&label(r)===d.o})[0];
+    var m=radios.filter(function(r){return !!d.l&&r.value===d.l&&label(r)===d.o&&asked()===(d.q||"")})[0];
     moved=d.was!==was||!!d.l&&!m;
     if(m&&!moved)m.checked=true;
     if(moved&&!words.trim())drop(key);else note.value=words;
@@ -2036,7 +2041,24 @@ function wire(f){
   });
 }
 function wireAll(){document.querySelectorAll("form.choose").forEach(wire);
-  document.querySelectorAll(".nreply[data-draft]").forEach(hold);boxes()}
+  document.querySelectorAll(".nreply[data-draft]").forEach(hold);boxes();left()}
+// Words begun for a question that no longer stands on this page: withdrawn, or gone with a new
+// version. They are shown, once, with a way to be rid of them.
+var at=(location.pathname.match(/^[/]a[/][a-z0-9]+/)||[""])[0];
+function left(){if(!at)return;var here=Object.create(null);
+  document.querySelectorAll("form[data-draft]").forEach(function(f){here[P+f.getAttribute("data-draft")]=1});
+  try{Object.keys(localStorage).forEach(function(k){
+    if(k.indexOf(P)!==0||here[k])return;var d=get(k),n=d?String(d.n||"").trim():"";
+    if(!n||d.p!==at)return;
+    var s=document.getElementById("artifact-sheet"),c=document.createElement("div"),
+      a=document.createElement("p"),q=document.createElement("p"),b=document.createElement("button");
+    if(!s)return;drop(k);
+    c.className="ask off";c.setAttribute("role","status");a.className="qsent";q.className="ctext";
+    a.textContent="A question you had begun to answer is no longer on this page. "+
+      (d.sent?"The agent may not have got these words:":"These words were not sent:");
+    q.textContent=n;b.type="button";b.className="ghost";b.textContent="Remove";
+    b.addEventListener("click",function(){c.remove()});
+    c.appendChild(a);c.appendChild(q);c.appendChild(b);s.parentNode.insertBefore(c,s)})}catch(e){}}
 wireAll();
 // A question asked, or changed, while the page is open (gallery.js has put its card in).
 document.addEventListener("ream-asked",wireAll);
@@ -6422,6 +6444,7 @@ def _answer_form(
     remark_alone: bool = False,
     noted: str = "",
     typed: dict | None = None,
+    before: str = "",
 ) -> str:
     """The one form every question is answered with: mark an option, add a remark, Send.
 
@@ -6432,7 +6455,7 @@ def _answer_form(
     person, the question and, for a review, its round. `noted` is the remark the server holds:
     a draft that was sent is dropped only when it is that one, so a failed save loses nothing.
     `typed` is an answer that did not count ({"answer", "text"}): marked and written again,
-    and not sent.
+    and not sent. `before` names the draft of the question this one took the place of.
     """
     state = "" if remark_alone else "required"
     typed = typed or {}
@@ -6449,7 +6472,8 @@ def _answer_form(
     return (
         f'<form class="choose" method="post" action="{escape(action)}"'
         f' autocomplete="off" data-draft="{escape(draft)}"'
-        f' data-answer="{escape(chosen or "")}" data-note="{escape(noted)}"'
+        + (f' data-before="{escape(before)}"' if before else "")
+        + f' data-answer="{escape(chosen or "")}" data-note="{escape(noted)}"'
         f"{' data-alone' if remark_alone else ''}>{hidden}"
         f'<div class="opts" role="radiogroup" aria-label="{escape(question)}">'
         f"{rows}</div>"
@@ -6561,6 +6585,16 @@ def _slack_head(copy, label: str = "Question") -> str:
 _NOT_COUNTED = "This answer did not count. What you chose and wrote is still here."
 
 
+def _hub_asked(copy) -> str:
+    """Which question the form was drawn for: an answer to another wording is not taken."""
+    return f'<input type="hidden" name="asked" value="{hubpage.asked_as(copy)}">'
+
+
+def _hub_before(copy, person: str) -> str:
+    """The draft of the question this one replaced: its words come along, its mark does not."""
+    return f"{person}:pq:{copy.replaces.rpartition(':')[2]}" if copy.replaces else ""
+
+
 def _render_slack_question(copy, now: datetime, person: str = "") -> str:
     meta = " &middot; ".join(_question_meta(copy, now))
     ctx = f'<p class="qctx">{escape(copy.context)}</p>' if copy.context else ""
@@ -6570,8 +6604,9 @@ def _render_slack_question(copy, now: datetime, person: str = "") -> str:
         question=copy.title,
         draft=f"{person}:pq:{copy.qid}",
         recommended=copy.recommended,
-        hidden='<input type="hidden" name="next" value="inbox">',
+        hidden='<input type="hidden" name="next" value="inbox">' + _hub_asked(copy),
         typed=(back := hubpage.not_counted(copy)),
+        before=_hub_before(copy, person),
     )
     if back:
         ctx += f'<p class="qsent">{_NOT_COUNTED}</p>'
@@ -6800,8 +6835,9 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         recommended=c.recommended,
         remark_alone=True,
         noted=_hub_last(c),
-        hidden=to,
+        hidden=to + _hub_asked(c),
         typed=back,
+        before=_hub_before(c, person),
     )
     return "ask", f"{ctx}{said}{talk}{form}"
 
@@ -7279,6 +7315,7 @@ def _render_decisions(
             if row.answer is not None
             else _last_remark((note_threads or {}).get(row.id) or []),
             hidden=round_field,
+            before=f"{person or ''}:{row.replaces}" if row.replaces else "",
         )
         if inner:
             return f"{_since(row)}{form}"
@@ -11435,6 +11472,7 @@ def gallery_router(db: Database) -> APIRouter:
         letter: str = Form(""),
         note: str = Form(""),
         page: str = Form(""),
+        asked: str = Form(""),
         _guard: None = Depends(_same_origin_write),
         person: people.Person = people.REQUIRE_OWNER,
     ):
@@ -11442,7 +11480,9 @@ def gallery_router(db: Database) -> APIRouter:
         recorded as PENDING and sent to the home; it settles when the home says
         so (partner_in.answer_here). A remark with no letter answers nothing and goes to
         the home as one, from a person who is signed in. `page` is the page the card stands
-        on: he comes back to the card there, whatever has become of the question meanwhile."""
+        on: he comes back to the card there, whatever has become of the question meanwhile.
+        `asked` is the question as his form showed it: if the home has asked something else
+        under the same id since, nothing is sent and he is shown what it asks now."""
         note = note.replace("\r\n", "\n")
         who = people.verified_id(person)
         on_page = hubpage.PAGE_ID.fullmatch(page) is not None
@@ -11450,6 +11490,11 @@ def gallery_router(db: Database) -> APIRouter:
             raise HTTPException(422, "mark an option, or write a remark")
         if not letter and who is None:
             raise HTTPException(403, "a remark needs you to be signed in to Ream")
+        if letter and asked and not hubpage.still_asks(db, question_id, asked):
+            return RedirectResponse(
+                f"/a/{page}#q-qd-{question_id}" if on_page else "/inbox",
+                status_code=303,
+            )
         try:
             if letter:
                 readside.answer_here(

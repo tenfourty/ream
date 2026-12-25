@@ -33,6 +33,7 @@ BODY = (
     "<p id=last>The end.</p>"
 )
 PLACE = "What is left to decide"
+GONE = "Your mark is gone, your words are still here."
 
 
 @pytest.fixture()
@@ -167,7 +168,9 @@ def test_it_follows_what_happens_elsewhere_and_keeps_what_was_typed(
     pg.wait_for_function("() => !document.getElementById('q-qd-q1')")
     card = _card(pg, "q2")
     assert "The agent changed the question" in card.inner_text()
-    card.locator("[name=note]").fill("Half a remark")
+    card.get_by_text(GONE).wait_for()
+    assert card.locator("[name=note]").input_value() == "Half a remark"
+    assert card.locator("input:checked").count() == 0
     # answered in Slack: it says so where it stands, with the words still in the box
     hub("answered", "q2", answer="a", answer_source="slack", answered_by={"name": "Jeremy"})  # fmt: skip
     card.get_by_text("You answered in").wait_for()
@@ -284,4 +287,40 @@ def test_a_remark_is_kept_when_it_could_not_be_saved(tab, hub, paper, db):
         hub("answered", answer="a", answer_source="slack", answered_by={"name": "Jeremy"})  # fmt: skip
         _card(pg).get_by_text("You answered in").wait_for()
     assert [r[2] for r in _outbox(db)] == ["message_added"] * 2
+    assert not pg.errors, pg.errors
+
+
+def test_a_mark_belongs_to_one_question(tab, hub, paper, db):
+    """The same id with other options, while the page is open and before a press that is too
+    late; then withdrawn: the mark is gone, the words are there, and nothing was sent."""
+    hub("asked", page=at(paper, PLACE))
+    pg = tab()
+    _lifted(pg)
+    card = _card(pg)
+    card.get_by_text("(b) No").click()
+    card.locator("[name=note]").fill("Not on Friday")
+    other = [{"letter": "a", "text": "Yes"}, {"letter": "b", "text": "Delete it"}]
+    hub("asked", page=at(paper, PLACE), options=other)
+    card.get_by_text("(b) Delete it").wait_for()
+    card.get_by_text(GONE).wait_for()
+    assert card.locator("input:checked").count() == 0
+    assert card.locator("[name=note]").input_value() == "Not on Friday"
+    # The page has not heard of the next change when he presses Send.
+    card.get_by_text("(b) Delete it").click()
+    pg.route("**/live?*", lambda route: route.abort())
+    pg.route("**/comments-live?*", lambda route: route.abort())
+    hub("asked", page=at(paper, PLACE), title="Close the port?", options=other)
+    card.get_by_role("button", name="Send").click()
+    card.get_by_text("Close the port?").wait_for()
+    card.get_by_text(GONE).wait_for()
+    assert card.locator("input:checked").count() == 0
+    assert card.locator("[name=note]").input_value() == "Not on Friday"
+    hub("withdrawn")
+    pg.reload()
+    left = pg.locator(".ask.off", has_text="The agent may not have got these words:")
+    left.wait_for()
+    assert "Not on Friday" in left.inner_text()
+    left.get_by_role("button", name="Remove").click()
+    assert left.count() == 0
+    assert _outbox(db) == []
     assert not pg.errors, pg.errors

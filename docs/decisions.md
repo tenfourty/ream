@@ -2535,6 +2535,10 @@ it is on its way. The card and the row only show it.
 
 - A mark returns only to the same option of the same question. Otherwise it is gone, the words
   stay, and the page says so. A page's own questions keep the option's text for the same reason.
+- The hub may ask something else under the same id, so its form names what it asked (`asked`, a digest of the words and the
+  options). An answer to another wording is not taken, and the person is shown the question as it is now.
+- Words begun for a page's question go along to the one that took its place. If the question has left the page they are shown
+  there once, as words that were not sent.
 - While a reply is on its way neither place can send it or be written in.
 - Nothing is ever posted a second time by itself, and a failure does not leave the page. The plain
   form post that used to follow one is gone: after a refusal it replaced the page, and after a lost

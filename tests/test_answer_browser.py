@@ -174,6 +174,26 @@ def test_a_kept_mark_does_not_move_to_another_option(browser, served, db):
         ctx.close()
 
 
+def test_words_for_a_withdrawn_question_are_shown_once(browser, served, db):
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _form(pg, row).locator("label.opt").nth(1).click()
+        _form(pg, row).locator("[name=note]").fill("half a thou")
+        decisions.close(db, "seat", row.id)
+        pg.reload()
+        left = pg.locator(".ask.off", has_text="These words were not sent:")
+        left.wait_for()
+        assert "half a thou" in left.inner_text()
+        pg.reload()
+        pg.wait_for_timeout(300)
+        assert left.count() == 0 and _answer(db, row) == (None, "")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_the_keyboard_marks_by_arrow_and_letter_and_sends_with_ctrl_enter(
     browser, served, db
 ):

@@ -2,6 +2,7 @@
 for whom, what an answer or a remark there sends, and what the card says of it afterwards."""
 
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -343,6 +344,39 @@ def test_withdrawn_and_changed(db, hub, web, provider, paper):
     card = _card(_view(web, paper), "q2")
     assert "Withdrawn by the agent on " in card and "No longer &lt;needed&gt;." in card
     assert "<form" not in card.split("</p></div>")[0]
+
+
+def test_an_answer_to_other_options_is_not_taken(db, hub, web, provider, paper):
+    """The hub asks something else under the same id while his form stands open: (b) was never
+    said to that. He is shown what is asked now."""
+    hub("asked", page=at(paper, "key"))
+    signed_in(web, provider)
+
+    def named(text):
+        return re.search(r'name="asked" value="([0-9a-f]{16})"', text)[1]
+
+    old = named(_card(_view(web, paper)))
+    hub("asked", page=at(paper, "key"),
+        options=[{"letter": "a", "text": "Yes"}, {"letter": "b", "text": "Delete it"}])  # fmt: skip
+    new = named(_card(_view(web, paper)))
+    assert old != new
+    for data, to in (
+        ({"page": paper.id}, f"/a/{paper.id}#q-qd-q1"),
+        ({"next": "inbox"}, "/inbox"),
+    ):
+        got = web.post(
+            "/pq/q1/answer",
+            data={"letter": "b", "note": "why", "asked": old, **data},
+            headers=SAME,
+        )
+        assert (got.status_code, got.headers["location"]) == (303, to)
+    assert _sent(db, "answered") == []
+    web.post(
+        "/pq/q1/answer",
+        data={"letter": "b", "asked": new, "page": paper.id},
+        headers=SAME,
+    )
+    assert [b["answer"] for b in _sent(db, "answered")] == ["b"]
 
 
 def test_one_place_does_not_fill_up_with_old_answers(db, hub, web, provider, paper):
