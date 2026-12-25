@@ -1557,6 +1557,10 @@ _MENUS_TAG = '<script src="/menus.js" defer></script>'
 # a strip of the gallery shows beside it: an iPhone sends a swipe over a frame that
 # scrolls to the frame, and it does not pass the swipe on, so with nothing but frame
 # under the bar the questions above it could be reached only from the 48px bar.
+#
+# `land`: after Send, or by a link to a question, the card has only now got its place, and
+# the page still grows for a moment, so one jump would end short of it. The view goes along
+# for five seconds at most, and no longer once the reader has scrolled or is typing.
 _GALLERY_JS = """(function(){
 "use strict";
 var iframe=document.getElementById("artifact-frame");
@@ -1681,9 +1685,6 @@ window.addEventListener("message",function(event){
     if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
   }catch(e){}
 });
-// A link to a question, or back to a remark under it: it has only now got its place, and the
-// page still grows for a moment, so one jump would end short of it. The view goes along for
-// five seconds at most, and no longer once the reader has scrolled or is typing.
 function land(){
   if(since<0)return;
   var goal=location.hash&&document.getElementById(location.hash.slice(1)),up=goal,on=document.activeElement;
