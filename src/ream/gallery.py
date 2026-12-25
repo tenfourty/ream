@@ -3830,11 +3830,13 @@ if(document.addEventListener){
 function controls(fm){return fm.querySelectorAll?fm.querySelectorAll("button,input[type=submit]"):[]}
 // On its way the form takes nothing more: what is typed or attached then could not be told from
 // what is being sent, and would go with it.
-function lock(fm,on){fm.dataset.busy=on?"1":"";
+// Which sign-in it was begun under: a sign-out, in any tab, starts the next.
+var era=0;
+function lock(fm,on){fm.dataset.busy=on?"1":"";if(on)fm.dataset.era=era;
   var b=fm.querySelector?fm.querySelector("[name=body]"):null;if(b)b.readOnly=on;
   Array.prototype.forEach.call(controls(fm),function(c){c.disabled=on});if(!on)asks(fm)}
 function setBusy(fm,on){var id=root(fm),li=id&&thread(id);if(!id){lock(fm,on);return}
-  reply(id).sent=on;views(id).concat(fm).forEach(function(x){lock(x,on)});if(li)begun(li)}
+  var w=reply(id);w.sent=on;if(on)w.era=era;views(id).concat(fm).forEach(function(x){lock(x,on)});if(li)begun(li)}
 function drop(x){if(x&&x.parentNode&&x.parentNode.removeChild)x.parentNode.removeChild(x)}
 function place(fm,html){
   var t=document.createElement("template");t.innerHTML=html;
@@ -3855,6 +3857,10 @@ function cleared(fm){
 // the mark and the pictures stay where they are and the reason stands with them. If their card
 // has been closed, a new comment is under "Unfinished" and a reply is in the list.
 function refused(fm,why){var id=root(fm),no="Not sent. "+why.charAt(0).toUpperCase()+why.slice(1)+(/[.!?]$/.test(why)?"":".");
+  // Signed out while it was on its way: it is not kept for whoever comes next.
+  if((id?reply(id).era:Number(fm.dataset.era))!==era){
+    if(!id){var b=words(fm);if(b)b.value="";clearPics(fm);if(fm===wf)last=null}
+    setBusy(fm,false);if(id)delete wip[id];return}
   setBusy(fm,false);
   if(id){var li=thread(id);reply(id).why=no;
     if(!li){orphan(id,no+" ");return}
@@ -4007,8 +4013,13 @@ function putBy(){
   var p=pics(wf).slice();
   if(last&&(wi.value.trim()||p.length)){last.text=wi.value;last.p=p;if(p.length)last.hand=1;keep(last)}
   wi.value="";clearPics(wf);last=null}
-// Signed out, in this tab or another (/menus.js): nothing typed here is kept.
-document.addEventListener("ream-forget",function(){ds=[];if(!bar.hidden){wi.value="";shutCard()}drafted()});
+// Signed out, in this tab or another (/menus.js): nothing typed or attached here is kept, nor
+// what is on its way if it comes back.
+document.addEventListener("ream-forget",function(){ds=[];era++;
+  Object.keys(wip).forEach(function(id){var w=wip[id],li=thread(id);w.t=w.l=w.q=w.o=w.why="";w.p=[];w.about=null;
+    views(id).forEach(fill);if(!w.sent)delete wip[id];if(li)begun(li)});
+  if(!(wf.dataset&&wf.dataset.busy)){wi.value="";clearPics(wf)}
+  last=null;shutCard();drafted()});
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.
 shutCard=function(){if(bar.hidden)return false;bar.hidden=true;tellCard();if(!hc)lift(null);

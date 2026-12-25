@@ -16,6 +16,8 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     browser,
     served,
 )
+from test_reply_options_browser import _asked, _row
+from test_write_card_browser import _slow_picture, _until, _with_picture
 
 from ream import comments, decisions, owner, settings, signin, store, thumbs
 from ream import db as dbmod
@@ -757,4 +759,69 @@ def test_another_person_does_not_find_them_and_the_same_one_does(signed_in, serv
     pg.goto(f"{origin}/")  # any page of theirs does it
     assert pg.locator("body").get_attribute("data-viewer") == "sam"
     assert _kept(pg) == ""
+    assert not pg.errors, pg.errors
+
+
+@pytest.mark.parametrize("sending", [True, False])
+def test_signing_out_forgets_a_picture_and_what_was_on_its_way(
+    signed_in, served, sending
+):
+    """A comment with a picture, open or being sent in another tab: when it comes back as not
+    sent after the sign-out, neither words nor picture are kept for whoever comes next."""
+    ctx, pg, _ = signed_in
+    origin, _ = served
+    go = _slow_picture(ctx, ["gone"])
+    pg.click(".cbtn")
+    pg.locator(".cdrafts button").click()
+    card = pg.locator(".wcard")
+    _with_picture(card, "half a comment" if sending else "")
+    if sending:
+        card.get_by_role("button", name="Send").click()
+        _until(pg, lambda: go.held)
+    other = ctx.new_page()
+    other.goto(f"{origin}/")
+    other.locator("details.profile > summary").click()
+    with other.expect_navigation():
+        other.get_by_role("button", name="Sign out").click()
+    card.wait_for(state="hidden")
+    if sending:
+        go()
+        pg.wait_for_function(
+            "() => !document.querySelector('.wcard form').dataset.busy", timeout=5000
+        )
+    assert _kept(pg) == ""
+    assert pg.locator(".cdrafts button").count() == 0
+    assert pg.locator(".wcard .cpic").count() == 0
+    assert card.locator("[name=body]").input_value() == ""
+    assert not pg.errors, pg.errors
+
+
+@pytest.mark.parametrize("sending", [True, False])
+def test_signing_out_forgets_a_reply(signed_in, served, db, sending):
+    """The same for a reply in the list: words, mark and picture."""
+    ctx, pg, _ = signed_in
+    origin, ident = served
+    root = _asked(db, ident)
+    pg.goto(f"{origin}/a/{ident}")
+    go = _slow_picture(ctx, ["gone"])
+    row = _row(pg, root)
+    row.locator("label.opt").nth(1).click()
+    _with_picture(row.locator("form.creply"), "half an answer")
+    if sending:
+        row.locator("form.creply > button[type=submit]").click()
+        _until(pg, lambda: go.held)
+    other = ctx.new_page()
+    other.goto(f"{origin}/")
+    other.locator("details.profile > summary").click()
+    with other.expect_navigation():
+        other.get_by_role("button", name="Sign out").click()
+    box = row.locator("form.creply [name=body]")
+    _until(pg, lambda: box.input_value() == "")
+    if sending:
+        go()
+        _until(pg, box.is_editable)
+    assert box.input_value() == ""
+    assert row.locator("input:checked, .cpic").count() == 0
+    assert row.locator(".cpics-say").text_content() == ""
+    assert "Not sent yet" not in row.locator(".clast").text_content()
     assert not pg.errors, pg.errors
