@@ -348,6 +348,19 @@ def test_a_line_in_the_wrong_form_lists_every_path(forge, check):
 
 
 @pytest.mark.parametrize(
+    "wrong", ["!private/zebra", "private//zebra", "a**zebra", "[z]ebra"]
+)
+def test_the_log_names_a_wrong_line_by_its_number_and_never_quotes_the_list(
+    forge, check, wrong
+):
+    forge.commit("src/other.py")
+    forge.list = f"# zebra\nzebra/fine\n\n{wrong}\nsrc/keys.py\n{wrong}\n".encode()
+    code, said = check()[:2]
+    assert code == 1 and "wrong form at line 4, 6," in said
+    assert "zebra" not in said and "ebra" not in said
+
+
+@pytest.mark.parametrize(
     ("glob", "path", "hit"),
     [
         ("a/b.py", "a/b.py", True),
@@ -394,6 +407,18 @@ def test_the_status_it_posts_is_the_one_the_job_has():
     assert re.search(r"(?m)^  schedule:$", head), (
         "a late approval needs a run nobody has to start"
     )
+
+
+def test_only_the_sweep_may_write_and_no_newer_one_cancels_it():
+    head, jobs = _jobs()
+    assert "statuses: write" not in head + jobs["approval"]
+    assert re.search(r"(?m)^permissions:\n  contents: read\n\n", head)
+    assert (
+        "    permissions:\n      contents: read\n      statuses: write\n"
+        in jobs["sweep"]
+    )
+    [cancel] = re.findall(r"(?m)^  cancel-in-progress: (.+)$", head)
+    assert cancel == "${{ github.event_name == 'pull_request_target' }}"
 
 
 @pytest.mark.parametrize("mode", ["approval", "sweep"])

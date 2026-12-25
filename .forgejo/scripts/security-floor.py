@@ -8,7 +8,8 @@ Run by .forgejo/workflows/security-floor.yml from `main`'s copy, never the pull 
 **The list** (the "floor") lives in another repository, so a pull request here cannot change it, and there is one copy
 of it: whatever builds or releases this repository reads the same file. One glob per line: `*` and `?` stay inside a
 path segment, `**` as a whole segment crosses them, a trailing `/` means everything below, `#` starts a comment line.
-There is no negation. A list with a line in the wrong form lists every path.
+There is no negation. A list with a line in the wrong form lists every path; the log names that line by its number
+only, because the list is private and the log is not.
 
 **The approval** is the reviewer's newest verdict: a live approval of the head. A push makes it stale, and a dismissal
 never brings an older one back. A pull request whose target branch was changed is refused: its approval stays, though
@@ -89,12 +90,12 @@ def get_json(url, token):
 
 
 def pattern(glob):
-    """The regular expression for one glob; ValueError when it is not in the form above."""
+    """The regular expression for one glob; ValueError, which never quotes it, when it is not in the form above."""
     if glob.startswith("!") or glob != glob.strip(" \t") or re.search(r"[\0\r\\\[\]{}]", glob):
-        raise ValueError(f"{glob!r}: a character that has no meaning here")
+        raise ValueError("a character that has no meaning here")
     for segment in glob.removesuffix("/").split("/"):
         if segment in ("", ".", "..") or ("**" in segment and segment != "**"):
-            raise ValueError(f"{glob!r}: the segment {segment!r}")
+            raise ValueError("a segment in the wrong form")
     if glob.endswith("/"):
         glob += "**"
     out, i = "", 0
@@ -118,14 +119,19 @@ def patterns(body):
         raise Refused("the floor list is not UTF-8") from None
     if text.startswith("\ufeff") or not text.endswith("\n"):
         raise Refused("the floor list starts with a byte order mark or has no final line end")
-    globs = [line for line in text.split("\n") if line.strip(" ") and not line.startswith("#")]
-    if not globs:
-        raise Refused("the floor list holds no pattern")
-    try:
-        return [pattern(glob) for glob in globs]
-    except ValueError as err:
-        print(f"the floor list has a line in the wrong form, so every path counts as listed: {err}")
+    out, wrong = [], []
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.strip(" ") and not line.startswith("#"):
+            try:
+                out.append(pattern(line))
+            except ValueError:
+                wrong.append(str(number))
+    if wrong:  # numbers only: the list is private, this log is not
+        print(f"the floor list is in the wrong form at line {', '.join(wrong)}, so every path counts as listed")
         return [re.compile(".*", re.DOTALL)]
+    if not out:
+        raise Refused("the floor list holds no pattern")
+    return out
 
 
 def read_list(env):
