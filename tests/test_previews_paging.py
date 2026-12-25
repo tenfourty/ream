@@ -120,7 +120,7 @@ def test_the_gallery_shows_the_preview_as_escaped_text_beside_its_option(db):
         assert "<img src=x" not in html and "<script>alert(2)" not in html
         assert (
             '<span class="pv">&lt;img src=x onerror=alert(1)&gt;\n'
-            "&lt;script&gt;alert(2)&lt;/script&gt;</span></button>"
+            "&lt;script&gt;alert(2)&lt;/script&gt;</span></span></label>"
         ) in html, path
 
 
