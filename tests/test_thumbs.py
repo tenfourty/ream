@@ -545,6 +545,11 @@ def test_a_burst_of_publishes_parks_a_bounded_number_of_renders(monkeypatch):
             thumbs._BACKGROUND_SLOTS.release()
 
 
+def test_a_render_waits_out_the_longest_render_ahead_of_it():
+    # One render holds the browser for its start and for its page, each up to the limit.
+    assert rendercore.SLOT_WAIT_SECONDS > 2 * rendercore.TIMEOUT_SECONDS
+
+
 def test_a_render_that_gets_no_turn_produces_nothing(monkeypatch):
     monkeypatch.setenv("REAM_BROWSER", "/bin/true")
     monkeypatch.setattr(rendercore, "SLOT_WAIT_SECONDS", 0.05)
