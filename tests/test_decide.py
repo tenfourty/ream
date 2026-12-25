@@ -269,7 +269,7 @@ def test_an_uncollected_answer_says_how_to_collect_it(
     decisions.answer(db, asked.id, letter="a", note="go", by="jeremy")
 
     _run(["answers", page.id], path)
-    assert f"artifacts-decide ack {asked.id}" in capsys.readouterr().out
+    assert f"ream ack {asked.id}" in capsys.readouterr().out
 
     assert _run(["ack", asked.id], path) == 0
     capsys.readouterr()
@@ -649,7 +649,7 @@ def test_list_warns_when_the_service_cuts_without_a_way_on(
 def test_list_help_points_to_answers_for_one_page(capsys):
     with pytest.raises(SystemExit):
         decide.main(["list", "--help"])
-    assert "artifacts-decide answers PAGE" in " ".join(capsys.readouterr().out.split())
+    assert "ream answers PAGE" in " ".join(capsys.readouterr().out.split())
 
 
 # --- a form relay, per field (stubbed HTTP: only the payload is under test) --

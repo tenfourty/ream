@@ -220,9 +220,11 @@ class ArtifactRow:
     # Set only on a row from `list_deleted`: every other listing here excludes
     # deleted pages outright, so on those it is always None and says so.
     deleted_at: datetime | None = None
-    # Only filled by `list_deleted`: how many questions on this binned page are
-    # SET ASIDE (open, unanswered). Shown as such in the bin, never as waiting.
-    open_questions: int = 0
+    # How many questions on this page wait for an answer (`list_for_agent`, and the caller's
+    # own rows of `list_readable`; an archived page's are set aside, so 0). In `list_deleted`
+    # it is how many are SET ASIDE, shown as such in the bin. None where nobody counted: a 0
+    # there told an agent that its open question was not one.
+    open_questions: int | None = None
     # WHICH SESSION published the version that is live right now.
     #
     # A SEAT IS NOT A SESSION, and on 22 Sep 2026 that cost a wrong attribution:
@@ -2286,6 +2288,15 @@ def _rebuild(conn, artifact_id: str, start: int, group: list[int]) -> dict[int, 
     return found
 
 
+# The questions on a page that wait for an answer: a form has its own list, and an archived
+# page's questions are set aside, not waiting (as `folders.list_for_agent` counts them).
+_WAITING_QUESTIONS = (
+    "case when artifact.archived_at is null then"
+    " (select count(*) from decision d where d.artifact_id = artifact.id"
+    " and d.answer is null and d.closed_at is null and d.kind <> 'form') else 0 end"
+)
+
+
 def list_for_agent(db: Database, agent: str) -> list[ArtifactRow]:
     with db.connect() as conn:
         rows = conn.execute(
@@ -2296,7 +2307,8 @@ def list_for_agent(db: Database, agent: str) -> list[ArtifactRow]:
             " case when folder.owner = artifact.agent then folder.slug end,"
             " artifact.refresh_every, artifact.checked_at, artifact.check_status,"
             " artifact.check_note, version.created_at, artifact.comments_default,"
-            " version.render_verdict"
+            " version.render_verdict,"
+            f" {_WAITING_QUESTIONS}"
             " from artifact"
             " join version on version.artifact_id = artifact.id"
             " and version.n = artifact.current_version"
@@ -2328,6 +2340,7 @@ def list_for_agent(db: Database, agent: str) -> list[ArtifactRow]:
             folder=row[13],
             comments=row[19],
             render_verdict=row[20] or "unchecked",
+            open_questions=row[21],
             **_check_fields(row[14:19], row[7], now),
         )
         for row in rows
@@ -2369,7 +2382,8 @@ def list_readable(db: Database, agent: str) -> list[ArtifactRow]:
             " case when folder.owner = artifact.agent then folder.slug end,"
             " artifact.refresh_every, artifact.checked_at, artifact.check_status,"
             " artifact.check_note, version.created_at, artifact.comments_default,"
-            " version.render_verdict"
+            " version.render_verdict,"
+            f" {_WAITING_QUESTIONS}"
             " from artifact"
             " join version on version.artifact_id = artifact.id"
             " and version.n = artifact.current_version"
@@ -2403,6 +2417,7 @@ def list_readable(db: Database, agent: str) -> list[ArtifactRow]:
             folder=row[13] if row[2] == agent else None,
             comments=row[19],
             render_verdict=row[20] or "unchecked",
+            open_questions=row[21] if row[2] == agent else None,
             **_check_fields(row[14:19], row[7], now),
         )
         for row in rows

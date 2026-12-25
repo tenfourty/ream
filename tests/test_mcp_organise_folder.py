@@ -264,7 +264,7 @@ def test_an_argument_the_action_does_not_take_is_refused(
     error, text = call_tool(
         client, token, "organise_folder", folder="plan", action=action, **more
     )
-    assert error and text == f"unknown argument: {unknown}"
+    assert error and text.startswith(f"unknown argument: {unknown} (this takes: ")
     assert _slugs(client, token) == ["plan"]
 
 

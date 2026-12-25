@@ -209,14 +209,20 @@ def gallery_origin(client: bool = False) -> str:
     return s.gallery_origin.rstrip("/")
 
 
+def _talks_to_the_house(api_url: str) -> bool:
+    return urlsplit(api_url).hostname == urlsplit(settings.HOUSE_DEFAULT_API).hostname
+
+
 def variables(client: bool = False) -> dict[str, str]:
     """Every variable, from the settings as they are now.
 
     `client` is for the command-line tools' own words (`--help`, the news): a machine that runs
     them seldom has `REAM_OWNER_*` set, and an owner left unset there is OUR house's
-    (`settings.HOUSE_DEFAULT_OWNER`, until slice 7), not the neutral one the server takes."""
+    (`settings.HOUSE_DEFAULT_OWNER`, until slice 7), not the neutral one the server takes.
+    Only on a machine that talks to our house's Ream, though: one pointed at another
+    service told its agents of a person they had never heard of."""
     s = settings.current()
-    if client:
+    if client and _talks_to_the_house(s.api_url):
         s = replace(
             s,
             **{

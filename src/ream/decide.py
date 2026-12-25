@@ -36,6 +36,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from urllib.parse import quote
 
 from ream import (
     envnames,
@@ -95,7 +96,7 @@ def _options(pairs: list[str]) -> list[dict]:
         if not sep or not label.strip():
             raise UsageError(
                 f"--option must be LETTER=LABEL, got {pair!r}\n"
-                '  artifacts-decide ask <id> --question "..." '
+                '  ream ask <id> --question "..." '
                 '--option a="the recommended one" --option b="the other"'
             )
         options.append({"letter": letter.strip().lower(), "label": label.strip()})
@@ -283,13 +284,13 @@ def _fmt_form(row: dict) -> list[str]:
         if (row.get("answer_record") or {}).get("reopened"):
             lines.append("  REOPENED: a required field has no current answer")
         if not row.get("acknowledged_at"):
-            lines.append("  NOT YET ACKNOWLEDGED -- artifacts-decide ack " + row["id"])
+            lines.append("  NOT YET ACKNOWLEDGED -- ream ack " + row["id"])
         return lines
     lines = _form_block(
         row["answer_record"], row, row.get("answer_source"), row.get("recorded_by")
     )
     if not row.get("acknowledged_at"):
-        lines.append("  NOT YET ACKNOWLEDGED -- artifacts-decide ack " + row["id"])
+        lines.append("  NOT YET ACKNOWLEDGED -- ream ack " + row["id"])
     return lines
 
 
@@ -458,18 +459,20 @@ def _fmt(row: dict) -> str:
                     )
                 )
             else:
-                lines.append(f"  HE SAID: {row['answer_note']}")
+                lines.append(f"  {_w('{{OWNER_THEY}} SAID')}: {row['answer_note']}")
         when = row.get("said_at") or row.get("answered_at")
         if when:
             lines.append(f"  when: {when}")
         if not row.get("acknowledged_at") and not asker:
-            lines.append("  NOT YET ACKNOWLEDGED -- artifacts-decide ack " + row["id"])
+            lines.append("  NOT YET ACKNOWLEDGED -- ream ack " + row["id"])
             # Two states, opposite responses: an asker that never came back is
             # not the same as one that is reading its feed and still not acting.
             state = row.get("collect_state")
             if state == "no_reader":
                 lines.append(
-                    "  NOBODY HAS READ THIS SEAT'S FEED SINCE HE ANSWERED -- the asker "
+                    "  NOBODY HAS READ THIS SEAT'S FEED SINCE "
+                    + _w("{{OWNER_THEY}} ANSWERED")
+                    + " -- the asker "
                     "is not running; somebody else has to take this one"
                 )
             elif state == "stuck":
@@ -499,7 +502,11 @@ def _fmt(row: dict) -> str:
             # Parked, not dropped: not waiting on him, and not closed either.
             lines.append(_set_aside_line(row))
         else:
-            lines.append("  unanswered")
+            # An app's question is answered to the app, so there is nothing to wait for here.
+            lines.append(
+                "  unanswered"
+                + ("" if asker else f" (to wait for it: ream wait {row['id']})")
+            )
         if row.get("reopened_at") and not row.get("set_aside"):
             lines.append(
                 f"  REOPENED {row['reopened_at'][:16]}: the page came back, "
@@ -519,7 +526,7 @@ def _fmt(row: dict) -> str:
         body = reply.get("body") or ""
         author = reply.get("author")
         if reply.get("author_kind") == "human":
-            who = "HE REPLIED"
+            who = _w("{{OWNER_THEY}} REPLIED")
         elif asker:
             # On a question an app asked, a thread's other voices are agents or apps too:
             # the name is shown as data and the words fenced under it.
@@ -1054,7 +1061,7 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
     for m in thread["messages"]:
         lines.extend(_picture_line(pic) for pic in m.get("images") or [])
         who = (
-            "HE SAID"
+            _w("{{OWNER_THEY}} SAID")
             if m.get("author_kind") == "human"
             else f"{m.get('author')} (agent"
             + (f", via session {m['session']}" if m.get("session") else "")
@@ -1068,15 +1075,13 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
     done = (
         ""
         if thread["messages"][0].get("author_kind") == "human"
-        else f"   · done: artifacts-decide settle {thread['id']}"
+        else f"   · done: ream settle {thread['id']}"
     )
     if thread["needs_reply"] and thread.get("decision_id"):
-        lines.append(
-            f'  reply: artifacts-decide reply-note {thread["decision_id"]} "..."{done}'
-        )
+        lines.append(f'  reply: ream reply-note {thread["decision_id"]} "..."{done}')
     elif thread["needs_reply"]:
         lines.append(
-            f'  reply: artifacts-decide reply {thread["id"]} "..."'
+            f'  reply: ream reply {thread["id"]} "..."'
             + (f" --page {thread['artifact_id']}" if on_page else "")
             + done
         )
@@ -1437,7 +1442,7 @@ def _wait(args, key: str, base: str) -> int:
         if others:
             print(
                 f"note: {', '.join(others)} already waiting for {office}'s answers; "
-                "waiting as well. Run `artifacts-decide listening` first to avoid "
+                "waiting as well. Run `ream listening` first to avoid "
                 "a second wait.",
                 file=sys.stderr,
             )
@@ -1965,6 +1970,110 @@ class _Lease:
         return None
 
 
+def _wait_question(args, key: str, base: str) -> int:
+    """`wait ID`: block until ONE question is answered, print it, exit 0.
+
+    Every agent that was new to Ream typed this first (25 Dec 2026), and `wait --page` gave it
+    another question's answer again and again until that one was acknowledged. Only this
+    question ends it: no comment and no other answer does. It is named, so no team label is
+    needed or looked at. Exit 9: set aside, or withdrawn, so no answer is coming; 3 timeout.
+    An id of a page waits as `--page` does, and an id of a review as `--review` does."""
+    wanted = args.question_id
+
+    def find() -> dict | None:
+        rows = _get_decisions(
+            f"{base}/decisions?include_answered=true&include_closed=true"
+            "&include_set_aside=true&scope=mine",
+            key,
+        )
+        return next((r for r in rows if r.get("id") == wanted), None)
+
+    def done(row: dict) -> int | None:
+        if _answered(row):
+            office = _office(args)
+            if (
+                office is not None
+            ):  # shown here: the team's own wait need not wake for it
+                _Surfaced(office).record([_answer_mark(row)], time.time())
+            code = 0
+        elif row.get("closed_at") or row.get("set_aside"):
+            code = _SET_ASIDE_EXIT
+        else:
+            return None
+        print(
+            json.dumps(row, separators=(",", ":")) if args.json else _fmt(row),
+            flush=True,
+        )
+        return code
+
+    timeout = _duration(args.timeout)
+    deadline = float("inf") if timeout == 0 else _mono() + timeout
+    # The cursor before the look, as in `_wait`: nothing lands unseen between the two.
+    headers: dict = {}
+    _request("GET", f"{base}/events?since=999999999999", key, None, headers_out=headers)
+    cursor = int(_header(headers, "cursor") or "0")
+    row = find()
+    if row is None:
+        try:
+            _request("GET", f"{base}/pages/{quote(wanted, safe='')}", key, None)
+        except HTTPFailure as exc:
+            if exc.status != 404:
+                raise
+            return _refuse(
+                f"no question of yours has the id {wanted}: `ream answers PAGE-ID` lists"
+                " a page's questions with their ids"
+            )
+        args.page = wanted
+        return _wait(args, key, base)
+    if row.get("kind") == "review":
+        args.review = wanted
+        return _wait_review(args, key, base)
+    code = done(row)
+    if code is not None:
+        return code
+    limit = "with no limit" if timeout == 0 else f"up to {args.timeout}"
+    print(
+        _w("waiting for {{owner_name}}'s answer") + f" to {wanted} ({limit})...",
+        file=sys.stderr,
+        flush=True,
+    )
+    outage, relook = _Outage(), False
+    while (left := deadline - _mono()) > 0:
+        hold = int(max(1, min(_HOLD, left)))
+        try:
+            if not relook:
+                rows = _request(
+                    "GET",
+                    f"{base}/events?since={cursor}&wait={hold}&exclude_self=true",
+                    key,
+                    None,
+                    timeout=hold + 30,
+                )
+                for event in rows if isinstance(rows, list) else []:
+                    cursor = max(cursor, int(event.get("seq", cursor)))
+                    relook = relook or event.get("ref_id") == wanted
+            if relook:
+                row = find()
+                relook = False
+                code = done(row) if row is not None else None
+                if code is not None:
+                    return code
+            outage.ok()
+        except HTTPFailure as exc:
+            if exc.status in (401, 403):
+                raise
+            pause = outage.pause(exc, deadline)
+            if pause is None:
+                return _gave_up()
+            time.sleep(pause)
+    print(
+        f"no answer to {wanted} yet; run it again to keep waiting",
+        file=sys.stderr,
+        flush=True,
+    )
+    return 3
+
+
 def _wait_review(args, key: str, base: str) -> int:
     """Block until Jeremy gives a verdict on a review; exit by verdict.
 
@@ -2336,7 +2445,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Lists decisions across every page of the scope, following the "
             "service's pages to the end. To read one page's questions, "
-            "answered ones included, use: artifacts-decide answers PAGE. Questions "
+            "answered ones included, use: ream answers PAGE. Questions "
             "on an archived or binned page are SET ASIDE, not closed: they are "
             "listed last in a SET ASIDE section and are not counted as waiting."
         ),
@@ -2400,7 +2509,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("terminal", "telegram", "in-person", "other"),
         help="where {{owner_they}} said it; 'page' is refused -- that means {{owner_they}} tapped it",
     )
-    record.add_argument("--said-at", metavar="ISO8601", help="when HE said it")
+    record.add_argument(
+        "--said-at", metavar="ISO8601", help="when {{OWNER_THEY}} said it"
+    )
 
     outcome = subs.add_parser(
         "outcome",
@@ -2426,7 +2537,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Reply under the note {{owner_name}} left with {{owner_their}} answer, on any page you "
             "can read. {{Owner_they}} see{{owner_s}} it under {{owner_their}} note and can answer; the page's "
             "owner is told when you are another office, and you hear {{owner_their}} answer "
-            "through artifacts-decide wait --page. It never changes the "
+            "through ream wait --page. It never changes the "
             "decision: no answer, acknowledgement or closing. Use outcome to "
             "record what the decision caused; this is for talking back. "
             '"-" reads the text from stdin.'
@@ -2485,6 +2596,13 @@ def build_parser() -> argparse.ArgumentParser:
             " command that reads it; not with --answers-only);"
             " 1 refused (the key); 2 usage."
         ),
+    )
+    waiting.add_argument(
+        "question_id",
+        nargs="?",
+        metavar="QUESTION-ID",
+        help="wait for the answer to this question only; comments and other answers do not"
+        " end it (exit 9 if it is withdrawn or set aside)",
     )
     waiting.add_argument(
         "--page", metavar="ARTIFACT-ID", help="only answers on this page"
@@ -2547,11 +2665,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="is a session of your office waiting for {{owner_their}} answer? exit 0 yes, 3 no",
         description=(
             "Asks the service whether a session of your office holds a wait for "
-            "{{owner_their}} answers right now (a held `artifacts-decide wait`, or any client "
+            "{{owner_their}} answers right now (a held `ream wait`, or any client "
             "holding GET /events?wait=...). Exit 0: one does. Exit 3: none does "
             "-- not a failure. Run it before arming a wait, so a restarted "
             "session does not start a second one: "
-            "`artifacts-decide listening || artifacts-decide wait`. With "
+            "`ream listening || ream wait`. With "
             "--decision ID it also prints where {{owner_their}} answer to that question "
             "goes, in the words {{owner_their}} page uses. It sees only waits held through "
             "the service: an office that polls `list` leaves no trace, and which "
@@ -2819,7 +2937,7 @@ def main(argv: list[str] | None = None) -> int:
             # so rather than print "None" or let --live pass for granted.
             mode = row.get("review_mode") or "unknown, the server predates hold/live"
             print(f"{row['id']}  review requested on {args.page} (marks: {mode})")
-            print(f"  wait: artifacts-decide wait --review {row['id']}")
+            print(f"  wait: ream wait --review {row['id']}")
             return 0
         if args.cmd == "answers":
             # WITHDRAWN ONES INCLUDED. A withdrawn question is part of its
@@ -3003,6 +3121,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         if args.cmd == "wait":
+            if args.question_id:
+                if args.page or args.review:
+                    raise UsageError(
+                        "wait takes one: a question's id, --page or --review"
+                    )
+                try:
+                    return _wait_question(args, key, base)
+                except HTTPFailure as exc:
+                    if exc.status in (401, 403, 404):
+                        return _refuse(str(exc))
+                    raise
             if args.review:
                 try:
                     return _wait_review(args, key, base)
@@ -3129,9 +3258,9 @@ def main(argv: list[str] | None = None) -> int:
             if thread is None:
                 where = "on that page" if page else "on your pages"
                 hint = (
-                    "artifacts-decide comments --page <page-id> lists them"
+                    "ream comments --page <page-id> lists them"
                     if page
-                    else "artifacts-decide comments lists them; on another"
+                    else "ream comments lists them; on another"
                     " office's page add --page <page-id>"
                 )
                 raise UsageError(

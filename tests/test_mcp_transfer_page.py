@@ -144,7 +144,7 @@ def test_the_arguments_are_checked(db, client, on, token, taker, page):
     assert text.startswith("to:")
     assert (
         call_tool(client, token, "transfer_page", page_id=page, to="taker", extra=1)[1]
-        == "unknown argument: extra"
+        == "unknown argument: extra (this takes: page_id, to)"
     )
     assert store.get_owned(db, "mcp-seat", page).agent == "mcp-seat"
 

@@ -416,7 +416,7 @@ def test_decide_prints_a_form_record_field_by_field():
     assert "  region: a" in out and "  pets: cat, dog" in out
     assert "  ack: yes" in out and "  why: (blank)" in out
     assert "blank: why" in out
-    assert "artifacts-decide ack d1" in out
+    assert "ream ack d1" in out
 
 
 def test_decide_counts_a_submitted_form_as_a_new_answer_until_acknowledged():

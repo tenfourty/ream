@@ -225,10 +225,7 @@ def test_ask_review_prints_the_id_first_and_the_wait_hint(live, key_file, db, ca
     assert decide.main(["--key-file", str(path), "ask-review", page.id]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert f"review requested on {page.id}" in lines[0]
-    assert (
-        lines[1].strip()
-        == f"wait: artifacts-decide wait --review {lines[0].split()[0]}"
-    )
+    assert lines[1].strip() == f"wait: ream wait --review {lines[0].split()[0]}"
 
 
 def test_ask_review_on_a_page_that_is_not_yours_is_refused(live, key_file, db):
@@ -425,7 +422,7 @@ def test_ask_review_says_which_mode_it_got(live, key_file, db, capsys):
     assert _asked(path, p1, "--live") == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].endswith(f"review requested on {p1.id} (marks: live)")
-    assert out[1].startswith("  wait: artifacts-decide wait --review ")
+    assert out[1].startswith("  wait: ream wait --review ")
     p2 = store.publish(db, "ops-seat", "Two", PAGE)
     assert _asked(path, p2, "--hold") == 0
     assert "(marks: held)" in capsys.readouterr().out

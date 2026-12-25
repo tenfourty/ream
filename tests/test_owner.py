@@ -735,7 +735,7 @@ NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these ne
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
     "artifacts-publish": "f9135a63c8e2c5ca805694135bb2708038c8eddee7744ce0cf74e7a769bf43f0",
-    "artifacts-decide": "05d650f5efba6775ff2171a05cf8c36455dd28ab79d7ac7260db1f5dad12a9e7",
+    "artifacts-decide": "b8598f04f83a690e59c134f786010e0222974fff37983f3e2a233831191545d8",
 }
 
 

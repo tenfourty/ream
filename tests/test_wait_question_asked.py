@@ -317,7 +317,7 @@ def test_an_answered_app_question_offers_no_acknowledgement_to_the_page_agent(
     assert _answers(path, page.id, "--question", qid) == 0
     out = capsys.readouterr().out
     assert "ANSWER (" in out
-    assert "NOT YET ACKNOWLEDGED" not in out and "artifacts-decide ack" not in out
+    assert "NOT YET ACKNOWLEDGED" not in out and "ream ack" not in out
 
 
 def test_an_id_not_on_the_page_gets_one_refusal_whatever_it_is(

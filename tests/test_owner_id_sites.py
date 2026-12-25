@@ -70,6 +70,7 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("mcp.py", "comment_image_label"): (PAGE_OWNER, 1),
     ("mcp_tools.py", "_comment_writer"): (PAGE_OWNER, 1),
     ("mcp_tools.py", "_event_writer"): (PAGE_OWNER, 1),
+    ("mcp_tools.py", "_question_writer"): (PAGE_OWNER, 1),
     ("partner_in.py", "_apply_artifacts"): (PAGE_OWNER, 1),
     ("partner_in.py", "answer_here"): (PAGE_OWNER, 3),
     ("readside.py", "answer_here"): (PAGE_OWNER, 2),

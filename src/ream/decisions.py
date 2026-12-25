@@ -365,6 +365,14 @@ class InvalidAnswer(Exception):
         self.field = "answer"
 
 
+# What a refusal says: the whole rule, the same words whichever check failed.
+OPTIONS_RULE = (
+    f"two to {MAX_OPTIONS} options, each {{letter, label, preview?}}: letter one lower-case "
+    f"a-z, each different; label 1 to {MAX_LABEL_BYTES} bytes; preview at most "
+    f"{MAX_PREVIEW_BYTES} bytes and {MAX_PREVIEW_LINES} lines. recommended: one of the letters"
+)
+
+
 def _validate_options(options: object) -> tuple[list[dict], set[str]]:
     """Normalise and validate `options`. Returns the validated list (in the caller's
     order -- this is a lettered sequence of buttons, not a set) and the set of letters
@@ -2666,6 +2674,28 @@ def acknowledge_read(
                 (decision_id,),
             ).fetchone()
             if latest == seq:
+                _acknowledge(conn, agent, decision_id, session=session)
+
+
+def acknowledge_shown(
+    db: Database, agent: str, shown, *, session: str | None = None
+) -> None:
+    """Acknowledge the answers a listing just gave `agent` in full: `shown` is
+    `(question id, answered_at as its row says it)` of each (the MCP `questions` with `include_answered`). As
+    `acknowledge_read`, only `agent`'s own questions, and only while the answer shown is
+    still the current one."""
+    for decision_id, answered_at in shown:
+        with db.connect() as conn, conn.transaction():
+            due = conn.execute(
+                "select decision.answered_at from decision"  # noqa: S608 -- _ASKER is a fixed constant, not caller input
+                " join artifact on artifact.id = decision.artifact_id"
+                f" where decision.id = %s and {_ASKER} = %s"
+                " and decision.kind <> 'form'"
+                " and decision.acknowledged_at is null"
+                + conn.for_update(" of decision"),
+                (decision_id, agent),
+            ).fetchone()
+            if due and due[0] and due[0].isoformat() == answered_at:
                 _acknowledge(conn, agent, decision_id, session=session)
 
 

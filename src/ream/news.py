@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25k",
+        "Easier to use without having read a guide. `ream pages` lists your pages (`--all`: every page you may read), and `ream --help` says in a line each what the everyday commands do. `ream wait QUESTION-ID` waits for the answer to that one question. The hints in the answers name `ream ...` commands instead of the old names, which keep working. Over MCP, `questions` with `include_answered` lists the answered questions too, with the answer and the note, and an answer in `whats_new` or `wait_for_answer` comes with the question it answers. `list_pages` now says how many questions on your page are open: it said 0 for every page. On a page that is not yours it says null, as `GET /pages` does.",
+    ),
+    (
         "2026-12-25h",
         'Publishing now tells you when a page puts a question to {{owner_name}} that is only text (`question_as_text` among the warnings, over HTTP, MCP and in `ream publish`): {{owner_they}} can read it, cannot answer it there, and you never hear. The warning gives the line and the way to ask it so that it can be pressed. It looks for {{owner_their}} name in front of a question, a heading such as "Decisions for you", "shall we ...?" and lettered options. For a question to somebody else, put the name in front (`security: ...?`). A question with a link beside it, to its Slack card say, is left alone. Nothing is refused, and there is nothing to install.',
     ),
