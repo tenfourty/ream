@@ -690,8 +690,9 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt re-taken on 25 Dec 2026 for the line at the edge (parts of a page picked by a line or a tap; the three requests may be about one).
 # agents.txt and skill.md re-taken on 25 Dec 2026: the comment box has no Explain, Shorten and Fix buttons any more.
 # agents.txt re-taken on 25 Dec 2026 for a person's answer being final (a paragraph after `reply-note`: a change of mind, and a remark sent without an option, come as comments under the question); skill.md, agent.json and the help digests did not move.
+# agents.txt re-taken on 25 Dec 2026 for an answered question keeping its place (one sentence after "do not write it out in the page as well"); skill.md, agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "8aba7a57b2c7cdcc5b83ae61a34932172efea05435f707e16ba8e78ff84fdc95",
+    "agents.txt": "d983ae2351f7657e5e7a92019f4c5822cfd3f56a6c52a7d43a128fb044c80bb7",
     "skill.md": "71e6160bdb7678dc236af619e78ae9001aa07958b2c23e772405c9a8e4fcf12c",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }

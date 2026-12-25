@@ -834,8 +834,8 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         'if(d&&d.type==="artifact-hello"){if(e.source===parent)send();return}'
         'if(!d||d.type!=="artifact-slot-sizes"||!Array.isArray(d.sizes))return;'
         # The message carries the COMPLETE set of slots the gallery filled, so a
-        # mark the gallery said nothing about is one nothing fills any more -- an
-        # answered question, which stops being placeable. Its reserved room is
+        # mark the gallery said nothing about is one nothing fills any more -- a
+        # withdrawn question, which stops being placeable. Its reserved room is
         # released here rather than left as a gap the page cannot explain. Every
         # marked element is reset first and then the reported ones are set, so a
         # slot that keeps its size is never momentarily collapsed.

@@ -708,6 +708,14 @@ details[open] > summary.cgh::after{content:"hide"}
 .since li{font-size:var(--text-md);line-height:1.5;color:var(--ink)}
 .since li + li{margin-top:var(--space-3)}
 
+/* An answered question: plain inside its entry in the list, a card at its place in the
+   page, with nothing in it that only the list needs. */
+.settled .settled-body .ask.done{padding:0;border:0;background:none}
+.settled-body .ask.done > .q{display:none}
+.settled-body.own:not(:has(.ask))::after{content:"It stands at its place in the page.";
+  display:block;margin:var(--space-35);font-size:.9rem;color:var(--muted)}
+.sheet .ask.done{border-left-color:var(--ok)}
+.sheet .ask.done > *{margin-left:0;margin-right:0}
 .asks > .hint + .ask{margin-top:.8rem} /* one that came back from the page */
 .lostpress{margin:0 0 var(--space-5);color:var(--now);font-weight:600}
 .sheet .ask{position:absolute;margin:0;z-index:1;
@@ -1706,7 +1714,7 @@ function place(){
       // positioned over content that never moved aside and the page reads as
       // broken. This is the COMPLETE set of slots filled this round, not just
       // the ones whose number moved: a slot the page still marks but nothing
-      // fills any more -- an answered decision, which is no longer anchorable --
+      // fills any more -- a withdrawn question, which is no longer anchorable --
       // must collapse rather than leave a reserved gap, and the page can only
       // know that from a list it can diff against its own marks.
       //
@@ -1721,7 +1729,7 @@ function place(){
       seen.clear();
       slots.forEach(function(slot){
         var el=slot&&typeof slot.id==="string"&&!seen.has(slot.id)&&decisionEls.get(slot.id);
-        if(el&&el.parentNode!==sheet){seen.add(slot.id);above.push(slot.id)}
+        if(el&&el.parentNode!==sheet&&!el.hasAttribute("data-done")){seen.add(slot.id);above.push(slot.id)}
       });
       var payload=JSON.stringify([sizes,above]);
       if(payload!==lastSent){
@@ -6771,11 +6779,12 @@ def _render_decisions(
             return ""
         return f'<p class="qsays">{escape(said)}</p>'
 
-    def _card(row: decisions.DecisionRow, anchorable: bool = True) -> str:
-        """`anchorable` carries the id the page's script matches a slot against.
-        Only an OPEN decision gets one: a settled decision lives inside a collapsed
-        <details> in the timeline, and a page that reported a slot for it would
-        otherwise yank that card out of its own disclosure and drop it on the page."""
+    def _card(
+        row: decisions.DecisionRow, anchorable: bool = True, inner: bool = False
+    ) -> str:
+        """`anchorable` carries the id the page's script matches a slot against; a settled
+        question's card carries it itself (below). `inner` is only what is answered with:
+        the options as they stood, or the form."""
         is_review = getattr(row, "kind", "question") == "review"
         tag = '<span class="rtag">Review</span> ' if is_review else ""
         live = row.review_mode != "held"
@@ -6866,6 +6875,8 @@ def _render_decisions(
             chosen=row.answer,
             hidden=round_field,
         )
+        if inner:
+            return f"{_since(row)}{form}"
         return (
             f'<div class="ask"{anchor}>'
             f'<p class="q">{tag}{escape(row.question)}</p>'
@@ -6875,6 +6886,39 @@ def _render_decisions(
             f"{_since(row)}"
             f"{hint}"
             f"{talk}{form}</div>"
+        )
+
+    def _settled_body(row: decisions.DecisionRow, said: str, thread: str) -> str:
+        """What a settled entry opens to. The reader's own question is a card with its id,
+        so where the page marks a place for it, it stays there after it is answered, and
+        the entry says so; everything about it goes with it. A review, a withdrawn
+        question and someone else's stay in the list."""
+        said = (
+            f"{_asker_line(row, app_hosts, person)}{_provenance(row, app_hosts)}{said}"
+        )
+        if row.closed_at is not None or not _mine(row):
+            return f'<div class="settled-body">{said}{thread}</div>'
+        if getattr(row, "kind", "question") == "review":
+            return (
+                f'<div class="settled-body">{said}{thread}'
+                '<p class="hint">Your first verdict is final.</p>'
+                f"{_card(row, anchorable=False)}</div>"
+            )
+        # The options as they stood, his marked. His own answer is final: what he wants to
+        # add or take back is a remark, in the box below. One an agent wrote down for him
+        # can be answered over, in the form he knows.
+        shown = _card(row, anchorable=False, inner=True)
+        said += (
+            f'{shown}{thread}<p class="hint">If you change your mind, say so in a '
+            "remark.</p>"
+            if _final(row)
+            else f'{thread}<p class="hint">If this is not what you said, mark the right '
+            f"option and press Send.</p>{shown}"
+        )
+        return (
+            f'<div class="settled-body own"><div class="ask done" data-done'
+            f' data-decision-id="{escape(row.id)}">'
+            f'<p class="q">{escape(row.question)}</p>{said}</div></div>'
         )
 
     # TWO blocks, not one, and the caller puts them either side of the page.
@@ -7062,26 +7106,7 @@ def _render_decisions(
                 # he sees it without opening the entry.
                 + (_presence_line(row, "span") if row.answer == "c" else "")
                 + "</summary>"
-                f'<div class="settled-body">{_asker_line(row, app_hosts, person)}'
-                f"{_provenance(row, app_hosts)}{pickup}{note}"
-                f"{'' if _final(row) else thread_html}"
-                # The options as they stood, his marked. His own answer is final: what he
-                # wants to add or take back is a remark, in the box below. One an agent
-                # wrote down for him can be answered over, in the form he knows.
-                + (
-                    ""
-                    if row.closed_at is not None or not _mine(row)
-                    else _card(row, anchorable=False)
-                    + thread_html
-                    + '<p class="hint">If you change your mind, say so in a remark.</p>'
-                    if _final(row)
-                    else '<p class="hint">Your first verdict is final.</p>'
-                    + _card(row, anchorable=False)
-                    if getattr(row, "kind", "question") == "review"
-                    else '<p class="hint">If this is not what you said, mark the right '
-                    "option and press Send.</p>" + _card(row, anchorable=False)
-                )
-                + "</div></details>"
+                f"{_settled_body(row, pickup + note, thread_html)}</details>"
             )
         # Collapsed, and counted in its own summary. Four settled questions took
         # the whole first screen of a page whose point was the one still open;

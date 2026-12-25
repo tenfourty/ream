@@ -2438,7 +2438,7 @@ and Ctrl+Enter sends.
 **Chosen:** the comments panel is one list in three groups: what waits for the person ("For you"), what is with the agent,
 and what is resolved, folded with its count. A row says what the comment is about and the last thing said; it opens in place
 to the thread and takes the page to the words. The search looks through all three, unsent comments included. The page's
-questions still open have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
+questions have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
 ones only when nothing does.
 
 **Before and after:** where the page now says something else at the spot, the thread shows the words that went and the ones
@@ -2617,3 +2617,9 @@ makes a slip unlikely.
 
 **Not covered:** a second press in the partner's chat still replaces the first one there; whether its buttons go off is
 the partner's to decide.
+
+## An answered question keeps its place (25 Dec 2026)
+
+**Chosen:** where the page marks a place for a question, its card stays there after it is answered, with its options off and the
+box for a remark, on a phone too. Its line in the list at the end says "It stands at its place in the page." A page that
+marks no place for it has it in the list, as before.
