@@ -73,7 +73,7 @@ CURRENT = Depends(current)
 
 
 # Who this request is signed in as, set by the gate (`signin.install_gate`) for the length of the
-# request; None with gallery sign-in off and on a page anyone may open. Only for what a page
+# request; None with gallery sign-in off and on a path anyone may open. Only for what a page
 # tells its own scripts (`gallery._shell`): a route takes `CURRENT`.
 VIEWER: ContextVar[str | None] = ContextVar("ream_viewer", default=None)
 

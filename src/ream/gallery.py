@@ -6028,8 +6028,9 @@ def _shell(
     # every other page "<what it is> · Ream", and the foot says what it was.
     tab = "Ream" if title == "Ream" else f"{title} · Ream"
     foot = "" if bleed else '<footer class="foot">Ream</footer>'
-    # Whose unsent words this browser may keep (`_ASKS_JS`).
-    viewer = people.VIEWER.get()
+    # Whose unsent words this browser may keep (`_ASKS_JS`). Not on "Signed out", which has no
+    # account menu: that request still came in with a session.
+    viewer = people.VIEWER.get() if profile else None
     whose = f' data-viewer="{escape(viewer)}"' if viewer else ""
     return (
         '<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
