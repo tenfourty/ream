@@ -270,6 +270,25 @@ def test_after_send_on_a_long_page_the_question_is_in_view(tab, hub, paper, db):
     assert not pg.errors, pg.errors
 
 
+def test_two_answered_questions_each_keep_their_mark(tab, hub, paper):
+    hub("asked", page=at(paper, PLACE))
+    hub("answered", answer="b", answer_source="slack", answered_by={"name": "Jeremy"})
+    hub("asked", qid="q2", page=at(paper, "last"), title="Close port 22?")
+    hub(
+        "answered",
+        qid="q2",
+        answer="a",
+        answer_source="slack",
+        answered_by={"name": "Jeremy"},
+    )
+    pg = tab()
+    _lifted(pg)
+    for q, letter in (("q1", "b"), ("q2", "a")):
+        on = _card(pg, q).locator("input:checked")
+        assert on.get_attribute("value") == letter
+    assert not pg.errors, pg.errors
+
+
 def test_a_lost_press_at_a_place_puts_the_question_above_the_page(tab, hub, paper):
     hub("asked", page=at(paper, PLACE))
     pg = tab(390, touch=True)
