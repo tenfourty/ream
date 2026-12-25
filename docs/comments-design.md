@@ -324,6 +324,8 @@ It replaces the pill above selected words, and the trip to the box in the panel.
   first keys (`artifact-comment-type`). The page is not trusted: at most four single characters, only into an open card
   nobody has typed in, only while the frame has the keyboard, and nothing is ever sent by it. While the keyboard is in the
   card, no message from the page moves, closes or refills it (`artifact-comment-press` closes it otherwise).
+- **A page with keyboard shortcuts of its own keeps them.** A key the page handled (`preventDefault` on `keydown`) is not
+  passed on. Known limit: a page that acts on a key without `preventDefault` gets it, and the card does too.
 
 ## Explain, shorten, fix (9 Nov 2026)
 

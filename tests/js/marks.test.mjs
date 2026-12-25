@@ -769,7 +769,9 @@ const sized = (g) => { g.doc.documentElement.clientWidth = 800; g.doc.documentEl
   for (const k of [" ", "Enter", "Tab"]) g.fire("keydown", ev({ key: k, target: E("p") }));
   g.fire("keydown", ev({ key: "c", target: E("input") }));
   ok(typed() === "", "not a shortcut (copying still works), a space, a named key, or a key in the page's own field");
-  g.fire("keydown", ev({ key: "w", target: E("p") }));
+  const own = ev({ key: "j", target: E("p") }); g.fire("keydown", own); own.defaultPrevented = true; await sleep(5);
+  ok(typed() === "", "nor a key the page has handled itself");
+  g.fire("keydown", ev({ key: "w", target: E("p") })); await sleep(5);
   ok(typed() === "w", "a plain letter is passed on");
   ok(!/artifact-pin-(mode|toggle|exit|hover)|crosshair/.test(src), "the old pin-mode messages and the cursor style are not in the shim");
 }

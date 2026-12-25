@@ -383,3 +383,39 @@ def test_a_reply_whose_card_is_gone_goes_to_the_panel_when_its_picture_fails(
         assert not errors, errors
     finally:
         ctx.close()
+
+
+_SHORTCUTS = """<p id="at">0</p><script>
+var n=0;function step(e){if(e.key!=="j"&&e.key!=="/")return;e.preventDefault();%s
+  document.getElementById("at").textContent=++n}
+%s.addEventListener("keydown",step)</script>"""
+
+
+@pytest.mark.parametrize("where", ["window", "document", "document and stopped"])
+def test_a_page_s_own_shortcut_stays_the_page_s(browser, served, db, where):
+    """With words selected, `j` moves the page and is not typed into the card as well,
+    whichever way the page listens; a letter it has no use for still is."""
+    origin, _ = served
+    stop = "e.stopPropagation();" if "stopped" in where else ""
+    page = store.publish(
+        db, "seat", "Deck", BODY + _SHORTCUTS % (stop, where.split()[0])
+    )
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _frame_height_settled(pg)
+        frame = pg.frames[1]
+        pg.locator("#artifact-frame").click(position={"x": 5, "y": 5})
+        _select(frame, "#p1")
+        _card(pg).wait_for(state="visible")
+        pg.keyboard.press("j")
+        pg.keyboard.press("/")
+        pg.wait_for_timeout(300)
+        assert frame.locator("#at").inner_text() == "2"
+        i = _card(pg).locator("[name=body]")
+        assert i.input_value() == ""
+        pg.keyboard.type("why?", delay=40)
+        pg.wait_for_timeout(200)
+        assert i.input_value() == "why?" and frame.locator("#at").inner_text() == "2"
+        assert not errors, errors
+    finally:
+        ctx.close()

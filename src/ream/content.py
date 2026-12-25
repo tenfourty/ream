@@ -455,12 +455,15 @@ function ownClick(t){for(var e=t;e&&e.nodeType===1;e=e.parentNode){var n=String(
      n==="TEXTAREA"||n==="SUMMARY"||n==="LABEL"||n==="AREA")return 1;
   if(e.getAttribute&&e.getAttribute("contenteditable")!==null)return 1}
   return 0}
-// The first key pressed with words selected: the gallery puts it in its card.
+// The first key pressed with words selected: the gallery puts it in its card, unless it was a
+// shortcut of the page's own. The page has had its turn once the event is over, whichever way it
+// listens; the selection is read before that, because a shortcut may change it.
 addEventListener("keydown",function(e){try{
   if(!e||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||typeof e.key!=="string"||e.key.length!==1||e.key===" ")return;
   if(e.target&&e.target.nodeType===1&&ownClick(e.target))return;
   var s=getSelection();if(!s||s.isCollapsed||!String(s).trim())return;
-  parent.postMessage({type:"artifact-comment-type",key:e.key},__ORIGIN__)}catch(x){}},true);
+  setTimeout(function(){try{if(!e.defaultPrevented)
+    parent.postMessage({type:"artifact-comment-type",key:e.key},__ORIGIN__)}catch(x){}},0)}catch(x){}},true);
 // Ctrl+Shift+M (Cmd+Shift+M): comment on the selection, or with none on the part that has
 // the keyboard (a chart or link the reader tabbed to). The gallery owns the card, so the
 // page forwards the chord, type and nothing else, or the part as a pick.
