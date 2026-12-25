@@ -2533,3 +2533,14 @@ it is on its way. The card and the row only show it.
 
 The words live in the page and are gone after a reload, as before; only an unfinished new comment
 is kept over one.
+
+## Publishing warns about a question that is only text (25 Dec 2026)
+
+**Chosen:** a page that puts a question to the person which they can read and not press gets one warning at publish time, with
+the line and the command that asks it properly (`asktext.py`). Never a refusal: the page may be right as it is.
+
+**Not every question mark.** Of 87 pages looked at, 53 had one, and most were headings, quotes, tables, or questions one
+agent puts to another. The check looks for the ways a question is put to the reader (the owner's name in front, a heading like
+"Decisions for you", "shall we ...?", lettered options) and leaves out one that names somebody else, has a link beside it, or
+is already on the page to press. It then spoke on 8 of the 87. It misses some, on purpose: a warning that is often wrong is
+soon not read.

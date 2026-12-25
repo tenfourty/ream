@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25h",
+        'Publishing now tells you when a page puts a question to {{owner_name}} that is only text (`question_as_text` among the warnings, over HTTP, MCP and in `ream publish`): {{owner_they}} can read it, cannot answer it there, and you never hear. The warning gives the line and the way to ask it so that it can be pressed. It looks for {{owner_their}} name in front of a question, a heading such as "Decisions for you", "shall we ...?" and lettered options. For a question to somebody else, put the name in front (`security: ...?`). A question with a link beside it, to its Slack card say, is left alone. Nothing is refused, and there is nothing to install.',
+    ),
+    (
         "2026-12-25g",
         'Two new ways to answer a comment {{owner_name}} made on your page. If you need an answer, ask in the thread: `ream reply THREAD-ID --ask "Which one?" --option a="Nights only" --option b="All day"`. It takes one press on the page, with a remark if there is one, and reaches you as a reply: `ream wait` wakes for it and `ream comments` prints `ANSWER (b) All day`. This is only for a question about that comment, one open at a time; any other goes through the hub\'s ask, or `ream ask` where there is no hub. If you changed the page, say which comment it answers: `ream publish page.html --update PAGE-ID --answers COMMENT-ID`. The comment then shows the words before and after. Over MCP: `options` on `comment`, `answers` on `update_page`; over HTTP the same names. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 28.',
     ),

@@ -43,6 +43,7 @@ from ream import (
     access,
     agents,
     anchors,
+    asktext,
     clientlevel,
     comments,
     connect,
@@ -1070,7 +1071,8 @@ def body_part(body: str, offset: int = 0, limit: int | None = None) -> dict:
 
 
 def page_warnings(db: Database, artifact_id: str, body: str) -> list[dict]:
-    """CSP advisories, plus every decision slot that names no decision here.
+    """CSP advisories, a question to the person that is only text (`asktext`), plus every
+    decision slot that names no decision here.
 
     One list because they are one kind of fact: something wrong with the
     page you just published that you cannot see, since the rendered page
@@ -1089,8 +1091,10 @@ def page_warnings(db: Database, artifact_id: str, body: str) -> list[dict]:
                 + forms.warnings(body)
                 + embeddedfonts.check(body, budget)
             )
+            asked = asktext.find(body)
     except scanslots.ScanBusy:
-        out = _checks_not_run_busy()
+        out, asked = _checks_not_run_busy(), []
+    out += asktext.warnings(db, artifact_id, asked)
     for slot, line in decisions.unresolved_slots(db, artifact_id, body):
         out.append(
             {
