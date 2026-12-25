@@ -264,6 +264,60 @@ def test_on_a_phone_the_cross_on_a_picture_leaves_the_picture_to_be_seen(
         ctx.close()
 
 
+# Every point of the card that presses a cross, though it lies on another picture or the box.
+_REACHES_OVER = """()=>{const c=document.querySelector(".wcard"),b=c.getBoundingClientRect(),out={};
+  const on=(e,x,y)=>{const r=e.getBoundingClientRect();return x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom};
+  const others=[...c.querySelectorAll(".cpic"),c.querySelector("[name=body]")];
+  for(let y=b.top;y<b.bottom;y+=1)for(let x=b.left;x<b.right;x+=1){
+    const t=document.elementFromPoint(x,y),k=t&&t.closest(".cpicx"); if(!k||on(k,x,y))continue;
+    const own=k.closest(".cpic"),o=others.findIndex(e=>e!==own&&on(e,x,y));
+    if(o>=0){const n="cross "+others.indexOf(own)+" over "+o; out[n]=(out[n]||0)+1}}
+  return Object.keys(out).length?out:null}"""
+
+
+# Which crosses were pressed; none of the presses does anything.
+_NOTE_CLICKS = """()=>{window.__crosses=[];document.addEventListener("click",e=>{
+  const k=e.target.closest(".cpicx"); e.stopImmediatePropagation(); e.preventDefault();
+  if(k)__crosses.push([...document.querySelectorAll(".wcard .cpicx")].indexOf(k))},true)}"""
+
+
+def test_on_a_phone_a_cross_reaches_over_no_neighbour(browser, served, db, plan):
+    """What a finger can press of a cross lies on its own picture or beside it, never on
+    another picture or on the box above."""
+    origin, _ = served
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    try:
+        pg.goto(f"{origin}/a/{plan.id}")
+        _frame_height_settled(pg)
+        _select(pg.frames[1], "#p1")
+        card = _card(pg)
+        card.wait_for(state="visible")
+        for n in range(1, 5):
+            _with_picture(card, "see this", n)
+        wrong = pg.evaluate(_REACHES_OVER)
+        assert not wrong, wrong
+        # The browser moves a press that lands beside a button onto it, so press for real too.
+        pg.evaluate(_NOTE_CLICKS)
+        second, cross = card.locator(".cpic").nth(1), card.locator(".cpicx").first
+        at, x, box = (
+            e.bounding_box() for e in (second, cross, card.locator("[name=body]"))
+        )
+        for dx, dy in ((1, 6), (1, 14), (3, 14), (3, 30)):
+            pg.touchscreen.tap(at["x"] + dx, at["y"] + dy)
+        for up in (1, 4, 8):
+            pg.touchscreen.tap(x["x"] + 12, box["y"] + box["height"] - up)
+        pg.wait_for_timeout(200)
+        assert pg.evaluate("__crosses") == []
+        pg.touchscreen.tap(x["x"] - 12, x["y"] + 14)
+        _until(pg, lambda: pg.evaluate("__crosses") == [0])
+    finally:
+        ctx.close()
+
+
 def _slow_picture(ctx, outcomes):
     """The next picture uploads wait until the test calls what this returns; each then gets
     the next of `outcomes`: a status, None for the real server, or "gone": no connection."""
@@ -283,12 +337,12 @@ def _slow_picture(ctx, outcomes):
     return go
 
 
-def _with_picture(card, words):
+def _with_picture(card, words, n=1):
     card.locator("[name=body]").fill(words)
     card.locator("input.cfile").set_input_files(
         {"name": "a.png", "mimeType": "image/png", "buffer": png(20, 20)}
     )
-    card.locator(".cpic").wait_for()
+    card.locator(".cpic").nth(n - 1).wait_for()
 
 
 def _until(pg, fn):

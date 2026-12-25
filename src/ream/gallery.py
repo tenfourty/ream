@@ -809,10 +809,13 @@ details[open] > summary.cgh::after{content:"hide"}
 .wcard.wsheet [name=body]{font-size:1rem;min-height:2.6rem}
 .wcard.wsheet button{min-height:2.75rem;padding:0 .95rem;font-size:.95rem}
 /* On a touch screen the cross on a chosen picture stays small, so the picture can be seen;
-   what a finger can press is wider than what is drawn. */
+   what a finger can press is wider than what is drawn, inwards only: beside it may be another
+   picture, and the box is above it. The room around it is for the browser, which moves a press
+   that lands just beside a button onto it. */
 .wcard.wsheet .cpicx,body.ctouch .cpic .cpicx,body.ctouch .hovercard .creply .cpicx{box-sizing:border-box;
   width:1.5rem;height:1.5rem;min-height:0;padding:0;font-size:1rem}
-.wcard.wsheet .cpicx::after,body.ctouch .cpicx::after{content:"";position:absolute;inset:-.3rem -.65rem -1rem}
+.wcard.wsheet .cpicx::after,body.ctouch .cpicx::after{content:"";position:absolute;inset:0 0 -1.3rem -1.3rem}
+.wcard.wsheet .cpics,body.ctouch .cpics{gap:1.2rem;margin-top:.8rem}
 .cdrafts{margin:0 0 .9rem}
 .cdrafts[hidden]{display:none}
 .cdrafts p{margin:0 0 .3rem;color:var(--muted);font-size:.8rem}
