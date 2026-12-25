@@ -274,7 +274,7 @@ def test_a_reader_with_both_kinds_of_question_gets_both_sections(
     assert "for ann?" in others and "which?" not in others
     assert f'action="/d/{theirs.id}/answer"' not in seen
     # only his own is counted as open for him
-    assert "Open questions (1)" in seen
+    assert seen.count("data-for=") == 1
 
 
 def test_a_settled_item_says_whose_answer_it_is_and_its_thread_is_not_yours(

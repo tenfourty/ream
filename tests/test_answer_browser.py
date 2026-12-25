@@ -14,7 +14,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     served,
 )
 
-from ream import decisions, thumbs
+from ream import decisions, store, thumbs
 
 pytestmark = [
     pytest.mark.skipif(
@@ -168,5 +168,55 @@ def test_with_scripts_off_nothing_is_sent_until_an_option_is_marked(
         with pg.expect_navigation():
             form.get_by_role("button", name="Send").click()
         assert _answer(db, row) == ("b", "no option marked")
+    finally:
+        ctx.close()
+
+
+def test_a_question_stands_once(browser, served, db):
+    """At its place in the page with one line at the top leading there; on a phone above
+    the page, with the empty place saying so. One with no place has only its card."""
+    origin, _ = served
+    page = store.publish(
+        db, "seat", "Plan", "<!doctype html><title>Plan</title><p>x</p>"
+    )
+    placed = _ask(db, page.id, "Where should the key live?")
+    loose = _ask(db, page.id, "And the spare key?")
+    store.patch(
+        db,
+        "seat",
+        page.id,
+        "<!doctype html><title>Plan</title><h1>Plan</h1>"
+        + "<p>words</p>" * 40
+        + f'<div data-artifact-decision="{placed.id}"></div>',
+        page.revision,
+    )
+    note = (
+        "s => getComputedStyle(document.querySelector('[data-artifact-decision]'),"
+        " '::before').content"
+    )
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        line = pg.locator("#open-list li:visible")
+        line.first.wait_for(timeout=5000)
+        assert line.count() == 1 and placed.question in line.first.inner_text()
+        assert pg.get_by_text(loose.question).locator("visible=true").count() == 1
+        line.first.locator("a").click()
+        assert _form(pg, placed).locator(".send").is_visible()
+        box = pg.locator(f"#q-{placed.id}").bounding_box()
+        assert 48 <= box["y"] < 800, box  # not under the bar at the top
+        assert pg.frames[-1].evaluate(note) == "none"
+        assert not errors, errors
+    finally:
+        ctx.close()
+    ctx, pg, errors = _open_page(browser, origin, page.id, 390)
+    try:
+        pg.frames[-1].wait_for_function(
+            "() => getComputedStyle(document.querySelector('[data-artifact-decision]'),"
+            " '::before').content.includes('stands above the page')"
+        )
+        assert pg.locator("#open-list").is_hidden()
+        for row in (placed, loose):
+            assert pg.get_by_text(row.question).locator("visible=true").count() == 1
+        assert not errors, errors
     finally:
         ctx.close()

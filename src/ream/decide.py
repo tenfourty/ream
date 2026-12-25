@@ -1296,7 +1296,7 @@ def _pickup(args, key: str, base: str) -> int:
         raise UsageError("give a line or --clear, not both")
     if args.clear:
         _request("DELETE", f"{base}/listening/pickup", key, None)
-        print('pickup cleared; questions say "at its next check"')
+        print("pickup cleared")
         return 0
     if args.line is None:
         current = (_request("GET", f"{base}/listening", key, None) or {}).get("pickup")
@@ -2532,9 +2532,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Declares one short line (at most 120 characters, one line, plain "
             "text) for when your office acts on {{owner_their}} answer, e.g. `artifacts-"
             'decide pickup "within the hour"`. {{Owner_their}} page then reads "<agent> '
-            'says: within the hour" under your open questions, in place of "acted '
-            'on at its next check", whenever no session of yours is waiting and '
-            "the Slack copy is not late. It is your word: the service does not check "
+            'says: within the hour" under your open questions. '
+            "It is your word: the service does not check "
             "or promise it, so keep it true or clear it. It shows only while you have "
             f"checked for your events in the last {pickup.PICKUP_FRESH // timedelta(hours=1)} "
             "hours, and returns when you check again. One line per agent (key), "

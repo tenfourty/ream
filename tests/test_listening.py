@@ -336,10 +336,8 @@ def test_every_state_has_wording_in_the_one_place():
 # --- the API twin and its scoping ----------------------------------------------
 
 
-def test_the_api_reports_the_decision_with_the_same_line_the_page_uses(
-    db, client, bridge
-):
-    page, asked = _ask(db)
+def test_the_api_reports_the_decision_with_its_line(db, client, bridge):
+    _page, asked = _ask(db)
     _deliver(db, asked.id)
     token, _ = keys.mint(db, agent="cove")
     r = client.get(f"/api/v1/listening?decision={asked.id}", headers=auth(token))
@@ -356,9 +354,6 @@ def test_the_api_reports_the_decision_with_the_same_line_the_page_uses(
         "delivered": True,
     }
     assert decision["line"].startswith("No session is waiting. Your answer is deli")
-    wall = TestClient(create_gallery_app(db))
-    on_page = wall.get(f"/a/{page.id}").text
-    assert decision["line"].split(" It has not been seen")[0] in on_page
 
 
 def test_another_agents_decision_answers_exactly_like_a_missing_one(db, client):
@@ -440,40 +435,15 @@ def test_listening_needs_a_key(client):
 # --- the line on the page ------------------------------------------------------
 
 
-def test_an_open_question_card_carries_the_line(db, client):
-    page, _asked = _ask(db)
-    _hold(db, "cove", "cove/1")
-    html = client.get(f"/a/{page.id}").text
-    assert 'class="qroute waiting_now"' in html
-    assert "A session is waiting for your answer now (cove/1)" in html
-
-
-def test_the_page_says_where_the_answer_goes_when_nobody_waits(db, client, bridge):
+def test_the_page_says_nothing_of_sessions_or_listeners(db, client, bridge):
+    """The line is for agents (the API and the commands). The reader of a page is asked a
+    question, not told about the machinery that waits for the answer."""
     page, asked = _ask(db)
+    _hold(db, "cove", "cove/1")
     _deliver(db, asked.id)
     html = client.get(f"/a/{page.id}").text
-    assert "No session is waiting. Your answer is delivered to cove in Slack" in html
-    assert "acted on at its next check" in html
-
-
-def test_an_answered_question_card_has_no_line(db, client):
-    page, asked = _ask(db)
-    decisions.answer(db, asked.id, letter="a", note="", by="jeremy")
-    assert 'class="qroute' not in client.get(f"/a/{page.id}").text
-
-
-def test_a_review_card_has_no_line(db, client):
-    page = store.publish(db, "cove", "Plan", PAGE)
-    decisions.ask_review(db, agent="cove", artifact_id=page.id)
-    assert 'class="qroute' not in client.get(f"/a/{page.id}").text
-
-
-def test_a_hostile_session_label_is_escaped_on_the_page(db, client):
-    page, _asked = _ask(db, session="cove/1")
-    _hold(db, "cove", "cove/<script>alert(1)</script>")
-    html = client.get(f"/a/{page.id}").text
-    assert "<script>alert(1)</script>" not in html
-    assert "cove/&lt;script&gt;" in html
+    assert "which" in html.lower() and "session is waiting" not in html
+    assert "delivered to cove" not in html and "last seen" not in html
 
 
 # --- the CLI -------------------------------------------------------------------

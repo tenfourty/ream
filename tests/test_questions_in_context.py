@@ -342,6 +342,26 @@ def test_a_slot_still_names_its_question_and_unplaced_ones_stay_above(db, client
     assert html.index('id="open-list"') < html.index('id="open-asks"')
 
 
+def test_the_list_repeats_no_card_that_stands_right_below_it(db, client, page):
+    """The list is served hidden, every line of it: with scripts off, or with no place for
+    the question in the page, its card stands right below. gallery.js shows the lines of
+    the questions it lifts into the page (tests/test_answer_browser.py)."""
+    ask(db, page, "first?")
+    ask(db, page, "second?")
+    block = open_list(view(client, page))
+    assert re.match(r'<nav class="openlist" id="open-list" hidden ', block)
+    assert block.count("<li hidden data-for=") == block.count("<li") == 2
+
+
+def test_the_cards_stand_overdue_first_and_a_held_one_last(db, client, page):
+    first = ask(db, page, "first?")
+    held = ask(db, page, "held?", depends_on=[first.id])
+    late = ask(db, page, "late?", needed_by=iso(hours=1), urgency="by")
+    html = view(client, page)
+    cards = re.findall(r'data-decision-id="([^"]+)"', html)
+    assert cards == [late.id, first.id, held.id]
+
+
 # --- onboarding -----------------------------------------------------------
 
 

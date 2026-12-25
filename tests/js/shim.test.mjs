@@ -16,12 +16,14 @@ const ok = (c, m) => { c ? passes++ : (fails++, console.log("FAIL: " + m)); if (
 const GALLERY = "https://artifacts.tenfourty.site";
 
 function el(attrs = {}, rect = { top: 40, left: 10, width: 300 }) {
-  return { style: {}, _attrs: attrs, getBoundingClientRect: () => rect,
+  return { style: {}, _attrs: attrs, textContent: "", getBoundingClientRect: () => rect,
            getAttribute(k) { return this._attrs[k] ?? null; } };
 }
 
 function build(opts = {}) {
   const slot = el({ "data-artifact-decision": "dec1" });
+  if (opts.slotText) slot.textContent = opts.slotText;
+  const sheets = [];
   const listeners = {};
   const posted = [];
   const parent = { postMessage: (m, o) => posted.push([m, o]) };
@@ -38,6 +40,9 @@ function build(opts = {}) {
       getBoundingClientRect: () => ({ bottom: 800 }),
     },
     querySelectorAll: () => [slot],
+    getElementById: (id) => sheets.find((s) => s.id === id) || null,
+    createElement: () => ({ textContent: "" }),
+    head: { appendChild: (s) => sheets.push(s) },
     querySelector: (sel) => sel.includes('"dec1"') ? slot
       : sel === 'meta[name="ream-frame" i]' && opts.meta !== undefined
         ? { getAttribute: (k) => (k === "content" ? opts.meta : null) } : null,
@@ -55,7 +60,7 @@ function build(opts = {}) {
   const names = Object.keys(scope);
   new Function(...names, src)(...names.map((n) => scope[n]));
   return {
-    slot, posted, parent,
+    slot, posted, parent, sheets,
     fire: (t, e) => (listeners[t] || []).forEach((fn) => fn(e)),
     has: (t) => (listeners[t] || []).length > 0,
   };
@@ -181,6 +186,32 @@ const sized = (over = {}) => ({
   const g = build();
   g.fire("message", sized());
   ok(Object.keys(g.slot.style).join() === "minHeight", "sets min-height and no other style");
+}
+
+// 6b. a question that stands above the page (a phone): its empty place says so, through a
+// stylesheet, so the page's own text and markup stay as they were
+{
+  const g = build();
+  const up = (above) => { const m = sized(); m.data.sizes = []; m.data.above = above; return m; };
+  g.fire("message", sized());
+  ok(g.sheets.length === 0, "adds no stylesheet while nothing stands above");
+  g.fire("message", up(["dec1"]));
+  ok(g.sheets.length === 1 && g.sheets[0].textContent.startsWith('[data-artifact-decision="dec1"]::before{')
+     && g.sheets[0].textContent.includes("This question stands above the page."), "says so at the empty place");
+  ok(g.slot.textContent === "", "and writes nothing into the page");
+  g.fire("message", sized());
+  ok(g.sheets.length === 1 && g.sheets[0].textContent === "", "takes it back once the question stands there");
+  const own = build({ slotText: "Ask me in the chat" });
+  own.fire("message", up(["dec1"]));
+  ok(own.sheets.length === 0, "leaves a place the agent filled itself alone");
+  for (const bad of ['dec1"]{}*{display:none}[x="', "nope", 7, null, "x".repeat(65)]) {
+    const h = build();
+    h.fire("message", up([bad]));
+    ok(h.sheets.length === 0, "refuses an id that is not one: " + JSON.stringify(bad).slice(0, 30));
+  }
+  const foreign = build();
+  foreign.fire("message", { ...up(["dec1"]), origin: "https://evil.example" });
+  ok(foreign.sheets.length === 0, "and any other origin");
 }
 
 // 7. the hello: the gallery's script may have started listening after this page

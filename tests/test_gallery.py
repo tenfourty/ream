@@ -670,7 +670,10 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     # renewed through the gallery (`artifact-view-renew`), and a page's data writes are relayed
     # by it (`artifact-db-write`), each behind the source, origin and `data-runtime` checks and
     # a queue cap; the frame holds nothing that can write, so the relay has to live here.
-    assert len(text.encode()) < 9472
+    #
+    # 10240 on 25 Dec 2026 (9472): a question stands once. About 630 bytes show the list's line
+    # for a lifted question only, and tell the page which questions stand above it.
+    assert len(text.encode()) < 10240
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text
@@ -861,73 +864,46 @@ def test_the_whole_answer_path_still_works_with_gallery_js_never_fetched(db):
     assert "go ahead" in second
 
 
-def test_an_answer_nobody_collected_says_so_and_one_that_was_collected_does_not(db):
-    """Two different facts, and only one of them was ever on the page.
-
-    Jeremy answering is the end of his part; the agent collecting the answer is
-    the end of the round trip, and those came apart tonight -- a deploy killed a
-    held request and the agent that asked heard nothing more. An uncollected
-    answer used to look exactly like one acted on an hour ago.
-
-    So the mark appears only in the bad case. An answer that landed needs no
-    announcement; one still sitting there is the whole reason for the feature,
-    and it says plainly that it is waiting on the agent, not on him.
-    """
-    published, row = _publish_and_ask(db)
+def _answered_days_ago(db, row, days):
     decisions.answer(db, row.id, letter="a", by="jeremy")
+    with db.connect() as conn:
+        conn.execute(
+            "update decision set answered_at = %s where id = %s",
+            (datetime.now(UTC) - timedelta(days=days), row.id),
+        )
 
-    page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
-    assert '<span class="unread">not picked up yet</span>' in page
-    assert "waiting for them, not for you" in page.lower()
+
+def test_an_answer_nobody_collected_for_a_day_says_so_and_no_other_does(db):
+    """Answering is the end of the person's part; collecting the answer is the end of the
+    round trip, and an uncollected answer must not look like one that was acted on. But
+    only once it has lain for a day: before that nothing is wrong. And in one plain
+    sentence, on the closed line, with nothing about sessions or who is listening."""
+    left = "The agent has not picked up your answer yet"
+    published, row = _publish_and_ask(db)
+    client = TestClient(create_gallery_app(db))
+    decisions.answer(db, row.id, letter="a", by="jeremy")
+    assert left not in client.get(f"/a/{published.id}").text
+
+    _answered_days_ago(db, row, 2)
+    page = client.get(f"/a/{published.id}").text
+    line = page[page.index('<details class="settled"') :]
+    assert left in line[: line.index("</summary>")]
+    assert "not running" not in page and "No session" not in page
 
     decisions.acknowledge(db, "ops-seat", row.id)
-
-    page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
-    assert "not picked up yet" not in page
+    page = client.get(f"/a/{published.id}").text
+    assert left not in page
     assert "ops-seat picked this up" in page
 
 
 def test_a_decision_still_waiting_on_him_carries_no_collection_mark(db):
     """The mark is about an answer's onward journey. A decision he has not
-    answered has no answer to collect, and a "not picked up yet" beside one
+    answered has no answer to collect, and a "not picked up" beside one
     would read as a reproach for something he has not done yet."""
     published, _row = _publish_and_ask(db)
     page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
-    assert "not picked up yet" not in page
+    assert "not picked up" not in page
     assert "picked this up" not in page
-
-
-def test_an_uncollected_answer_says_whether_the_agent_is_even_running(db):
-    """ "Nobody took your answer" is two situations, needing opposite responses:
-    an agent that is not running (someone else has to collect it) and one that is
-    running and not acting (a bug to go and look at). One comparison tells them
-    apart, and a message that cannot is one he learns to skip."""
-    from ream import events
-
-    published, row = _publish_and_ask(db)
-    decisions.answer(db, row.id, letter="a", by="jeremy")
-
-    page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
-    assert "probably not running" in page
-
-    events.note_read(db, "ops-seat")
-
-    page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
-    assert "probably not running" not in page
-    assert "has looked since you answered" in page
-
-
-def test_a_seat_that_stopped_looking_before_he_answered_counts_as_not_running(db):
-    """The comparison is "since the answer". A seat that was listening an hour
-    ago and is gone now must not be described as still looking."""
-    from ream import events
-
-    events.note_read(db, "ops-seat")
-    published, row = _publish_and_ask(db)
-    decisions.answer(db, row.id, letter="a", by="jeremy")
-
-    page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
-    assert "probably not running" in page
 
 
 def test_settled_questions_sit_below_the_page_and_open_ones_above(db):

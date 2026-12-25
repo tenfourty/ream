@@ -360,9 +360,8 @@ main{display:block}
 .ask.readonly button,.ask.readonly form{display:none}
 .byother{font:.68rem/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;
   color:var(--muted);margin-left:var(--space-5)}
-.ask .qroute{margin:0 0 .65rem;font-size:.82rem;color:var(--muted)}
+.ask .qsays{margin:0 0 .65rem;font-size:.82rem;color:var(--muted)}
 .ask .qasker,.settled-body .qasker{margin:0 0 .65rem;font-size:.82rem;color:var(--muted)}
-.ask .qroute.waiting_now{color:var(--ok)}
 .ask .qctx{margin:0 0 var(--space-6);font-size:.9rem;color:var(--muted);white-space:pre-line}
 .ask .qmeta{margin:0 0 .65rem;font:.74rem/1.5 var(--mono);color:var(--muted);
   display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-7)}
@@ -1519,6 +1518,7 @@ try{contentOrigin=new URL(iframe.src).origin}catch(e){return}
 var decisionEls=new Map();var lastSent="";
 var asksSection=document.getElementById("open-asks");
 var othersSection=document.getElementById("other-asks");
+var openList=document.getElementById("open-list");
 document.querySelectorAll("[data-decision-id]").forEach(function(el){
   decisionEls.set(el.getAttribute("data-decision-id"),el);
 });
@@ -1642,11 +1642,29 @@ window.addEventListener("message",function(event){
       // what keeps this from oscillating with the watcher on the page's side:
       // the page reserves room, its height changes, it reports again, the
       // controls measure the same, the set is identical, nothing is sent.
-      var payload=JSON.stringify(sizes);
+      //
+      // `above`: slots whose question stays in the block above the page (a phone), so
+      // the page can say so at the empty place.
+      var above=[];
+      seen.clear();
+      data.slots.forEach(function(slot){
+        var el=slot&&typeof slot.id==="string"&&!seen.has(slot.id)&&decisionEls.get(slot.id);
+        if(el&&el.parentNode!==sheet){seen.add(slot.id);above.push(slot.id)}
+      });
+      var payload=JSON.stringify([sizes,above]);
       if(payload!==lastSent){
         lastSent=payload;
         iframe.contentWindow.postMessage(
-          {type:"artifact-slot-sizes",sizes:sizes},contentOrigin);
+          {type:"artifact-slot-sizes",sizes:sizes,above:above},contentOrigin);
+      }
+      // The list at the top names only the questions that stand further down.
+      if(openList){
+        var some=false;
+        openList.querySelectorAll("[data-for]").forEach(function(li){
+          var el=decisionEls.get(li.getAttribute("data-for"));
+          li.hidden=!(el&&el.parentNode===sheet);some=some||!li.hidden;
+        });
+        openList.hidden=!some;
       }
       // A heading with nothing under it reads as a fault. When every open
       // question has been lifted into the page, the section they came from is
@@ -5747,23 +5765,11 @@ def _provenance(row, hosts: dict[str, agents.Shown] | None = None) -> str:
     )
 
 
-def _has_looked_since(listening_since: str | None, answered_at: str | None) -> bool:
-    """Has this page's agent asked for its events since Jeremy answered?
-
-    Compared as moments, never as strings: both come from the same database and
-    would usually compare correctly as text, but "usually" is not a property to
-    build a message to Jeremy on. An unparseable stamp reads as "has not looked",
-    which is the safe way round -- it points at an agent that may be fine, rather
-    than staying silent about one that is gone.
-    """
-    if not listening_since or not answered_at:
-        return False
-    try:
-        return datetime.fromisoformat(listening_since) > datetime.fromisoformat(
-            answered_at
-        )
-    except ValueError:
-        return False
+def _left_lying(answered_at: str | None, now: datetime) -> bool:
+    """Whether an answer nobody has picked up is old enough to say so: after a day.
+    Before that nothing is wrong, and the page says nothing."""
+    answered = _moment(answered_at)
+    return answered is not None and now - answered > timedelta(days=1)
 
 
 def _option(option: dict, recommended: str | None, chosen: str | None) -> str:
@@ -6042,8 +6048,8 @@ def _render_inbox(
 
 def _render_decisions(
     rows: list[decisions.DecisionRow],
-    listening_since: str | None = None,
     outcomes: dict[str, list] | None = None,
+    routes: dict[str, listening.Route] | None = None,
     held_count: int = 0,
     rounds: dict[str, int] | None = None,
     shown_version: int | None = None,
@@ -6051,7 +6057,6 @@ def _render_decisions(
     presence: dict | None = None,
     note_threads: dict[str, list] | None = None,
     prev_read_at: datetime | str | None = None,
-    routes: dict[str, listening.Route] | None = None,
     app_hosts: dict[str, agents.Shown] | None = None,
     person: str | None = None,
     page_owners: tuple[str, ...] | None = None,
@@ -6261,18 +6266,14 @@ def _render_decisions(
         line = f'<p class="qmeta">{"".join(meta)}</p>' if meta else ""
         return ctx + line
 
-    def _route_line(row: decisions.DecisionRow) -> str:
-        """Where his answer goes and whether anyone waits for it: one line under
-        an OPEN question, worded in `listening.WORDING`. Nothing when the caller
-        gave no route (a settled card, a review, a page that does not look)."""
+    def _says_line(row: decisions.DecisionRow) -> str:
+        """When the agent says it acts on answers, in its own words, under an OPEN
+        question. Who listens and by which way an answer travels is not the reader's."""
         route = (routes or {}).get(row.id)
-        if route is None or row.answer is not None or getattr(row, "asked_by", None):
+        said = listening.says(route) if route is not None else ""
+        if not said or row.answer is not None or getattr(row, "asked_by", None):
             return ""
-        return (
-            f'<p class="qroute {escape(route.state)}"'
-            f' title="{escape(listening.SEEN_TITLE)}">'
-            f"{escape(listening.line(route, now))}</p>"
-        )
+        return f'<p class="qsays">{escape(said)}</p>'
 
     def _card(row: decisions.DecisionRow, anchorable: bool = True) -> str:
         """`anchorable` carries the id the page's script matches a slot against.
@@ -6365,7 +6366,7 @@ def _render_decisions(
             f'<p class="q">{tag}{escape(row.question)}</p>'
             f"{_context_block(row)}"
             f"{_asker_line(row, app_hosts, person)}"
-            f"{_route_line(row)}"
+            f"{_says_line(row)}"
             f"{_since(row)}"
             f"{hint}"
             f"{form}</div>"
@@ -6391,19 +6392,33 @@ def _render_decisions(
         key=lambda r: _inbox_key(r, now),
     )
     if answerable:
-        # Its own element, outside #open-asks: gallery.js hides that section once
-        # every question has been lifted into the page, and this list must stay.
+        # A QUESTION STANDS ONCE. Its card is either right below, in #open-asks, or at
+        # its place in the page, where gallery.js lifts it; only for the second does this
+        # list say anything the card does not. So it is served hidden, and gallery.js shows
+        # the lines of the lifted ones. Its own element, outside #open-asks, which is
+        # hidden once every question has been lifted.
         items = "".join(
-            f'<li><a href="#q-{escape(r.id)}">{escape(r.question)}</a>'
+            f'<li hidden data-for="{escape(r.id)}">'
+            f'<a href="#q-{escape(r.id)}">{escape(r.question)}</a>'
             f'<span class="lmeta">{" &middot; ".join(_question_meta(r, now))}</span></li>'
             for r in answerable
         )
         above.append(
-            '<nav class="openlist" id="open-list" aria-label="Open questions">'
-            f"<h2>Open questions ({len(answerable)})</h2><ul>{items}</ul></nav>"
+            '<nav class="openlist" id="open-list" hidden'
+            ' aria-label="Open questions further down">'
+            f"<h2>Waiting on you, further down</h2><ul>{items}</ul></nav>"
         )
 
-    mine_open = [r for r in open_rows if _mine(r)]
+    # The cards stand in the inbox's order, overdue first: a review, then the questions
+    # that can be answered, then the ones that wait on another.
+    mine_open = sorted(
+        (r for r in open_rows if _mine(r)),
+        key=lambda r: (
+            (0,)
+            if getattr(r, "kind", "question") == "review"
+            else (2 if r.held_by else 1, _inbox_key(r, now))
+        ),
+    )
     others_open = [r for r in open_rows if not _mine(r)]
     if mine_open:
         # A review's first verdict is final, so the "pick a different one" hint
@@ -6454,11 +6469,7 @@ def _render_decisions(
                 else ""
             )
             # Jeremy answering and the agent COLLECTING the answer are two different
-            # events, and until tonight the page only ever showed the first. An answer
-            # that nobody picked up looks exactly like one that was acted on an hour
-            # ago, which is the failure this whole listener arc exists to end. So the
-            # summary line carries a mark only in the bad case -- an answer sitting
-            # uncollected -- and the opened card says plainly who took it and when.
+            # events: an answer nobody picked up must not look like one acted on.
             if person is not None and row.answered_by not in (None, person):
                 # What an agent did with SOMEONE ELSE's answer (receipts, pickup) is not said
                 # to you (people design, slice 3: a receipt is about one person's answer).
@@ -6480,21 +6491,16 @@ def _render_decisions(
                     f"picked this up {escape(_when(row.acknowledged_at))}</p>"
                 )
             else:
-                unread = '<span class="unread">not picked up yet</span>'
-                # Two very different situations, and saying which one costs one
-                # comparison. An agent that has not looked since he answered is
-                # not running; one that has looked and still not taken the answer
-                # is running and stuck. Telling him "uncollected" and leaving him
-                # to guess which is how an alert earns being ignored.
-                pickup = (
-                    '<p class="pickup">Nothing has looked for this answer since you '
-                    "gave it, so the agent is probably not running. It is waiting "
-                    "for them, not for you.</p>"
-                    if not _has_looked_since(listening_since, row.answered_at)
-                    else '<p class="pickup">The agent has looked since you answered '
-                    "and still has not taken it. It is waiting for them, not for "
-                    "you.</p>"
+                # One plain sentence, on the closed line where it is seen, and only once
+                # the answer has lain for a day. Who listens, and since when, is the
+                # agents' business (`GET /listening`, `ream listening`), not the reader's.
+                unread = (
+                    '<span class="unread">The agent has not picked up your answer '
+                    "yet</span>"
+                    if _left_lying(row.answered_at, now)
+                    else ""
                 )
+                pickup = ""
             # <details>, not a script: it collapses and expands with scripts off,
             # costs nothing, and keeps the page as fast as Jeremy said he liked.
             # A RELAYED ANSWER IS MARKED, ALWAYS AND VISIBLY (homelab-ij8.78).
@@ -8817,7 +8823,6 @@ def gallery_router(db: Database) -> APIRouter:
             prev_read_at=prev_read_at,
             round_view=round_view,
             presence=presence,
-            listening_since=events.last_read(db, row[2]),
             page_owners=page_owners,
             app_hosts=app_hosts,
             routes=listening.for_decisions(

@@ -2379,3 +2379,20 @@ means marked.
 
 **Not chosen:** sending at once with an Undo (the agent may already have acted on it); sending after a pause (nobody
 knows when it has gone). A button in a chat still answers at once.
+
+## A question stands on its page once (25 Dec 2026)
+
+**Chosen:** a question's card stands at the place the agent marked for it, or above the page, never both. The list at the
+top names only the questions that stand further down in the page, one line each, and is not there otherwise. On a phone,
+where no card is laid over the page, the empty place says "This question stands above the page." The cards above the page
+stand in the inbox's order: a review, then overdue, blocking, by, when-you-can, and those that wait on another question last.
+
+**The card says nothing of sessions, waits or Slack delivery.** Only the agent's own line about when it acts (`ream
+pickup`) stays. An answer nobody has picked up for a day is marked so, in one sentence on its closed line. The state is
+still in `GET /listening` and `ream listening`.
+
+**Why:** the list repeated, word for word, the card right below it. The line about sessions told the reader about
+machinery they cannot act on, and an answer a minute old was already called "not picked up yet".
+
+**Not chosen:** a button at the empty place on a phone that scrolls to the question: the page would be able to move the
+gallery around it.

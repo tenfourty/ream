@@ -125,10 +125,10 @@ def test_done_blocked_and_wont_do_strips(db, settled):
 
 def test_no_receipt_and_seen_look_as_before(db, settled):
     art, row = settled
-    assert '<span class="unread">not picked up yet</span>' in _page(db, art)
+    assert 'class="unread"' not in _page(db, art)
     decisions.acknowledge(db, "ops-seat", row.id, session=SESSION)
     page = _page(db, art)
-    assert "ops-seat picked this up" in page and "not picked up yet" not in page
+    assert "ops-seat picked this up" in page and "not picked up" not in page
 
 
 def test_receipt_line_wording_is_pure_and_takes_now():
