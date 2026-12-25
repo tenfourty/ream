@@ -170,7 +170,10 @@ def test_an_answer_shown_after_a_newer_one_came_is_not_marked(db, seat):
         options=OPTIONS,
         session="cove/one",
     )
-    _answer(db, asked.id)
+    # A relayed answer is the one kind the person can still replace on the page.
+    decisions.record_elsewhere(
+        db, asked.id, letter="b", note="", source="terminal", recorded_by="other"
+    )
     old = decisions.get_owned(db, "mcp-seat", asked.id).answered_at
     _answer(db, asked.id, letter="a")
     decisions.acknowledge_shown(db, "mcp-seat", [(asked.id, old)], session="cove/one")
