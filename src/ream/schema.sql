@@ -1678,3 +1678,7 @@ create table if not exists page_link (
 create index if not exists page_link_artifact on page_link (artifact_id);
 alter table view_token add column if not exists link_ref text;
 alter table frame_pass add column if not exists link_ref text;
+
+-- The page's version that was live when a thread was settled (`comments.resolve`); null while it
+-- is open and on threads settled before this was kept. SQLite: step 51. An older image ignores it.
+alter table comment add column if not exists resolved_version integer;

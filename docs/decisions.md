@@ -2313,6 +2313,22 @@ of 54 answers read as not picked up within an hour, 28 of them one such office's
 
 **Review when:** an MCP tool starts to return form answers; reading those should then mark the form.
 
+## A settled comment keeps the page's version it was settled at (25 Dec 2026)
+
+**Chosen:** when a comment thread is settled, Ream stores the page's live version on it (`resolved_version`), beside who
+and when. With the version the comment was made on, that is the pair to compare, so any later design of commenting can
+show what changed. A reply already carries the live version in `version_n`. Agents send nothing new; the field is one
+more in the answers they read. Reopening clears it.
+
+**What it does not say:** that this version answered the comment. An agent that settles before it publishes, or a version
+that changed something else, gives a number that is true and does not help.
+
+**Not chosen:** asking an agent to name the comments a version settles when it publishes. It would say more, but it is a new
+argument in every tool, so the offices are asked first. Working the number out for threads settled earlier: it
+would read every stored version at a start, which is what has made a first start slow; they stay null.
+
+**Review when:** a reader is shown the before and after, and the pair is often the wrong one.
+
 ## Images are built and published from repositories of their own (runcove-5t3oj.225, 23 Dec 2026)
 
 **Chosen:** this repo's CI only tests. Building and publishing the images, and moving the deployment's lock to them,
