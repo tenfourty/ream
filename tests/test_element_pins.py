@@ -582,7 +582,7 @@ def test_the_gallery_script_draws_pins_with_text_content_only():
 
 def test_the_page_bar_has_one_comment_control_that_works_without_scripts():
     bar = gallery._comments_button("p1", 0)
-    assert 'class="cbtn"' in bar and 'href="#comments"' in bar and ">Comment<" in bar
+    assert 'class="cbtn"' in bar and 'href="#comments"' in bar and ">Comments<" in bar
     assert "pagecbtn" not in bar and "Comment on page" not in bar
     assert "pagecbtn" not in gallery._CSS
 
@@ -713,16 +713,39 @@ def test_the_panel_shows_the_original_and_the_current_quote_of_an_edited_spot(db
     html = _panel(db, page)
     assert "Text edited since version 1" in html
     assert "Plan Price Pro $12 a month" in html
-    assert "Now: " in html and "Plan Price Pro $15 a month" in html
-    assert "Outdated pins" not in html
+    assert "Plan Price Pro <del>$12</del> <ins>$15</ins> a month" in html
+    assert "data-outdated" not in html
 
 
-def test_an_outdated_element_pin_keeps_its_quote_in_the_list_and_the_thread(db, page):
+def test_before_and_after_are_escaped_and_whole_when_little_is_shared():
+    assert gallery._before_after("a <b> c d e", "a <i> c d e") == (
+        "a <del>&lt;b&gt;</del> <ins>&lt;i&gt;</ins> c d e"
+    )
+    assert gallery._before_after("one two three", "one two three four") == (
+        "one two three <ins>four</ins>"
+    )
+    assert gallery._before_after("all of it", "something else now") == (
+        '<del class="all">all of it</del><ins class="all">something else now</ins>'
+    )
+
+
+def test_a_passage_that_only_grew_or_shrank_is_not_crossed_out():
+    short, more = "Where should the key live?", " ".join(["more"] * 150)
+    assert gallery._before_after(short, f"{short} {more}") == (
+        f"{short} <ins>{more}</ins>"
+    )
+    long, less = " ".join(["words"] * 200), " ".join(["less"] * 130)
+    assert gallery._before_after(f"{long} {less}", long) == f"{long} <del>{less}</del>"
+    # Both sides long and different: still not compared word by word.
+    assert gallery._before_after(more, long).startswith('<del class="all">')
+
+
+def test_an_outdated_element_pin_keeps_its_quote(db, page):
     _pin(db, page, _el(id="plans", tag="table"), "Plan Price Pro $12 a month")
     _republish(db, page, NO_TABLE)
     html = _panel(db, page)
-    assert "Outdated pins (1)" in html
-    assert html.count("Plan Price Pro $12 a month") >= 2
+    assert 'data-outdated="1"' in html
+    assert '<span class="cq">Plan Price Pro $12 a month</span>' in html
 
 
 def test_a_table_cell_and_an_image_are_labelled_in_the_panel(db, page):

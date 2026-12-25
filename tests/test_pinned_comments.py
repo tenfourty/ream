@@ -515,13 +515,11 @@ def _panel(db, page):
     return gallery._render_comments(rows, page.id)
 
 
-def test_the_panel_lists_outdated_pins_at_the_top_and_keeps_them_in_place(db, page):
+def test_the_panel_says_which_comments_lost_their_words(db, page):
     _pin(db, page)
     _republish(db, page, PAGE.replace("Cost per seat is flat across plans.", "Gone."))
     html = _panel(db, page)
-    assert "Outdated pins (1)" in html
-    assert html.index("Outdated pins") < html.index('class="threads"')
-    assert html.count(QUOTE) >= 2, "listed at page level and still in its thread"
+    assert f'<span class="cq">{QUOTE}</span>' in html, "struck through (CSS)"
     assert "Outdated: this spot is gone from the current version" in html
     assert "it was there in version 1" in html
     assert "under Costs" in html
@@ -529,10 +527,9 @@ def test_the_panel_lists_outdated_pins_at_the_top_and_keeps_them_in_place(db, pa
     assert 'data-outdated="1"' in html
 
 
-def test_the_panel_has_no_outdated_list_when_nothing_is_outdated(db, page):
+def test_the_panel_says_nothing_of_lost_words_when_none_are(db, page):
     _pin(db, page)
     html = _panel(db, page)
-    assert "Outdated pins" not in html
     assert "data-outdated" not in html
     assert "Outdated:" not in html
 
@@ -542,7 +539,7 @@ def test_the_panel_says_text_was_edited_and_that_a_pin_moved(db, page):
     _republish(db, page, PAGE.replace("is flat across plans", "is flat for every plan"))
     html = _panel(db, page)
     assert "Text edited since version 1" in html
-    assert "Outdated pins" not in html
+    assert "data-outdated" not in html
 
 
 def test_a_settled_outdated_thread_is_not_in_the_page_level_list(db, page):

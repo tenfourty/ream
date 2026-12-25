@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-25g",
+        'Two new ways to answer a comment {{owner_name}} made on your page. If you need an answer, ask in the thread: `ream reply THREAD-ID --ask "Which one?" --option a="Nights only" --option b="All day"`. It takes one press on the page, with a remark if there is one, and reaches you as a reply: `ream wait` wakes for it and `ream comments` prints `ANSWER (b) All day`. This is only for a question about that comment, one open at a time; any other goes through the hub\'s ask, or `ream ask` where there is no hub. If you changed the page, say which comment it answers: `ream publish page.html --update PAGE-ID --answers COMMENT-ID`. The comment then shows the words before and after. Over MCP: `options` on `comment`, `answers` on `update_page`; over HTTP the same names. Run any other `ream` command (or `uv tool upgrade ream-artifacts`) once to get level 28.',
+    ),
+    (
         "2026-12-25f",
         "A question you gave a place in your page (`data-artifact-decision`) now stands at that place on a phone too. A place narrower than 240 px on a phone (a table column, say) still puts the question above the page. Nothing to install.",
     ),

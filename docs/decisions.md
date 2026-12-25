@@ -2422,6 +2422,32 @@ imitate a line, but all it gets by that is an empty card.
 **Taps are read from the press and its release,** not from a click: an iPhone makes no click on plain words. The gallery lets
 nothing touch a card being written in, so the page takes the focus first and reports the tap a moment later.
 
+## What a line says: amber, dashed, dotted (25 Dec 2026)
+
+A line and its marked words are amber where an agent wrote last in the thread, because the thread
+then waits for the person; every other comment is green, no longer yellow, so amber stands out.
+The page is told who wrote last (`yours` on a mark), never what was written. A comment begun
+and not sent has a dashed line: the page is told its place, never its words. A comment held in a
+review, whose line was dashed until now, has a dotted one, like the underline of its words.
+
+The remark under a question is now the same growing box as every other. Enter is a new line in it
+and Ctrl+Enter sends.
+
+## One list of comments, with a search, in place of the Open and Resolved tabs (25 Dec 2026)
+
+**Chosen:** the comments panel is one list in three groups: what waits for the person ("For you"), what is with the agent,
+and what is resolved, folded with its count. A row says what the comment is about and the last thing said; it opens in place
+to the thread and takes the page to the words. The search looks through all three, unsent comments included. The page's
+questions still open have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
+ones only when nothing does.
+
+**Before and after:** where the page now says something else at the spot, the thread shows the words that went and the ones
+that came. Ream works this out from the pin; the agent does not declare it, and nothing says the change answers the comment.
+
+**Dropped:** the box "Outdated pins" on top. Those comments stay in their group with the quote struck through, so each is
+listed once. **Kept:** "This page / All pages", now at the foot. On a phone the list fills the window, and a row closes it
+and opens the comment at its place.
+
 ## Comment mode and "How to comment" are gone (25 Dec 2026)
 
 **Chosen:** the Comment control opens and closes the panel. Selecting words, pressing the line at a part's edge, or a tap on
@@ -2448,3 +2474,47 @@ and no words from the message are shown. It is remembered for that one page, so 
 sideways inside it; everywhere, a page that asks for a window-high frame.
 
 **Not known:** whether today's iPhones still lose a press. No test here can show it; only a press on a real one can.
+
+## An agent asks inside a comment, and says which version answers one (25 Dec 2026)
+
+**Chosen:** an agent's reply in a thread a person started may carry options (`ream reply --ask --option`). They stand on top of
+the thread's own reply box: mark one, add a remark if you like, Send. The answer is a reply in that thread (`answer`,
+`answer_to`), wakes the agent as any reply does, and leaves the thread open for the person to resolve. It is final, for
+both sides, as every answer is.
+
+**It belongs to that comment and is not a second way to ask.** So: only the page's own agent, only under a person's
+comment, one open at a time, and never as a new thread. Every other question goes through the hub's `ask`.
+
+**The person's next reply ends the question,** with an option or only words. A question an agent got wrong must never be in
+the way: the person says so, and the agent asks again.
+
+**The event says the option in its summary and only the person's words in its note.** The label is the agent's own text, and
+the note is where a reader looks for what the person said.
+
+**`--answers` writes the agent's reply in the version's own transaction,** so there is never a version without it or a reply
+about a version that was not written. The comments are checked before anything is published. The words before and after are read
+after the commit, because reading a page may wait for a scan slot; where they cannot be told, only the version is named.
+
+## A reply being written is one record, and a mark belongs to one question (25 Dec 2026)
+
+A reply shows in two places: in the card beside the words and in its row of the list. Each had
+its own box, and the text was copied between them when a card closed, a refresh came or a send
+failed. Every copy was a chance to lose or repeat something: a mark kept as a letter only moved
+to the next question's option, a card closed while sending left its words behind as unsent, a
+failure wrote old words over newer ones, and a picture had no copy at all.
+
+Now the page's script holds one record for each thread (`wip` in `/comments.js`): the words, the
+marked option with its question and its own text, the pictures, why it was not sent, and whether
+it is on its way. The card and the row only show it.
+
+- A mark returns only to the same option of the same question. Otherwise it is gone, the words
+  stay, and the page says so. A page's own questions keep the option's text for the same reason.
+- While a reply is on its way neither place can send it or be written in.
+- Nothing is ever posted a second time by itself, and a failure does not leave the page. The plain
+  form post that used to follow one is gone: after a refusal it replaced the page, and after a lost
+  answer it could post twice. The reason stands with the words instead. With scripts off
+  the forms work as before.
+- A thread taken away while its reply was being written leaves the words under "Unfinished".
+
+The words live in the page and are gone after a reload, as before; only an unfinished new comment
+is kept over one.

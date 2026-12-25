@@ -412,10 +412,10 @@ def test_the_cli_refuses_and_misuse_exits(live, key_file, mine, tmp_path, capsys
     assert "too_many_rows" in capsys.readouterr().err
 
 
-def test_the_verb_is_registered_and_the_level_is_23():
+def test_the_verb_is_registered_and_old_tools_update():
     assert cli._OTHER["data"] == ("ream.client", "data_run")
     assert "data  " in cli._help()
-    assert clientlevel.CLIENT_LEVEL == clientlevel.MIN_CLIENT_LEVEL == 27
+    assert clientlevel.CLIENT_LEVEL >= clientlevel.MIN_CLIENT_LEVEL >= 27
     entry = next(e for e in news.NEWS if e[0] == "2026-12-21d")
     assert "ream data set" in entry[1]
 

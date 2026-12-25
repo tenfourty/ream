@@ -278,7 +278,7 @@ def test_marks_for_page_carries_no_note_text(db):
     marks = comments.marks_for_page(db, page.id)
     assert [m["kind"] for m in marks] == ["comment"], "range-anchored roots only"
     assert "secret thought" not in str(marks)
-    assert set(marks[0]) == {"id", "kind", "quote", "anchor", "held"}
+    assert set(marks[0]) == {"id", "kind", "quote", "anchor", "held", "yours"}
 
 
 def test_marks_for_page_are_open_roots_oldest_first(db):
@@ -446,7 +446,7 @@ def test_the_page_view_has_the_switch_and_no_box_of_steps(client, db):
     html = client.get(f"/a/{page.id}").text
     assert "How to comment" not in html and "chow" not in html
     assert 'id="coffer" checked' in html, "the switch is on by default"
-    assert "Offer to comment when I select words or point at a part." in html
+    assert "Offer a comment when I select words" in html
     assert "Comment on page" not in html and "pagecbtn" not in html
 
 

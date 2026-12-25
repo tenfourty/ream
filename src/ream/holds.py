@@ -89,7 +89,7 @@ def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]
     released = conn.execute(
         "update comment set held = false where artifact_id = %s and held"
         " returning id, thread_root, kind, quote, body, author, created_at, resolved_at,"
-        " author_kind, withdrawn_at, deleted_at",
+        " author_kind, withdrawn_at, deleted_at, answer_to, answer",
         (artifact_id,),
     ).fetchall()
     if released:
@@ -120,6 +120,8 @@ def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]
             author_kind,
             withdrawn_at,
             deleted_at,
+            answer_to,
+            letter,
         ) in sorted(released, key=lambda r: (r[6], r[0])):
             # A root gets an event unless it is resolved (the agent's list
             # hides resolved threads). A reply gets one only when its root was
@@ -131,7 +133,9 @@ def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]
                 continue
             if root in withdrawn_roots:
                 continue
-            said = comments._event_summary(kind, quote, body)
+            said = comments.answer_summary(
+                conn, answer_to, letter, body
+            ) or comments._event_summary(kind, quote, body)
             if emit:
                 events.append(
                     conn,

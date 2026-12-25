@@ -361,3 +361,116 @@ def test_on_a_phone_a_comment_opens_as_a_sheet_that_does_not_cover_its_part(
         assert f["y"] + b["y"] + b["h"] <= sheet["y"]
     finally:
         ctx.close()
+
+
+def _thread(db, plan, words, *replies, **more):
+    root = comments.add(
+        db,
+        artifact_id=plan.id,
+        author="jeremy",
+        author_kind="human",
+        body="a question",
+        quote=words,
+        anchor={"kind": "quote"},
+        **more,
+    )
+    for kind in replies:
+        _reply(db, plan, root, kind)
+    return root
+
+
+def _reply(db, plan, root, kind):
+    comments.add(
+        db,
+        artifact_id=plan.id,
+        author="seat" if kind == "agent" else "jeremy",
+        author_kind=kind,
+        body="more",
+        thread_root=root.id,
+    )
+
+
+def _states(frame):
+    """Each line from the top down: its state and what it says to a screen reader."""
+    return frame.evaluate(
+        "[...document.querySelector('ar-edge-host').shadowRoot.querySelectorAll("
+        "'button:not(.f)')].sort((a, b) => a.getBoundingClientRect().top -"
+        " b.getBoundingClientRect().top).map(b => [b.className.replace(/ ?tight/, ''),"
+        " b.getAttribute('aria-label')])"
+    )
+
+
+OPEN_SHADOW = (
+    "const a = Element.prototype.attachShadow;"
+    "Element.prototype.attachShadow = function () {return a.call(this, {mode: 'open'})}"
+)
+
+
+def test_the_line_says_who_the_comment_waits_for(browser, served, db, plan):
+    """Amber when an agent wrote last. It follows the thread while the page is open."""
+    mine = _thread(db, plan, "first paragraph")
+    _thread(db, plan, "Writes the plan", "agent")
+    _thread(db, plan, "Reads it", "agent", "human")
+    origin, _ = served
+    ctx, pg, errors = _open_page(browser, origin, plan.id, 1280)
+    try:
+        ctx.add_init_script(OPEN_SHADOW)
+        pg.reload()
+        _frame_height_settled(pg)
+        frame = pg.frames[1]
+        pg.wait_for_timeout(300)
+        plain, yours = (
+            ["", "Comment here"],
+            ["yours", "Comment here, the agent wrote last"],
+        )
+        assert _states(frame) == [plain, yours, plain]
+        words = "[...CSS.highlights.get('ar-yours')].map(String)"
+        assert frame.evaluate(words) == ["Writes the plan"]
+        _reply(db, plan, mine, "agent")
+        assert _wait_for(pg, lambda: [1] * (_states(frame) == [yours, yours, plain])), (
+            _states(frame)
+        )
+        assert "more" not in frame.evaluate("document.documentElement.outerHTML")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_an_unfinished_comment_keeps_a_dashed_line(browser, served, db, plan):
+    """Pressing it opens the comment with its words; the page is never told them."""
+    origin, _ = served
+    ctx, pg, errors = _open_page(browser, origin, plan.id, 1280)
+    try:
+        ctx.add_init_script(
+            OPEN_SHADOW + ";addEventListener('message', e =>"
+            " (window.heard = window.heard || []).push(JSON.stringify(e.data)))"
+        )
+        pg.reload()
+        _frame_height_settled(pg)
+        frame = pg.frames[1]
+        x, y, there = _line(pg, frame, "#b")
+        assert there
+        pg.mouse.click(x, y)
+        _card(pg).locator("[name=body]").fill("half a thought")
+        pg.keyboard.press("Escape")
+        _card(pg).wait_for(state="hidden")
+        dashed = [["draft", "Unfinished comment here"]]
+        assert _wait_for(pg, lambda: [1] * (_states(frame) == dashed)), _states(frame)
+        # Still there when the page is loaded again.
+        pg.reload()
+        _frame_height_settled(pg)
+        frame = pg.frames[1]
+        assert _wait_for(pg, lambda: [1] * (_states(frame) == dashed)), _states(frame)
+        assert "half a thought" not in str(frame.evaluate("window.heard"))
+        x, y, there = _line(pg, frame, "#b")
+        assert there
+        pg.mouse.click(x, y)
+        _card(pg).wait_for(state="visible")
+        assert _card(pg).locator("[name=body]").input_value() == "half a thought"
+        _card(pg).locator("[name=body]").press("Enter")
+        assert _wait_for(pg, lambda: _mine(db, plan.id))[0].body == "half a thought"
+        solid = [["", "Comment here"]]
+        assert _wait_for(pg, lambda: [1] * (_states(frame) == solid)), _states(frame)
+        assert not errors, errors
+    finally:
+        ctx.close()

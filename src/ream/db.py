@@ -1442,6 +1442,13 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
     51: (
         lambda conn: _add_column_once(conn, "comment", "resolved_version", "integer"),
     ),
+    # 25 Dec 2026: options inside a comment reply, and the version that answers a comment.
+    52: (
+        lambda conn: _add_column_once(conn, "comment", "options", "jsonb"),
+        lambda conn: _add_column_once(conn, "comment", "answer_to", "text"),
+        lambda conn: _add_column_once(conn, "comment", "answer", "text"),
+        lambda conn: _add_column_once(conn, "comment", "changed", "jsonb"),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

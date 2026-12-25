@@ -31,6 +31,7 @@ from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from ream import (
     access,
@@ -107,7 +108,8 @@ _COLUMNS = (
     " comment.anchor, comment.quote, comment.author_kind, comment.author,"
     " comment.body, comment.created_at, comment.resolved_at, comment.resolved_by,"
     " comment.kind, comment.held, comment.review_round, comment.session,"
-    " comment.deleted_at, comment.resolved_version"
+    " comment.deleted_at, comment.resolved_version, comment.options,"
+    " comment.answer_to, comment.answer, comment.changed"
 )
 
 # Correlated subquery, not a join: for the comment a given row names -- itself, if it
@@ -207,6 +209,15 @@ class CommentRow:
     # that this version answered the comment; the same number as `version_n` means settled with
     # no change. None on an open thread, and on one settled before this was kept.
     resolved_version: int | None = None
+    # An agent's reply that asks with options: [{"letter", "label"}, ...]; None otherwise.
+    options: list | None = None
+    # On a person's reply: the question in the thread it was written to (`options` above), and
+    # the option they chose, a letter; `answer` is None when they only wrote something.
+    answer_to: str | None = None
+    answer: str | None = None
+    # On an agent's reply: the version that answers this thread, {"version": N}, with the words
+    # at the comment's spot before and after it ("was", "now") where both could be read.
+    changed: dict | None = None
 
 
 class InvalidAnchor(Exception):
@@ -228,6 +239,24 @@ class ReplyOwed(Exception):
     """An agent tried to settle an explain, shorten or fix thread it has not replied
     to. A reply is always owed for those kinds, even to a bare tap; only the owner,
     in the gallery, may settle without one."""
+
+
+class AskRefused(Exception):
+    """An agent's reply with options that cannot be asked here; `detail` says why and what to
+    do instead."""
+
+    def __init__(self, detail: str):
+        super().__init__(detail)
+        self.detail = detail
+
+
+class QuestionGone(Exception):
+    """The option sent belongs to a question that no longer waits: it was answered, or the
+    person has written since, or the agent took it back."""
+
+
+class AnswerFinal(Exception):
+    """An answer cannot be deleted, nor a question that was answered."""
 
 
 class NoSuchDecision(Exception):
@@ -647,6 +676,10 @@ def _row_to_comment(row) -> CommentRow:
         session=row[15],
         deleted_at=row[16].isoformat() if row[16] is not None else None,
         resolved_version=row[17],
+        options=row[18] if row[16] is None else None,
+        answer_to=row[19],
+        answer=row[20],
+        changed=row[21] if row[16] is None else None,
     )
 
 
@@ -679,6 +712,40 @@ def _event_note(kind: str, body: str) -> str:
     return _mark_note(kind, body) if LABEL.get(kind) else body
 
 
+def open_question(conn, root_id: str, *, held: bool) -> tuple[str, list] | None:
+    """The question with options that still waits in a thread, (its id, its options), or None. The
+    person's next reply ends it, whether it names an option or not. `held` counts a reply the
+    agent cannot see yet (page review)."""
+    row = conn.execute(
+        "select q.id, q.options from comment q where q.thread_root = %s"
+        " and q.options is not null and q.deleted_at is null and q.withdrawn_at is null"
+        " and not exists (select 1 from comment p where p.answer_to = q.id"
+        " and p.thread_root = q.thread_root"
+        " and p.deleted_at is null and p.withdrawn_at is null and (%s or not p.held))"
+        " order by q.created_at desc, q.id desc limit 1",
+        (root_id, held),
+    ).fetchone()
+    return None if row is None else (row[0], row[1])
+
+
+def label_of(options: list | None, letter: str | None) -> str:
+    """An option as every reader is shown it: `(b) All day`."""
+    label = next((o["label"] for o in options or [] if o["letter"] == letter), "")
+    return f"({letter}) {label}".strip() if letter else ""
+
+
+def answer_summary(conn, answer_to: str | None, letter: str | None, body: str) -> str:
+    """What an event says of a reply that chose an option: the option, then the words. "" for
+    any other reply. The label is the agent's own text, so it is never in the event's `note`."""
+    if not (answer_to and letter):
+        return ""
+    row = conn.execute(
+        "select options from comment where id = %s", (answer_to,)
+    ).fetchone()
+    said = label_of(row[0] if row else None, letter)
+    return f"{said} — {body.strip()}" if body.strip() else said
+
+
 def _app_marker(conn, author_kind: str, author: str) -> dict:
     """`{events.APP_WORDS: True}` when the comment's author is a signed-in app (an agent with an
     `mcp_agent` row), else `{}`: merged into the `data` of every event that carries its words."""
@@ -709,6 +776,9 @@ def add(
     session: str | None = None,
     after_commit: list | None = None,
     image_ids: list[str] | None = None,
+    options: object = None,
+    answer: tuple[str, str] | None = None,
+    changed: dict | None = None,
 ) -> CommentRow:
     """Write a comment. `agent`, when given, is the identity the artifact must be
     owned by -- an agent answering comments on its OWN pages, via the keyed API.
@@ -755,7 +825,22 @@ def add(
 
     `image_ids` are pictures the author staged on this page (`image_store.stage`), attached
     in order, all or nothing: `images.ImageRefused` rolls the whole comment back.
-    """
+
+    `options` ([{"letter", "label"}, ...]) makes an agent's reply a question the person
+    answers with one press. Only the page's own agent, only in an open thread a person
+    started, and one at a time (`AskRefused`): it belongs to that comment, and any other
+    question goes through `decisions.ask` or the chat hub. A person's next reply in the thread
+    ends it. `answer` is (that question's id, the letter) when the reply names an option;
+    `QuestionGone` when it no longer waits. `changed` is {"version": N} on the reply an update
+    writes for the comment it answers (`version_answers`)."""
+    if options is not None:
+        if not is_a_reply(thread_root, author_kind):
+            raise AskRefused(ASK_ONLY_REPLY)
+        if not body.strip():
+            raise AskRefused("write the question itself beside its options")
+        options, _ = _decisions()._validate_options(options)
+        if any("preview" in o or not o["label"].strip() for o in options):
+            raise _decisions().InvalidOptions()
     wanted_images = images.check_ids(image_ids)
     if second_opinion is None:
         second_opinion = False
@@ -827,7 +912,8 @@ def add(
 
         if is_reply:
             root = conn.execute(
-                "select comment.anchor, comment.quote from comment"  # noqa: S608 -- fixed constant
+                "select comment.anchor, comment.quote, comment.author_kind,"  # noqa: S608 -- fixed constant
+                " comment.resolved_at from comment"
                 " where comment.id = %s and comment.artifact_id = %s"
                 " and comment.thread_root is null and comment.withdrawn_at is null"
                 f" and {_STILL_SHOWN}"
@@ -838,6 +924,17 @@ def add(
             if root is None:
                 raise NoSuchThread()
             effective_anchor, effective_quote = root[0], root[1]
+            if options is not None:
+                if owned[2] != author:
+                    raise AskRefused(
+                        "only the page's own agent asks with options: the answer goes to it"
+                    )
+                if root[2] != "human" or effective_anchor.get("kind") == "decision":
+                    raise AskRefused(ASK_ONLY_REPLY)
+                if root[3] is not None:
+                    raise AskRefused(
+                        "this comment is resolved: nobody would answer here"
+                    )
         elif effective_anchor.get("kind") == "decision":
             # A NEW thread under his answer's note: the decision must be on
             # this very page and answered (a closed one is fine). Not-yours
@@ -859,7 +956,7 @@ def add(
         # scanning it again here is cheap and keeps one invariant true without
         # exception: every quote that lands in a row passed a scan on THIS call.
         store._check_secrets(
-            body,
+            _with_labels(body, options),
             "body",
             agent=author,
             artifact_id=artifact_id,
@@ -890,6 +987,10 @@ def add(
         # agent nothing happened at all. Naming the mark and quoting what it
         # is about says the same thing a human reading the page sees.
         said = _event_summary(kind, effective_quote, body)
+        if changed is not None:
+            line = f"Changed in version {changed['version']}"
+            said = f"{line}: {body}" if body.strip() else line
+        answer_to = letter = None
         with conn.transaction():
             comment_id = ids.new_id()
             # Read INSIDE the insert transaction, and locking the open review
@@ -926,16 +1027,38 @@ def add(
                 # got in first is seen here.
                 still = conn.execute(
                     "select 1 from comment where id = %s"  # noqa: S608 -- clause from the db layer, no caller input
-                    " and withdrawn_at is null" + conn.for_share(),
+                    " and withdrawn_at is null"
+                    # A question and what ends it take turns: one at a time, answered once.
+                    + (
+                        conn.for_update()
+                        if options is not None or author_kind == "human"
+                        else conn.for_share()
+                    ),
                     (thread_root,),
                 ).fetchone()
                 if still is None:
                     raise NoSuchThread()
+                waiting = open_question(conn, thread_root, held=author_kind == "human")
+                if options is not None and waiting is not None:
+                    raise AskRefused(
+                        "a question with options is still open in this thread: one at a time."
+                        f" Take it back first if it is wrong (delete-comment {waiting[0]})"
+                    )
+                if author_kind == "human":
+                    if answer is not None:
+                        if waiting is None or waiting[0] != answer[0]:
+                            raise QuestionGone()
+                        if answer[1] not in {o["letter"] for o in waiting[1]}:
+                            raise _decisions().InvalidAnswer()
+                        letter = answer[1]
+                    answer_to = waiting[0] if waiting is not None else None
+                    said = answer_summary(conn, answer_to, letter, body) or said
             conn.execute(
                 "insert into comment (id, artifact_id, version_n, thread_root, anchor,"
                 " quote, author_kind, author, body, kind, held, review_round,"
-                " session)"
-                " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " session, options, answer_to, answer, changed)"
+                " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+                " %s, %s, %s, %s)",
                 (
                     comment_id,
                     artifact_id,
@@ -950,8 +1073,13 @@ def add(
                     held,
                     review_round[0] if review_round is not None else None,
                     session if author_kind == "agent" else None,
+                    None if options is None else jsonb(options),
+                    answer_to,
+                    letter,
+                    None if changed is None else jsonb(changed),
                 ),
             )
+            chosen = {"answer_to": answer_to, "answer": letter} if letter else {}
             if wanted_images:
                 image_store.attach(conn, artifact_id, comment_id, author, wanted_images)
             # THE HALF THAT WAS MISSING. The comment table, the anchor
@@ -995,7 +1123,12 @@ def add(
                         note=_event_note(kind, body),
                         session=page_session,
                         # The journal carries his words; the nudge never did.
-                        data={"title": title, "nudge_note": "", **app_marker},
+                        data={
+                            "title": title,
+                            "nudge_note": "",
+                            **chosen,
+                            **app_marker,
+                        },
                     ),
                 )
             # Under his note, every AGENT already in the thread hears his
@@ -1088,6 +1221,173 @@ def add(
         else:
             emission.fire()
     return _row_to_comment(created)
+
+
+ASK_ONLY_REPLY = (
+    "options go only on a reply in a comment thread a person started on your page. A question of"
+    " your own goes through the hub's ask, or `ream ask` where there is no hub"
+)
+
+
+def is_a_reply(thread_root: str | None, author_kind: str) -> bool:
+    return thread_root is not None and author_kind == "agent"
+
+
+def _decisions():
+    """`decisions`, which imports `store` as this module does; looked up at call time."""
+    from ream import decisions
+
+    return decisions
+
+
+def _with_labels(body: str, options: list | None) -> str:
+    """What the secret scan reads of a comment: its words and its options' words."""
+    return "\n".join([body, *(o["label"] for o in options or [])])
+
+
+class BadAnswers(Exception):
+    """`answers` on an update names a comment that is not an open one on this page."""
+
+    def __init__(self, comment_id: str):
+        super().__init__(comment_id)
+        self.comment_id = comment_id
+
+
+def threads_answered(
+    db: Database, artifact_id: str, agent: str, ids_: list[str]
+) -> list[str]:
+    """The open threads an update says it answers, each once: `ids_` are comment ids (a reply
+    names its thread) on the caller's own page. Asked BEFORE anything is published. A comment
+    that is unknown, on another page, resolved, held back or under a question raises
+    `BadAnswers`, all of them alike, so nothing is learned of another page's."""
+    out: list[str] = []
+    with db.connect() as conn:
+        for comment_id in ids_:
+            row = conn.execute(
+                "select root.id from comment"  # noqa: S608 -- fixed constants
+                " join comment root on root.id = coalesce(comment.thread_root, comment.id)"
+                " join artifact on artifact.id = comment.artifact_id"
+                " where comment.id = %s and artifact.id = %s and artifact.agent = %s"
+                " and not comment.held and root.resolved_at is null"
+                " and coalesce(root.anchor->>'kind', '') <> 'decision'"
+                f" and {_VISIBLE}",
+                (comment_id, artifact_id, agent),
+            ).fetchone()
+            if row is None:
+                raise BadAnswers(comment_id)
+            if row[0] not in out:
+                out.append(row[0])
+    return out
+
+
+def version_answers(
+    db: Database,
+    artifact_id: str,
+    agent: str,
+    threads: list[str],
+    note: str,
+    session: str | None,
+    written: list[str],
+):
+    """`store.patch`'s `on_version` for an update that answers comments: one reply of the
+    agent's under each thread, in the version's own transaction, so there is never a version
+    without its replies or a reply about a version that was not written. Their ids go into
+    `written`. The words before and after are read afterwards (`fill_changed`)."""
+
+    def write(conn, n: int) -> list:
+        written.clear()  # an optimistic retry writes the version again
+        fires: list = []
+        for root in threads:
+            try:
+                row = add(
+                    db,
+                    conn=conn,
+                    artifact_id=artifact_id,
+                    author_kind="agent",
+                    author=agent,
+                    agent=agent,
+                    body=note,
+                    thread_root=root,
+                    session=session,
+                    after_commit=fires,
+                    changed={"version": n},
+                )
+            except NoSuchThread as exc:
+                raise BadAnswers(root) from exc
+            written.append(row.id)
+        return [SimpleNamespace(fire=f) for f in fires]
+
+    return write
+
+
+def _words_at(row: CommentRow, body: str) -> str | None:
+    """What stands at a comment's spot in `body`: its words, "" when the spot is gone, None when
+    it cannot be told (nothing quoted, or a page too large to read)."""
+    if not row.quote:
+        return None
+    try:
+        words, cut = text.visible(body)
+        if cut:
+            return None
+        pins = {(row.anchor or {}).get(k) for k in ("el_id", "id", "heading_id")}
+        index = anchors.PageIndex(body, pins - {None, ""}, anchors.FuzzyBudget())
+        state, _ = anchors.resolve(
+            row.anchor, row.quote, index, facts=(words, _tight(words))
+        )
+        if state == anchors.CURRENT:
+            return row.quote
+        if state == anchors.OUTDATED:
+            return ""
+        return anchors.current_quote(row.anchor, row.quote, index) or None
+    except scanslots.ScanBusy:
+        return None
+
+
+def fill_changed(
+    db: Database, artifact_id: str, replies: list[str], n: int, body: str
+) -> None:
+    """Put the words before and after version `n` on the replies `version_answers` wrote.
+    After the commit, because reading a page may wait for a scan slot. Where the two cannot
+    be read, or say the same, the reply keeps only the version. Never raises: the page is
+    published, and the caller must hear that."""
+    try:
+        _fill_changed(db, artifact_id, replies, n, body)
+    except Exception:  # noqa: BLE001 -- the version is live whatever happens here
+        _log.error(
+            "before and after not filled in: artifact=%s version=%s",
+            artifact_id,
+            n,
+            exc_info=True,
+        )
+
+
+def _fill_changed(
+    db: Database, artifact_id: str, replies: list[str], n: int, body: str
+) -> None:
+    if not replies:
+        return
+    with db.connect() as conn:
+        before = store.version_bodies(conn, artifact_id, [n - 1]).get(n - 1)
+    if before is None:
+        return
+    for reply in replies:
+        with db.connect() as conn:
+            got = conn.execute(
+                f"select {_COLUMNS} from comment where comment.id = %s",  # noqa: S608 -- fixed constant
+                (reply,),
+            ).fetchone()
+        if got is None:
+            continue
+        row = _row_to_comment(got)
+        now = _words_at(row, body)
+        was = _words_at(row, before) or row.quote
+        if now is None or now == was:
+            continue
+        with db.connect() as conn:
+            conn.execute(
+                "update comment set changed = %s where id = %s and withdrawn_at is null",
+                (jsonb({"version": n, "was": was[:2000], "now": now[:2000]}), reply),
+            )
 
 
 def note_threads(db: Database, artifact_id: str) -> dict[str, list[CommentRow]]:
@@ -1505,10 +1805,22 @@ def marks_for_page(db: Database, artifact_id: str) -> list[dict]:
     point anchor has no text to paint.
 
     A held mark's quote is still visible to page scripts, because the dotted
-    underline needs it; its note and its kind are not (kind is sent as "")."""
+    underline needs it; its note and its kind are not (kind is sent as "").
+
+    `yours` says that an agent wrote last in the thread, so it waits for the person: its
+    line and its words are drawn amber. Who wrote last, never what."""
     with db.connect() as conn:
+        last = dict(
+            conn.execute(
+                "select thread_root, author_kind from comment"
+                " where artifact_id = %s and thread_root is not null"
+                " and withdrawn_at is null and deleted_at is null"
+                " order by created_at asc, id asc",
+                (artifact_id,),
+            ).fetchall()
+        )
         rows = conn.execute(
-            "select id, kind, quote, anchor, held from comment"  # noqa: S608 -- fixed constant
+            "select id, kind, quote, anchor, held, author_kind from comment"  # noqa: S608 -- fixed constant
             " where artifact_id = %s and thread_root is null"
             " and resolved_at is null and withdrawn_at is null"
             f" and {_STILL_SHOWN}"
@@ -1523,6 +1835,7 @@ def marks_for_page(db: Database, artifact_id: str) -> list[dict]:
             "quote": r[2],
             "anchor": r[3],
             "held": r[4],
+            "yours": last.get(r[0], r[5]) == "agent",
         }
         for r in rows
     ]
@@ -1938,6 +2251,26 @@ def _own_row(conn, comment_id: str, author_kind: str, author: str):
     ).fetchone()
 
 
+def _keep_answered(conn, row, deleting: bool) -> None:
+    """An answer is final, and so is the question it was given to; and a question taken back
+    does not come back beside a newer one. Under the lock `add` answers and asks under."""
+    if row[20] is not None:
+        raise AnswerFinal()
+    if row[18] is None:
+        return
+    conn.execute(
+        "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+        (row[3],),
+    ).fetchone()
+    if conn.execute(
+        "select 1 from comment where answer_to = %s and answer is not null limit 1",
+        (row[0],),
+    ).fetchone():
+        raise AnswerFinal()
+    if not deleting and open_question(conn, row[3], held=False) is not None:
+        raise AskRefused("a newer question is open in this thread: one at a time")
+
+
 def _set_deleted(
     db: Database, comment_id: str, *, author_kind: str, author: str, deleting: bool
 ) -> CommentRow:
@@ -1969,6 +2302,7 @@ def _set_deleted(
             return _row_to_comment(row)
         held = bool(row[13])
         with conn.transaction():
+            _keep_answered(conn, row, deleting)
             if deleting:
                 conn.execute(
                     "update comment set deleted_at = %s, deleted_by = %s"
@@ -2065,7 +2399,7 @@ def withdraw(db: Database, comment_id: str, *, kind: str) -> bool:
     with db.connect() as conn, conn.transaction():
         row = conn.execute(
             "update comment set withdrawn_at = %s, withdrawn_kind = %s,"
-            " body = '', quote = ''"
+            " body = '', quote = '', options = null, changed = null"
             " where id = %s and (withdrawn_at is null or withdrawn_kind = %s)"
             " returning artifact_id",
             (datetime.now(UTC), kind, comment_id, _SCAN_HOLD),
@@ -2124,14 +2458,14 @@ def second_scan(db: Database, comment_id: str) -> str:
     try:
         with db.connect() as conn:
             row = conn.execute(
-                "select body, quote from comment"
+                "select body, quote, options from comment"
                 " where id = %s and (withdrawn_at is null or withdrawn_kind = %s)"
                 " and author_kind = 'agent'",
                 (comment_id, _SCAN_HOLD),
             ).fetchone()
         if row is None:
             return "gone"
-        body, quote = row
+        body, quote = _with_labels(row[0], row[2]), row[1]
         with db.connect() as conn:
             conn.execute(
                 "update comment set gg_attempted_at = %s where id = %s",

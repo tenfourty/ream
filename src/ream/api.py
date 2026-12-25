@@ -291,6 +291,11 @@ class EditItem(BaseModel):
     new_str: str
 
 
+# Update a page and say which comments the new version answers (25 Dec 2026): each gets the
+# agent's reply with the words before and after. Comment ids on the same page, all open.
+Answers = Annotated[list[str], Field(max_length=20)]
+
+
 class PatchBody(BaseModel):
     # Exactly one of `body` (the whole page, with `expected_revision`) or `edits`.
     body: str | None = None
@@ -318,6 +323,7 @@ class PatchBody(BaseModel):
     # (the data stays, unreachable). Not with `edits`. A changed one makes a version, even for an
     # identical body. The answer echoes `db` when this was sent.
     db: dict | None = None
+    answers: Answers = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -388,6 +394,7 @@ class SectionBody(BaseModel):
     notify: bool = False
     # "markdown": `html` is markdown, rendered to a fragment before it is placed.
     format: Literal["html", "markdown"] = "html"
+    answers: Answers = Field(default_factory=list)
 
 
 MAX_MOVE_IDS = 200
@@ -481,6 +488,9 @@ class CommentBody(BaseModel):
     # Ids from POST /artifacts/{id}/comment-images, at most four; the comment is
     # refused whole if any is unknown, someone else's, already used or on another page.
     images: list[str] = Field(default_factory=list)
+    # On a reply (`thread_root`) under a comment a person made on your page: the options they
+    # answer with, [{"letter", "label"}, ...]; `body` is the question. `Any` as in DecisionBody.
+    options: Any = None
 
 
 class DecisionBody(BaseModel):
@@ -1267,6 +1277,61 @@ def publish_page(
         raise HTTPException(409, _archived_folder(exc.slug)) from exc
 
 
+class _Answering:
+    """The comments an update says it answers: checked before anything is published, their
+    replies written with the version, and the words before and after filled in afterwards."""
+
+    def __init__(
+        self,
+        db: Database,
+        agent: str,
+        artifact_id: str,
+        wanted: list[str],
+        note: str | None,
+        session: str | None,
+    ):
+        self.db, self.page, self.replies = db, artifact_id, []
+        try:
+            self.threads = comments.threads_answered(db, artifact_id, agent, wanted)
+        except comments.BadAnswers as exc:
+            raise self.refused(exc) from exc
+        self.on_version = (
+            comments.version_answers(
+                db,
+                artifact_id,
+                agent,
+                self.threads,
+                (note or "").strip(),
+                session,
+                self.replies,
+            )
+            if self.threads
+            else None
+        )
+
+    @staticmethod
+    def refused(exc: comments.BadAnswers) -> HTTPException:
+        return HTTPException(
+            422,
+            {
+                "field": "answers",
+                "detail": f"{exc.comment_id} is not an open comment on this page of yours: "
+                "nothing was published. `ream comments` lists the open ones",
+            },
+        )
+
+    def done(self, published: store.Published, body: str) -> dict:
+        """What the answer to the caller adds: which threads got a reply (none when the page
+        did not change, as there is no new version to point at)."""
+        if not self.threads:
+            return {}
+        if not published.unchanged:
+            comments.fill_changed(
+                self.db, self.page, self.replies, published.version, body
+            )
+        return {"answered": [] if published.unchanged else self.threads}
+
+
 def update_page(
     db: Database,
     agent: str,
@@ -1282,6 +1347,9 @@ def update_page(
         # The title keeps its usual rule on update: omitted keeps the name
         # the page has. The masthead and <title> follow the markdown.
         body, _ = _markdown_page(payload.body, payload.title)
+    answering = _Answering(
+        db, agent, artifact_id, payload.answers, payload.note, seat_session
+    )
     try:
         published = store.patch(
             db,
@@ -1289,6 +1357,7 @@ def update_page(
             artifact_id,
             body,
             payload.expected_revision,
+            on_version=answering.on_version,
             title=payload.title,
             session=seat_session,
             note=store.page_note(payload.note, agent=agent, artifact_id=artifact_id),
@@ -1318,8 +1387,11 @@ def update_page(
                 **published.__dict__,
                 "warnings": page_warnings(db, published.id, body),
                 **_echo_db(db, published.id, payload),
+                **answering.done(published, body),
             },
         )
+    except comments.BadAnswers as exc:
+        raise answering.refused(exc) from exc
     except dbrules.RulesError as exc:
         raise _bad_db_rules(exc) from exc
     except store.BadInterval as exc:
@@ -1464,6 +1536,9 @@ def update_page_edits(
     """PATCH /pages/{id} with `edits`: quoted-text replacements applied to the live page."""
     from ream import quoteedit, sections
 
+    answering = _Answering(
+        db, agent, artifact_id, payload.answers, payload.note, seat_session
+    )
     try:
         published, body = store.patch_edits(
             db,
@@ -1482,7 +1557,10 @@ def update_page_edits(
                 else store.KEEP
             ),
             comments=(payload.comments if payload.comments is not None else store.KEEP),
+            on_version=answering.on_version,
         )
+    except comments.BadAnswers as exc:
+        raise answering.refused(exc) from exc
     except quoteedit.EditError as exc:
         raise HTTPException(422, exc.refusal()) from exc
     except store.BadInterval as exc:
@@ -1505,7 +1583,11 @@ def update_page_edits(
     return _saying_who_reads(
         db,
         agent,
-        {**published.__dict__, "warnings": page_warnings(db, published.id, body)},
+        {
+            **published.__dict__,
+            "warnings": page_warnings(db, published.id, body),
+            **answering.done(published, body),
+        },
     )
 
 
@@ -1523,6 +1605,9 @@ def update_page_section(
     fragment = payload.html
     if payload.format == "markdown" and fragment is not None:
         fragment = markdown.render_fragment(_markdown_input(fragment))
+    answering = _Answering(
+        db, agent, artifact_id, payload.answers, payload.note, seat_session
+    )
     try:
         result = store.patch_section(
             db,
@@ -1536,7 +1621,10 @@ def update_page_section(
             note=payload.note,
             notify=payload.notify,
             session=seat_session,
+            on_version=answering.on_version,
         )
+    except comments.BadAnswers as exc:
+        raise answering.refused(exc) from exc
     except (sections.SectionError, *SECTION_REFUSALS) as exc:
         raise section_refusal(exc) from exc
     published = result.published
@@ -1559,6 +1647,7 @@ def update_page_section(
             "bytes": published.bytes,
             "agents_can_read": published.agents_can_read,
             "warnings": page_warnings(db, published.id, result.body),
+            **answering.done(published, result.body),
         },
     )
 
@@ -1956,6 +2045,10 @@ def comment_delete(db: Database, agent: str, comment_id: str) -> dict:
         row = comments.delete(db, comment_id, author_kind="agent", author=agent)
     except store.NotFound as exc:
         raise HTTPException(404, "no such comment") from exc
+    except comments.AnswerFinal as exc:
+        raise HTTPException(
+            409, "this question was answered, so it stays with its answer"
+        ) from exc
     return _deleted_view(row)
 
 
@@ -1966,6 +2059,8 @@ def comment_restore(db: Database, agent: str, comment_id: str) -> dict:
         row = comments.restore(db, comment_id, author_kind="agent", author=agent)
     except store.NotFound as exc:
         raise HTTPException(404, "no such comment") from exc
+    except comments.AskRefused as exc:
+        raise HTTPException(409, exc.detail) from exc
     except comments.RestoreExpired as exc:
         raise HTTPException(
             409,
@@ -2407,6 +2502,7 @@ def add_comment(
             session=seat_session,
             after_commit=later,
             image_ids=payload.images,
+            options=payload.options,
         )
         # Where the pin stands on the page now, in the reply: the agent
         # learns at write time, not on its next listing.
@@ -2414,6 +2510,17 @@ def add_comment(
         # GitGuardian checks the saved comment straight after the response.
         later.append(partial(comments.second_scan, db, row.id))
         return row.__dict__
+    except comments.AskRefused as exc:
+        raise HTTPException(422, {"field": "options", "detail": exc.detail}) from exc
+    except decisions.InvalidOptions as exc:
+        raise HTTPException(
+            422,
+            {
+                "field": "options",
+                "detail": f"two to {decisions.MAX_OPTIONS} options, each a different letter a-z"
+                " and a label",
+            },
+        ) from exc
     except store.NotAPage as exc:
         # 422, not 413: the body is not too much, it is not a page. Named
         # like every other refusal so a caller can tell them apart without

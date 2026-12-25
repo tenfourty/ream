@@ -119,11 +119,12 @@ SITES: dict[tuple[str, str, str, str], str] = {
         "store._check_secrets",
         "stored_text",
     ): "store.SECTION_NOTE_MAX",
+    # The words, and the labels of at most `decisions.MAX_OPTIONS` options, 200 bytes each.
     (
         "comments.py",
         "add",
         "store._check_secrets",
-        "body",
+        "_with_labels(body, options)",
     ): "comments.MAX_COMMENT_BYTES",
     (
         "comments.py",

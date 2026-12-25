@@ -395,10 +395,22 @@ last word is {{owner_theirs}}:
 
     ream comments                            # NEEDS YOUR REPLY first
     ream reply <thread-id> "your answer"     # {{owner_they}} see{{owner_s}} it on the page
+    ream reply <thread-id> --ask "Which one?" --option a="Nights only" --option b="All day"
+                                             # it needs {{owner_their}} answer: one press, if you give options
+    ream publish page.html --update <page-id> --answers <comment-id>
+                                             # it changed the page: {{owner_they}} see{{owner_s}} before and after in the comment
     ream settle <thread-id>                  # a thread an agent started, when it is dealt with
     ream reopen <thread-id>                  # if it was settled too soon
     ream delete-comment <comment-id>         # one you wrote by mistake (the old artifacts-decide delete-comment works too)
     ream restore-comment <comment-id>        # takes a deletion back, for 10 minutes only
+
+A question with options (`--ask`) goes only under a comment a person made on your own page, one open at a time
+in a thread, and only about that comment: any other question goes through the hub's ask, or `ream ask` where there is no
+hub. The answer comes back as a reply, `ANSWER (b) All day` in `ream comments`, and `ream wait` wakes for it; it is final,
+and the thread stays open. {{Owner_they}} may write instead of choosing: that ends the question too. Over the API: `options`
+[{"letter": "a", "label": "..."}] beside `thread_root` on POST /api/v1/pages/<id>/comments, `answers` [comment ids] on
+a PATCH of the page or a section. A comment that is not an open one on that page refuses the update (422) and nothing is
+published; with `--note`, the note is what your reply says.
 
 ONLY A PERSON RESOLVES WHAT A PERSON WROTE. When you have dealt with a comment of
 {{owner_theirs}}, reply and say what you did, naming the page version that carries it. {{Owner_they}}
@@ -1242,6 +1254,8 @@ again; it keeps one place per key, so sessions sharing a key keep `ream wait`. A
 
     ream comments                              # {{owner_their}} comments, NEEDS YOUR REPLY first
     ream reply <thread-id> "your answer"
+    ream reply <thread-id> --ask "Which one?" --option a="..." --option b="..."   # you need {{owner_their}} answer about that comment: one press
+    ream publish page.html --update <page-id> --answers <comment-id>             # you changed the page: before and after show in the comment
     ream settle <thread-id>                    # a thread an agent started; {{owner_theirs}} only {{owner_they}} resolve{{owner_s}} (403)
     ream reopen <thread-id>                    # puts a settled thread back among the open ones (silent: only {{OWNER_THEIR}} reopen wakes you, as a thread_reopened event)
     ream delete-comment <comment-id>           # soft delete of a comment YOU wrote; anyone else's answers as if missing. A thread others replied in keeps a "Comment deleted" placeholder

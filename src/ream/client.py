@@ -1090,6 +1090,7 @@ def _patch(
     refresh_every: int | None = None,
     comments: str | None = None,
     db: object = _NO_DB,
+    answers: list[str] | None = None,
 ) -> dict:
     """PATCH with `expected_revision`, and REFUSE on a conflict rather than
     retrying.
@@ -1131,6 +1132,8 @@ def _patch(
         payload["comments"] = comments
     if db is not _NO_DB:
         payload["db"] = db
+    if answers:
+        payload["answers"] = answers
     try:
         return _request("PATCH", f"{_api_base()}/pages/{artifact_id}", key, payload)
     except HTTPFailure as exc:
@@ -1159,6 +1162,7 @@ def _update(
     refresh_every: int | None = None,
     comments: str | None = None,
     db: object = _NO_DB,
+    answers: list[str] | None = None,
 ) -> dict:
     """A whole-page update. With `if_revision` (the hash, 8 or more of its characters, or the version
     number the caller last published or read), refuse if the page has moved on since: a
@@ -1194,6 +1198,7 @@ def _update(
         refresh_every=refresh_every,
         comments=comments,
         db=db,
+        answers=answers,
     )
 
 
@@ -1506,6 +1511,21 @@ def _section_op(args) -> tuple[str, str | None]:
     return chosen[0]
 
 
+def _say_answered(asked: list[str], answer: dict) -> None:
+    """What became of --answers. The answer names the threads that got the reply; a service
+    that never heard of the field says nothing, and so does this."""
+    if not asked or not isinstance(answer.get("answered"), list):
+        return
+    if answer["answered"]:
+        n = len(answer["answered"])
+        print(
+            f"{n} comment{'s show' if n > 1 else ' shows'} what changed: "
+            + ", ".join(str(i) for i in answer["answered"])
+        )
+    else:
+        print("the page did not change, so nothing was said under the comment")
+
+
 def _update_section(args, key: str) -> dict:
     op, file_path = _section_op(args)
     payload: dict = {"op": op, "notify": bool(args.notify)}
@@ -1518,6 +1538,8 @@ def _update_section(args, key: str) -> dict:
         payload["if_section"] = args.if_section
     if args.note:
         payload["note"] = args.note
+    if args.answers:
+        payload["answers"] = args.answers
     try:
         return _request("PATCH", _section_url(args.update, args.section), key, payload)
     except HTTPFailure as exc:
@@ -2567,6 +2589,16 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TEXT",
         help="a line for the page's history; also on a whole-page --update",
     )
+    parser.add_argument(
+        "--answers",
+        action="append",
+        default=[],
+        metavar="COMMENT-ID",
+        help="with --update: the new version answers this open comment on the page (repeat"
+        " for more). The comment then shows the words before and after, with your --note if"
+        " you give one. A comment that is not open on this page refuses the update, and"
+        " nothing is published",
+    )
     return parser
 
 
@@ -2992,6 +3024,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.preview:
             return _preview(args.file, args.preview, args.width, key)
+        if args.answers and not (args.update and (args.file or args.section)):
+            raise UsageError("--answers goes with an update: FILE --update PAGE-ID")
         if args.update and args.section:
             warn_if_unlabelled("update")
             done = _update_section(args, key)
@@ -3016,6 +3050,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             _say_who_reads(done)
             _print_warnings(done)
+            _say_answered(args.answers, done)
             return 0
         if args.section:
             raise UsageError("--section goes with --update ID or --fetch ID")
@@ -3055,8 +3090,10 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 comments=args.comments,
                 db=db,
+                answers=args.answers,
             )
             _print_published(updated)
+            _say_answered(args.answers, updated)
             if db is not _NO_DB and not _settle_db(updated):
                 return 1
             if not updated.get("unchanged"):
