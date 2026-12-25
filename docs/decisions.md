@@ -2557,6 +2557,8 @@ its command or its MCP tools. Where one stumbled, the words or the answer at tha
   says null where it did not count.
 - The command told agents of another install about the house's owner by name. It takes that name only when it talks to the
   house's own Ream; elsewhere it says "the owner", they.
+- All three agents that had to wait typed `ream wait QUESTION-ID`, which did not exist, and `--page` gave them the answer they
+  already had until they acknowledged it. The id of one question is now enough, and only that question ends the wait.
 - The first help named the verbs for comments and for finding a page only in a list of twenty, or not at all.
 
 An option's own letter stays fenced over MCP although that is noisy: an agent chose it.

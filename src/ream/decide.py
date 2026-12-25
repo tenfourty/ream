@@ -36,6 +36,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from urllib.parse import quote
 
 from ream import (
     envnames,
@@ -1969,6 +1970,110 @@ class _Lease:
         return None
 
 
+def _wait_question(args, key: str, base: str) -> int:
+    """`wait ID`: block until ONE question is answered, print it, exit 0.
+
+    Every agent that was new to Ream typed this first (25 Dec 2026), and `wait --page` gave it
+    another question's answer again and again until that one was acknowledged. Only this
+    question ends it: no comment and no other answer does. It is named, so no team label is
+    needed or looked at. Exit 9: set aside, or withdrawn, so no answer is coming; 3 timeout.
+    An id of a page waits as `--page` does, and an id of a review as `--review` does."""
+    wanted = args.question_id
+
+    def find() -> dict | None:
+        rows = _get_decisions(
+            f"{base}/decisions?include_answered=true&include_closed=true"
+            "&include_set_aside=true&scope=mine",
+            key,
+        )
+        return next((r for r in rows if r.get("id") == wanted), None)
+
+    def done(row: dict) -> int | None:
+        if _answered(row):
+            office = _office(args)
+            if (
+                office is not None
+            ):  # shown here: the team's own wait need not wake for it
+                _Surfaced(office).record([_answer_mark(row)], time.time())
+            code = 0
+        elif row.get("closed_at") or row.get("set_aside"):
+            code = _SET_ASIDE_EXIT
+        else:
+            return None
+        print(
+            json.dumps(row, separators=(",", ":")) if args.json else _fmt(row),
+            flush=True,
+        )
+        return code
+
+    timeout = _duration(args.timeout)
+    deadline = float("inf") if timeout == 0 else _mono() + timeout
+    # The cursor before the look, as in `_wait`: nothing lands unseen between the two.
+    headers: dict = {}
+    _request("GET", f"{base}/events?since=999999999999", key, None, headers_out=headers)
+    cursor = int(_header(headers, "cursor") or "0")
+    row = find()
+    if row is None:
+        try:
+            _request("GET", f"{base}/pages/{quote(wanted, safe='')}", key, None)
+        except HTTPFailure as exc:
+            if exc.status != 404:
+                raise
+            return _refuse(
+                f"no question of yours has the id {wanted}: `ream answers PAGE-ID` lists"
+                " a page's questions with their ids"
+            )
+        args.page = wanted
+        return _wait(args, key, base)
+    if row.get("kind") == "review":
+        args.review = wanted
+        return _wait_review(args, key, base)
+    code = done(row)
+    if code is not None:
+        return code
+    limit = "with no limit" if timeout == 0 else f"up to {args.timeout}"
+    print(
+        _w("waiting for {{owner_name}}'s answer") + f" to {wanted} ({limit})...",
+        file=sys.stderr,
+        flush=True,
+    )
+    outage, relook = _Outage(), False
+    while (left := deadline - _mono()) > 0:
+        hold = int(max(1, min(_HOLD, left)))
+        try:
+            if not relook:
+                rows = _request(
+                    "GET",
+                    f"{base}/events?since={cursor}&wait={hold}&exclude_self=true",
+                    key,
+                    None,
+                    timeout=hold + 30,
+                )
+                for event in rows if isinstance(rows, list) else []:
+                    cursor = max(cursor, int(event.get("seq", cursor)))
+                    relook = relook or event.get("ref_id") == wanted
+            if relook:
+                row = find()
+                relook = False
+                code = done(row) if row is not None else None
+                if code is not None:
+                    return code
+            outage.ok()
+        except HTTPFailure as exc:
+            if exc.status in (401, 403):
+                raise
+            pause = outage.pause(exc, deadline)
+            if pause is None:
+                return _gave_up()
+            time.sleep(pause)
+    print(
+        f"no answer to {wanted} yet; run it again to keep waiting",
+        file=sys.stderr,
+        flush=True,
+    )
+    return 3
+
+
 def _wait_review(args, key: str, base: str) -> int:
     """Block until Jeremy gives a verdict on a review; exit by verdict.
 
@@ -2493,6 +2598,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     waiting.add_argument(
+        "question_id",
+        nargs="?",
+        metavar="QUESTION-ID",
+        help="wait for the answer to this question only; comments and other answers do not"
+        " end it (exit 9 if it is withdrawn or set aside)",
+    )
+    waiting.add_argument(
         "--page", metavar="ARTIFACT-ID", help="only answers on this page"
     )
     waiting.add_argument(
@@ -3009,6 +3121,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         if args.cmd == "wait":
+            if args.question_id:
+                if args.page or args.review:
+                    raise UsageError(
+                        "wait takes one: a question's id, --page or --review"
+                    )
+                try:
+                    return _wait_question(args, key, base)
+                except HTTPFailure as exc:
+                    if exc.status in (401, 403, 404):
+                        return _refuse(str(exc))
+                    raise
             if args.review:
                 try:
                     return _wait_review(args, key, base)

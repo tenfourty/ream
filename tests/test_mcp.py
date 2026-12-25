@@ -1387,7 +1387,7 @@ def test_a_write_is_labelled_by_its_argument_else_the_header_else_mcp_and_today(
     )
     assert error and text == "session must be at most 120 characters"
     error, text = call_tool(client, token, "publish_page", body="b", extra=1)
-    assert error and text == "unknown argument: extra"
+    assert error and text.startswith("unknown argument: extra (this takes: ")
 
 
 def test_update_page_is_the_whole_page_and_the_section_routes(client, on, token, db):
@@ -1440,7 +1440,7 @@ def test_update_page_is_the_whole_page_and_the_section_routes(client, on, token,
     assert bodies[0] == bodies[1] and "changed" in bodies[0]
     # A section's arguments on a whole-page update are refused, not ignored.
     error, text = call_tool(client, token, "update_page", page_id=one, op="remove")
-    assert error and text == "unknown argument: op"
+    assert error and text.startswith("unknown argument: op (this takes: ")
 
 
 def test_update_page_edits_is_the_route(client, on, token, db):
@@ -1490,7 +1490,7 @@ def test_update_page_edits_do_not_go_with_a_body_or_a_section(client, on, token,
         section="s1",
         op="remove",
     )
-    assert error and text == "unknown argument: edits"
+    assert error and text.startswith("unknown argument: edits (this takes: ")
     error, text = call_tool(
         client, token, "update_page", page_id=one, edits=edits, format="html"
     )

@@ -1638,7 +1638,10 @@ def _only(arguments: dict[str, Any], allowed: set[str]) -> None:
     """An argument the tool does not take is refused, never ignored."""
     unknown = sorted(set(arguments) - allowed)
     if unknown:
-        raise ToolError(f"unknown argument: {', '.join(unknown)}")
+        raise ToolError(
+            f"unknown argument: {', '.join(unknown)} (this takes: "
+            f"{', '.join(sorted(allowed))})"
+        )
 
 
 def _session(call: Call, arguments: dict[str, Any]) -> str:
@@ -1704,6 +1707,17 @@ _NEXT_UPDATE = (
     "Ream renders the new version: read_page then shows render_verdict and "
     "render_findings."
 )
+
+
+def _next_update(arguments: dict[str, Any]) -> str:
+    if not arguments.get("answers"):
+        return _NEXT_UPDATE
+    return (
+        "The comments you named count as replied: nothing more is owed on them, and a "
+        "thread a person started is theirs to resolve. " + _NEXT_UPDATE
+    )
+
+
 _NEXT_DELETE = "organise_page with action restore puts it back."
 _NEXT_IMAGE = "Name image_id in images on a comment within the hour."
 _NEXT_TRANSFER = (
@@ -1859,7 +1873,7 @@ _SECTION_FIELDS = {
     destructive=False,
     idempotent=False,
     permission=WRITE,
-    next_step=_NEXT_UPDATE,
+    next_step=_next_update,
     fences=_OWN,
     input_schema=_schema(
         {
@@ -2814,7 +2828,10 @@ _ASK_FIELDS = {
             "urgency": {"type": "string", "enum": list(decisions.URGENCIES)},
             "blocked_on": {"type": "string"},
             "needed_by": {"type": "string"},
-            "audience": {},
+            "audience": {
+                "description": "Other teams that need the answer too, a list of names "
+                "(at most 5). Not the person you ask."
+            },
             "session": SESSION,
         },
         ("page_id", "question", "options"),

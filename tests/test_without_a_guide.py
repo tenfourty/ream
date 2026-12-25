@@ -209,3 +209,16 @@ def test_an_update_that_answers_comments_says_that_was_the_reply(capsys):
 def test_the_hints_name_tools_that_exist():
     for hint in (mcp_tools._NEXT_QUESTIONS, mcp_tools._NEXT_FIRST_LOOK):
         assert any(name in hint for name in mcp.TOOLS)
+
+
+def test_a_refused_argument_names_the_ones_there_are(client, on, token, seat):
+    error, text = call_tool(
+        client, token, "comment", action="resolve", comment_id="c", page_id="p"
+    )
+    assert error
+    assert text == "unknown argument: page_id (this takes: action, comment_id)"
+
+
+def test_an_update_with_answers_says_nothing_more_is_owed():
+    assert "nothing more is owed" in mcp_tools._next_update({"answers": ["c1"]})
+    assert "nothing more is owed" not in mcp_tools._next_update({"body": "x"})
