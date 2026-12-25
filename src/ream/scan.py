@@ -112,6 +112,11 @@ NAMED LIMITS, what the guarantee does not reach:
   - the line counter of the dropped-line-feed reading counts a line feed written as a reference
     (`<pre>&#10;`) as one that stood in the page, though the page's own text holds none there, so a
     key found after it can be reported one line late (the key is found and the page refused);
+  - where a table fosters text, the reading in DOM order (`_dom_texts`) counts its own line feeds
+    alone, so each other line end before a key (a form feed, a vertical tab, U+2028 ...) puts it one
+    line too early: a key only that reading joins is reported there alone (after
+    `a\\f\\f<table>AKIA<tr>...`, on line 1 and not 3), and a key another reading finds is reported on
+    its own line and on the early one (the key is found and the page refused);
   - a table page is parsed twice on the exact path (the tree as html5lib builds it and in DOM
     order) under the one CPU deadline, so an honest page of tables is refused `ScanTooComplex`
     about twice as soon as before (200 KB took 5.15 s; about
