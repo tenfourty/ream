@@ -244,6 +244,32 @@ def test_on_a_phone_it_is_answered_at_its_place(tab, hub, paper, db):
     assert not pg.errors, pg.errors
 
 
+def test_after_send_on_a_long_page_the_question_is_in_view(tab, hub, paper, db):
+    words = "<p>words</p>" * 120
+    store.patch(
+        db,
+        "seat",
+        paper.id,
+        BODY.replace("<h2>", f"{words}<h2>").replace(
+            "<p id=last>", f"{words}<p id=last>"
+        ),
+        paper.revision,
+    )
+    hub("asked", page=at(paper, PLACE))
+    pg = tab(390, touch=True)
+    _lifted(pg)
+    _card(pg).get_by_text("(b) No").tap()
+    _card(pg).locator("button.send").tap()
+    pg.wait_for_url("**#q-qd-q1")
+    pg.wait_for_function(
+        """() => { const e = document.querySelector("[id='q-qd-q1']");
+        if (!e || !e.closest(".sheet")) return false;
+        const r = e.getBoundingClientRect(); return r.top >= 40 && r.bottom <= innerHeight }""",
+        timeout=4000,
+    )
+    assert not pg.errors, pg.errors
+
+
 def test_a_lost_press_at_a_place_puts_the_question_above_the_page(tab, hub, paper):
     hub("asked", page=at(paper, PLACE))
     pg = tab(390, touch=True)

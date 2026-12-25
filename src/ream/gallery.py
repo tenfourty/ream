@@ -6638,7 +6638,7 @@ def _hub_changed(copy, copies: list) -> str:
         if was.title != copy.title:
             return (
                 f"The agent changed the question on {when}. It was "
-                f"\u201c{escape(was.title)}\u201d "
+                f"\u201c{escape(was.title)}\u201d. "
             )
         old = {o["letter"]: o["label"] for o in was.options}
         new = {o["letter"]: o["label"] for o in copy.options}
@@ -6646,7 +6646,7 @@ def _hub_changed(copy, copies: list) -> str:
         if len(moved) == 1 and old.keys() == new.keys():
             return (
                 f"The agent changed option {escape(moved[0])} on {when}. It was "
-                f"\u201c{escape(old[moved[0]])}\u201d "
+                f"\u201c{escape(old[moved[0]])}\u201d. "
             )
     return f"The agent changed this question on {when}. "
 

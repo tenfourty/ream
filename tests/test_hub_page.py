@@ -339,7 +339,7 @@ def test_withdrawn_and_changed(db, hub, web, provider, paper):
     text = _view(web, paper)
     assert 'id="q-qd-q1"' not in text
     card = _card(text, "q2")
-    assert "The agent changed option b on " in card and "It was \u201cNo\u201d" in card
+    assert "The agent changed option b on " in card and "It was \u201cNo\u201d." in card
     hub("withdrawn", "q2", reason="No longer <needed>.")
     card = _card(_view(web, paper), "q2")
     assert "Withdrawn by the agent on " in card and "No longer &lt;needed&gt;." in card
