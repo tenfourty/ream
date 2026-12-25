@@ -38,6 +38,23 @@ def _select(frame, sel, start=0, end=11):
     )
 
 
+def _press_page(pg):
+    """A press on an empty spot of the page, which gives the page the keyboard as it does for a
+    person. Until the browser has drawn the frame for the first time a press on it lands in the
+    gallery around it, and so do the keys after it; a loaded and sized frame may not be drawn
+    yet. So this presses until the page itself has had one."""
+    frame = pg.frames[1]
+    frame.evaluate(
+        "() => addEventListener('pointerdown', () => {window.pressed = true}, true)"
+    )
+    for _ in range(100):
+        pg.locator("#artifact-frame").click(position={"x": 5, "y": 5})
+        if frame.evaluate("() => window.pressed === true && document.hasFocus()"):
+            return
+        pg.wait_for_timeout(50)
+    raise AssertionError("no press reached the page")
+
+
 def _mine(db, ident):
     return [
         c
@@ -70,7 +87,7 @@ def test_select_and_type_sends_a_comment_beside_the_words(browser, served, db, p
     try:
         _frame_height_settled(pg)
         frame = pg.frames[1]
-        pg.locator("#artifact-frame").click(position={"x": 5, "y": 5})
+        _press_page(pg)
         _select(frame, "#p2")
         _card(pg).wait_for(state="visible")
         box, word = _card(pg).bounding_box(), frame.locator("#p2").bounding_box()
@@ -404,7 +421,7 @@ def test_a_page_s_own_shortcut_stays_the_page_s(browser, served, db, where):
     try:
         _frame_height_settled(pg)
         frame = pg.frames[1]
-        pg.locator("#artifact-frame").click(position={"x": 5, "y": 5})
+        _press_page(pg)
         _select(frame, "#p1")
         _card(pg).wait_for(state="visible")
         pg.keyboard.press("j")
