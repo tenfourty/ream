@@ -703,6 +703,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         )
         assert _resolved(db, ident, first.id) and not _resolved(db, ident, second.id)
         pg.locator("#cpane-resolved > summary").click()
+        li.locator(".crow").click()
         li.locator("form.creopen button").click()
         pg.wait_for_function(
             "id => !!document.querySelector('.cpane-open #thread-' + id)",

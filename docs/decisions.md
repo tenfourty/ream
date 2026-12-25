@@ -2438,7 +2438,7 @@ and Ctrl+Enter sends.
 **Chosen:** the comments panel is one list in three groups: what waits for the person ("For you"), what is with the agent,
 and what is resolved, folded with its count. A row says what the comment is about and the last thing said; it opens in place
 to the thread and takes the page to the words. The search looks through all three, unsent comments included. The page's
-questions have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
+questions still open have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
 ones only when nothing does.
 
 **Before and after:** where the page now says something else at the spot, the thread shows the words that went and the ones
