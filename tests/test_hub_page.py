@@ -256,7 +256,8 @@ def test_answered_in_slack_first(db, hub, web, provider, paper):
     hub(
         "answered", "q2", answer="a", answer_source="slack", answered_by={"name": "Ada"}
     )
-    assert "Ada answered in " in _card(_view(web, paper), "q2")
+    card = _card(_view(web, paper), "q2")
+    assert "Ada answered in " in card and "your answer" not in card
 
 
 def test_a_remark_alone_is_a_message_and_never_an_answer(db, hub, web, provider, paper):

@@ -6360,6 +6360,7 @@ def _option(
     chosen: str | None,
     state: str = "",
     group: str = "",
+    yours: bool = True,
 ) -> str:
     """One option, carrying two independent marks whose ORDER matters.
 
@@ -6371,6 +6372,8 @@ def _option(
     version filled the RECOMMENDED button instead, and he read that filled button as
     his own selection -- "better but I can't change selection", 19 Sep 2026, on a
     decision he had in fact already answered with a different letter.
+
+    `yours` is False for an answer somebody else gave in the chat hub.
     """
     letter = escape(option["letter"])
     is_chosen = option["letter"] == chosen
@@ -6378,7 +6381,7 @@ def _option(
     classes = "opt" + (" rec" if is_recommended else "")
     classes += " chosen" if is_chosen else ""
     if is_chosen:
-        tag = '<span class="tag">&check; your answer</span>'
+        tag = f'<span class="tag">&check; {"your" if yours else "the"} answer</span>'
     elif is_recommended:
         tag = '<span class="tag">recommended</span>'
     else:
@@ -6596,6 +6599,16 @@ def _hub_thread(copy) -> str:
     return f"{link}, in the thread about {escape(title)}" if title else link
 
 
+def _hub_yours(copy) -> bool:
+    """Whether the reader gave the answer, here or in the hub; an answer without a name counts
+    as theirs, as the hub lets only the people it names press."""
+    return copy.answer_source == "page" or copy.answered_by in (
+        None,
+        "",
+        settings.owner_name(),
+    )
+
+
 def _hub_said(copy, copies: list, now: datetime) -> str:
     """The line under a hub question: where else it stands, or what became of it."""
     partner_ = _partner()
@@ -6607,8 +6620,7 @@ def _hub_said(copy, copies: list, now: datetime) -> str:
     if copy.state == "answered":
         if copy.answer_source == "page":
             return f"Sent. The question in {partner_} is closed too.{change}"
-        name = copy.answered_by or ""
-        who = "You" if name in ("", settings.owner_name()) else escape(name)
+        who = "You" if _hub_yours(copy) else escape(copy.answered_by)
         when = f" on {escape(_when(copy.answered_at))}" if copy.answered_at else ""
         return f"{who} answered in {partner_}{when}.{change}"
     if copy.pending_answer:
@@ -6688,7 +6700,11 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         talk = f'<div class="nthread"><ul class="bubbles">{talk}</ul></div>'
     if not _hub_waits(c):
         letter = c.answer or c.pending_answer
-        rows = "".join(_option(o, c.recommended, letter, "disabled") for o in c.options)
+        yours = _hub_yours(c)
+        rows = "".join(
+            _option(o, c.recommended, letter, "disabled", c.qid, yours)
+            for o in c.options
+        )
         return "ask done", (
             f'<div class="opts sent">{rows}</div>{talk}{said}'
             f'<form class="nreply" method="post" action="/pq/{escape(c.qid)}/answer">'
