@@ -53,6 +53,7 @@ from ream import (
     history,
     holds,
     hosts,
+    hubpage,
     idempotency,
     image_store,
     images,
@@ -717,6 +718,10 @@ details[open] > summary.cgh::after{content:"hide"}
 .sheet .ask.done{border-left-color:var(--ok)}
 .sheet .ask.done > *{margin-left:0;margin-right:0}
 .asks > .hint + .ask{margin-top:.8rem} /* one that came back from the page */
+.ask .qsent{margin:0 0 var(--space-5);font-size:.9rem;color:var(--muted)}
+.ask.off{border-left-color:var(--line);box-shadow:none}
+.ask.off .q{font-weight:500;color:var(--muted)}
+.ask.off .qsent{margin:0}
 .lostpress{margin:0 0 var(--space-5);color:var(--now);font-weight:600}
 .sheet .ask{position:absolute;margin:0;z-index:1;
   transform:translateZ(0);isolation:isolate}
@@ -1716,6 +1721,9 @@ function place(){
         if(isStatic(el)){down(el);return}
         var h=el.offsetHeight;if(isNum(h))sizes.push({id:slot.id,height:h});
       });
+      // A hub question that no longer stands at a place comes back from the page.
+      if(lifting)homes.forEach(function(h,e){
+        if(e.hasAttribute("data-hub")&&!seen.has(e.getAttribute("data-decision-id")))down(e)});
       if(lifting)land();
       // Tell the page how tall each control it asked for actually turned out,
       // so its slot can reserve exactly that room. Without this the control is
@@ -1764,6 +1772,46 @@ function place(){
         }
       });
 }
+// THE HUB'S QUESTIONS (25 Dec 2026). They are answered, changed and withdrawn elsewhere while
+// the page is open, so /live.js hands over their cards whenever one moved. A card that says
+// what it said is left alone, with what is marked and typed in it; a new one goes where its
+// place is, or above the page; one that is no longer served (changed: its successor is here)
+// goes. Words typed under a question that has just been answered stay, as a remark to send.
+document.addEventListener("ream-asks",function(e){try{
+  var now=new Set();
+  (e.detail||[]).forEach(function(html){
+    var t=document.createElement("template");t.innerHTML=html;
+    var el=t.content.firstElementChild,id=el&&el.getAttribute("data-decision-id");
+    if(!id||id.indexOf("qd:")!==0)return;
+    now.add(id);
+    var old=decisionEls.get(id);
+    if(old&&old.getAttribute("data-hub")===el.getAttribute("data-hub"))return;
+    if(old){
+      var a=old.querySelector('[name="note"]'),b=el.querySelector('[name="note"]');
+      if(a&&b&&a.value)b.value=a.value;
+      if(homes.has(old)){homes.set(el,homes.get(old));homes.delete(old)}
+      el.style.cssText=old.style.cssText;
+      old.parentNode.replaceChild(el,old);
+    }else if(asksSection){
+      asksSection.hidden=false;
+      asksSection.insertBefore(el,asksSection.querySelector(":scope > .hint"));
+    }
+    decisionEls.set(id,el);
+  });
+  decisionEls.forEach(function(el,id){
+    if(el.hasAttribute("data-hub")&&!now.has(id)){el.remove();homes.delete(el);decisionEls.delete(id)}
+  });
+  document.dispatchEvent(new CustomEvent("ream-asked"));
+  place();hello();
+}catch(x){}});
+// Where the page is asked to make room for them: an element id or a heading's words, which
+// the page's own shim looks for and reports back as a slot like any other.
+function places(){
+  var out=[];
+  decisionEls.forEach(function(el,id){
+    var p=el.getAttribute("data-place");if(p&&out.length<64)out.push({id:id,place:p})});
+  return out;
+}
 // The hello (the other half of the shim's reports). This file is `defer`red and
 // served `no-cache`, so on a slow fetch every size report the shim sends on the
 // page's load can arrive before the listener above exists, and
@@ -1772,7 +1820,7 @@ function place(){
 // again when the frame loads (a renewed or reloaded frame is a fresh shim); the
 // shim answers with one report. To the content origin only, never "*".
 function hello(){
-  try{if(iframe.contentWindow)iframe.contentWindow.postMessage({type:"artifact-hello"},contentOrigin)}catch(e){}
+  try{if(iframe.contentWindow)iframe.contentWindow.postMessage({type:"artifact-hello",places:places()},contentOrigin)}catch(e){}
 }
 hello();
 try{iframe.addEventListener("load",hello)}catch(e){}
@@ -1931,7 +1979,8 @@ document.querySelectorAll(".nreply[data-draft]").forEach(function(f){
   f.addEventListener("submit",function(e){if(sent){e.preventDefault();return}sent=true;keep()});
   window.addEventListener("pageshow",function(e){if(e.persisted&&sent)location.reload()});
 });
-document.querySelectorAll("form.choose").forEach(function(f){
+function wire(f){
+  if(f.reamWired)return;f.reamWired=true;
   var key=P+f.getAttribute("data-draft"),was=f.getAttribute("data-answer")||"";
   var radios=Array.prototype.slice.call(f.querySelectorAll('input[name="letter"]'));
   var note=f.querySelector('[name="note"]'),send=f.querySelector(".send"),say=f.querySelector(".unsent");
@@ -1983,8 +2032,11 @@ document.querySelectorAll("form.choose").forEach(function(f){
     var r=radios.filter(function(x){return x.value.toLowerCase()===e.key.toLowerCase()})[0];
     if(r){e.preventDefault();mark(r)}
   });
-});
-boxes();
+}
+function wireAll(){document.querySelectorAll("form.choose").forEach(wire);boxes()}
+wireAll();
+// A question asked, or changed, while the page is open (gallery.js has put its card in).
+document.addEventListener("ream-asked",wireAll);
 // Sent: the card is gone from its place, so say it once, with the way to a remark.
 var m=/^#sent-([a-z0-9]{1,64})$/.exec(location.hash);
 if(m){
@@ -4293,6 +4345,7 @@ var offer=function(){
   document.body.appendChild(bar)};
 var P=document.getElementById("comments"),mk=document.getElementById("artifact-marks");
 var HAS=!!(P&&mk);
+var qsig=sh.getAttribute("data-qsig");
 var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
 var KEEP=/(^|\\s)(chead|cunplaced|cfoot|cdrafts)(\\s|$)/;
 function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
@@ -4329,12 +4382,15 @@ function ask(w){
   if(busy||document.hidden)return;busy=true;var t0=Date.now();
   var wait=w===0?0:25,me=ctl=window.AbortController?new AbortController():null;
   window.fetch(location.pathname+"/live?since="+told+"&wait="+wait+
-      (HAS?"&csig="+encodeURIComponent(sig)+scope:""),
+      (HAS?"&csig="+encodeURIComponent(sig)+scope:"")+
+      (qsig!==null?"&qsig="+encodeURIComponent(qsig):""),
       {credentials:"same-origin",signal:me&&me.signal})
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){
       busy=false;fails=0;
       if(d&&typeof d.n==="number"&&d.n>told){told=d.n;offer()}
+      if(d&&d.asks&&typeof d.asks.sig==="string"){qsig=d.asks.sig;
+        document.dispatchEvent(new CustomEvent("ream-asks",{detail:d.asks.cards||[]}))}
       if(HAS&&d&&typeof d.sig==="string"){
         if(!d.same&&typeof d.panel==="string"){try{apply(d)}catch(e){}}
         sig=d.sig}
@@ -6496,6 +6552,164 @@ def _render_slack_question(copy, now: datetime, person: str = "") -> str:
     )
 
 
+def _hub_changed(copy, copies: list) -> str:
+    """What the question this one took the place of said, when the page showed that one: the
+    one wording that moved, or only that it changed. "" for a question that replaced none."""
+    if not copy.replaces:
+        return ""
+    when = escape(_when(copy.created_at.isoformat()))
+    was = next(
+        (
+            c
+            for c in copies
+            if copy.replaces in (c.source, c.qid)
+            or c.replaced_by in (copy.source, copy.qid)
+        ),
+        None,
+    )
+    if was is not None:
+        if was.title != copy.title:
+            return (
+                f"The agent changed the question on {when}. It was "
+                f"\u201c{escape(was.title)}\u201d "
+            )
+        old = {o["letter"]: o["label"] for o in was.options}
+        new = {o["letter"]: o["label"] for o in copy.options}
+        moved = [k for k in new if old.get(k) != new[k]]
+        if len(moved) == 1 and old.keys() == new.keys():
+            return (
+                f"The agent changed option {escape(moved[0])} on {when}. It was "
+                f"\u201c{escape(old[moved[0]])}\u201d "
+            )
+    return f"The agent changed this question on {when}. "
+
+
+def _hub_thread(copy) -> str:
+    """`Slack, in the thread about the backups`, the first word a link to the card there."""
+    link = (
+        f'<a href="{escape(copy.link)}" rel="noopener noreferrer" target="_blank">'
+        f"{_partner()}</a>"
+        if copy.link
+        else _partner()
+    )
+    title = (copy.topic or {}).get("title")
+    return f"{link}, in the thread about {escape(title)}" if title else link
+
+
+def _hub_said(copy, copies: list, now: datetime) -> str:
+    """The line under a hub question: where else it stands, or what became of it."""
+    partner_ = _partner()
+    if copy.state == "withdrawn":
+        when = escape(_when(copy.updated_at or ""))
+        why = f" {escape(copy.reason)}" if copy.reason else ""
+        return f"Withdrawn by the agent on {when}, here and in {partner_}.{why}"
+    change = " If you change your mind, say so in a remark."
+    if copy.state == "answered":
+        if copy.answer_source == "page":
+            return f"Sent. The question in {partner_} is closed too.{change}"
+        name = copy.answered_by or ""
+        who = "You" if name in ("", settings.owner_name()) else escape(name)
+        when = f" on {escape(_when(copy.answered_at))}" if copy.answered_at else ""
+        return f"{who} answered in {partner_}{when}.{change}"
+    if copy.pending_answer:
+        if hubpage.late(copy, now):
+            return (
+                f"Sent on {escape(_when(copy.pending_at))}, but {partner_} has not "
+                f"confirmed it yet. If it stays like this, answer in {_hub_thread(copy)}."
+            )
+        return f"Sent. The question in {partner_} closes in a moment.{change}"
+    if copy.remarks:
+        return "Your remark is with the agent. The question is still open."
+    return (
+        f"{_hub_changed(copy, copies)}It is also in {_hub_thread(copy)}. "
+        "Answer in either place."
+    )
+
+
+def _hub_waits(copy) -> bool:
+    return copy.state == "open" and not copy.pending_answer
+
+
+def _hub_anchored(copies: list) -> set[str]:
+    """Which of a page's hub questions take the place they name: every open one, and of the
+    settled ones only the last at a place with none open, or answers of weeks would pile up
+    under one heading. A withdrawn one leaves after a week."""
+    open_at = {c.place for c in copies if _hub_waits(c)}
+    out, taken = set(), set()
+    for c in reversed(copies):
+        if not c.place:
+            continue
+        if _hub_waits(c):
+            out.add(c.source)
+        elif c.state != "replaced" and c.place not in open_at | taken:
+            taken.add(c.place)
+            gone = _moment(c.updated_at)
+            if c.state != "withdrawn" or (
+                gone is not None and datetime.now(UTC) - gone < timedelta(days=7)
+            ):
+                out.add(c.source)
+    return out
+
+
+def _hub_cards(copies: list, page_id: str, now: datetime, person: str) -> list:
+    """(copy, its card) for each of the hub's questions on a page, but the replaced ones."""
+    anchored = _hub_anchored(copies)
+    out = []
+    for c in copies:
+        if c.state == "replaced":
+            continue
+        cls, inner = _hub_inner(c, copies, page_id, now, person)
+        place = f' data-place="{escape(c.place)}"' if c.source in anchored else ""
+        card = (
+            f'<div class="{cls}" id="q-qd-{escape(c.qid)}"'
+            f"{'' if _hub_waits(c) else ' data-done'}"
+            f' data-decision-id="{escape(c.source)}"{place}'
+            f' data-hub="{escape(hubpage.state_of(c))}">'
+            f'<p class="q">{escape(c.title)}</p>{inner}</div>'
+        )
+        out.append((c, card))
+    return out
+
+
+def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tuple:
+    """The card's classes and what is in it: the form, the answer as it stands, or only that
+    the question was withdrawn."""
+    said = f'<p class="qsent">{_hub_said(c, copies, now)}</p>'
+    if c.state == "withdrawn":
+        return "ask off", said
+    to = f'<input type="hidden" name="page" value="{escape(page_id)}">'
+    talk = "".join(
+        '<li class="cmt human"><span class="cwho">You</span>'
+        f'<span class="cwhen">{escape(_when(str(r.get("at") or "")))}</span>'
+        f"<p>{escape(r['text'])}</p></li>"
+        for r in c.remarks
+    )
+    if talk:
+        talk = f'<div class="nthread"><ul class="bubbles">{talk}</ul></div>'
+    if not _hub_waits(c):
+        letter = c.answer or c.pending_answer
+        rows = "".join(_option(o, c.recommended, letter, "disabled") for o in c.options)
+        return "ask done", (
+            f'<div class="opts sent">{rows}</div>{talk}{said}'
+            f'<form class="nreply" method="post" action="/pq/{escape(c.qid)}/answer">'
+            f'{to}<input name="note" placeholder="Add a remark"'
+            ' aria-label="Add a remark" required><button type="submit">Send</button></form>'
+        )
+    ctx = f'<p class="qctx">{escape(c.context)}</p>' if c.context else ""
+    if c.urgency != "when_you_can":
+        ctx += f'<p class="qmeta">{" &middot; ".join(_question_meta(c, now))}</p>'
+    form = _answer_form(
+        f"/pq/{c.qid}/answer",
+        c.options,
+        question=c.title,
+        draft=f"{person}:pq:{c.qid}",
+        recommended=c.recommended,
+        remark_alone=True,
+        hidden=to,
+    )
+    return "ask", f"{ctx}{said}{talk}{form}"
+
+
 def _render_slack_status(pending: list, settled: list) -> str:
     """Slack-home questions he is no longer being asked: ones he answered here
     that the home has not confirmed, and ones the home has settled lately."""
@@ -6629,6 +6843,7 @@ def _render_decisions(
     app_hosts: dict[str, agents.Shown] | None = None,
     person: str | None = None,
     page_owners: tuple[str, ...] | None = None,
+    hub: list[tuple] | None = None,
 ) -> tuple[str, str]:
     """The asks block: one `<form>` per open-or-answered decision, each with a radio
     button per lettered option and one Send -- the whole interaction the MVP exists to offer, and
@@ -6662,7 +6877,7 @@ def _render_decisions(
     """
     if person is not None and page_owners is None:
         raise ValueError("page_owners is required when person is given")
-    if not rows:
+    if not rows and hub is None:
         return "", ""
 
     def _mine(r: decisions.DecisionRow) -> bool:
@@ -7024,14 +7239,17 @@ def _render_decisions(
     above: list[str] = []
     below: list[str] = []
 
+    # The chat partner's questions that stand on this page (`hubpage`), in the same order.
+    asked_there = [(c, card) for c, card in hub or () if _hub_waits(c)]
     answerable = sorted(
-        (
+        [
             r
             for r in open_rows
             if getattr(r, "kind", "question") == "question"
             and not r.held_by
             and _mine(r)
-        ),
+        ]
+        + [c for c, _ in asked_there],
         key=lambda r: _inbox_key(r, now),
     )
     if answerable:
@@ -7042,8 +7260,12 @@ def _render_decisions(
         # hidden once every question has been lifted.
         items = "".join(
             f'<li hidden data-for="{escape(r.id)}">'
-            f'<a href="#q-{escape(r.id)}">{escape(r.question)}</a>'
-            f'<span class="lmeta">{" &middot; ".join(_question_meta(r, now))}</span></li>'
+            + (
+                f'<a href="#q-qd-{escape(r.qid)}">{escape(r.title)}</a>'
+                if isinstance(r, readside.Copy)
+                else f'<a href="#q-{escape(r.id)}">{escape(r.question)}</a>'
+            )
+            + f'<span class="lmeta">{" &middot; ".join(_question_meta(r, now))}</span></li>'
             for r in answerable
         )
         above.append(
@@ -7054,21 +7276,30 @@ def _render_decisions(
 
     # The cards stand in the inbox's order, overdue first: a review, then the questions
     # that can be answered, then the ones that wait on another.
-    mine_open = sorted(
-        (r for r in open_rows if _mine(r)),
-        key=lambda r: (
-            (0,)
-            if getattr(r, "kind", "question") == "review"
-            else (2 if r.held_by else 1, _inbox_key(r, now))
-        ),
+    mine_open = [r for r in open_rows if _mine(r)]
+    cards = sorted(
+        [
+            (
+                (0,)
+                if getattr(r, "kind", "question") == "review"
+                else (2 if r.held_by else 1, _inbox_key(r, now)),
+                _card(r),
+            )
+            for r in mine_open
+        ]
+        + [((1, _inbox_key(c, now)), card) for c, card in asked_there],
+        key=lambda x: x[0],
     )
     others_open = [r for r in open_rows if not _mine(r)]
-    if mine_open:
+    # With the hub's questions switched on the section is always there, for one that is
+    # asked while the page is open (gallery.js).
+    if cards or hub is not None:
         # A review's first verdict is final, so the "pick a different one" hint
         # belongs only to ordinary questions; a review card carries its own.
         hint = (
             ""
-            if all(
+            if not asked_there
+            and all(
                 getattr(r, "kind", "question") == "review" or r.held_by
                 for r in mine_open
             )
@@ -7079,8 +7310,9 @@ def _render_decisions(
             )
         )
         above.append(
-            '<section class="asks" id="open-asks"><h2>Waiting on you</h2>'
-            + "".join(_card(row) for row in mine_open)
+            f'<section class="asks" id="open-asks"{"" if cards else " hidden"}>'
+            "<h2>Waiting on you</h2>"
+            + "".join(card for _, card in cards)
             + hint
             + "</section>"
         )
@@ -7093,14 +7325,36 @@ def _render_decisions(
             + "</section>"
         )
 
-    if settled_rows:
+    # A withdrawn one is shown at its place and nowhere else, like a withdrawn question of
+    # Ream's own; until gallery.js has lifted it there it is not seen.
+    gone = "".join(card for c, card in hub or () if c.state == "withdrawn")
+    if gone:
+        below.append(f'<div class="asks" hidden>{gone}</div>')
+    hub_settled = [
+        (c, card)
+        for c, card in hub or ()
+        if c.state == "answered" or (c.state == "open" and c.pending_answer)
+    ]
+    if settled_rows or hub_settled:
         # Newest first: what he decided a minute ago is what he is checking, and
         # a decision from last week is history he scrolls to.
         settled_rows = sorted(
             settled_rows, key=lambda r: r.answered_at or "", reverse=True
         )
-        entries = []
+        entries: list[tuple[str, str]] = []
         any_fresh = False
+        for c, card in hub_settled:
+            letter = c.answer or c.pending_answer
+            chosen = next((o["label"] for o in c.options if o["letter"] == letter), "")
+            at = c.answered_at or c.pending_at or ""
+            entry = (
+                f'<details class="settled"><summary><span class="when">{escape(_when(at))}'
+                f'</span><span class="sq">{escape(c.title)}</span>'
+                f'<span class="sa">({escape(letter)}) {escape(chosen)}</span>'
+                f'<span class="relayed">also in {_partner()}</span></summary>'
+                f'<div class="settled-body own">{card}</div></details>'
+            )
+            entries.append((at, entry))
         for row in settled_rows:
             chosen = next(
                 (o["label"] for o in row.options if o["letter"] == row.answer),
@@ -7188,7 +7442,7 @@ def _render_decisions(
                 )
             thread_html, fresh = _note_thread(row, theirs)
             any_fresh = any_fresh or fresh
-            entries.append(
+            entry = (
                 f'<details class="settled" id="set-{escape(row.id)}"'
                 f"{' open' if fresh else ''}>"
                 f'<summary><span class="when">{escape(_when(row.answered_at))}</span>'
@@ -7202,11 +7456,13 @@ def _render_decisions(
                 + "</summary>"
                 f"{_settled_body(row, pickup + note, thread_html)}</details>"
             )
+            entries.append((row.answered_at or "", entry))
+        entries.sort(key=lambda e: _moment(e[0]) or now, reverse=True)
         # Collapsed, and counted in its own summary. Four settled questions took
         # the whole first screen of a page whose point was the one still open;
         # closed, the same four are a single line he can open when he wants them.
         mine_settled = [r for r in settled_rows if _mine(r)]
-        n = len(mine_settled)
+        n = len(mine_settled) + len(hub_settled)
         others = len(entries) - n
         noun = "question" if n == 1 else "questions"
         title = f"{n} {noun} you have already settled" if n or not others else ""
@@ -7215,7 +7471,7 @@ def _render_decisions(
         below.append(
             f'<details class="asks settled-list"{" open" if any_fresh else ""}>'
             "<summary><h2>"
-            f"{title}</h2></summary>" + "".join(entries) + "</details>"
+            f"{title}</h2></summary>" + "".join(e for _, e in entries) + "</details>"
         )
 
     return "".join(above), "".join(below)
@@ -9060,6 +9316,15 @@ def gallery_router(db: Database) -> APIRouter:
         )
         return RedirectResponse("/", status_code=303)
 
+    def _hub_questions(artifact_id: str, agent: str, person: people.Person):
+        """The hub's questions on this page for this reader, or None when none can stand on
+        it for them: they are the owner's, and need whoever answers to be signed in."""
+        if not person.is_owner or people.verified_id(person) is None:
+            return None
+        if hubpage.office_of(agent) is None:
+            return None
+        return hubpage.questions(db, artifact_id, agent)
+
     def conn_current(artifact_id: str):
         with db.connect() as conn:
             return conn.execute(
@@ -9167,6 +9432,7 @@ def gallery_router(db: Database) -> APIRouter:
         artifact_id: str,
         since: int = -1,
         csig: str | None = None,
+        qsig: str | None = None,
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
         comments_scope: str = Query("this", alias="comments", pattern="^(this|all)$"),
         comments_older: str = Query("", alias="older", max_length=100),
@@ -9183,18 +9449,38 @@ def gallery_router(db: Database) -> APIRouter:
         panel now") the comment half is watched too and, when it differs, the
         reply carries what `/comments-live` carries (`sig`, `panel`, `open`,
         `marks`); `same: true` otherwise. Without `csig` only the version is
-        watched (a page with no comments panel). The two older routes stay as
-        they were, for cached scripts and agents."""
+        watched (a page with no comments panel). With `qsig` the hub's questions on
+        the page are watched as well, and `asks` carries their cards when they differ.
+        The two older routes stay as they were, for cached scripts and agents."""
         access.require_page_read(db, person, artifact_id)
         row = conn_current(artifact_id)
         if row is None:
             raise HTTPException(404, "no such page")
         n = int(row[0])
         sig = comments.signature(db, artifact_id) if csig is not None else ""
+        if qsig is not None:
+            with db.connect() as conn:
+                its = conn.execute(
+                    "select agent from artifact"
+                    " where id = %s and archived_at is null and deleted_at is null",
+                    (artifact_id,),
+                ).fetchone()
+            agent = its[0] if its else ""
+
+        def asked():
+            return (
+                _hub_questions(artifact_id, agent, person) if qsig is not None else None
+            )
+
+        hub = asked()
 
         def moved() -> bool:
             # "" is "the panel now", never held
-            return n != since or (csig is not None and (not csig or sig != csig))
+            return (
+                n != since
+                or (csig is not None and (not csig or sig != csig))
+                or (hub is not None and hubpage.signature(hub) != qsig)
+            )
 
         if wait > 0 and not moved() and _watchers.acquire(blocking=False):
             try:
@@ -9209,11 +9495,22 @@ def gallery_router(db: Database) -> APIRouter:
                     n = int(cur[0])
                     if csig is not None:
                         sig = comments.signature(db, artifact_id)
+                    hub = asked()
                     if moved():
                         break
             finally:
                 _watchers.release()
         out: dict = {"n": n}
+        if hub is not None and hubpage.signature(hub) != qsig:
+            out["asks"] = {
+                "sig": hubpage.signature(hub),
+                "cards": [
+                    card
+                    for _, card in _hub_cards(
+                        hub, artifact_id, datetime.now(UTC), person.id
+                    )
+                ],
+            }
         if csig is None:
             return out
         if csig and sig == csig:
@@ -9561,8 +9858,16 @@ def gallery_router(db: Database) -> APIRouter:
                 )
                 if who and (found := agents.shown(conn, who)).via is not None
             }
+        hub_copies = (
+            _hub_questions(artifact_id, row[2], person)
+            if row[3] is None and row[7] is None
+            else None
+        )
         asks_above, settled_below = _render_decisions(
             shown_rows,
+            hub=_hub_cards(hub_copies, artifact_id, datetime.now(UTC), person.id)
+            if hub_copies is not None
+            else None,
             person=person.id,
             note_threads=note_threads,
             prev_read_at=prev_read_at,
@@ -9686,6 +9991,11 @@ def gallery_router(db: Database) -> APIRouter:
                 else None
             ),
         )
+        qsig = (
+            f' data-qsig="{hubpage.signature(hub_copies)}"'
+            if hub_copies is not None
+            else ""
+        )
         return HTMLResponse(
             _shell(
                 row[0],
@@ -9695,7 +10005,8 @@ def gallery_router(db: Database) -> APIRouter:
                 # WHICH VERSION IS IN FRONT OF HIM. gallery.js compares this
                 # with what the server says is current and offers the new one
                 # rather than swapping it (homelab-ij8.74, his own ruling).
-                f' data-version="{int(row[5])}" data-csig="{csig}"><iframe id="artifact-frame"'
+                f' data-version="{int(row[5])}" data-csig="{csig}"'
+                f'{qsig}><iframe id="artifact-frame"'
                 f"{runtime_marker}"
                 f' src="{src}" sandbox="{sandbox}" title="{escape(row[0])}"></iframe></div>'
                 f"{f'''<div class="col">{settled_below}</div>''' if settled_below else ''}"
@@ -11025,23 +11336,31 @@ def gallery_router(db: Database) -> APIRouter:
     @router.post("/pq/{question_id}/answer")
     def answer_slack_question(
         question_id: str,
-        letter: str = Form(...),
+        letter: str = Form(""),
         note: str = Form(""),
+        page: str = Form(""),
         _guard: None = Depends(_same_origin_write),
         person: people.Person = people.REQUIRE_OWNER,
     ):
         """He answers a question whose home is the partner. The answer is
         recorded as PENDING and sent to the home; it settles when the home says
-        so (partner_in.answer_here)."""
+        so (partner_in.answer_here). A remark with no letter answers nothing and goes to
+        the home as one, from a person who is signed in. `page` is the page the card stands
+        on: he comes back to the card there, whatever has become of the question meanwhile."""
         note = note.replace("\r\n", "\n")
+        who = people.verified_id(person)
+        on_page = hubpage.PAGE_ID.fullmatch(page) is not None
+        if not letter and not note.strip():
+            raise HTTPException(422, "mark an option, or write a remark")
+        if not letter and who is None:
+            raise HTTPException(403, "a remark needs you to be signed in to Ream")
         try:
-            readside.answer_here(
-                db,
-                question_id,
-                letter=letter,
-                note=note,
-                person_id=people.verified_id(person),
-            )
+            if letter:
+                readside.answer_here(
+                    db, question_id, letter=letter, note=note, person_id=who
+                )
+            else:
+                readside.remark_here(db, question_id, text=note, person_id=who)
         except store.BodyTooLarge as exc:
             raise HTTPException(413, f"{exc.field} exceeds the size limit") from exc
         except store.InvalidText as exc:
@@ -11055,7 +11374,9 @@ def gallery_router(db: Database) -> APIRouter:
         except decisions.InvalidAnswer as exc:
             raise HTTPException(422, "not one of this question's options") from exc
         except store.NotFound as exc:
-            raise HTTPException(404, "no such open question") from exc
+            # Answered in the other place, changed or withdrawn a moment ago: the card says so.
+            if not on_page:
+                raise HTTPException(404, "no such open question") from exc
         except readside.AnswerFailed as exc:
             # A plug-in's read side failed: not a missing question, so 503.
             return HTMLResponse(
@@ -11067,6 +11388,8 @@ def gallery_router(db: Database) -> APIRouter:
                 status_code=503,
                 headers=gallery_headers(),
             )
+        if on_page:
+            return RedirectResponse(f"/a/{page}#q-qd-{question_id}", status_code=303)
         return RedirectResponse("/inbox", status_code=303)
 
     # --- comments: the conversation happens on the page --------------------

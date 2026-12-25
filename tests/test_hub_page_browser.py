@@ -1,0 +1,226 @@
+"""A question of the chat hub's at its place in the page, in a real browser: under the element or
+heading it names, with room made for it and nothing of the page changed, and following what
+happens to it elsewhere while the page is open."""
+
+from datetime import UTC, datetime
+
+import pytest
+from test_hub_page import app, at, hub, hub_app  # noqa: F401 -- fixture
+from test_panel_browser import (  # noqa: F401  (fixtures)
+    _forward,
+    _frame_height_settled,
+    browser,
+    pytestmark,
+    served,
+)
+from test_partner_inbound import (  # noqa: F401 -- fixtures
+    _outbox,
+    bridge,
+    client,
+    inbound,
+    partner_key,
+)
+
+from ream import owner, settings, signin, store
+
+BODY = (
+    "<!doctype html><title>Backups</title><style>body{max-width:34rem;margin:2rem auto}"
+    "h2{margin:1rem 0 .5rem}</style><h1>Off-site backups</h1>"
+    "<p id=intro>It runs every night, <span id=word>since Monday</span>.</p>"
+    "<h2>What is left to decide</h2><p id=after>The rest of the page.</p>"
+    "<table id=t><tr><td>now</td></tr><tr id=row><td>Friday</td></tr></table>"
+    "<p id=last>The end.</p>"
+)
+PLACE = "What is left to decide"
+
+
+@pytest.fixture()
+def gallery(client, served, db):
+    """The live gallery with sign-in on, and the cookie of a session of the owner's."""
+    with db.connect() as conn:
+        owner.seed_person(conn, "jeremy")
+    with settings.override(gallery_sign_in="on", partner_offices="seat=warpgate"):
+        yield served[0], signin.open_session(db, "jeremy", datetime.now(UTC))
+
+
+@pytest.fixture()
+def paper(db):
+    return store.publish(db, "seat", "Backups", BODY)
+
+
+@pytest.fixture()
+def tab(gallery, browser, paper):
+    """Open the page in a tab of its own; every one is closed at the end."""
+    origin, token = gallery
+    made = []
+
+    def go(width=1280, touch=False):
+        ctx = browser.new_context(
+            viewport={"width": width, "height": 800}, has_touch=touch, is_mobile=touch
+        )
+        made.append(ctx)
+        ctx.add_cookies(
+            [
+                {
+                    "name": signin.SESSION_COOKIE,
+                    "value": token,
+                    "domain": "127.0.0.1",
+                    "path": "/",
+                    "secure": True,
+                }
+            ]
+        )
+        ctx.route("https://*.tenfourty.com/**", _forward(origin))
+        pg = ctx.new_page()
+        pg.errors = []
+        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+        pg.goto(f"{origin}/a/{paper.id}")
+        _frame_height_settled(pg)
+        return pg
+
+    yield go
+    for ctx in made:
+        ctx.close()
+
+
+def _card(pg, qid="q1"):
+    return pg.locator(f"[id='q-qd-{qid}']")
+
+
+def _lifted(pg, qid="q1"):
+    pg.wait_for_function(
+        "id => document.getElementById(id)?.parentNode?.id === 'artifact-sheet'",
+        arg=f"q-qd-{qid}",
+        timeout=8000,
+    )
+    pg.wait_for_timeout(250)  # the room, and what it moved
+
+
+def _y(pg, sel):
+    """Top and bottom of an element of the page, in the window."""
+    f = pg.locator("#artifact-frame").bounding_box()
+    top, bottom = pg.frames[1].evaluate(
+        "s => {const r=document.querySelector(s).getBoundingClientRect();"
+        "return [r.top, r.bottom]}",
+        sel,
+    )
+    return f["y"] + top, f["y"] + bottom
+
+
+def _between(pg, qid, above, below):
+    box = _card(pg, qid).bounding_box()
+    top, bottom = box["y"], box["y"] + box["height"]
+    assert _y(pg, above)[1] <= top, (qid, above, top)
+    assert bottom <= _y(pg, below)[0], (qid, below, bottom)
+
+
+def test_it_stands_under_its_heading_and_the_page_is_not_changed(tab, hub, paper, db):
+    pg = tab()
+    before = pg.frames[1].evaluate(
+        "document.body.textContent + document.body.innerHTML"
+    )
+    # asked while the page is open: it comes by itself
+    hub("asked", page=at(paper, PLACE))
+    _lifted(pg)
+    _between(pg, "q1", "h2", "#after")
+    # a second one at the same place goes under the first, and one in a table under the table
+    hub("asked", "q2", page=at(paper, PLACE), title="And who?")
+    _lifted(pg, "q2")
+    hub("asked", "q3", page=at(paper, "row"), title="On Friday?")
+    _lifted(pg, "q3")
+    hub("asked", "q4", page=at(paper, "word"), title="Which Monday?")
+    _lifted(pg, "q4")
+    _between(pg, "q1", "h2", "#after")
+    _between(pg, "q2", "h2", "#after")
+    one, two = _card(pg).bounding_box(), _card(pg, "q2").bounding_box()
+    assert one["y"] + one["height"] <= two["y"]
+    _between(pg, "q3", "#t", "#last")
+    _between(pg, "q4", "#intro", "h2")
+    now = pg.frames[1].evaluate(
+        "() => {const c=document.body.cloneNode(true);"
+        "c.querySelectorAll('[style]').forEach(e => e.removeAttribute('style'));"
+        "return c.textContent + c.innerHTML}"
+    )
+    assert now == before
+    # a place that is not there: above the page
+    hub("asked", "q5", page=at(paper, "nowhere"), title="Anything else?")
+    _card(pg, "q5").wait_for(state="visible")
+    assert _card(pg, "q5").evaluate("e => e.parentNode.id") == "open-asks"
+    assert not pg.errors, pg.errors
+
+
+def test_it_follows_what_happens_elsewhere_and_keeps_what_was_typed(
+    tab, hub, paper, db
+):
+    hub("asked", page=at(paper, PLACE))
+    pg = tab()
+    _lifted(pg)
+    card = _card(pg)
+    card.get_by_text("(b) No").click()
+    card.locator("[name=note]").fill("Half a remark")
+    assert "are not sent yet" in card.inner_text()
+    # changed: the new one is there instead, the old one gone
+    hub("asked", "q2", page=at(paper, PLACE), replaces="q1", title="Open port 80?")
+    hub("replaced", "q1", replaced_by="q2", replaced_by_source="qd:q2")
+    _lifted(pg, "q2")
+    pg.wait_for_function("() => !document.getElementById('q-qd-q1')")
+    card = _card(pg, "q2")
+    assert "The agent changed the question" in card.inner_text()
+    card.locator("[name=note]").fill("Half a remark")
+    # answered in Slack: it says so where it stands, with the words still in the box
+    hub("answered", "q2", answer="a", answer_source="slack", answered_by={"name": "Jeremy"})  # fmt: skip
+    card.get_by_text("You answered in").wait_for()
+    assert card.locator("[name=note]").input_value() == "Half a remark"
+    assert card.locator(".choose").count() == 0
+    _between(pg, "q2", "h2", "#after")
+    card.locator("button", has_text="Send").click()
+    pg.wait_for_url("**#q-qd-q2")
+    _lifted(pg, "q2")
+    assert "Half a remark" in _card(pg, "q2").inner_text()
+    assert [r[2] for r in _outbox(db)] == ["message_added"]
+    # withdrawn: the page closes up again
+    hub("asked", "q6", page=at(paper, "intro"), title="Still so?")
+    _lifted(pg, "q6")
+    was = _y(pg, "h2")[0]
+    hub("withdrawn", "q6")
+    _card(pg, "q6").get_by_text("Withdrawn by the agent").wait_for()
+    pg.wait_for_timeout(300)
+    assert _y(pg, "h2")[0] < was - 60
+    _between(pg, "q6", "#intro", "h2")
+    assert not pg.errors, pg.errors
+
+
+def test_on_a_phone_it_is_answered_at_its_place(tab, hub, paper, db):
+    hub("asked", page=at(paper, PLACE))
+    pg = tab(390, touch=True)
+    _lifted(pg)
+    _between(pg, "q1", "h2", "#after")
+    card = _card(pg)
+    card.get_by_text("(b) No").tap()
+    assert _outbox(db) == []  # marked, not sent
+    card.locator("[name=note]").fill("Not on Friday")
+    card.locator("button.send").tap()
+    pg.wait_for_url("**#q-qd-q1")
+    _lifted(pg)
+    said = _card(pg).inner_text()
+    assert "closes in a moment" in said and "Not on Friday" in said
+    ((_, _, kind, body, _),) = _outbox(db)
+    assert kind == "answered" and body["answered_by"]["id"] == "jeremy"
+    # confirmed while he looks at it
+    hub("answered", answer="b", answer_source="page", answered_by={"name": "Jeremy"})
+    _card(pg).get_by_text("is closed too").wait_for()
+    assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not pg.errors, pg.errors
+
+
+def test_a_lost_press_at_a_place_puts_the_question_above_the_page(tab, hub, paper):
+    hub("asked", page=at(paper, PLACE))
+    pg = tab(390, touch=True)
+    _lifted(pg)
+    pg.evaluate("document.getElementById('q-qd-q1').style.pointerEvents = 'none'")
+    box = _card(pg).bounding_box()
+    pg.touchscreen.tap(box["x"] + 40, box["y"] + 40)
+    _card(pg).get_by_text("Your press didn").wait_for()
+    assert _card(pg).evaluate("e => e.parentNode.id") == "open-asks"
+    assert _y(pg, "#after")[0] - _y(pg, "h2")[1] < 40  # and its room is gone
+    assert not pg.errors, pg.errors

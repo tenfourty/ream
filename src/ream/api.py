@@ -59,6 +59,7 @@ from ream import (
     grants,
     hosts,
     htmlbound,
+    hubpage,
     idempotency,
     image_store,
     images,
@@ -2107,6 +2108,7 @@ def ask_question(
     payload: DecisionBody,
 ) -> dict:
     """POST /pages/{id}/decisions, for the route and the MCP `ask` tool."""
+    hubpage.refuse_ask(agent, artifact_id)
     try:
         row = decisions.ask(
             db,

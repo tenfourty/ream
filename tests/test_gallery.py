@@ -680,7 +680,11 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     #
     # 12288 on 25 Dec 2026 (11776): about 200 bytes scroll to the question the address names
     # once it has got its place in the page; the browser had scrolled to where it was before.
-    assert len(text.encode()) < 12288
+    #
+    # 14336 on 25 Dec 2026 (12288): the chat hub's questions stand on the page. About 1900 bytes
+    # put in, change and take out their cards while the page is open, and tell the page which
+    # places to make room at.
+    assert len(text.encode()) < 14336
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text

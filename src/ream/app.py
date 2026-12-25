@@ -12,6 +12,7 @@ from ream import (
     decisions,
     forms,
     hosts,
+    hubpage,
     memtrim,
     onboarding,
     partner,
@@ -87,6 +88,18 @@ def _refuse_held_inbound(app: FastAPI) -> None:
         )
 
 
+def _send_to_the_hub(app: FastAPI) -> None:
+    """An agent with an office in the chat hub asked a question here (`hubpage.refuse_ask`):
+    409 with the machine's word beside the sentence."""
+
+    @app.exception_handler(hubpage.AskInHub)
+    async def _on_ask_in_hub(_request: Request, exc: hubpage.AskInHub):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "code": exc.code},
+        )
+
+
 def _refuse_busy_scans(app: FastAPI) -> None:
     """Every scan slot stayed taken (`scanslots`), so a page this request needed read was
     not: 503 with `Retry-After`, whichever route met it, never a 500."""
@@ -157,6 +170,7 @@ def create_gallery_app(
     _refuse_failed_answer_hooks(app)
     _refuse_held_inbound(app)
     _refuse_busy_scans(app)
+    _send_to_the_hub(app)
     _trim_after_large_reads(app)
     _say_what_tools_need(app)
 
@@ -255,6 +269,7 @@ def create_api_app(
     _refuse_failed_answer_hooks(app)
     _refuse_held_inbound(app)
     _refuse_busy_scans(app)
+    _send_to_the_hub(app)
     _trim_after_large_reads(app)
     _say_what_tools_need(app)
 

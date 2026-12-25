@@ -335,7 +335,9 @@ def test_the_move_leaves_every_row_in_one_table_set(db, client, partner_key, pag
     assert set(moved.rows) == set(partner.INBOUND_TABLES)
     for table, cols in partner.INBOUND_TABLES.items():
         assert _count(db, table) == 0
-        assert moved.rows[table] and all(tuple(r) == cols for r in moved.rows[table])
+        later = tuple(partner.INBOUND_LATER.get(table, ()))
+        assert moved.rows[table]
+        assert all(tuple(r) == cols + later for r in moved.rows[table])
     (copy,) = moved.rows["partner_question"]
     assert copy["source"] == "qd:q1" and copy["version"] == 3
     assert copy["pending_answer"] == "b" and copy["out_version"] == 1

@@ -54,7 +54,16 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from ream import db as dbmod
-from ream import decisions, hosts, partner, plugin_api, readside, settings, store
+from ream import (
+    decisions,
+    hosts,
+    hubpage,
+    partner,
+    plugin_api,
+    readside,
+    settings,
+    store,
+)
 from ream.db import Connection, Database
 
 _log = logging.getLogger("ream.partner.inbound")
@@ -90,6 +99,7 @@ _ID = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 _EVENT_ID = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
 _SOURCE = re.compile(r"(artifacts|qd):([A-Za-z0-9_.-]{1,100})")
 _LETTER = re.compile(r"[A-Za-z0-9]{1,3}")
+MAX_REMARKS = 100
 URGENCIES = ("blocking", "by", "when_you_can")
 
 
@@ -231,6 +241,11 @@ def _text(value, limit: int, field: str, *, required: bool = False) -> str | Non
     return value[:limit]
 
 
+def _word(value, limit: int) -> str:
+    """Text to show if it is there; anything else is left out, never a refusal."""
+    return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+
+
 def _moment(value, field: str, *, required: bool = False) -> datetime | None:
     if value is None and not required:
         return None
@@ -349,7 +364,7 @@ def process(
                 _log.warning("event %s refused: %s", event.event_id, exc.word)
             raise
         _log.info("event %s %s", event.event_id, result)
-        return 200, {"result": result}
+        return 200, {"result": result, **_stands(db, event, result)}
     except _Refused as exc:
         return exc.status, {"error": exc.word}
     except partner.InboundHeld:
@@ -374,6 +389,23 @@ def process(
     except Exception as exc:  # noqa: BLE001 -- a 500 is retried by the sender; never echo
         _log.error("inbound event failed: %s", type(exc).__name__)
         return 500, {"error": "failed"}
+
+
+def _stands(db: Database, event: Event, result: str) -> dict:
+    """For an `asked` that names a page: where the question stands there, so the hub can tell
+    the asking office. The event is applied by now, so nothing here may fail it."""
+    named = event.body.get("page") if event.kind == "asked" else None
+    if named is None or result not in ("applied", "duplicate"):
+        return {}
+    try:
+        return {
+            "page": hubpage.placement(
+                db, named["id"], named.get("place"), event.body["asking_office"]
+            )
+        }
+    except Exception as exc:  # noqa: BLE001 -- best effort: the hub reads it when it is there
+        _log.warning("where a question stands is not known: %s", type(exc).__name__)
+        return {}
 
 
 # --- applying ----------------------------------------------------------------------
@@ -670,7 +702,26 @@ def _asked_fields(body: dict) -> dict:
         "blocked_on": _text(body.get("blocked_on"), 500, "body.blocked_on"),
         "needed_by": _moment(body.get("needed_by"), "body.needed_by"),
         "for_offices": _strings(body.get("for"), "body.for", 20),
+        **_page_named(body.get("page")),
     }
+
+
+def _page_named(page) -> dict:
+    """`page: {id, place}`, absent or null for a question that stands on no page."""
+    if page is None:
+        return {"page_id": None, "place": None}
+    if not (
+        isinstance(page, dict)
+        and isinstance(page.get("id"), str)
+        and hubpage.PAGE_ID.fullmatch(page["id"])
+    ):
+        raise _Refused(422, "malformed", "body.page")
+    place = page.get("place")
+    if place is not None and (
+        not isinstance(place, str) or len(place) > hubpage.MAX_PLACE
+    ):
+        raise _Refused(422, "malformed", "body.page.place")
+    return {"page_id": page["id"], "place": place or None}
 
 
 def _apply_foreign(db: Database, event: Event, now: datetime) -> str:
@@ -700,7 +751,9 @@ def _apply_foreign(db: Database, event: Event, now: datetime) -> str:
             note[:20000],
             (name or "")[:200],
             _moment(event.body.get("answered_at"), "body.answered_at") or event.at,
+            _word(event.body.get("answer_source"), 40) or None,
         )
+    reason = _word(event.body.get("reason"), 500)
     edited = None
     if event.kind == "edited":
         edited = _text(event.body.get("context"), 4000, "body.context", required=True)
@@ -735,7 +788,7 @@ def _apply_foreign(db: Database, event: Event, now: datetime) -> str:
         elif event.kind == "answered":
             conn.execute(
                 "update partner_question set state = 'answered', answer = %s,"
-                " answer_note = %s, answered_by = %s, answered_at = %s,"
+                " answer_note = %s, answered_by = %s, answered_at = %s, answer_source = %s,"
                 " pending_answer = null, pending_note = '', pending_at = null,"
                 " version = %s, updated_at = %s where source = %s",
                 (*answer, event.version, now, event.source),
@@ -748,9 +801,16 @@ def _apply_foreign(db: Database, event: Event, now: datetime) -> str:
             )
         else:  # withdrawn, replaced
             conn.execute(
-                "update partner_question set state = %s, replaced_by = %s,"
+                "update partner_question set state = %s, replaced_by = %s, reason = %s,"
                 " version = %s, updated_at = %s where source = %s",
-                (_SETTLED[event.kind], replaced_by, event.version, now, event.source),
+                (
+                    _SETTLED[event.kind],
+                    replaced_by,
+                    reason,
+                    event.version,
+                    now,
+                    event.source,
+                ),
             )
     return "applied"
 
@@ -762,7 +822,7 @@ def _upsert_copy(conn: Connection, event: Event, f: dict, now: datetime, exists:
             " title = %s, options = %s, recommended = %s, context = %s, link = %s,"
             " topic_id = %s, topic_title = %s, depends_on = %s, replaces = %s,"
             " urgency = %s, blocked_on = %s, needed_by = %s, for_offices = %s,"
-            " updated_at = %s where source = %s",
+            " page_id = %s, place = %s, updated_at = %s where source = %s",
             (
                 event.version,
                 f["asking_office"],
@@ -779,6 +839,8 @@ def _upsert_copy(conn: Connection, event: Event, f: dict, now: datetime, exists:
                 f["blocked_on"],
                 f["needed_by"],
                 dbmod.jsonb(f["for_offices"]),
+                f["page_id"],
+                f["place"],
                 now,
                 event.source,
             ),
@@ -787,9 +849,9 @@ def _upsert_copy(conn: Connection, event: Event, f: dict, now: datetime, exists:
     conn.execute(
         "insert into partner_question (source, version, asking_office, title,"
         " options, recommended, context, link, topic_id, topic_title, depends_on,"
-        " replaces, urgency, blocked_on, needed_by, for_offices, created_at,"
-        " updated_at) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " %s, %s, %s, %s, %s, %s)",
+        " replaces, urgency, blocked_on, needed_by, for_offices, page_id, place,"
+        " created_at, updated_at) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             event.source,
             event.version,
@@ -807,6 +869,8 @@ def _upsert_copy(conn: Connection, event: Event, f: dict, now: datetime, exists:
             f["blocked_on"],
             f["needed_by"],
             dbmod.jsonb(f["for_offices"]),
+            f["page_id"],
+            f["place"],
             event.at,
             now,
         ),
@@ -819,7 +883,8 @@ _COLS = (
     "source, version, asking_office, title, options, recommended, context, link,"
     " topic_id, topic_title, depends_on, replaces, replaced_by, urgency,"
     " blocked_on, needed_by, for_offices, state, answer, answer_note, answered_by,"
-    " answered_at, pending_answer, pending_note, pending_at, created_at"
+    " answered_at, pending_answer, pending_note, pending_at, created_at,"
+    " page_id, place, remarks, answer_source, reason, updated_at"
 )
 
 
@@ -861,6 +926,12 @@ def _copy(r) -> Copy:
         pending_note=r[23],
         pending_at=_iso(r[24]),
         created_at=r[25],
+        page_id=r[26],
+        place=r[27],
+        remarks=tuple(r[28] or ()),
+        answer_source=r[29],
+        reason=r[30],
+        updated_at=_iso(r[31]),
     )
 
 
@@ -887,6 +958,17 @@ def settled_copies(db: Database, since: datetime, limit: int = 50):
             " where state = 'answered' and updated_at >= %s"
             " order by updated_at desc limit %s",
             (since, limit),
+        ).fetchall()
+    return [_copy(r) for r in rows]
+
+
+def page_copies(db: Database, page_id: str) -> list[Copy]:
+    """Every copy that names this page, the oldest first, whatever its state."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            f"select {_COLS} from partner_question"  # noqa: S608 -- fixed text
+            " where page_id = %s order by created_at, source",
+            (page_id,),
         ).fetchall()
     return [_copy(r) for r in rows]
 
@@ -933,7 +1015,8 @@ def answer_here(
         if not _core_holds(conn):
             raise store.NotFound()
         row = conn.execute(
-            "select options from partner_question where source = %s and state = 'open'",
+            "select options, remarks from partner_question"  # noqa: S608 -- fixed text
+            " where source = %s and state = 'open'" + conn.for_update(),
             (source,),
         ).fetchone()
         if row is None:
@@ -942,9 +1025,10 @@ def answer_here(
             raise decisions.InvalidAnswer()
         bumped = conn.execute(
             "update partner_question set pending_answer = %s, pending_note = %s,"
-            " pending_at = %s, out_version = out_version + 1, updated_at = %s"
+            " pending_at = %s, remarks = %s, out_version = out_version + 1,"
+            " updated_at = %s"
             " where source = %s and state = 'open' returning out_version",
-            (letter, note, now, now, source),
+            (letter, note, now, _said(row[1], note, now, letter), now, source),
         ).fetchone()
         if bumped is None:
             raise store.NotFound()
@@ -961,6 +1045,59 @@ def answer_here(
                 answer_source="page",
                 person_id=person_id,
             ),
+            at=now,
+        )
+        fresh = conn.execute(
+            f"select {_COLS} from partner_question where source = %s",  # noqa: S608 -- fixed text
+            (source,),
+        ).fetchone()
+    return _copy(fresh)
+
+
+def _said(remarks, text: str, now: datetime, letter: str | None = None):
+    """The person's remarks with this one added, for the page to show: the home's `answered`
+    carries none back. The oldest go first when there are very many."""
+    kept = list(remarks or ())
+    if text.strip():
+        kept.append({"text": text, "at": _iso(now), "answer": letter})
+    return dbmod.jsonb(kept[-MAX_REMARKS:])
+
+
+def remark_here(db: Database, qid: str, *, text: str, person_id: str) -> Copy:
+    """He writes under a Slack-home question without answering it, or after he has: a
+    `message_added` to the home, which never settles anything. Only for a person who is signed
+    in (`people.verified_id`): the home passes nobody else's words on. Raises
+    `store.NotFound` for a copy that is not there, withdrawn or replaced."""
+    if not _ID.fullmatch(qid):
+        raise store.NotFound()
+    source = partner.foreign_source(qid)
+    owner = settings.owner_id()
+    store._check_size(
+        text, decisions.MAX_NOTE_BYTES, "remark", agent=owner, artifact_id=None
+    )
+    store._check_secrets(text, "remark", agent=owner, artifact_id=None)
+    now = datetime.now(UTC)
+    with db.connect() as conn, conn.transaction():
+        if not _core_holds(conn):
+            raise store.NotFound()
+        row = conn.execute(
+            "select remarks from partner_question"  # noqa: S608 -- fixed text
+            " where source = %s and state in ('open', 'answered')" + conn.for_update(),
+            (source,),
+        ).fetchone()
+        if row is None:
+            raise store.NotFound()
+        bumped = conn.execute(
+            "update partner_question set remarks = %s, out_version = out_version + 1,"
+            " updated_at = %s where source = %s returning out_version",
+            (_said(row[0], text, now), now, source),
+        ).fetchone()
+        partner.enqueue_foreign(
+            conn,
+            source,
+            bumped[0],
+            "message_added",
+            partner.remark_body(text=text, person_id=person_id, at=now),
             at=now,
         )
         fresh = conn.execute(

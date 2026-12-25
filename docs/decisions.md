@@ -2635,3 +2635,20 @@ text to show, a person can change it, and two people can share one.
 
 **In order:** the id goes out first (an older partner ignores it), then the partner requires it, in the same step in which
 sign-in is switched on. A plug-in whose read side takes no `person_id` (before API 1.6) sends none: refused, never guessed.
+
+## A question asked in the chat hub stands on the page it is about (25 Dec 2026)
+
+**Chosen:** an office asks once, in the hub, and names a page and a place on it. The question stands there and in the chat
+thread, and one answer in either closes both. The hub stays its home; Ream holds a copy.
+
+**Why the place is a heading or an element id and not a slot in the page:** the question then needs no new version of the page,
+can come after the page was written, and leaves its text and its comments alone. A place that is gone puts it above the page:
+in the wrong spot is better than unseen.
+
+**Why an agent with an office can no longer ask here:** the same question in two homes had two answers. It is refused with
+the way to ask, not sent on quietly, because the hub wants things Ream's own form does not have.
+
+**Why only for somebody signed in to Ream:** the hub acts on an answer on the strength of the person's id. A card whose press
+would be refused is worse than none, so without a session it is not there.
+
+**Not chosen:** showing it in the page's own frame. A page's script could then read the question or press the answer.

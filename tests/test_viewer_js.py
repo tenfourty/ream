@@ -166,9 +166,9 @@ def test_the_frame_handshake_is_written_on_both_sides(monkeypatch):
     # Gallery half: posted to the content origin the listener checks, never "*",
     # after the listener is attached, and again on the frame's load.
     listener = _GALLERY_JS.index('window.addEventListener("message"')
-    hello = _GALLERY_JS.index('{type:"artifact-hello"},contentOrigin)')
+    hello = _GALLERY_JS.index('{type:"artifact-hello",places:places()},contentOrigin)')
     assert listener < hello
-    assert '"artifact-hello"},"*"' not in _GALLERY_JS
+    assert 'places()},"*"' not in _GALLERY_JS
     assert 'iframe.addEventListener("load",hello)' in _GALLERY_JS
     assert "event.origin!==contentOrigin" in _GALLERY_JS
     # Shim half: inside the message listener, after its origin check, and only for
@@ -177,9 +177,7 @@ def test_the_frame_handshake_is_written_on_both_sides(monkeypatch):
     origin_check = shim.index(
         'if(e.origin!=="https://artifacts.tenfourty.site")return;'
     )
-    answer = shim.index(
-        'if(d&&d.type==="artifact-hello"){if(e.source===parent)send();return}'
-    )
+    answer = shim.index('if(d&&d.type==="artifact-hello"){if(e.source===parent){')
     assert origin_check < answer
     assert shim.index('addEventListener("message"') < origin_check
 
