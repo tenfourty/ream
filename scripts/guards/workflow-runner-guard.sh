@@ -32,7 +32,9 @@
 #      This repo's workflows only test; publishing has a repository of its own. So in .forgejo/workflows
 #      the one secret is REAM_CI_REGISTRY_READ_TOKEN (CI_SECRET below), written `secrets.<name>`, and any other
 #      use of the word `secrets` in a key or a value is refused (another name, an index, the context
-#      passed whole; a shell comment in a `run:` counts, a YAML comment does not). No job's `runs-on`
+#      passed whole; a shell comment in a `run:` counts, a YAML comment does not). The one exception is
+#      FLOOR_READ_TOKEN, in security-floor.yml only (FILE_SECRET below): it reads the list of paths that need the
+#      security reviewer's approval, which is kept outside this repo so that a pull request cannot change it. No job's `runs-on`
 #      names deploy-docker, the deploy builder.
 #   A job-level `if:` that is not a string (`if: false`) is refused too: write the gate and then
 #   `&& false`. A job with a `uses:` (a called workflow) is refused: what it runs is not on this page.
@@ -228,7 +230,14 @@ GATE_REPO = sys.argv[3]  # the one name a gate may test
 DEPLOY_LABEL = "deploy-docker"  # the deploy builder's label: no job in .forgejo/workflows may name it
 CI_SECRET = "REAM_CI_REGISTRY_READ_TOKEN"  # the one secret .forgejo/workflows may read
 # The word `secrets` (context names are read in any letter case) not followed by exactly `.<CI_SECRET>`.
-OTHER_SECRET = re.compile(rf"(?<![A-Za-z0-9_])(?i:secrets)(?![A-Za-z0-9_])(?!\.{CI_SECRET}(?![A-Za-z0-9_-]))")
+FILE_SECRET = {"security-floor.yml": "FLOOR_READ_TOKEN"}  # one more, in the one file of that exact path
+
+
+def other_secret(rel):
+    names = "|".join([CI_SECRET, *([FILE_SECRET[rel]] if rel in FILE_SECRET else [])])
+    return re.compile(rf"(?<![A-Za-z0-9_])(?i:secrets)(?![A-Za-z0-9_])(?!\.(?:{names})(?![A-Za-z0-9_-]))")
+
+
 SEC_LABEL = "runcove-sec"  # the label of the runners dedicated to the private repo: no public job may name it
 
 
@@ -545,9 +554,9 @@ def check_file(path, rel):
     doc = docs[0]
     if KIND == "forgejo":
         for text in strings(doc):
-            for m in OTHER_SECRET.finditer(text):
+            for m in other_secret(rel).finditer(text):
                 near = text[m.start() : m.start() + 60].splitlines()[0]
-                refuse(rel, f"{near!r}: the only secret here is `secrets.{CI_SECRET}` [rule: one secret]")
+                refuse(rel, f"{near!r}: the only secret here is `secrets.{FILE_SECRET.get(rel, CI_SECRET)}` [rule: one secret]")
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
     if not isinstance(jobs, dict) or not jobs:
         refuse(rel, "no `jobs:` mapping with a job in it")
@@ -1010,6 +1019,22 @@ selftest() {
   pubwf "$d" other.yaml "env: {A: \"\${{ secrets.OTHER }}\"}
     if: \"$G\""
   case_ "secret refused: in a second workflow file" 1 "$d" "other.yaml: "
+  local floor="env: {A: \"\${{ secrets.FLOOR_READ_TOKEN }}\"}
+    if: \"$G\""
+  d=$tmp/secret_floor
+  pubwf "$d" security-floor.yml "$floor"
+  case_ "the list's read token, in security-floor.yml" 0 "$d" "1 jobs"
+  pubwf "$d" ci.yml "$floor"
+  case_ "secret refused: the list's read token in another file" 1 "$d" "ci.yml: "
+  d=$tmp/secret_floor_sub
+  mkdir -p "$d/sub"
+  pubwf "$d" ci.yml "if: \"$G\""
+  pubwf "$d/sub" security-floor.yml "$floor"
+  case_ "secret refused: a file of that name in a subfolder" 1 "$d" "$one_secret"
+  d=$tmp/secret_floor_other
+  pubwf "$d" security-floor.yml "env: {A: \"\${{ secrets.FLOOR_READ_TOKEN_2 }}\", B: \"\${{ secrets.OTHER }}\"}
+    if: \"$G\""
+  case_ "secret refused: any other in security-floor.yml" 1 "$d" "$one_secret"
 
   d=$tmp/r6
   pubwf "$d" ci.yml "if: \"$G\""

@@ -2562,3 +2562,20 @@ its command or its MCP tools. Where one stumbled, the words or the answer at tha
 - The first help named the verbs for comments and for finding a page only in a list of twenty, or not at all.
 
 An option's own letter stays fenced over MCP although that is noisy: an agent chose it.
+
+## A change on the security list waits for its approval, as a check (25 Dec 2026)
+
+**Why:** a pull request that changed a file under `.forgejo/` merged with another reader's approval. The release refuses such
+a commit without the security reviewer's approval, the forge takes no review after a merge, and so the release was stuck.
+
+**Chosen:** a required check that is red until the reviewer has approved the exact head (`security-floor / approval`). It follows
+the checks our other repositories have, so one list and one reading of it hold everywhere.
+
+**The list stays in one place, outside this repository,** in the file the release already reads. Not chosen: a copy here with a
+test that compares the two. A pull request could shorten the copy it is judged by, this repository is public, and two lists
+drift. The price is a token that reads one other repository, allowed in one workflow file.
+
+**A sweep every five minutes, because a review starts no run.** Not chosen: asking people to add a label after an approval, which
+works but gets forgotten; and a run on the review event, which would use the pull request's own copy of the check.
+
+**What it cannot do:** anyone who may write here can post a status of that name. The release therefore keeps asking the forge.
