@@ -219,3 +219,29 @@ def test_on_a_phone_a_tap_on_a_part_starts_a_comment(browser, served, db, plan):
         assert _mine(db, plan.id) == []
     finally:
         ctx.close()
+
+
+def test_on_a_phone_the_number_on_a_line_is_whole(browser, served, db, plan):
+    origin, _ = served
+    for words, note in (("first paragraph", "one"), ("says one", "two")):
+        comments.add(
+            db,
+            artifact_id=plan.id,
+            author="jeremy",
+            author_kind="human",
+            body=note,
+            quote=words,
+            anchor={"kind": "quote"},
+        )
+    ctx, pg, errors = _open_page(browser, origin, plan.id, 390)
+    try:
+        _frame_height_settled(pg)
+        frame = pg.frames[1]
+        width = frame.evaluate("document.documentElement.clientWidth")
+        y = _box(frame, "#a")["y"] - 8  # the number stands above the line
+        hits = [x for x in range(width - 40, width) if frame.evaluate(HOST % (x, y))]
+        assert len(hits) >= 16, hits
+        assert hits[-1] < width - 1, (hits, width)
+        assert not errors, errors
+    finally:
+        ctx.close()

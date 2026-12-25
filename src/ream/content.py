@@ -581,7 +581,7 @@ function egMake(){if(egH)return egR;
       ".held::before{background:repeating-linear-gradient(#808080 0 4px,transparent 4px 8px)}"+
       "button b{all:initial;position:absolute;left:14px;top:0;min-width:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;"+
       "background:#0f6f63;color:#fff;font:600 11px/16px system-ui,sans-serif;text-align:center;cursor:pointer}"+
-      ".tight b{left:auto;right:0;top:-17px}button:focus-visible{outline:2px solid #14907f;outline-offset:1px}";
+      ".tight b{left:auto;right:4px;top:-17px}button:focus-visible{outline:2px solid #14907f;outline-offset:1px}";
     r.appendChild(st);
     egF=document.createElement("button");egF.type="button";egF.className="f";egF.hidden=true;egF.setAttribute("tabindex","-1");
     egF.setAttribute("aria-label","Comment on this part");egF.setAttribute("title","Comment");
@@ -605,7 +605,7 @@ function egAt(n,part,t,b){var d=document.documentElement,W=d.clientWidth||window
     e=String(part.nodeName).toUpperCase()==="TR"&&part.closest?part.closest("table")||part:part,r=egBox(e);
   if(!r||!(b>t)){n.hidden=true;return}
   var w=n===egF?34:22,x=egBeside(part,r)?r.left+r.width-w-2:r.left+r.width-2,m=W-(n===egF?32:20);
-  n.hidden=false;n.style.left=Math.round(Math.max(0,Math.min(x,m)))+"px";n.egX=Math.min(x,m)+w;n.egT=x>m-14;
+  n.hidden=false;n.style.left=Math.round(Math.max(0,Math.min(x,m)))+"px";n.egX=Math.min(x,m)+w;n.egT=x>m-20;
   n.style.top=Math.round(t)+"px";n.style.height=Math.round(Math.max(20,b-t))+"px"}
 function egDraw(){egQ=0;try{
   var i,j,g,r,t,b;
