@@ -26,6 +26,7 @@ import logging
 import re
 import threading
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, NamedTuple
 from urllib.parse import quote, urlencode
@@ -4982,17 +4983,23 @@ _WALL_PAGE = 200
 
 # The wall's "has an open question" test, spelled once: it orders the wall and it is one
 # of the keys the "Older pages" cursor compares.
-def _wall_waiting(person: str) -> str:
-    """The wall's "has an open question for `person`" test (`me.person` is in every wall query):
-    only a question they may answer counts (`decisions.addressed_sql`)."""
+def _wall_open() -> str:
+    """How many open questions a page holds for the reader (`me.person` is in every wall
+    query): only a question they may answer counts (`decisions.addressed_sql`), and one SET
+    ASIDE (its page archived or binned) is not waiting."""
     return (
-        "((select count(*) from decision d"  # noqa: S608 -- the fragment is fixed text
+        "(select count(*) from decision d"  # noqa: S608 -- the fragment is fixed text
         "   where d.artifact_id = a.id"
         "     and d.answer is null and d.kind <> 'form'"
         "     and a.archived_at is null and a.deleted_at is null"
         f"     and {decisions.addressed_sql('d.addressed_to', 'me.person', 'a.agent')}"
-        "     and d.closed_at is null) > 0)"
+        "     and d.closed_at is null)"
     )
+
+
+def _wall_waiting(person: str) -> str:
+    """The wall's "has an open question for `person`" test."""
+    return f"({_wall_open()} > 0)"
 
 
 class _WallRows(list):
@@ -5000,6 +5007,17 @@ class _WallRows(list):
 
     more: bool = False
     cursor: str = ""
+
+
+@dataclass(frozen=True)
+class _WallTotals:
+    """What a whole view of the wall holds: its pages, the open questions on them, how many
+    are pinned, and the agents that publish them."""
+
+    pages: int
+    waiting: int
+    pinned: int
+    agents: set[str]
 
 
 def _wall_cursor(row) -> str:
@@ -5056,17 +5074,6 @@ def _after_cursor(cursor: str, person: str) -> tuple[str, tuple]:
     else:
         after = f"(pp.pinned_at is null and {after})"
     return " and " + after, tuple(params)
-
-
-def _visible_count(active: str, rows: list, archived: list, deleted: list) -> int:
-    """How many pages the tab you are on is showing -- the number beside the
-    search box. It has to follow the tab, not the live wall: "9 pages" next to
-    an Archived tab showing two is the count contradicting what is under it."""
-    if active == "archived":
-        return len(archived)
-    if active == "deleted":
-        return len(deleted)
-    return len(rows)
 
 
 def _pick(artifact_id: str, title: str) -> str:
@@ -5151,10 +5158,18 @@ def _controls_row(
     base: str = "/",
     select_html: str = "",
     folder_title: str = "",
+    at_least: bool = False,
 ) -> str:
     """The row under the title: WHAT to show on the left, how to find it and how
-    to see it on the right."""
-    pages_text = f"{pages} page" if pages == 1 else f"{pages} pages"
+    to see it on the right. `at_least`: a search found more than `pages`, and how many more is
+    not known without reading them."""
+    pages_text = (
+        f"{pages}+ pages"
+        if at_least
+        else f"{pages} page"
+        if pages == 1
+        else f"{pages} pages"
+    )
     return (
         '<div class="controls">'
         f"{_tabs(active, waiting, pinned, deleted, archived, base, folder_title)}"
@@ -7075,6 +7090,7 @@ def gallery_router(db: Database) -> APIRouter:
         needle: str = "",
         agent: str = "",
         bodies: bool = True,
+        only: str = "",
     ):
         """`_wall_fetch`, and with a `needle` the newest `_WALL_PAGE` pages that MATCH it.
 
@@ -7085,7 +7101,16 @@ def gallery_router(db: Database) -> APIRouter:
         """
         if not needle:
             return _wall_fetch(
-                conn, person, archived, folder_id, grouped, older, "", agent, bodies
+                conn,
+                person,
+                archived,
+                folder_id,
+                grouped,
+                older,
+                "",
+                agent,
+                bodies,
+                only=only,
             )
         kept: list = []
         cursor = older
@@ -7106,6 +7131,7 @@ def gallery_router(db: Database) -> APIRouter:
                 agent,
                 bodies,
                 size,
+                only,
             )
             kept.extend(r for r in batch if _matches(r, needle))
             more = batch.more
@@ -7123,37 +7149,17 @@ def gallery_router(db: Database) -> APIRouter:
             )
         return rows
 
-    def _wall_fetch(
-        conn,
+    def _wall_where(
         person: str,
+        folder_id: str | None,
+        grouped: bool,
         archived: bool,
-        folder_id: str | None = None,
-        grouped: bool = False,
-        older: str = "",
-        needle: str = "",
-        agent: str = "",
-        bodies: bool = True,
-        size: int = 0,
-    ):
-        """The pages of the live wall, or the archived ones. `bodies` False leaves the body
-        column null: for a caller that only counts (waiting, pinned, agents).
-
-        `needle` (a lower-cased search) narrows to pages whose title, agent, id or first
-        `text_module.SEARCH_LIMIT` characters of body hold the longest run of ASCII letters and
-        digits of each word (a body stores `R&amp;D` and `it&#39;s`, and SQLite folds only ASCII
-        case, so the whole word cannot be asked). Raw body text, so a superset of what
-        `_matches` confirms. `agent` is exact.
-
-        `folder_id` lists only that folder's pages. `grouped` leaves out the pages a folder
-        tile stands for: a page in a folder that is not archived (live wall), or in an
-        ARCHIVED folder (archived tab). A page archived on its own out of a live folder
-        has no tile to hide behind, so it stays in the flat archived list.
-
-        At most `size` (default `_WALL_PAGE`) rows come back; `.more` says there are older ones and `.cursor`
-        is what the "Older pages" link carries to fetch the next lot (`older`).
-        """
-        size = size or _WALL_PAGE
-        after, after_params = _after_cursor(older, person) if older else ("", ())
+        needle: str,
+        agent: str,
+        only: str,
+    ) -> tuple[str, tuple]:
+        """Which pages a view of the wall holds: the end of its where clause, and the parameters.
+        One place, so what the wall lists and what it counts (`_wall_totals`) cannot differ."""
         if folder_id is not None:
             scope, extra = " and a.folder_id = %s", (folder_id,)
         elif grouped:
@@ -7185,6 +7191,52 @@ def gallery_router(db: Database) -> APIRouter:
         if agent:
             found += " and a.agent = %s"
             found_params += (agent,)
+        # Narrowed here, never after the rows are read: a tab has to page, and to know
+        # whether it has more, by the pages it shows.
+        if only == "waiting":
+            found += f" and {_wall_waiting(person)}"
+        elif only == "pinned":
+            found += " and pp.pinned_at is not null"
+        return scope + found, (*extra, *found_params)
+
+    def _wall_fetch(
+        conn,
+        person: str,
+        archived: bool,
+        folder_id: str | None = None,
+        grouped: bool = False,
+        older: str = "",
+        needle: str = "",
+        agent: str = "",
+        bodies: bool = True,
+        size: int = 0,
+        only: str = "",
+    ):
+        """The pages of the live wall, or the archived ones. `bodies` False leaves the body
+        column null: for a caller that only counts (waiting, pinned, agents).
+
+        `needle` (a lower-cased search) narrows to pages whose title, agent, id or first
+        `text_module.SEARCH_LIMIT` characters of body hold the longest run of ASCII letters and
+        digits of each word (a body stores `R&amp;D` and `it&#39;s`, and SQLite folds only ASCII
+        case, so the whole word cannot be asked). Raw body text, so a superset of what
+        `_matches` confirms. `agent` is exact.
+
+        `folder_id` lists only that folder's pages. `grouped` leaves out the pages a folder
+        tile stands for: a page in a folder that is not archived (live wall), or in an
+        ARCHIVED folder (archived tab). A page archived on its own out of a live folder
+        has no tile to hide behind, so it stays in the flat archived list.
+
+        `only` is a tab that holds some of them: "waiting" (an open question the reader may
+        answer) or "pinned".
+
+        At most `size` (default `_WALL_PAGE`) rows come back; `.more` says there are older ones and `.cursor`
+        is what the "Older pages" link carries to fetch the next lot (`older`).
+        """
+        size = size or _WALL_PAGE
+        after, after_params = _after_cursor(older, person) if older else ("", ())
+        where, where_params = _wall_where(
+            person, folder_id, grouped, archived, needle, agent, only
+        )
         fetched = conn.execute(
             # Bounded: an unpaginated list is fine at ten artifacts and a
             # page nobody can load at ten thousand. `, id desc` breaks a tie
@@ -7209,14 +7261,7 @@ def gallery_router(db: Database) -> APIRouter:
                 if bodies
                 else "       null as versions,"
             )
-            + "       (select count(*) from decision d"  # noqa: S608
-            "          where d.artifact_id = a.id"
-            "            and d.answer is null and d.kind <> 'form'"
-            # A question SET ASIDE (its page archived or binned) is not waiting.
-            "            and a.archived_at is null and a.deleted_at is null"
-            # Nor is one this reader may not answer (it is addressed to someone else).
-            f"            and {decisions.addressed_sql('d.addressed_to', 'me.person', 'a.agent')}"
-            "            and d.closed_at is null) as waiting,"
+            + f"       {_wall_open()} as waiting,"
             # The CURRENT version's text: the only one whose `body` is always plain.
             # Only the head: a page can be megabytes, and the tile and the search read
             # no further than `SEARCH_LIMIT` (the wall pulled up to 200 whole bodies).
@@ -7254,9 +7299,8 @@ def gallery_router(db: Database) -> APIRouter:
             "  and wt.version_n = a.current_version"
             + _PERSON_JOINS
             + " where (a.archived_at is null) = %s and a.deleted_at is null"
-            + scope
+            + where
             + after
-            + found
             # THE WALL SORTS ITSELF BY WHAT NEEDS HIM. Pinned first, because
             # that is him saying so explicitly. Then anything with an
             # unanswered question, because this service exists so he can
@@ -7284,9 +7328,8 @@ def gallery_router(db: Database) -> APIRouter:
                 person,
                 person,
                 not archived,
-                *extra,
+                *where_params,
                 *after_params,
-                *found_params,
             ),
         ).fetchall()
         rows = _WallRows(fetched[:size])
@@ -7294,6 +7337,37 @@ def gallery_router(db: Database) -> APIRouter:
             rows.more = True
             rows.cursor = _wall_cursor(rows[-1])
         return rows
+
+    def _wall_totals(
+        conn,
+        person: str,
+        archived: bool,
+        folder_id: str | None = None,
+        grouped: bool = False,
+        agent: str = "",
+        only: str = "",
+    ) -> _WallTotals:
+        """What a whole view holds, however many pages of the wall it takes: for a view of more
+        than one, whose rows on screen are not all of it. No search: only `_matches` can say
+        what a search finds."""
+        where, params = _wall_where(
+            person, folder_id, grouped, archived, "", agent, only
+        )
+        rows = conn.execute(
+            f"select a.agent, count(*), sum({_wall_open()}), count(pp.pinned_at)"  # noqa: S608
+            "  from artifact a"
+            + _PERSON_JOINS
+            + " where (a.archived_at is null) = %s and a.deleted_at is null"
+            + where
+            + " group by a.agent",
+            (person, person, person, not archived, *params),
+        ).fetchall()
+        return _WallTotals(
+            pages=sum(r[1] for r in rows),
+            waiting=int(sum(r[2] for r in rows)),
+            pinned=sum(r[3] for r in rows),
+            agents={r[0] for r in rows},
+        )
 
     def _folder_pages(conn, person: str):
         """Every page that is in a folder and not binned, one line each, with the folder's
@@ -7527,6 +7601,19 @@ def gallery_router(db: Database) -> APIRouter:
         # "Older pages": the sort key of the last row of the page before. It pages the tab on
         # screen; the other tab keeps its first page.
         older = (request.query_params.get("older") or "").strip()
+        # The two tabs that hold some of the live wall's pages: read as such, so they page
+        # and count by what they show.
+        only = chosen if chosen in ("waiting", "pinned") else ""
+
+        def pages_in(conn, first, archived: bool, **view) -> tuple[int, bool]:
+            """How many pages a view holds, and whether that is only "at least". `first` is
+            its first page, which is all of it unless there is more."""
+            if not getattr(first, "more", False):
+                return len(first), False
+            if needle:
+                return len(first), True
+            return _wall_totals(conn, person, archived, folder_id, **view).pages, False
+
         with db.connect() as conn:
             # Once per wall request (every `_wall_fetch` below reads `wall_tile`).
             walltile.ensure(conn)
@@ -7556,6 +7643,7 @@ def gallery_router(db: Database) -> APIRouter:
                         older=older,
                         needle=needle,
                         agent=chosen_agent,
+                        only=only,
                     )
                 )
                 archived_rows = (
@@ -7567,6 +7655,7 @@ def gallery_router(db: Database) -> APIRouter:
                         older=older,
                         needle=needle,
                         agent=chosen_agent,
+                        only=only,
                     )
                     if shelved
                     else []
@@ -7583,6 +7672,7 @@ def gallery_router(db: Database) -> APIRouter:
                     older="" if on_archived else older,
                     needle=needle,
                     agent=chosen_agent,
+                    only=only,
                 )
                 # Drawn only on its own tab; elsewhere it is a count and "is there one", which
                 # needs no page text unless a search has to read it to decide.
@@ -7601,13 +7691,22 @@ def gallery_router(db: Database) -> APIRouter:
             # not change under the reader as they page. The counts and the agent picker take
             # the whole wall, whatever is searched for or picked; only the Archived total
             # follows the search (the fold must count the archived hit it offers).
-            count_rows, count_archived = rows, archived_rows
-            if older or needle or chosen_agent:
-                count_rows = _wall(
-                    conn, person, False, folder_id, grouped=grouped, bodies=False
+            narrow = only if in_folder else ""
+            first_rows, first_archived = rows, archived_rows
+            if older and not on_archived:
+                first_rows = _wall(
+                    conn,
+                    person,
+                    False,
+                    folder_id,
+                    grouped=grouped,
+                    needle=needle,
+                    agent=chosen_agent,
+                    bodies=bool(needle),
+                    only=only,
                 )
             if older and on_archived:
-                count_archived = _wall(
+                first_archived = _wall(
                     conn,
                     person,
                     True,
@@ -7615,7 +7714,30 @@ def gallery_router(db: Database) -> APIRouter:
                     grouped=grouped,
                     needle=needle,
                     agent=chosen_agent,
+                    only=narrow,
                 )
+            count_rows = first_rows
+            if needle or chosen_agent or only:
+                count_rows = _wall(
+                    conn, person, False, folder_id, grouped=grouped, bodies=False
+                )
+            # Past one page the rows in hand are not the whole view: ask for its totals.
+            live_pages, live_at_least = pages_in(
+                conn, first_rows, False, grouped=grouped, agent=chosen_agent, only=only
+            )
+            shelf_pages, shelf_at_least = pages_in(
+                conn,
+                first_archived,
+                True,
+                grouped=grouped,
+                agent=chosen_agent,
+                only=narrow,
+            )
+            whole = (
+                _wall_totals(conn, person, False, folder_id, grouped)
+                if getattr(count_rows, "more", False)
+                else None
+            )
         later = bool(older)
         paged = (
             archived_rows if on_archived else rows
@@ -7810,8 +7932,12 @@ def gallery_router(db: Database) -> APIRouter:
         # Counted BEFORE filtering: the tabs have to say how many there ARE,
         # not how many survived the tab you are already on -- otherwise the
         # number on a tab changes when you press it, and stops meaning anything.
-        waiting_total = sum(r[5] for r in count_rows) + folder_waiting
-        pinned_total = sum(1 for r in count_rows if r[8]) + folder_pinned
+        waiting_total = folder_waiting + (
+            whole.waiting if whole else sum(r[5] for r in count_rows)
+        )
+        pinned_total = folder_pinned + (
+            whole.pinned if whole else sum(1 for r in count_rows if r[8])
+        )
 
         shown = (
             ("waiting", "pinned")
@@ -7828,15 +7954,6 @@ def gallery_router(db: Database) -> APIRouter:
         active = chosen if chosen in shown else "all"
         # The bin is the owner's alone.
         deleted_rows = [] if in_folder or not is_owner else store.list_deleted(db)
-        if active == "waiting":
-            rows = [r for r in rows if r[5]]
-        elif active == "pinned":
-            rows = [r for r in rows if r[8]]
-        if in_folder and active in ("waiting", "pinned"):
-            # An archived folder lists its archived pages: the tab narrows those too.
-            archived_rows = [
-                r for r in archived_rows if r[5 if active == "waiting" else 8]
-            ]
 
         # WHO published, as a filter. The list of choices is taken from the
         # LIVE wall before any filtering, so picking a seat never empties the
@@ -7844,7 +7961,9 @@ def gallery_router(db: Database) -> APIRouter:
         # options is a control you cannot get out of without editing the URL.
         # Archived pages do not add names of their own: a seat whose only pages
         # are archived is not somebody you filter the wall by.
-        agents = sorted({r[3] for r in count_rows} | set(folder_agents))
+        agents = sorted(
+            (whole.agents if whole else {r[3] for r in count_rows}) | set(folder_agents)
+        )
         # The search and the agent were applied where the rows were read (`_wall`), to both
         # walls: searching only the live one would hide the archived hit AND still count it
         # in the fold's total, which reads as the search having missed something.
@@ -7951,9 +8070,7 @@ def gallery_router(db: Database) -> APIRouter:
             if in_archived_shown
             else archived_rows
         )
-        archived_pages = (
-            len(count_archived if later else archived_rows) + archived_folder_pages
-        )
+        archived_pages = shelf_pages + archived_folder_pages
         if folder_items or in_folder:
             rows = sorted([*rows, *folder_items], key=rank, reverse=True)
 
@@ -7993,6 +8110,18 @@ def gallery_router(db: Database) -> APIRouter:
             main = (
                 f'<p class="empty">Nothing here matches '
                 f"<b>{escape(query)}</b>.{found_archived} "
+                f'<a href="{base}?view={view}">Show everything</a>.</p>'
+            )
+        elif only or chosen_agent:
+            # A tab or an agent that holds nothing says so, never that the wall is empty: he
+            # has just answered the last question, or taken off the last pin.
+            who = f" from {escape(chosen_agent)}" if chosen_agent else ""
+            what = {
+                "waiting": f"No page{who} here has a question waiting for you.",
+                "pinned": f"No page{who} here is pinned.",
+            }.get(only, f"Nothing here{who}.")
+            main = (
+                f'<p class="empty">{what} '
                 f'<a href="{base}?view={view}">Show everything</a>.</p>'
             )
         elif archived_shown:
@@ -8035,11 +8164,13 @@ def gallery_router(db: Database) -> APIRouter:
                 ),
             )
         # "N pages" counts pages, not tiles: a folder tile stands for all of its pages.
-        visible = _visible_count(active, rows, archived_rows, deleted_rows)
-        if active == "archived" or (in_folder and archived_shown):
-            visible = archived_pages
-        elif active not in ("deleted",):
-            visible += 0 if later else folder_pages - len(folder_items)
+        # It is the whole view's number, the same on every page of it.
+        if active == "deleted":
+            visible, at_least = len(deleted_rows), False
+        elif active == "archived" or (in_folder and archived_shown):
+            visible, at_least = archived_pages, shelf_at_least
+        else:
+            visible, at_least = live_pages + folder_pages, live_at_least
         document = _shell(
             in_folder[1] if in_folder else "Ream",
             body,
@@ -8060,6 +8191,7 @@ def gallery_router(db: Database) -> APIRouter:
                 base,
                 _select_toggle(request, selecting, active),
                 in_folder[1] if in_folder else "",
+                at_least,
             ),
             # Inside a folder the way back is the labelled pill every other index
             # page has: "All" there means all of THIS folder, and is no way out
