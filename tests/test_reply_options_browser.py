@@ -279,6 +279,37 @@ def test_a_pressed_row_opens_its_card(browser, served, db, late):
         ctx.close()
 
 
+@pytest.mark.parametrize("again", (False, True))
+def test_an_update_held_back_by_a_press_is_drawn(browser, served, db, again):
+    """What came during a press is drawn after it, also when the next press begins before that:
+    the service does not send it a second time. The presses are made in the page, so that the
+    second one always comes first."""
+    origin, ident = served
+    root = _asked(db, ident, 2)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    down = (
+        "document.querySelector('#comments li.thread .crow').dispatchEvent("
+        "new PointerEvent('pointerdown', {button: 0, bubbles: true}))"
+    )
+    up = "dispatchEvent(new PointerEvent('pointerup', {button: 0, bubbles: true}))"
+    try:
+        pg.locator(".cbtn").click()
+        pg.locator(f"#thread-{root.id} .crow").wait_for()
+        with pg.expect_response(lambda r: "live" in r.url, timeout=15000):
+            pg.evaluate(down)
+            new = _mark(db, ident, 5, "A new one meanwhile")
+        pg.wait_for_timeout(150)
+        row = pg.locator(f"#thread-{new.id}")
+        assert row.count() == 0
+        pg.evaluate(f"() => {{{up}; {down if again else ''}}}")
+        pg.wait_for_timeout(200)
+        pg.evaluate(up)
+        row.wait_for(state="attached", timeout=5000)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_thread_stands_once_when_the_refresh_comes_before_the_answer(
     browser, served, db
 ):

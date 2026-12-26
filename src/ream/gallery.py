@@ -4420,7 +4420,8 @@ function cursor(){var i=document.activeElement,li=i&&i.name==="body"&&P.contains
 // after a second, should the release never be told.
 var down=false,held=null,limit=0;
 function up(){clearTimeout(limit);limit=0;if(!down)return;down=false;
-  setTimeout(function(){var d=held;held=null;if(d&&!down)apply(d)},0)}
+  // Also when the next press has begun by then: it is held back again, never dropped.
+  setTimeout(function(){var d=held;held=null;if(d)apply(d)},0)}
 if(HAS&&P.addEventListener)P.addEventListener("pointerdown",function(e){clearTimeout(limit);limit=0;down=e.button===0});
 ["pointerup","pointercancel"].forEach(function(n){window.addEventListener(n,up,true)});
 function apply(d){
