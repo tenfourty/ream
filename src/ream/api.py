@@ -2280,7 +2280,8 @@ def record_relay(
             {
                 "field": "answer",
                 "detail": textvars.render(
-                    "{{owner_name}} already answered this on the page "
+                    "{{owner_name}} already answered this "
+                    "{{owner_themselves}} "
                     f"({exc.row.answer}), and that answer is final: a relay does not "
                     "replace it. A change of mind is a remark under the question."
                 ),

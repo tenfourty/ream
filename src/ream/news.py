@@ -26,7 +26,7 @@ NEWS: tuple[tuple[str, str], ...] = (
     ),
     (
         "2026-12-25l",
-        'An answer {{owner_name}} gives to your question is now final. The options are off afterwards, and a change of mind comes as a comment under the question (`comment_added`, its `anchor` names the decision), so read what `ream wait` prints under a decision before you go on. {{owner_name}} can also send a remark without marking an option, to ask you back: the question then stays open, `ream wait QUESTION-ID` ends with exit 7, and you answer with `ream reply-note DECISION-ID "..."`. `ream record` on a question {{owner_name}} answered on the page is refused (409); an answer that was only relayed can still be corrected on the page or by a new relay. Nothing to install.',
+        'An answer {{owner_name}} gives to your question is now final. The options are off afterwards, and a change of mind comes as a comment under the question (`comment_added`, its `anchor` names the decision), so read what `ream wait` prints under a decision before you go on. {{owner_name}} can also send a remark without marking an option, to ask you back: the question then stays open, `ream wait QUESTION-ID` ends with exit 7, and you answer with `ream reply-note DECISION-ID "..."`. `ream record` on a question {{owner_name}} answered on the page or in the chat hub is refused (409); an answer that was only relayed can still be corrected on the page or by a new relay. Nothing to install.',
     ),
     (
         "2026-12-25k",

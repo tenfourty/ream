@@ -321,9 +321,9 @@ class RoundRow:
 
 
 class TapStands(Exception):
-    """A relay, or a press in Slack, on a question he already answered with his own
-    tap. The tap stands; a change of mind is a remark under it. `row` is the question as
-    it stands."""
+    """A relay on a question the person answered themselves (`given`), or a press in Slack
+    on one they answered on the page. That answer stands; a change of mind is a remark
+    under it. `row` is the question as it stands."""
 
     def __init__(self, row: "DecisionRow") -> None:
         super().__init__("answer")
@@ -1931,7 +1931,8 @@ def record_elsewhere(
     Refuses a closed decision, like `answer` does, and for the same reason: the
     agent that closed it said it no longer needs one. A relay on an already-answered
     REVIEW is refused too: the first verdict counts, relayed or tapped. So is one on a
-    question the person answered on the page themselves (`TapStands`): their answer is final.
+    question the person answered themselves, on the page or through a verified partner
+    (`TapStands`): their answer is final.
     `round`, when given, must be the review's current round (see `answer`).
     """
     # A signed-in app relays as source 'mcp' and nothing else; a key relays as anything
@@ -1997,18 +1998,20 @@ def record_elsewhere(
             # One verdict counts on a review, relayed or tapped: the same
             # atomic guard `answer` uses, so a relay cannot overwrite it.
             answered_at = datetime.now(UTC)
-            # A relay never replaces his own tap on a plain question, whoever records
-            # it (a review's first-verdict rule above already covers reviews).
-            keep_tap = (
-                " and (kind = 'review' or answer_source is null"
-                " or answer_source <> 'page')"
+            # A relay never replaces an answer the person gave themselves (`given`), on the
+            # page or in the chat hub, whoever records it (a review's first-verdict rule
+            # above already covers reviews). It may correct another relay.
+            relays = correctable_sources()
+            keep_given = (
+                " and (kind = 'review' or answer is null"
+                f" or answer_source in {in_list(relays)})"
             )
             written = conn.execute(
                 "update decision set answer = %s, answer_note = %s,"  # noqa: S608 -- fixed text, no caller input
                 " answered_at = %s, answered_by = %s,"
                 " answer_source = %s, recorded_by = %s, said_at = %s"
                 " where id = %s and (kind <> 'review' or answer is null)"
-                + keep_tap
+                + keep_given
                 # Live page at the write, as in `answer`: a relay is no more
                 # storable on a set-aside question than a tap is.
                 + " and exists (select 1 from artifact a"
@@ -2023,6 +2026,7 @@ def record_elsewhere(
                     recorded_by,
                     said_at,
                     decision_id,
+                    *relays,
                 ),
             )
             if written.rowcount == 0:
@@ -2032,9 +2036,8 @@ def record_elsewhere(
                 ).fetchone()
                 if current is None or _set_aside_fields(current)["set_aside"]:
                     raise store.NotFound()
-                if (
-                    current[_KIND_IDX] != "review"
-                    and current[_ANSWER_SOURCE_IDX] == "page"
+                if current[_KIND_IDX] != "review" and given(
+                    current[_ANSWER_SOURCE_IDX]
                 ):
                     raise TapStands(_row_to_decision(current))
                 raise _already(conn, current, round)

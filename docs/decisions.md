@@ -2602,7 +2602,7 @@ works but gets forgotten; and a run on the review event, which would use the pul
 ## A person's answer to a question is final (25 Dec 2026)
 
 **Chosen:** once a person has answered a question, on the page or through a verified partner, a second answer from the
-page is refused (409), as a second verdict on a review always was, and so is a relay over an answer given on the page. The
+page is refused (409), as a second verdict on a review always was, and so is a relay over either. The
 options stay visible and are off. Under them stands a box for a remark, and a change of mind is written there: it reaches
 the agent as a comment on the question. The same letter and remark sent twice is not a second answer and changes nothing.
 

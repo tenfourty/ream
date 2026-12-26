@@ -317,3 +317,38 @@ def test_a_registered_source_is_shown_as_a_relay(client, db, asked, monkeypatch)
     page = client.get(f"/a/{asked.artifact_id}").text
     assert "via teams" in page
     assert "bridge wrote it down" in page
+
+
+@pytest.mark.parametrize("source", ["page", "slack"])
+def test_a_relay_does_not_replace_the_persons_own_answer(client, db, asked, source):
+    """Given on the page or by a verified press in the chat hub: either way it is the person's
+    own act, and what an agent heard elsewhere does not go over it."""
+    decisions.answer(
+        db,
+        asked.id,
+        letter="a",
+        by="jeremy",
+        source=source,
+        recorded_by="quarterdeck" if source == "slack" else None,
+    )
+    with pytest.raises(decisions.TapStands):
+        decisions.record_elsewhere(
+            db, asked.id, letter="b", note="", source="terminal", recorded_by="seat"
+        )
+    row = decisions.get_owned(db, "seat", asked.id)
+    assert (row.answer, row.answer_source) == ("a", source)
+    said = client.post(
+        f"/api/v1/decisions/{asked.id}/record",
+        json={"letter": "b", "note": "(b)", "source": "terminal"},
+        headers=auth(keys.mint(db, agent="other")[0]),
+    )
+    assert said.status_code == 409
+    assert "Jeremy already answered this himself (a)" in said.text
+
+
+def test_a_relay_still_corrects_a_relay(db, asked):
+    for letter in "ab":
+        decisions.record_elsewhere(
+            db, asked.id, letter=letter, note="", source="telegram", recorded_by="seat"
+        )
+    assert decisions.get_owned(db, "seat", asked.id).answer == "b"
