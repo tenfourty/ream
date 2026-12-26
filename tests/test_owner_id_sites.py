@@ -79,6 +79,8 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     # An answer or a remark for a plug-in's question: who is it recorded for.
     ("readside.py", "_ask_plugins"): (PAGE_OWNER, 1),
     ("gallery.py", "_bubble"): (REQUEST, 1),
+    # Whose name a comment is shown under, when somebody else wrote it.
+    ("gallery.py", "_render_comments"): (PAGE_OWNER, 1),
     # Attribute reads, not calls.
     ("folders.py", "his"): (
         PAGE_OWNER,
@@ -163,9 +165,9 @@ def test_every_owner_id_call_is_classified():
 
 def test_a_gallery_handler_takes_the_person_from_people_current():
     """The handlers that act for the request's person no longer read settings: the gallery's
-    only remaining call is a render helper with no request to ask."""
+    only remaining calls are render helpers with no request to ask."""
     gallery = {k for k in _found() if k[0] == "gallery.py"}
-    assert gallery == {("gallery.py", "_bubble")}
+    assert gallery == {("gallery.py", "_bubble"), ("gallery.py", "_render_comments")}
 
 
 def _takes(dependant, call) -> bool:
