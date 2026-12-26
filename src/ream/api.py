@@ -3976,6 +3976,7 @@ def agent_router(
         include_resolved: bool = False,
         anchor_state: str | None = None,
         after: str = Query("", max_length=200),
+        thread: str = Query("", max_length=64),
         response: Response = None,
         agent: str = Depends(caller),
     ):
@@ -3986,11 +3987,16 @@ def agent_router(
 
         The 500 threads spoken in last, each whole. Paged as GET /decisions:
         `X-Ream-Truncated` on every response, and `X-Ream-Next` when there are older ones,
-        to pass as `after`."""
+        to pass as `after`. `thread` (the id of its first comment) answers that one alone,
+        however old; an empty list when it is not on a page of yours, or is resolved."""
         _check_anchor_state(anchor_state)
         try:
             rows = comments.list_for_agent(
-                db, agent, include_resolved=include_resolved, older=after
+                db,
+                agent,
+                include_resolved=include_resolved,
+                older=after,
+                thread=thread,
             )
         except ValueError as exc:
             raise HTTPException(

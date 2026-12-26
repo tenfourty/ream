@@ -1107,12 +1107,16 @@ def _open_threads(
     office: str | None = None,
     after: str | None = None,
     headers_out: dict | None = None,
+    thread: str | None = None,
 ) -> list[dict]:
     """One page's threads, all of them; without a page the newest across the agent's pages
-    (`headers_out` says whether there are older ones, `after` goes on from there)."""
+    (`headers_out` says whether there are older ones, `after` goes on from there), or the one
+    named by `thread`, however old."""
     url = f"{base}/pages/{page}/comments" if page else f"{base}/comments"
     if after:
         url += "?" + urlencode({"after": after})
+    elif thread and not page:
+        url += "?" + urlencode({"thread": thread})
     rows = _request("GET", url, key, None, headers_out=headers_out)
     me = None
     if any(r.get("author_kind") == "agent" for r in rows):
@@ -3306,7 +3310,11 @@ def main(argv: list[str] | None = None) -> int:
             mine = {
                 t["id"]: t
                 for t in _open_threads(
-                    key, base, page, _office_of(declared_session(args.session))
+                    key,
+                    base,
+                    page,
+                    _office_of(declared_session(args.session)),
+                    thread=args.thread,
                 )
             }
             thread = mine.get(args.thread)

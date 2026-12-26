@@ -1918,6 +1918,7 @@ def list_for_agent(
     include_resolved: bool = False,
     limit: int = 500,
     older: str = "",
+    thread: str = "",
 ) -> AgentComments:
     """Every comment across every artifact `agent` owns, newest first -- the
     polling surface an agent uses to find what Jeremy said, so newest matters
@@ -1926,7 +1927,8 @@ def list_for_agent(
 
     THE LIMIT COUNTS THREADS, by the last thing said in each, and each of them is whole: a
     limit on comments left a reply without the comment it answers. `.older` of the answer is
-    the cursor for the next lot. ValueError for a cursor that is not one of ours.
+    the cursor for the next lot. ValueError for a cursor that is not one of ours. `thread` asks
+    for one of them by the id of its first comment, however old it is.
 
     Threads under his decision notes (anchor kind "decision") are included on
     purpose: they are comments, and `artifacts-decide` labels them."""
@@ -1942,7 +1944,11 @@ def list_for_agent(
     if older and not _older_than(older)[0]:
         raise ValueError("not a cursor of this list")
     with db.connect() as conn:
-        shown, more = _newest_threads(conn, source, (agent,), limit, older)
+        shown, more = (
+            ([thread], "")
+            if thread
+            else _newest_threads(conn, source, (agent,), limit, older)
+        )
         rows = conn.execute(
             f"select {_COLUMNS}{source} and {_THREAD} in {in_list(shown)}"
             " order by comment.created_at desc, comment.id desc",
