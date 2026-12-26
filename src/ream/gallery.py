@@ -6603,17 +6603,18 @@ def _has(stored: list) -> str:
 
 
 def _stored(rows: list, threads: dict | None, rounds: dict | None, person: str) -> list:
-    """For `_has`: the answers to these questions, and what was written last under each. A
-    review's letter may have been settled on the way in (marks ask for changes), so none is
-    named."""
+    """For `_has`: this reader's own answers to these questions, and what they wrote last under
+    each. Never anybody else's words: a closed question is not on the page, and this is in its
+    source. A review's letter may have been settled on the way in (marks ask for changes), so
+    none is named."""
     out = []
     for r in rows:
         key, review = f"{person}:{r.id}", getattr(r, "kind", "question") == "review"
         if review and (rounds or {}).get(r.id) is not None:
             key += f":{int(rounds[r.id])}"
-        if r.answer is not None:
+        if r.answer is not None and r.answered_by == person:
             out.append((key, None if review else r.answer, r.answer_note or ""))
-        if last := _last_remark((threads or {}).get(r.id) or []):
+        if last := _last_remark((threads or {}).get(r.id) or [], person):
             out += [(key, "", last), (f"{person}:remark:{r.id}", "", last)]
     return out
 
@@ -6919,9 +6920,12 @@ def _render_slack_status(pending: list, settled: list) -> str:
     return '<ul class="inbox">' + "".join(out) + "</ul>" if out else ""
 
 
-def _last_remark(thread: list) -> str:
-    """The words the person wrote last under a question, as the server holds them."""
-    return next((m.body for m in reversed(thread) if m.author_kind == "human"), "")
+def _last_remark(thread: list, person: str) -> str:
+    """The words this person wrote last under a question, as the server holds them."""
+    mine = (
+        m for m in reversed(thread) if m.author_kind == "human" and m.author == person
+    )
+    return next((m.body for m in mine), "")
 
 
 def _open_talk(thread: list) -> str:
