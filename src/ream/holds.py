@@ -19,6 +19,15 @@ from ream import agents, events, folders
 from ream.db import in_list
 
 MODES = ("held", "live")
+
+# A comment its writer deleted before it was sent was never said: it is not counted and does not
+# go. Only the start of a thread that still has a reply in it goes with that reply, without its
+# words, since nobody could open or answer the reply without it.
+_SAID = (
+    "(comment.deleted_at is null or exists (select 1 from comment as live"
+    " where live.thread_root = comment.id and live.deleted_at is null"
+    " and live.withdrawn_at is null))"
+)
 _KEY = "review_mode"
 
 
@@ -69,8 +78,8 @@ def held_count(conn_or_db, artifact_id: str, person: str) -> int:
     """`person`'s own open held root marks on the page, for their review card. Takes a
     connection or a Database."""
     sql = (
-        "select count(*) from comment where artifact_id = %s and held"
-        " and thread_root is null and resolved_at is null"
+        "select count(*) from comment where artifact_id = %s and held"  # noqa: S608 -- fixed constant
+        f" and thread_root is null and resolved_at is null and {_SAID}"
         " and author_kind = 'human' and author = %s"
     )
     if hasattr(conn_or_db, "connect"):
@@ -153,8 +162,8 @@ def _settle_answers(conn, artifact_id: str, person: str) -> None:
 def release(
     conn, artifact_id: str, person: str, *, emit: bool, emissions: list
 ) -> list[str]:
-    """Make `person`'s held comments on the page visible to the agent; returns the ids. Nobody
-    else's: those stay their writer's, unsent (`why_unsent`).
+    """Make `person`'s held comments on the page visible to the agent; returns the ids. None
+    that they deleted (`_SAID`), and nobody else's: those stay their writer's, unsent (`why_unsent`).
 
     With `emit`, one `comment_added` event per released ROOT comment, built as
     `comments.add` builds it. Without it (a verdict, whose message carries the marks)
@@ -168,8 +177,8 @@ def release(
 
     _settle_answers(conn, artifact_id, person)
     released = conn.execute(
-        "update comment set held = false where artifact_id = %s and held"
-        " and author_kind = 'human' and author = %s"
+        "update comment set held = false where artifact_id = %s and held"  # noqa: S608 -- fixed constant
+        f" and author_kind = 'human' and author = %s and {_SAID}"
         " returning id, thread_root, kind, quote, body, author, created_at, resolved_at,"
         " author_kind, withdrawn_at, deleted_at, answer_to, answer",
         (artifact_id, person),
@@ -179,7 +188,9 @@ def release(
             "select id, title, agent, session from artifact where id = %s",
             (artifact_id,),
         ).fetchone()
-        released_ids = {r[0] for r in released}
+        # A deleted root tells nobody anything; the replies that took it along speak for
+        # themselves.
+        released_ids = {r[0] for r in released if r[10] is None}
         # A reply under a root GitGuardian withdrew is hidden with it: no event.
         roots = [r[1] for r in released if r[1] is not None]
         withdrawn_roots = {
@@ -209,7 +220,7 @@ def release(
             # hides resolved threads). A reply gets one only when its root was
             # not released with it -- the root's event covers a whole thread,
             # but a waiter never saw a thread that was already visible.
-            if root is None and resolved_at is not None:
+            if root is None and (resolved_at is not None or deleted_at is not None):
                 continue
             if root is not None and root in released_ids:
                 continue
@@ -231,10 +242,10 @@ def release(
                     session=page_session,
                 )
             # The page's watchers hear it as they would a live comment (the page's own
-            # agent has the event above, or its verdict), unless it was withdrawn or deleted
-            # meanwhile: nothing a reader can see is left to hear of. Written here, in the
-            # caller's transaction; the caller fires the emissions after its commit.
-            if withdrawn_at is not None or deleted_at is not None:
+            # agent has the event above, or its verdict), unless it was withdrawn meanwhile:
+            # nothing a reader can see is left to hear of. Written here, in the caller's
+            # transaction; the caller fires the emissions after its commit.
+            if withdrawn_at is not None:
                 continue
             emissions += watches.fan_out(
                 conn,
@@ -247,7 +258,7 @@ def release(
                 if author_kind == "human" and not comments.LABEL.get(kind)
                 else "",
             )
-    return [r[0] for r in released]
+    return [r[0] for r in released if r[10] is None]
 
 
 def approved_letter(conn, artifact_id: str, letter: str, person: str) -> str:
@@ -257,9 +268,9 @@ def approved_letter(conn, artifact_id: str, letter: str, person: str) -> str:
     if letter != "a":
         return letter
     held = conn.execute(
-        "select 1 from comment where artifact_id = %s and held"
+        "select 1 from comment where artifact_id = %s and held"  # noqa: S608 -- fixed constant
         " and author_kind = 'human' and author = %s"
-        " and thread_root is null and resolved_at is null limit 1",
+        f" and thread_root is null and resolved_at is null and {_SAID} limit 1",
         (artifact_id, person),
     ).fetchone()
     return "b" if held is not None else letter

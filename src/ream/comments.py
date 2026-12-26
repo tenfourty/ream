@@ -2402,8 +2402,22 @@ def _set_deleted(
                 raise RestoreExpired()
         if (deleting and was is not None) or (not deleting and was is None):
             return _row_to_comment(row)
-        held = bool(row[13])
         with conn.transaction():
+            # Whether it is sent is read under the locks that sending takes, in its order (the
+            # thread of an answer, then the comment): one sent a moment ago is told to the
+            # agent, and an answer sent a moment ago stays.
+            if row[19] is not None:
+                conn.execute(
+                    "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+                    (row[3],),
+                ).fetchone()
+            held = bool(
+                conn.execute(
+                    "select held from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+                    (comment_id,),
+                ).fetchone()[0]
+            )
+            row = (*row[:13], held, *row[14:])
             _keep_answered(conn, row, deleting)
             if deleting:
                 conn.execute(

@@ -253,6 +253,107 @@ def test_an_unsent_comment_can_be_deleted_after_the_review(db, monkeypatch):
     assert root not in _agent_hears(db, page)
 
 
+# --- deleted before it was sent: it was never said ----------------------------------------
+
+
+def _by_send(db, page, who):
+    holds.send(db, page.id, who)
+
+
+def _delete(db, who, row):
+    comments.delete(db, row.id, author_kind="human", author=who)
+
+
+@pytest.mark.parametrize("who", READERS)
+@pytest.mark.parametrize("end", ("send", "live", "close", "archive", "verdict"))
+def test_words_deleted_before_they_were_sent_reach_nobody(db, who, end):
+    page = _page(db, writers=(who,), addressed_to=who)
+    _delete(db, who, page.roots[who])
+    {
+        "send": lambda: _by_send(db, page, who),
+        "live": lambda: _by_live(db, page, who),
+        "close": lambda: _close(db, page),
+        "archive": lambda: _archive(db, page),
+        "verdict": lambda: _by_page(db, page, who, "c"),
+    }[end]()
+    assert WORDS[who] not in _agent_hears(db, page)
+    assert _held(db, page) == {who}
+
+
+@pytest.mark.parametrize("act", (_by_page, _by_relay))
+def test_a_deleted_mark_adds_no_notes_and_is_not_counted(db, act):
+    page = _page(db, writers=("jeremy",))
+    assert holds.held_count(db, page.id, "jeremy") == 1
+    _delete(db, "jeremy", page.roots["jeremy"])
+    assert holds.held_count(db, page.id, "jeremy") == 0
+    act(db, page, "jeremy")
+    assert decisions.get_owned(db, "seat", page.review.id).answer == "a"
+
+
+def test_restored_after_the_rest_was_sent_it_is_still_unsent(db):
+    page = _page(db, writers=("ann",))
+    _delete(db, "ann", page.roots["ann"])
+    assert holds.send(db, page.id, "ann") == 0
+    back = comments.restore(db, page.roots["ann"].id, author_kind="human", author="ann")
+    assert back.held
+    assert WORDS["ann"] not in _agent_hears(db, page)
+    assert holds.send(db, page.id, "ann") == 1
+    assert WORDS["ann"] in _agent_hears(db, page)
+
+
+def test_a_reply_under_a_deleted_start_goes_and_can_be_answered(db):
+    page = _page(db, writers=("ann",), addressed_to="ann")
+    root = page.roots["ann"]
+    _write(db, page, "ann", "REPLYWORDS", thread_root=root.id)
+    _delete(db, "ann", root)
+    assert holds.held_count(db, page.id, "ann") == 1
+    assert holds.send(db, page.id, "ann") == 1
+    heard = _agent_hears(db, page)
+    assert "REPLYWORDS" in heard and WORDS["ann"] not in heard
+    with db.connect() as conn:
+        told = conn.execute(
+            "select summary from event where kind = 'comment_added'"
+        ).fetchall()
+    assert [r[0] for r in told] == ["REPLYWORDS"]
+    page.root = root
+    assert not _agent(db, page, "Done.").held
+    _close(db, page)
+    assert not _write(db, page, "ann", "Thanks.", thread_root=root.id).held
+
+
+@pytest.mark.parametrize("answers", (True, False))
+def test_a_delete_that_read_before_the_send_knows_it_was_sent(
+    db, asked, monkeypatch, answers
+):
+    """The delete reads the comment as unsent, the send comes in between, the delete goes on."""
+    mine = (
+        _choose(db, asked, "ann", "a")
+        if answers
+        else _write(db, asked, "ann", "And on Sundays?", thread_root=asked.root.id)
+    )
+    assert mine.held
+    real = comments._own_row
+
+    def late(conn, *args):
+        row = real(conn, *args)
+        monkeypatch.setattr(comments, "_own_row", real)
+        holds.send(db, asked.id, "ann")
+        return row
+
+    monkeypatch.setattr(comments, "_own_row", late)
+    if answers:
+        with pytest.raises(comments.AnswerFinal):
+            _delete(db, "ann", mine)
+        assert _said(db, asked) == [("ann", "a", "")]
+        return
+    _delete(db, "ann", mine)
+    with db.connect() as conn:
+        last = conn.execute(
+            "select kind from event order by seq desc limit 1"
+        ).fetchone()
+    assert last[0] == "comment_deleted"
+
+
 # --- counting: what is not sent counts for its writer alone -------------------------------
 
 OPTIONS = [
