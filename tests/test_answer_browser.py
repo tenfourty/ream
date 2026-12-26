@@ -7,6 +7,8 @@ keyboard does the same as the mouse, and the form still works with scripts off.
 Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
 """
 
+from datetime import UTC, datetime
+
 import pytest
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
@@ -14,8 +16,10 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     browser,
     served,
 )
+from test_reply_options_browser import _asked, _row
+from test_write_card_browser import _slow_picture, _until, _with_picture
 
-from ream import comments, decisions, store, thumbs
+from ream import comments, decisions, owner, settings, signin, store, thumbs
 from ream import db as dbmod
 
 pytestmark = [
@@ -88,10 +92,21 @@ def test_a_press_marks_and_send_sends_both(browser, served, db):
         with pg.expect_navigation():
             form.get_by_role("button", name="Send").click()
         assert _answer(db, row) == ("c", "keep a printed copy too")
-        # Sent: nothing says "not sent", and the answered card has nothing to send.
-        _open_settled(pg)
-        assert form.locator(".unsent").text_content() == ""
-        assert form.locator(".send").is_disabled()
+        # Sent, said once, with the way to a remark; the options are there, off.
+        toast = pg.locator(".senttoast")
+        assert "Sent." in toast.inner_text()
+        assert form.count() == 0
+        toast.get_by_role("button", name="Add a remark").click()
+        pg.keyboard.type("b after all")
+        card = pg.locator(f"#set-{row.id}")
+        assert card.locator("input[value=c]").is_checked()
+        assert card.locator("input[name=letter]:enabled").count() == 0
+        with pg.expect_navigation():
+            pg.keyboard.press("Control+Enter")
+        assert _answer(db, row) == ("c", "keep a printed copy too")
+        assert [m.body for m in comments.note_threads(db, ident)[row.id]] == [
+            "b after all"
+        ]
         assert not errors, errors
     finally:
         ctx.close()
@@ -119,9 +134,16 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
         decisions.answer(db, row.id, letter="a", by="jeremy")
         other.goto(f"{origin}/a/{ident}")
         _open_settled(other)
-        assert _form(other, row).locator("input[value=a]").is_checked()
-        assert _form(other, row).locator("[name=note]").input_value() == "half a thou"
-        _said(other, row, f"This question was answered or has changed. {GONE}")
+        card = other.locator(f"#set-{row.id}")
+        card.get_by_text(f"This question was answered. {GONE}").wait_for(timeout=5000)
+        assert card.locator("input[value=a]").is_checked()
+        assert _form(other, row).count() == 0
+        for _ in range(2):  # and they are still there after another visit
+            assert card.locator(".nreply textarea").input_value() == "half a thou"
+            other.reload()
+            _open_settled(other)
+        assert "Your mark is gone" not in card.inner_text()
+        assert _answer(db, row) == ("a", "")
         assert not errors, errors
     finally:
         ctx.close()
@@ -147,6 +169,31 @@ def test_a_kept_mark_does_not_move_to_another_option(browser, served, db):
         assert _form(pg, row).locator("input:checked").count() == 0
         assert _form(pg, row).locator("[name=note]").input_value() == "half a thou"
         assert _answer(db, row) == (None, "")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_words_for_a_withdrawn_question_stay_until_he_removes_them(browser, served, db):
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _form(pg, row).locator("label.opt").nth(1).click()
+        _form(pg, row).locator("[name=note]").fill("half a thou")
+        decisions.close(db, "seat", row.id)
+        pg.reload()
+        left = pg.locator(".ask.off", has_text="These words were not sent:")
+        left.wait_for()
+        assert "half a thou" in left.inner_text()
+        pg.reload()
+        left.wait_for()
+        assert "half a thou" in left.inner_text()
+        left.get_by_role("button", name="Remove").click()
+        assert left.count() == 0 and _answer(db, row) == (None, "")
+        pg.reload()
+        pg.wait_for_timeout(300)
+        assert left.count() == 0
         assert not errors, errors
     finally:
         ctx.close()
@@ -180,8 +227,33 @@ def test_the_keyboard_marks_by_arrow_and_letter_and_sends_with_ctrl_enter(
         ctx.close()
 
 
+def test_a_remark_alone_is_sent_and_the_question_stays(browser, served, db):
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        for path in (f"/a/{ident}", "/inbox"):
+            pg.goto(f"{origin}{path}")
+            form = _form(pg, row)
+            assert form.locator(".send").is_disabled()
+            form.locator("[name=note]").fill("what does b cost?")
+            _said(pg, row, "Your remark is not sent yet. You can mark an option too.")
+            with pg.expect_navigation():
+                form.get_by_role("button", name="Send").click()
+            _said(pg, row, IDLE)  # sent: the box is empty again, the question open
+            assert _form(pg, row).locator("[name=note]").input_value() == ""
+            pg.locator("p", has_text="Your remark is with the agent.").wait_for(
+                timeout=5000
+            )
+        assert _answer(db, row) == (None, "")
+        assert len(comments.note_threads(db, ident)[row.id]) == 2
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served, db):
-    """The same box under an open question and under the replies to an answered one."""
+    """The same box under an open question and under an answered one."""
     origin, ident = served
     row = _ask(db, ident)
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
@@ -213,15 +285,7 @@ def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served
         with pg.expect_navigation():
             box.press("Control+Enter")
         assert _answer(db, row) == ("a", "keep a copy\nand tell Ann")
-        comments.add(
-            db,
-            artifact_id=ident,
-            body="Told Ann.",
-            author="seat",
-            author_kind="agent",
-            anchor={"kind": "decision", "decision_id": row.id},
-        )
-        pg.reload()
+        pg.goto(f"{origin}/a/{ident}#note-{row.id}")
         more = pg.locator(f"#note-{row.id} .nreply [name=body]")
         more.evaluate(
             "e => {for (let p = e; p; p = p.parentElement) if (p.tagName === 'DETAILS')"
@@ -232,27 +296,29 @@ def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served
             more.press("Control+Enter")
         thread = comments.note_threads(db, ident)[row.id]
         assert thread[-1].body == "one more thing\nand another"
+        # Both are on the server, line ends and all, so nothing of them is kept here.
+        assert pg.evaluate("Object.keys(localStorage).length") == 0
         assert not errors, errors
     finally:
         ctx.close()
 
 
-def test_with_scripts_off_nothing_is_sent_until_an_option_is_marked(
-    browser, served, db
-):
+def test_with_scripts_off_the_form_sends_the_same(browser, served, db):
     origin, ident = served
     row = _ask(db, ident)
     ctx, pg, _ = _open_page(browser, origin, ident, 1280, js=False)
     try:
         form = _form(pg, row)
         form.locator("[name=note]").fill("no option marked")
-        form.get_by_role("button", name="Send").click()
-        pg.wait_for_timeout(300)
-        assert _answer(db, row) == (None, "")
-        form.locator("label.opt").nth(1).click()
         with pg.expect_navigation():
             form.get_by_role("button", name="Send").click()
-        assert _answer(db, row) == ("b", "no option marked")
+        assert _answer(db, row) == (None, "")
+        assert len(comments.note_threads(db, ident)[row.id]) == 1
+        form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("this one")
+        with pg.expect_navigation():
+            form.get_by_role("button", name="Send").click()
+        assert _answer(db, row) == ("b", "this one")
     finally:
         ctx.close()
 
@@ -422,6 +488,471 @@ def test_a_tap_beside_the_question_is_not_a_lost_press(browser, served, db):
         pg.mouse.click(box["x"] + 30, box["y"] + 30)
         pg.wait_for_timeout(400)
         assert pg.evaluate(LIFTED) and pg.locator(".lostpress").count() == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_an_answered_question_stays_at_its_place(browser, served, db):
+    """After Send the card stays where the page asks, options off and a box for a remark;
+    its line in the list below says where it is. A page that marks no place has it there."""
+    origin, _ = served
+    page, row = _placed(db, tall=30)
+    for width in (1280, 390):
+        ctx, pg, errors = _open_page(browser, origin, page.id, width)
+        try:
+            pg.wait_for_function(LIFTED)
+            if width == 1280:
+                form = _form(pg, row)
+                form.locator("label.opt").nth(1).click()
+                with pg.expect_navigation():
+                    form.locator(".send").click()
+                pg.wait_for_function(LIFTED)
+            card = pg.locator(".sheet .ask.done")
+            assert card.locator(".q").inner_text() == row.question
+            assert card.locator("input[type=radio]:not([disabled])").count() == 0
+            assert card.locator("[name=body]").is_visible()
+            held = pg.frames[-1].evaluate(
+                "() => parseFloat(document.querySelector('[data-artifact-decision]')"
+                ".style.minHeight)"
+            )
+            assert abs(held - card.bounding_box()["height"]) <= 1
+            entry = pg.locator(f"#set-{row.id} .settled-body")
+            said = entry.evaluate("e => getComputedStyle(e, '::after').content")
+            assert "at its place in the page" in said
+            assert not errors, errors
+        finally:
+            ctx.close()
+
+
+def test_two_answered_questions_each_keep_their_mark(browser, served, db):
+    """The options of answered questions stand in no form, so one name for all of them made
+    them one group: only the last answer on the page was marked, and a remark sent with an
+    earlier one came back as not sent."""
+    origin, ident = served
+    first, second = _ask(db, ident), _ask(db, ident, "And the spare key?")
+    decisions.answer(db, second.id, letter="a", by="jeremy")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        form = _form(pg, first)
+        form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("keep a copy")
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        assert _answer(db, first) == ("b", "keep a copy")
+        _open_settled(pg)
+        for row, letter in ((first, "b"), (second, "a")):
+            card = pg.locator(f"#set-{row.id}")
+            assert card.locator("input:checked").get_attribute("value") == letter
+            assert card.locator(".nreply textarea").input_value() == ""
+            assert card.locator(".unsent.on").count() == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def _refuse_posts(ctx, times=1):
+    """The next `times` posts are answered 503, as when the save fails."""
+    ctx.route(
+        lambda url: "/d/" in url or "/c/" in url,
+        lambda route: (
+            route.fulfill(status=503, content_type="text/html", body="Not saved")
+            if route.request.method == "POST"
+            else route.fallback()
+        ),
+        times=times,
+    )
+
+
+def _send_refused(ctx, pg, box):
+    _refuse_posts(ctx)
+    with pg.expect_navigation():
+        box.locator("xpath=ancestor::form").get_by_role("button", name="Send").click()
+    assert "Not saved" in pg.content()
+
+
+@pytest.mark.parametrize("width", (1280, 390))
+def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, width):
+    """The page grows while it loads, so one jump at the start ends far above the question.
+    The view goes along until the page stands still, but never against the reader."""
+    origin, _ = served
+    page, row = _placed(db, tall=120)
+    if width == 390:
+        ctx, pg, errors = _phone(browser, origin, page.id)
+    else:
+        ctx, pg, errors = _open_page(browser, origin, page.id, width)
+    seen = (
+        "() => { const r = document.querySelector('.sheet .ask').getBoundingClientRect();"
+        " return r.top >= 40 && r.bottom <= innerHeight }"
+    )
+    try:
+        pg.wait_for_function(LIFTED)
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        pg.wait_for_function(LIFTED)
+        pg.wait_for_function(seen, timeout=4000)
+        pg.wait_for_timeout(600)
+        assert pg.evaluate(seen)
+        # The reader moves on: a page that changes its size does not fetch them back.
+        # (Within the five seconds, so it is the scroll that ends it.)
+        pg.evaluate("window.scrollTo(0, 0)")
+        pg.wait_for_timeout(100)
+        pg.frames[-1].evaluate("document.body.style.paddingBottom = '700px'")
+        pg.wait_for_timeout(600)
+        assert pg.evaluate("scrollY") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_remark_with_the_same_letter_is_kept_when_the_save_fails(browser, served, db):
+    """An agent wrote (a) down for him; he adds only a remark. The letter on the server is
+    then the one he sent, whether the save worked or not: the remark tells the two apart."""
+    origin, ident = served
+    row = _ask(db, ident)
+    decisions.record_elsewhere(
+        db,
+        row.id,
+        letter="a",
+        note="as he said",
+        source="terminal",
+        recorded_by="seat",
+    )
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _open_settled(pg)
+        note = _form(pg, row).locator("[name=note]")
+        note.fill('only "until" spring\n& no longer')
+        _send_refused(ctx, pg, note)
+        pg.goto(f"{origin}/a/{ident}")
+        _open_settled(pg)
+        _said(pg, row, "Your remark is not sent yet.")
+        assert note.input_value() == 'only "until" spring\n& no longer'
+        with pg.expect_navigation():
+            note.press("Control+Enter")
+        assert _answer(db, row) == ("a", 'only "until" spring\n& no longer')
+        assert pg.evaluate("Object.keys(localStorage).length") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_remark_alone_is_kept_when_the_save_fails(browser, served, db):
+    """Also on the address that names the question, where a sent remark leads too."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390, hash_=f"#note-{row.id}")
+    try:
+        note = _form(pg, row).locator("[name=note]")
+        note.fill("which house?")
+        _send_refused(ctx, pg, note)
+        pg.goto(f"{origin}/a/{ident}#note-{row.id}")
+        _said(pg, row, "Your remark is not sent yet.")
+        assert note.input_value() == "which house?"
+        with pg.expect_navigation():
+            note.press("Control+Enter")
+        # Saved: gone from the box on every way back, with the agent's reply after it too.
+        root = comments.note_threads(db, ident)[row.id][-1]
+        comments.add(
+            db,
+            artifact_id=ident,
+            author_kind="agent",
+            author="seat",
+            body="the old one",
+            thread_root=root.id,
+        )
+        for path in (f"/a/{ident}", "/inbox"):
+            pg.goto(f"{origin}{path}")
+            _said(pg, row, IDLE)
+            assert note.input_value() == ""
+        assert [m.body for m in comments.note_threads(db, ident)[row.id]] == [
+            "which house?",
+            "the old one",
+        ]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_remark_under_an_answer_is_kept_when_the_save_fails(browser, served, db):
+    """The box under a final answer, for the first remark and for the next one."""
+    origin, ident = served
+    row = _ask(db, ident)
+    decisions.answer(db, row.id, letter="a", by="jeremy")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    said = []
+    try:
+        for words in ("b after all", "or c"):
+            box = pg.locator(f"#note-{row.id} .nreply textarea")
+            _open_settled(pg)
+            box.fill(words)
+            _send_refused(ctx, pg, box)
+            pg.goto(f"{origin}/a/{ident}")
+            _open_settled(pg)
+            assert box.input_value() == words
+            with pg.expect_navigation():
+                box.press("Control+Enter")
+            said.append(words)
+            thread = comments.note_threads(db, ident)[row.id]
+            assert [m.body for m in thread] == said
+            assert box.input_value() == ""
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+DRAFTS = """() => [localStorage, sessionStorage].flatMap(s => Object.keys(s)
+  .filter(k => /^ream-answer:|unsent/.test(k)).map(k => s.getItem(k)))
+  .filter(v => v !== "[]").sort()"""
+
+
+def _sign_in(ctx, db, person="jeremy"):
+    ctx.add_cookies(
+        [
+            {
+                "name": signin.SESSION_COOKIE,
+                "value": signin.open_session(db, person, datetime.now(UTC)),
+                "domain": "127.0.0.1",
+                "path": "/",
+                "secure": True,
+            }
+        ]
+    )
+
+
+@pytest.fixture()
+def signed_in(browser, served, db):
+    """A browser with sign-in on: an unsent choice, and a comment left unfinished in a tab."""
+    origin, ident = served
+    row = _ask(db, ident)
+    with db.connect() as conn:
+        owner.seed_person(conn, "jeremy")
+    with settings.override(gallery_sign_in="on"):
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        ctx.route("https://*.tenfourty.com/**", _forward(origin))
+        _sign_in(ctx, db)
+        pg = ctx.new_page()
+        pg.errors = []
+        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+        pg.goto(f"{origin}/a/{ident}")
+        pg.evaluate(
+            """() => sessionStorage.setItem("ream.comments.unsent:"
+              + location.pathname.split("/")[2],
+              JSON.stringify([{quote: "words", anchor: {}, text: "half a comment"}]))"""
+        )
+        pg.reload()
+        _form(pg, row).locator("[name=note]").fill("half a remark")
+        yield ctx, pg, row
+        ctx.close()
+
+
+def _kept(pg):
+    return " ".join(pg.evaluate(DRAFTS))
+
+
+def test_signing_out_deletes_what_was_not_sent_in_every_tab(signed_in, served):
+    ctx, pg, row = signed_in
+    origin, _ = served
+    other = ctx.new_page()
+    other.goto(f"{origin}/")  # the wall: no question there, and the menu is
+    assert "half a remark" in _kept(pg) and "half a comment" in _kept(pg)
+    other.locator("details.profile > summary").click()
+    with other.expect_navigation():
+        other.get_by_role("button", name="Sign out").click()
+    assert "You are signed out." in other.content()
+    pg.wait_for_function("() => !Object.keys(localStorage).length", timeout=5000)
+    assert _kept(pg) == _kept(other) == ""
+    assert _form(pg, row).locator("[name=note]").input_value() == ""
+    _said(pg, row, IDLE)
+    assert "half a comment" not in pg.content()
+    assert not pg.errors, pg.errors
+
+
+def test_another_person_does_not_find_them_and_the_same_one_does(signed_in, served, db):
+    ctx, pg, row = signed_in
+    origin, ident = served
+    _sign_in(ctx, db)  # the session ran out, and he signs in again
+    pg.goto(f"{origin}/a/{ident}")
+    _said(pg, row, "Your remark is not sent yet.")
+    assert "half a comment" in _kept(pg) and "half a comment" in pg.content()
+    with db.connect() as conn:
+        conn.execute(
+            "insert into person (id, name, created_at) values (%s, %s, %s)",
+            ("sam", "Sam", datetime.now(UTC)),
+        )
+    _sign_in(ctx, db, "sam")
+    pg.goto(f"{origin}/")  # any page of theirs does it
+    assert pg.locator("body").get_attribute("data-viewer") == "sam"
+    assert _kept(pg) == ""
+    assert not pg.errors, pg.errors
+
+
+@pytest.mark.parametrize("sending", [True, False])
+def test_signing_out_forgets_a_picture_and_what_was_on_its_way(
+    signed_in, served, sending
+):
+    """A comment with a picture, open or being sent in another tab: when it comes back as not
+    sent after the sign-out, neither words nor picture are kept for whoever comes next."""
+    ctx, pg, _ = signed_in
+    origin, _ = served
+    go = _slow_picture(ctx, ["gone"])
+    pg.click(".cbtn")
+    pg.locator(".cdrafts button").click()
+    card = pg.locator(".wcard")
+    _with_picture(card, "half a comment" if sending else "")
+    if sending:
+        card.get_by_role("button", name="Send").click()
+        _until(pg, lambda: go.held)
+    other = ctx.new_page()
+    other.goto(f"{origin}/")
+    other.locator("details.profile > summary").click()
+    with other.expect_navigation():
+        other.get_by_role("button", name="Sign out").click()
+    card.wait_for(state="hidden")
+    if sending:
+        go()
+        pg.wait_for_function(
+            "() => !document.querySelector('.wcard form').dataset.busy", timeout=5000
+        )
+    assert _kept(pg) == ""
+    assert pg.locator(".cdrafts button").count() == 0
+    assert pg.locator(".wcard .cpic").count() == 0
+    assert card.locator("[name=body]").input_value() == ""
+    assert not pg.errors, pg.errors
+
+
+@pytest.mark.parametrize("sending", [True, False])
+def test_signing_out_forgets_a_reply(signed_in, served, db, sending):
+    """The same for a reply in the list: words, mark and picture."""
+    ctx, pg, _ = signed_in
+    origin, ident = served
+    root = _asked(db, ident)
+    pg.goto(f"{origin}/a/{ident}")
+    go = _slow_picture(ctx, ["gone"])
+    row = _row(pg, root)
+    row.locator("label.opt").nth(1).click()
+    _with_picture(row.locator("form.creply"), "half an answer")
+    if sending:
+        row.locator("form.creply > button[type=submit]").click()
+        _until(pg, lambda: go.held)
+    other = ctx.new_page()
+    other.goto(f"{origin}/")
+    other.locator("details.profile > summary").click()
+    with other.expect_navigation():
+        other.get_by_role("button", name="Sign out").click()
+    box = row.locator("form.creply [name=body]")
+    _until(pg, lambda: box.input_value() == "")
+    if sending:
+        go()
+        _until(pg, box.is_editable)
+    assert box.input_value() == ""
+    assert row.locator("input:checked, .cpic").count() == 0
+    assert row.locator(".cpics-say").text_content() == ""
+    assert "Not sent yet" not in row.locator(".clast").text_content()
+    assert not pg.errors, pg.errors
+
+
+def test_a_reply_begun_stays_when_the_answer_above_it_is_sent(browser, served, db):
+    """An agent wrote (a) down for him and there is talk under it. He begins a reply, then
+    puts the answer right: sending that takes nothing else away."""
+    origin, ident = served
+    row = _ask(db, ident)
+    decisions.record_elsewhere(
+        db, row.id, letter="a", note="", source="terminal", recorded_by="seat"
+    )
+    comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="agent",
+        author="seat",
+        body="noted",
+        anchor={"kind": "decision", "decision_id": row.id},
+    )
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    reply = pg.locator(f"#note-{row.id} .nreply textarea")
+    try:
+        _open_settled(pg)
+        reply.fill("a reply not sent yet")
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        assert _answer(db, row) == ("b", "")
+        for _ in range(2):
+            assert reply.input_value() == "a reply not sent yet"
+            pg.reload()
+        # The answer did arrive, and only the reply is still kept here.
+        assert pg.evaluate("Object.keys(localStorage)") == [
+            f"ream-answer:jeremy:remark:{row.id}"
+        ]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_remark_is_not_taken_for_sent_because_the_card_has_its_word(
+    browser, served, db
+):
+    """The save fails, and an app notes the same letter for him: his short remark is part of a
+    word on the card, and still nobody has got it."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        note = form.locator("[name=note]")
+        note.fill("a")
+        _send_refused(ctx, pg, note)
+        decisions.answer(db, row.id, letter="b", by="jeremy")
+        pg.goto(f"{origin}/a/{ident}")
+        _open_settled(pg)
+        box = pg.locator(f"#set-{row.id} .nreply textarea")
+        assert box.input_value() == "a"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_words_from_an_old_tab_go_below_a_remark_begun_in_a_new_one(
+    browser, served, db
+):
+    """Answered in one tab, where a remark is begun; the other still shows the open question
+    and its Send is refused. Both texts wait in the one box, in both tabs, and are sent."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    box = f"#set-{row.id} .nreply textarea"
+    both = "begun in the new tab\nwords from the old tab"
+    try:
+        decisions.answer(db, row.id, letter="a", by="jeremy")
+        new = ctx.new_page()
+        new.goto(f"{origin}/a/{ident}")
+        _open_settled(new)
+        new.locator(box).fill("begun in the new tab")
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("words from the old tab")
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        assert "That answer stands" in pg.content()
+        pg.goto(f"{origin}/a/{ident}")
+        for _ in range(2):
+            _open_settled(pg)
+            assert pg.locator(box).input_value() == both
+            pg.reload()
+        new.wait_for_function(
+            "([q, t]) => document.querySelector(q).value === t", arg=[box, both]
+        )
+        new.locator(box).press("Control+End")
+        new.keyboard.type("!")
+        with new.expect_navigation():
+            new.keyboard.press("Control+Enter")
+        assert comments.note_threads(db, ident)[row.id][-1].body == both + "!"
+        assert _answer(db, row) == ("a", "")
+        assert new.evaluate("Object.keys(localStorage).length") == 0
         assert not errors, errors
     finally:
         ctx.close()

@@ -1691,3 +1691,14 @@ alter table comment add column if not exists options jsonb;
 alter table comment add column if not exists answer_to text;
 alter table comment add column if not exists answer text;
 alter table comment add column if not exists changed jsonb;
+
+-- A partner's question that stands on a page (`hubpage.py`): the page and the place it names, what
+-- the person wrote under it (`remarks`: [{"text", "at", "answer"}]), and where the home says it was
+-- answered and why it was withdrawn. SQLite: step 53. An older image ignores the columns.
+alter table partner_question add column if not exists page_id text;
+alter table partner_question add column if not exists place text;
+alter table partner_question add column if not exists remarks jsonb not null default '[]';
+alter table partner_question add column if not exists answer_source text;
+alter table partner_question add column if not exists reason text not null default '';
+create index if not exists partner_question_page on partner_question (page_id)
+    where page_id is not null;

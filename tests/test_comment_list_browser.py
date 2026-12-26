@@ -172,8 +172,8 @@ def test_a_question_has_a_row_that_leads_to_its_card(browser, served, db):
         with pg.expect_navigation():
             card.get_by_role("button", name="Send").click()
         assert pg.locator(".cbtn .cn").count() == 0
-        # Answered: it stands in the list below the page, no longer here.
-        assert ask.count() == 0
+        pg.locator("#cpane-resolved > summary").click()
+        assert "Your answer: (b) Split in two" in ask.inner_text()
         assert not errors, errors
     finally:
         ctx.close()

@@ -609,6 +609,9 @@ _ASIDE_EVENTS = {"decision_set_aside": "set_aside", "decision_reopened": "reopen
 # Exit code of a `wait --page` that has nothing left to wait on because every
 # question it was waiting on is set aside. Distinct from 3 (timeout) and 4-8 (review).
 _SET_ASIDE_EXIT = 9
+# Of a `wait QUESTION-ID`: the person wrote under the question and marked no option. As for a
+# review, 7 is "something to read and no answer yet".
+_REMARK_EXIT = 7
 
 # Exit code of a wait that was woken by a question the owner's signed-in Claude asked on
 # one of this office's pages (`question_asked`, 1 Dec 2026). Distinct from 0 (answers), 3
@@ -1041,10 +1044,7 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
             f"  REOPENED by {thread['reopened_by']}: it was settled, and is open again"
         )
     if thread.get("decision_id"):
-        lines.append(
-            _w("  under {{owner_their}} answer on decision ")
-            + str(thread["decision_id"])
-        )
+        lines.append("  under decision " + str(thread["decision_id"]))
     if thread.get("element"):
         lines.append(f"  element: {_element_line(thread['element'])}")
     if thread["quote"]:
@@ -1975,8 +1975,10 @@ def _wait_question(args, key: str, base: str) -> int:
 
     Every agent that was new to Ream typed this first (25 Dec 2026), and `wait --page` gave it
     another question's answer again and again until that one was acknowledged. Only this
-    question ends it: no comment and no other answer does. It is named, so no team label is
-    needed or looked at. Exit 9: set aside, or withdrawn, so no answer is coming; 3 timeout.
+    question ends it: its answer, or a remark under it that waits for a reply, because the
+    person may ask back without marking an option and nobody would hear it (exit 7: no
+    answer yet). It is named, so no team label is needed or looked at. Exit 9: set aside, or
+    withdrawn, so no answer is coming; 3 timeout.
     An id of a page waits as `--page` does, and an id of a review as `--review` does."""
     wanted = args.question_id
 
@@ -1989,6 +1991,11 @@ def _wait_question(args, key: str, base: str) -> int:
         return next((r for r in rows if r.get("id") == wanted), None)
 
     def done(row: dict) -> int | None:
+        remarks = [
+            t
+            for t in _open_threads(key, base, row["artifact_id"])
+            if t.get("decision_id") == wanted and t["needs_reply"]
+        ]
         if _answered(row):
             office = _office(args)
             if (
@@ -1998,12 +2005,15 @@ def _wait_question(args, key: str, base: str) -> int:
             code = 0
         elif row.get("closed_at") or row.get("set_aside"):
             code = _SET_ASIDE_EXIT
+        elif remarks:
+            code = _REMARK_EXIT
         else:
             return None
-        print(
-            json.dumps(row, separators=(",", ":")) if args.json else _fmt(row),
-            flush=True,
-        )
+        if args.json:
+            print(json.dumps({**row, "threads": remarks}, separators=(",", ":")))
+        else:
+            print("\n\n".join([_fmt(row), *(_fmt_thread(t) for t in remarks)]))
+        sys.stdout.flush()
         return code
 
     timeout = _duration(args.timeout)
@@ -2051,11 +2061,18 @@ def _wait_question(args, key: str, base: str) -> int:
                 )
                 for event in rows if isinstance(rows, list) else []:
                     cursor = max(cursor, int(event.get("seq", cursor)))
-                    relook = relook or event.get("ref_id") == wanted
+                    relook = (
+                        relook
+                        or event.get("ref_id") == wanted
+                        or (
+                            event.get("kind") in ("comment_added", "thread_reopened")
+                            and event.get("artifact_id") == row["artifact_id"]
+                        )
+                    )
             if relook:
-                row = find()
+                row = find() or row
+                code = done(row)
                 relook = False
-                code = done(row) if row is not None else None
                 if code is not None:
                     return code
             outage.ok()
@@ -2601,8 +2618,9 @@ def build_parser() -> argparse.ArgumentParser:
         "question_id",
         nargs="?",
         metavar="QUESTION-ID",
-        help="wait for the answer to this question only; comments and other answers do not"
-        " end it (exit 9 if it is withdrawn or set aside)",
+        help="wait for the answer to this question only; no other answer or comment ends it."
+        " Exit 7: no answer yet, but a remark under it that waits for your reply;"
+        " 9: it is withdrawn or set aside",
     )
     waiting.add_argument(
         "--page", metavar="ARTIFACT-ID", help="only answers on this page"
@@ -3103,11 +3121,7 @@ def main(argv: list[str] | None = None) -> int:
             page = _request("GET", f"{base}/pages/{page_id}", key, None)
             owner = page.get("agent") or "unknown"
             label = page.get("last_session")
-            print(
-                f"replied {written['id']} "
-                + _w("under {{owner_their}} answer on ")
-                + str(args.decision)
-            )
+            print(f"replied {written['id']} " + f"under decision {args.decision}")
             print(f"  link: {page.get('page_url') or page_id}#note-{args.decision}")
             print(
                 f"  page owner: {owner}"

@@ -3,6 +3,8 @@
 the office answers back; none of it ever touches the decision row.
 """
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -226,9 +228,69 @@ def test_a_closed_decision_with_no_thread_stays_hidden(client, db, page):
     assert "ship?" not in client.get(f"/a/{page.id}").text
 
 
-def test_no_form_until_a_thread_exists(client, db, page):
-    _ask(db, page)
-    assert 'class="nreply"' not in client.get(f"/a/{page.id}").text
+def test_an_answered_question_has_a_box_for_a_remark(client, db, page):
+    """His answer is final, so what he wants to add is a comment under it."""
+    ask = _ask(db, page)
+    html = client.get(f"/a/{page.id}").text
+    assert html.count('class="nreply"') == 1
+    assert "If you change your mind, say so in a remark." in html
+    got = client.post(
+        f"/c/{page.id}",
+        data={
+            "anchor": json.dumps({"kind": "decision", "decision_id": ask.id}),
+            "body": "b after all",
+        },
+        headers={"origin": store.gallery_origin(), "sec-fetch-site": "same-origin"},
+        follow_redirects=False,
+    )
+    assert got.headers["location"] == f"/a/{page.id}#note-{ask.id}"
+    html = client.get(f"/a/{page.id}").text
+    assert html.count(">b after all<") == 1 and html.count('class="nreply"') == 1
+
+
+def _remark_only(client, decision_id, **data):
+    return client.post(
+        f"/d/{decision_id}/answer",
+        data={"note": "what does b cost?", **data},
+        headers={"origin": store.gallery_origin(), "sec-fetch-site": "same-origin"},
+        follow_redirects=False,
+    )
+
+
+def test_a_remark_without_an_option_asks_back_and_leaves_it_open(
+    client, db, seats, page
+):
+    ask = _ask(db, page, answer=None)
+    got = _remark_only(client, ask.id)
+    assert got.status_code == 303
+    assert got.headers["location"] == f"/a/{page.id}#note-{ask.id}"
+    inbox = _remark_only(client, ask.id, next="inbox", note="and c?")
+    assert inbox.headers["location"] == f"/inbox#i-{ask.id}"
+    row = _row(db, page, ask.id)
+    assert row.answer is None and row.answered_at is None
+    # The page's agent hears of it, and may answer although nothing is decided yet.
+    kinds = [e.kind for e in events.list_for_agent(db, "owner")]
+    assert kinds.count("comment_added") == 2
+    assert _reply(client, seats, ask.id, body="ten pounds").status_code == 201
+    for path in (f"/a/{page.id}", "/inbox"):
+        html = client.get(path).text
+        assert html.count("what does b cost?") == 1, path
+        assert html.count("ten pounds") == 1, path
+        assert f'action="/d/{ask.id}/answer"' in html, path
+    # Answered after that, the thread moves under the answer.
+    decisions.answer(db, ask.id, letter="b", by="jeremy")
+    html = client.get(f"/a/{page.id}").text
+    assert html.count("ten pounds") == 1 and "About this question" in html
+
+
+def test_a_remark_alone_needs_words_and_a_question(client, db, page):
+    ask = _ask(db, page, answer=None)
+    assert _remark_only(client, ask.id, note="  ").status_code == 422
+    review = decisions.ask_review(db, agent="owner", artifact_id=page.id)
+    assert _remark_only(client, review.id).status_code == 422
+    decisions.close(db, "owner", ask.id)
+    assert _remark_only(client, ask.id).status_code == 404
+    assert comments.note_threads(db, page.id) == {}
 
 
 def test_the_drawer_and_its_count_leave_the_thread_out(client, db, seats, page):
@@ -293,25 +355,27 @@ def test_a_new_reply_opens_the_entry_and_is_tagged(client, db, seats, page):
     client.get(f"/a/{page.id}")
     _reply(client, seats, ask.id)
     html = client.get(f"/a/{page.id}").text
-    assert "new reply" in html and '<details class="settled" open>' in html
+    assert (
+        "new reply" in html
+        and f'<details class="settled" id="set-{ask.id}" open>' in html
+    )
     again = client.get(f"/a/{page.id}").text
     assert "new reply" not in again
 
 
-def test_a_thread_started_before_a_re_answer_says_so(client, db, seats, page):
-    ask = _ask(db, page)
+def test_a_thread_older_than_the_answer_is_about_the_question(client, db, seats, page):
+    ask = _ask(db, page, answer=None)
+    _remark_only(client, ask.id)
     _reply(client, seats, ask.id)
-    decisions.answer(db, ask.id, letter="b", note="no, actually", by="jeremy")
+    decisions.answer(db, ask.id, letter="b", note="no", by="jeremy")
     html = client.get(f"/a/{page.id}").text
-    assert "About an earlier answer" in html
+    assert "About this question" in html
 
 
-def test_a_fresh_thread_does_not_say_it_is_about_an_earlier_answer(
-    client, db, seats, page
-):
+def test_a_thread_under_the_answer_says_so(client, db, seats, page):
     ask = _ask(db, page)
     _reply(client, seats, ask.id)
-    assert "About an earlier answer" not in client.get(f"/a/{page.id}").text
+    assert "Replies under your note" in client.get(f"/a/{page.id}").text
 
 
 def test_a_retried_keyed_reply_makes_one_comment(client, db, seats, page):

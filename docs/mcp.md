@@ -102,8 +102,10 @@ in an event `summary` are fenced.
 
 **Reading an answer marks it as picked up.** When `whats_new` or `wait_for_answer` hands an agent the
 answer to a question or review it asked, that answer is acknowledged (`decisions.acknowledge_read`), as
-`ream ack` does from the command line, so the card says who picked it up. Another agent's read, the
-`questions` list, an event past `limit`, a wait whose client hung up and the event of an answer he has
+`ream ack` does from the command line, so the card says who picked it up. `questions` with
+`include_answered` marks only the answers to questions the calling session asked itself (`X-Ream-Session`, the
+whole label; `decisions.acknowledge_shown`), because it shows every session's. Another agent's read, a
+`questions` list with no session named, an event past `limit`, a wait whose client hung up and the event of an answer he has
 since replaced mark nothing. A form's event says how many fields were answered, not what, so it marks
 nothing either: read the form with `ream list` and acknowledge it with `ream ack`.
 

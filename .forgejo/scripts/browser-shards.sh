@@ -24,7 +24,7 @@ ALL=(tests/test_panel_browser.py tests/test_menus_browser.py tests/test_shim_mar
   tests/test_runtime_write_browser.py tests/test_link_live_browser.py
   tests/test_answer_browser.py tests/test_write_card_browser.py
   tests/test_edge_line_browser.py tests/test_comment_list_browser.py
-  tests/test_reply_options_browser.py tests/test_reply_once_browser.py)
+  tests/test_reply_options_browser.py tests/test_reply_once_browser.py tests/test_hub_page_browser.py)
 SHARDS=7
 
 # Test items, so a file can be dealt across shards (a function id selects all its parameters; the check
@@ -54,7 +54,8 @@ SO=tests/test_shots_offline.py
 #   7  not_drawn and the other shots_offline, line-feed off, menus..findings, foster, three stun   ~479
 shard_args() {
   case "$1" in
-    1) printf '%s\n' tests/test_render_workers_held.py tests/test_canvas_html.py tests/test_answer_browser.py "${BATCH}[scripting-on-0]" ;;
+    1) printf '%s\n' tests/test_render_workers_held.py tests/test_canvas_html.py tests/test_answer_browser.py \
+         tests/test_hub_page_browser.py "${BATCH}[scripting-on-0]" ;;
     2) printf '%s\n' "$SO::test_a_page_reaches_nothing" "$SPLIT" "${BATCH}[scripting-on-1]" ;;
     3) printf '%s\n' "${BATCH}[scripting-on-2]" "${BATCH}[scripting-on-3]" "${BATCH}[scripting-on-4]" \
          tests/test_write_card_browser.py tests/test_edge_line_browser.py ;;

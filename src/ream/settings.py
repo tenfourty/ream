@@ -204,6 +204,9 @@ class Settings:
     partner_allow_http: str = ""
     partner_inbound_keys_file: str = ""
     partner_inbound_host: str = ""
+    # `agent=office` pairs, comma-separated: which agent is which office in the partner's hub.
+    # Unset: none. Decides whose page a hub question may stand on, and who asks there (hubpage.py).
+    partner_offices: str = ""
     backup_dir: str = ""
     tools_dir: str = "/app/dist"
     browser: str = ""
@@ -368,8 +371,41 @@ class Settings:
                 "the inbound partner bridge needs the outbound one: set "
                 + ", ".join(PARTNER_OUT)
             )
+        found.extend(self._office_problems())
         found.extend(self._renderer_problems(parts.hostname or ""))
         found.extend(self._mcp_problems())
+        return found
+
+    def _office_pairs(self) -> list[tuple[str, str]]:
+        pairs = (p.partition("=") for p in self.partner_offices.split(",") if p.strip())
+        return [(a.strip(), o.strip()) for a, _, o in pairs]
+
+    def partner_office_map(self) -> dict[str, str]:
+        """`REAM_PARTNER_OFFICES` as agent to office (start-up refuses a malformed one)."""
+        return {a: o for a, o in self._office_pairs() if a and o}
+
+    def _office_problems(self) -> list[str]:
+        pairs = self._office_pairs()
+        if not pairs:
+            return []
+        found = []
+        if not all(OWNER_ID.fullmatch(a) and OWNER_ID.fullmatch(o) for a, o in pairs):
+            found.append(
+                "REAM_PARTNER_OFFICES must be agent=office pairs with commas between them,"
+                " each name lower-case letters, digits and hyphens"
+            )
+        if len({a for a, _ in pairs}) != len(pairs):
+            found.append("REAM_PARTNER_OFFICES names an agent twice")
+        if not all(_lookup(n) for n in PARTNER_IN):
+            found.append(
+                "REAM_PARTNER_OFFICES needs the inbound partner bridge: set "
+                + ", ".join(PARTNER_IN)
+            )
+        if not self.gallery_signs_in():
+            found.append(
+                "REAM_PARTNER_OFFICES needs REAM_GALLERY_SIGN_IN=on: the partner takes an"
+                " answer from a page only with the id of the person who was signed in"
+            )
         return found
 
     def _link_host_problems(self, gallery_host: str) -> list[str]:
@@ -739,6 +775,7 @@ _ENV = {
     "partner_allow_http": "REAM_PARTNER_ALLOW_HTTP",
     "partner_inbound_keys_file": "REAM_PARTNER_INBOUND_KEYS_FILE",
     "partner_inbound_host": "REAM_PARTNER_INBOUND_HOST",
+    "partner_offices": "REAM_PARTNER_OFFICES",
     "backup_dir": "REAM_BACKUP_DIR",
     "tools_dir": "REAM_TOOLS_DIR",
     "browser": "REAM_BROWSER",

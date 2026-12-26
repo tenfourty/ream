@@ -787,7 +787,40 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
     return (
         "<script>try{(function(){"
         + _missing_notes(missing)
-        + "function b(e){var r=e.getBoundingClientRect();"
+        # PLACES (25 Dec 2026): a question whose home is the chat hub names where it stands by
+        # an element's id or a heading's exact words, so the page holds no slot for it. The
+        # gallery says which places in its hello; the card goes right under that element (under
+        # the whole table for a part of one), and its room is that element's bottom margin.
+        # Only `margin-bottom` is touched, and it goes back when the question leaves. The
+        # words are compared, never used as a selector.
+        + "var pl=[],sz={},rm=[];"
+        'function w1(s){return String(s).replace(/\\s+/g," ").trim()}'
+        "function pa(p){var e=document.getElementById(p),h,i,t=w1(p),r;"
+        'if(!e&&t){h=document.querySelectorAll("h1,h2,h3,h4,h5,h6");'
+        "for(i=0;i<h.length&&!e;i++)if(w1(h[i].textContent)===t)e=h[i]}"
+        "if(!e)return null;if(e.ownerSVGElement)e=e.ownerSVGElement;"
+        'e=(e.closest&&e.closest("table"))||e;'
+        "while(e&&e!==document.body&&e!==document.documentElement&&"
+        "/^(inline|contents|ruby)/.test(getComputedStyle(e).display)&&"
+        'getComputedStyle(e).display!=="inline-block")e=e.parentElement;'
+        "if(!e||e===document.body||e===document.documentElement)return null;"
+        "r=e.getBoundingClientRect();return r.width>0?e:null}"
+        # One pass: which element each place is, how far under it each card goes, and the room.
+        "function pp(){var out=[],seen=[],i,j,e,k,r,h;"
+        "for(i=0;i<pl.length;i++){e=pa(pl[i].place);if(!e)continue;"
+        "for(j=0,k=null;j<seen.length;j++)if(seen[j].e===e)k=seen[j];"
+        "if(!k){k={e:e,h:0};seen.push(k)}h=sz[pl[i].id]||0;"
+        "out.push({id:pl[i].id,e:e,at:k.h+12,h:h});if(h)k.h+=h+12}"
+        "rm=rm.filter(function(x){for(j=0;j<seen.length;j++)if(seen[j].e===x.e&&seen[j].h)return 1;"
+        "x.e.style.marginBottom=x.was;return 0});"
+        "seen.forEach(function(s){if(!s.h)return;var x=null,m;"
+        "rm.forEach(function(y){if(y.e===s.e)x=y});"
+        "if(!x){x={e:s.e,was:s.e.style.marginBottom,m:parseFloat(getComputedStyle(s.e).marginBottom)||0};rm.push(x)}"
+        'm=Math.max(x.m,12)+s.h+"px";if(s.e.style.marginBottom!==m)s.e.style.marginBottom=m});'
+        "return out.map(function(o){r=o.e.getBoundingClientRect();o.top=r.bottom+scrollY+o.at;"
+        "o.left=r.left+scrollX;o.width=r.width;return o})}"
+        "function ps(){try{return pl.length?pp():[]}catch(e){return []}}"
+        "function b(e){var r=e.getBoundingClientRect();"
         'return{id:e.getAttribute("data-artifact-decision"),'
         "top:r.top+scrollY,left:r.left+scrollX,width:r.width}}"
         "function h(){var b=document.body,m=0,x=0,d=document.documentElement;"
@@ -805,14 +838,18 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         'if(m&&String(m.getAttribute("content")||"").trim().toLowerCase()==='
         f"{json.dumps(pageframe.VIEWPORT)})return {json.dumps(pageframe.VIEWPORT)}}}catch(e){{}}"
         f"return {json.dumps(pageframe.CONTENT)}}}"
-        'function send(){parent.postMessage({type:"artifact-state",'
+        # The places first: making room for them moves everything under them.
+        "function sl(){var p=ps().map(function(o){"
+        "return{id:o.id,top:o.top,left:o.left,width:o.width}});"
+        'return Array.from(document.querySelectorAll("[data-artifact-decision]"),b).concat(p)}'
+        'function send(){var s=sl();parent.postMessage({type:"artifact-state",'
         "height:h(),frame:fm(),"
         # `wide`: the page is wider than its frame. The gallery then leaves the frame
         # able to scroll, because turning scrolling off would cut the right of the
         # page off with no way to reach it (runcove-5t3oj.62).
         "wide:(function(){try{var d=document.documentElement;"
         "return d.scrollWidth>d.clientWidth}catch(e){return false}})(),"
-        'slots:Array.from(document.querySelectorAll("[data-artifact-decision]"),b)},'
+        "slots:s},"
         f"{origin})}}"
         'addEventListener("load",send);addEventListener("resize",send);'
         'if("ResizeObserver"in window){'
@@ -830,16 +867,19 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         # frame and may not have been listening when the reports above were sent, so
         # it asks for one now. Answered only for the gallery origin (checked above)
         # AND the window that embeds this page; the reply is the one `send` already
-        # makes, to the same origin, and nothing is read out of the hello.
-        'if(d&&d.type==="artifact-hello"){if(e.source===parent)send();return}'
+        # makes, to the same origin. The one thing read out of the hello is `places`.
+        'if(d&&d.type==="artifact-hello"){if(e.source===parent){'
+        "if(Array.isArray(d.places))pl=d.places.slice(0,64).filter(function(p){"
+        'return p&&typeof p.id==="string"&&typeof p.place==="string"&&p.place.length<=200});'
+        "send()}return}"
         'if(!d||d.type!=="artifact-slot-sizes"||!Array.isArray(d.sizes))return;'
         # The message carries the COMPLETE set of slots the gallery filled, so a
-        # mark the gallery said nothing about is one nothing fills any more -- an
-        # answered question, which stops being placeable. Its reserved room is
+        # mark the gallery said nothing about is one nothing fills any more -- a
+        # withdrawn question, which stops being placeable. Its reserved room is
         # released here rather than left as a gap the page cannot explain. Every
         # marked element is reset first and then the reported ones are set, so a
         # slot that keeps its size is never momentarily collapsed.
-        "var want={};d.sizes.slice(0,64).forEach(function(s){"
+        "var want={},big={};d.sizes.slice(0,64).forEach(function(s){"
         # `!s` first: a `sizes` array carrying a null throws on the property read,
         # and the top-level try/catch wraps this listener's REGISTRATION, not its
         # later invocations -- so an exception here would surface in the agent's own
@@ -848,7 +888,10 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         "if(!(s.height>=0&&s.height<=20000))return;"
         "var el=document.querySelector("
         "'[data-artifact-decision=\"'+(window.CSS&&CSS.escape?CSS.escape(s.id):s.id)+'\"]');"
-        "if(el)want[s.id]=s.height});"
+        "if(el)want[s.id]=s.height;"
+        "else if(pl.some(function(p){return p.id===s.id}))big[s.id]=s.height});"
+        # A card that has got its height, or lost it, moves what stands under it.
+        "if(pl.length&&JSON.stringify(big)!==JSON.stringify(sz)){sz=big;setTimeout(send,0)}"
         "Array.prototype.forEach.call("
         'document.querySelectorAll("[data-artifact-decision]"),function(el){'
         'var id=el.getAttribute("data-artifact-decision");'
@@ -874,14 +917,17 @@ def _viewer_report(missing: Sequence[str] = ()) -> str:
         'var pd=null;addEventListener("pointerdown",function(e){pd=null;'
         "var t=e&&e.target,s=t&&t.closest?"
         't.closest("[data-artifact-decision]"):null;'
-        'if(!s||e.pointerType==="mouse"||e.isPrimary===false)return;'
+        'if(!e||e.pointerType==="mouse"||e.isPrimary===false)return;'
+        # A place has no element of its own to be pressed: its room is where its card lies.
+        "if(!s){ps().forEach(function(o){var y=e.clientY+scrollY-o.top,x=e.clientX+scrollX-o.left;"
+        "if(o.h&&y>=0&&y<=o.h&&x>=0&&x<=o.width)pd={i:o.id,x:e.clientX,y:e.clientY}});return}"
         "var y=e.clientY-s.getBoundingClientRect().top;"
         "if(y>=0&&y<=(parseFloat(s.style.minHeight)||0))"
-        "pd={s:s,x:e.clientX,y:e.clientY}},true);"
+        'pd={i:s.getAttribute("data-artifact-decision"),x:e.clientX,y:e.clientY}},true);'
         'addEventListener("pointerup",function(e){var p=pd;pd=null;'
         "if(p&&Math.abs(e.clientX-p.x)<10&&Math.abs(e.clientY-p.y)<10)"
         'parent.postMessage({type:"artifact-slot-press",'
-        'id:p.s.getAttribute("data-artifact-decision")},'
+        "id:p.i},"
         f"{origin})}},true);"
         # MARKS ON THE PAGE (page review step 1, homelab-ij8.108). The gallery
         # posts the open marks -- id, kind, quote and anchor, NEVER the note

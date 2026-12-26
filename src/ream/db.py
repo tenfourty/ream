@@ -1449,6 +1449,24 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
         lambda conn: _add_column_once(conn, "comment", "answer", "text"),
         lambda conn: _add_column_once(conn, "comment", "changed", "jsonb"),
     ),
+    # 25 Dec 2026: a partner's question that stands on a page (`hubpage.py`).
+    53: (
+        lambda conn: _add_column_once(conn, "partner_question", "page_id", "text"),
+        lambda conn: _add_column_once(conn, "partner_question", "place", "text"),
+        lambda conn: _add_column_once(
+            conn, "partner_question", "remarks", "jsonb not null default '[]'"
+        ),
+        lambda conn: _add_column_once(
+            conn, "partner_question", "answer_source", "text"
+        ),
+        lambda conn: _add_column_once(
+            conn, "partner_question", "reason", "text not null default ''"
+        ),
+        (
+            "create index if not exists partner_question_page"
+            " on partner_question (page_id) where page_id is not null"
+        ),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

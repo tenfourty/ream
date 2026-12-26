@@ -13,6 +13,7 @@ treated as if it had contributed nothing, so a page still renders.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 from collections.abc import Callable
@@ -66,6 +67,16 @@ class Copy:
     pending_note: str
     pending_at: str | None
     created_at: datetime
+    # Since API 1.6; a plug-in that builds a Copy without them shows its question in the inbox
+    # only. The page and place it names, what the person wrote under it ({"text", "at",
+    # "answer"}; with "counted": False for an answer the home said did not count, its words
+    # possibly empty), where the home says it was answered, why it was withdrawn, its last change.
+    page_id: str | None = None
+    place: str | None = None
+    remarks: tuple = ()
+    answer_source: str | None = None
+    reason: str = ""
+    updated_at: str | None = None
 
     @property
     def id(self) -> str:
@@ -81,6 +92,8 @@ class Contributor:
     plugin: str
     open_copies: Callable | None = None
     settled_copies: Callable | None = None
+    page_copies: Callable | None = None
+    remark: Callable | None = None
     answer: Callable | None = None
     enabled: Callable | None = None
     outbox_status: Callable | None = None
@@ -165,6 +178,15 @@ def _sound(i) -> bool:
         and _text_or_none(i.answered_at)
         and _text_or_none(i.needed_by)
         and _text_or_none(i.pending_at)
+        and _text_or_none(i.page_id)
+        and _text_or_none(i.place)
+        and _text_or_none(i.answer_source)
+        and _text_or_none(i.updated_at)
+        and isinstance(i.reason, str)
+        and isinstance(i.remarks, tuple)
+        and all(
+            isinstance(r, dict) and isinstance(r.get("text"), str) for r in i.remarks
+        )
     )
 
 
@@ -233,6 +255,21 @@ def settled_copies(db: Database, since: datetime, limit: int = 50) -> list[Copy]
     return merged[:limit]
 
 
+def page_copies(db: Database, page_id: str) -> list[Copy]:
+    """Every copy that names this page, the oldest first, whatever its state."""
+
+    from ream import partner_in  # here, not at the top: partner_in imports this module
+
+    core = partner_in.page_copies(db, page_id)
+    extra: list[Copy] = []
+    for c in contributors():
+        got = _copies(c, _call(c, c.page_copies, db, page_id))
+        extra += [i for i in got if i.page_id == page_id]
+    if not extra:
+        return core
+    return sorted(_merge(core, extra), key=lambda x: (x.created_at, x.source))
+
+
 def count_waiting(db: Database, limit: int = 500) -> int:
     """How many open copies wait on him, counted the way the list is built: core's count,
     plus each plug-in copy from `open_copies(waiting_on_him=True)` whose source core and
@@ -254,36 +291,81 @@ def count_waiting(db: Database, limit: int = 500) -> int:
     return total
 
 
-def answer_here(db: Database, qid: str, *, letter: str, note: str = "") -> Copy:
+def _takes_person(fn: Callable) -> bool:
+    """Whether a contributor's `answer` has a `person_id` argument (API 1.6)."""
+    try:
+        given = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "person_id" or p.kind is p.VAR_KEYWORD for p in given)
+
+
+def answer_here(
+    db: Database,
+    qid: str,
+    *,
+    letter: str,
+    note: str = "",
+    person_id: str | None = None,
+) -> Copy:
     """He answers a copy in the gallery. Core's own copies first; a question core does
     not hold goes to each contributor in turn, which raises `store.NotFound` for one that is
     not its own. `decisions.InvalidAnswer` and the store's refusals pass through from
     whoever owns the question; any other fault in a contributor (or a result that is not a `Copy`) is counted and
-    raises `AnswerFailed`, which the gallery answers 503: an outage never reads as 404."""
+    raises `AnswerFailed`, which the gallery answers 503: an outage never reads as 404.
+
+    `person_id` is who was signed in for this press, or None (`people.verified_id`). A plug-in
+    whose `answer` has no such argument is called without it and sends no id."""
 
     from ream import partner_in  # here, not at the top: partner_in imports this module
 
     try:
-        return partner_in.answer_here(db, qid, letter=letter, note=note)
+        return partner_in.answer_here(
+            db, qid, letter=letter, note=note, person_id=person_id
+        )
     except store.NotFound:
         pass
-    # Core does not hold it. Before any plug-in sees the note, run core's own note gates
+
+    def call(c: Contributor):
+        who = {"person_id": person_id} if _takes_person(c.answer) else {}
+        return c.answer(db, qid, letter=letter, note=note, **who)
+
+    return _ask_plugins("answer", call, note, "note")
+
+
+def remark_here(db: Database, qid: str, *, text: str, person_id: str) -> Copy:
+    """He writes under a copy without answering it (`partner_in.remark_here`), the same way:
+    core's own first, then each contributor that takes remarks."""
+
+    from ream import partner_in  # here, not at the top: partner_in imports this module
+
+    try:
+        return partner_in.remark_here(db, qid, text=text, person_id=person_id)
+    except store.NotFound:
+        pass
+    return _ask_plugins(
+        "remark",
+        lambda c: c.remark(db, qid, text=text, person_id=person_id),
+        text,
+        "remark",
+    )
+
+
+def _ask_plugins(what: str, call: Callable, words: str, field: str) -> Copy:
+    # Core does not hold it. Before any plug-in sees the words, run core's own gates
     # once (as `partner_in.answer_here` does), so a plug-in's path is held to the same
     # size and secret checks. Core keeps its own gate, so a core-only install keeps its
     # order (404 first) and scans once.
+    owner = settings.owner_id()
     store._check_size(
-        note,
-        decisions.MAX_NOTE_BYTES,
-        "note",
-        agent=settings.owner_id(),
-        artifact_id=None,
+        words, decisions.MAX_NOTE_BYTES, field, agent=owner, artifact_id=None
     )
-    store._check_secrets(note, "note", agent=settings.owner_id(), artifact_id=None)
+    store._check_secrets(words, field, agent=owner, artifact_id=None)
     for c in contributors():
-        if c.answer is None:
+        if getattr(c, what) is None:
             continue
         try:
-            got = c.answer(db, qid, letter=letter, note=note)
+            got = call(c)
         except store.NotFound:
             continue  # not this plug-in's: the next may own it
         except _PASS:

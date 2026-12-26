@@ -545,8 +545,9 @@ navigatorStub = {};
 {
   const g = build();
   ok(g.hellos.length === 1, "says hello to the frame as soon as it is listening");
-  ok(g.hellos[0][0].type === "artifact-hello" && Object.keys(g.hellos[0][0]).join() === "type",
-     "the hello is the bare {type} message");
+  ok(g.hellos[0][0].type === "artifact-hello" && Object.keys(g.hellos[0][0]).join() === "type,places"
+     && g.hellos[0][0].places.length === 0,
+     "the hello carries its type and the places to make room at, here none");
   ok(g.hellos[0][1] === "https://abc.tenfourty.com", "addressed to the content origin, never '*'");
   ok(g.frameLoads.length === 1, "listens for the frame's load");
   g.frameLoads.forEach((fn) => fn({}));

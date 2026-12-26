@@ -335,7 +335,9 @@ def test_the_move_leaves_every_row_in_one_table_set(db, client, partner_key, pag
     assert set(moved.rows) == set(partner.INBOUND_TABLES)
     for table, cols in partner.INBOUND_TABLES.items():
         assert _count(db, table) == 0
-        assert moved.rows[table] and all(tuple(r) == cols for r in moved.rows[table])
+        later = tuple(partner.INBOUND_LATER.get(table, ()))
+        assert moved.rows[table]
+        assert all(tuple(r) == cols + later for r in moved.rows[table])
     (copy,) = moved.rows["partner_question"]
     assert copy["source"] == "qd:q1" and copy["version"] == 3
     assert copy["pending_answer"] == "b" and copy["out_version"] == 1
@@ -435,7 +437,14 @@ def test_release_puts_the_rows_back_and_the_counter_never_left(
         assert partner.bridge_owner(conn) is None
     # Core's next event for that question follows the plug-in's last, never repeats it.
     with sinks.isolated(*sinks._builtin_sinks()):
-        decisions.answer(db, answered.id, letter="a", by="jeremy")
+        decisions.answer(
+            db,
+            answered.id,
+            letter="a",
+            by="jeremy",
+            source="slack",
+            recorded_by="quarterdeck",
+        )
     assert [(r[1], r[2]) for r in _outbox(db) if r[0] == answered.id][-1] == (
         5,
         "answered",

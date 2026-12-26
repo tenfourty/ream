@@ -176,12 +176,14 @@ def test_an_app_relay_still_replaces_another_relay(db, asked):
     assert decisions.get_owned(db, "office", asked.id).answer == "b"
 
 
-def test_a_keys_relay_over_a_tap_is_unchanged(db, asked):
+def test_a_keys_relay_never_replaces_his_own_tap_either(db, asked):
     decisions.answer(db, asked.id, letter="a", by=settings.owner_id())
-    row = decisions.record_elsewhere(
-        db, asked.id, letter="b", note="n", source="telegram", recorded_by="office"
-    )
-    assert (row.answer, row.answer_source) == ("b", "telegram")
+    with pytest.raises(decisions.TapStands):
+        decisions.record_elsewhere(
+            db, asked.id, letter="b", note="n", source="telegram", recorded_by="office"
+        )
+    row = decisions.get_owned(db, "office", asked.id)
+    assert (row.answer, row.answer_source) == ("a", "page")
 
 
 FORM_PAGE = PAGE.format(

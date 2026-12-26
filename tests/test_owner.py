@@ -689,8 +689,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 25 Dec 2026 for the writing card ("comment pill" reads "comment box" in three and one places); agent.json and the help digests did not move.
 # agents.txt re-taken on 25 Dec 2026 for the line at the edge (parts of a page picked by a line or a tap; the three requests may be about one).
 # agents.txt and skill.md re-taken on 25 Dec 2026: the comment box has no Explain, Shorten and Fix buttons any more.
+# agents.txt re-taken on 25 Dec 2026 for a person's answer being final (a paragraph after `reply-note`: a change of mind, and a remark sent without an option, come as comments under the question); skill.md, agent.json and the help digests did not move.
+# agents.txt re-taken on 25 Dec 2026 for an answered question keeping its place (one sentence after "do not write it out in the page as well"); skill.md, agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "dfe110bf4ac6237a55c1c68407779942c6d766ac61121309a0c489ff46cc7fb1",
+    "agents.txt": "d983ae2351f7657e5e7a92019f4c5822cfd3f56a6c52a7d43a128fb044c80bb7",
     "skill.md": "71e6160bdb7678dc236af619e78ae9001aa07958b2c23e772405c9a8e4fcf12c",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
@@ -736,7 +738,7 @@ NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these ne
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
     "artifacts-publish": "f9135a63c8e2c5ca805694135bb2708038c8eddee7744ce0cf74e7a769bf43f0",
-    "artifacts-decide": "b8598f04f83a690e59c134f786010e0222974fff37983f3e2a233831191545d8",
+    "artifacts-decide": "7ab9802dcd21a91050d3704e818995299847bd7271ddf3f90868e6dc94d1b673",
 }
 
 

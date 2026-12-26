@@ -91,6 +91,16 @@ every 5 minutes, for the record). A disabled person's sessions stop at once. The
 (`maintenance.nightly`) deletes expired sessions and sign-ins left in flight (`signin.sweep`). To end
 one by hand, delete its `person_session` row; to end every session, delete all of them.
 
+**Unsent words stay with their person.** A marked option, a typed remark and an unfinished comment are kept in the
+browser, never on the server. Pressing Sign out deletes them all, in every open tab. A session that only ran out keeps
+them for the same person; when somebody else signs in, the first page they open deletes them. Ending a session on the
+server (above) deletes nothing in that browser. Neither does clearing the cookie by hand.
+
+**An answer is the person's word to an office, never a trigger.** A session of up to 12 hours is enough to answer a
+question, as a button in a chat is, on one condition: nothing may start an infrastructure action because an answer
+arrived. The agent or office that asked reads it and acts. A change that lets an answer start something by itself needs
+a fresh sign-in first, and security's yes.
+
 ## Rolling back
 
 Turning the setting off and restarting removes the gate: the whole gallery is open unless something in

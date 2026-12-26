@@ -339,6 +339,11 @@ changes the decision. When {{owner_they}} answer{{owner_s}} your reply, `ream wa
 <page-id>` wakes you for it, whichever office's page it is. `outcome` is one-way; to answer {{owner_their}}
 note use reply-note.
 
+{{owner_name}}'s own answer to a question is final: a later press on the page is refused, and so is a relay of a
+different one. A change of mind comes as a comment under the question, and so does a remark sent
+without marking an option: then the question is still open. `ream wait` wakes for both and prints the
+decision's id; answer with `reply-note`. An answer you relayed can still be corrected on the page.
+
 ## What a question can carry
 
 Besides the question and its options, `ask` takes these, all optional. Each is
@@ -374,7 +379,8 @@ question, since the words are {{owner_theirs}}). An earlier question that is wit
 Every read carries held_by, the unanswered ids a question still waits on (empty
 when it is not held). A question stands once: at the place you marked for it
 (data-artifact-decision), with a line at the top leading there, or else above the page, overdue
-first, then blocking, by, when-you-can. So do not write it out in the page as well. Reading the question back (list, answers, wait, the API) returns all of these, with `for`
+first, then blocking, by, when-you-can. So do not write it out in the page as well. Once
+answered it stays at that place, with the answer on it, for as long as the page marks it. Reading the question back (list, answers, wait, the API) returns all of these, with `for`
 and `replaced_by` included.
 
 {{Owner_name}} now has an INBOX on {{owner_their}} wall: every open question, open review and unseen

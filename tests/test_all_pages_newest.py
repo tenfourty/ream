@@ -101,8 +101,20 @@ def test_comments_of_the_same_moment_are_neither_lost_nor_shown_twice(db, three)
     assert len(seen) == 5 and set(seen) == made
 
 
-@pytest.mark.parametrize("cursor", ["x", "|", "2026-01-01|a", "2026-01-01T00:00:00Z|"])
-def test_an_address_that_was_cut_off_shows_the_newest(db, three, web, cursor):
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "x",
+        "|",
+        "2026-01-01|a",
+        "2026-01-01T00:00:00Z|",
+        "2026-01-01T00:00:00Z|a\x00b",
+        "2026-01-01T00:00:00Z|a b",
+    ],
+)
+def test_an_address_that_was_cut_off_or_changed_shows_the_newest(
+    db, three, web, cursor
+):
     _say(db, three[0], "here it is")
     assert _bodies(comments.across_pages(db, older=cursor)) == ["here it is"]
     got = web.get(f"/a/{three[0].id}", params={"comments": "all", "older": cursor})

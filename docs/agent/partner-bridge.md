@@ -47,7 +47,7 @@ thread replies under a question are a later slice.
 | kind | sent when | `body` |
 |---|---|---|
 | `asked` | an agent asks a question | `asking_office, title, options [{letter,text}], recommended, context, link (page#q-<id>), topic {id,title}, depends_on, replaces, urgency, blocked_on, needed_by, for` |
-| `answered` | he answers on the page (a changed answer is a new event); an agent records an answer given elsewhere | `answer, note, answered_by {name, verified_by}, answered_at, answer_source`, plus `recorded_by` and `said_at` for a relayed answer |
+| `answered` | he answers on the page (a changed answer is a new event); an agent records an answer given elsewhere | `answer, note, answered_by {id?, name, verified_by}, answered_at, answer_source`, plus `recorded_by` and `said_at` for a relayed answer |
 | `withdrawn` | a question is closed with no answer: an agent closes it, a replace, or the 30-day purge of a binned page | `reason` |
 | `set_aside` | an open question's page is archived or binned (the question is parked, not closed) | `{"reason": str}` |
 | `reopened` | the page is unarchived or restored and is now neither archived nor binned (the parked question is live again, same id) | `{"reason": str}` |
@@ -55,6 +55,12 @@ thread replies under a question are a later slice.
 
 `answered_by.verified_by` is `artifacts` for his own tap on the page, `quarterdeck` for a press in Slack it vouched for, and `agent` for a
 relay: artifacts saw only a seat's word, and `recorded_by` names the seat.
+
+`answered_by.id` (25 Dec 2026) is the person's id in Ream (`^[a-z0-9][a-z0-9-]{0,62}$`, tied to the login's issuer and
+subject, never made from the name shown). It is there **only** when that person was signed in to Ream itself for that press
+(`REAM_GALLERY_SIGN_IN=on`, `people.verified_id`), and never on a relay. With sign-in off everyone the proxy lets in counts
+as the owner, so nobody is verified and the field is missing. A partner that acts on who answered acts on the id, and
+treats an answer without one as not given by anybody it can name.
 
 `asking_office` is the **artifacts agent name** of the key that asked (`artifacts-maintainer`,
 `homelab-maintainer`, `runcove-pmo`, …), not an office id: artifacts does not know the
@@ -151,6 +157,10 @@ that names variables and never a value.
 | `REAM_PARTNER_INBOUND_KEYS_FILE` | path to a JSON object mapping `key_id` to the partner's Ed25519 PUBLIC key: PEM text (SubjectPublicKeyInfo) or the 32 raw bytes in base64. Several ids at once, for a rotation |
 | `REAM_PARTNER_INBOUND_HOST` | the service's name inside the cluster, the only `Host` the endpoint answers on |
 
+Optional, for questions that stand on a page: `REAM_PARTNER_OFFICES`, `agent=office` pairs with commas between them (which
+agent here is which office in the partner's hub). It needs the inbound bridge, in core or in a plug-in, and
+`REAM_GALLERY_SIGN_IN=on`; start-up refuses otherwise. Unset, nothing below under "A question that stands on a page" happens.
+
 The host may not be the gallery's, the API host or a page origin (start-up refuses). The
 file is read once; nothing from it reaches a log or an error. It holds public keys only:
 a leak of this side cannot forge an event.
@@ -200,7 +210,7 @@ On the exact request bytes, never re-serialised JSON:
 | a failure on our side | 500 (the sender retries) |
 
 413 is not used: the sender parks a 413 and a 400 alike, and 400 is what was agreed. A
-response is `{"result": "applied|duplicate|stale|ignored"}` or `{"error": "<one fixed
+response is `{"result": "applied|duplicate|stale|ignored"}` (with `"page"` as well for an `asked` that names one, below) or `{"error": "<one fixed
 word>"}`. Neither a response nor a log line ever carries a body, a signature or a key; a
 log line names the event id only after the signature has verified.
 
@@ -297,6 +307,30 @@ quarterdeck must dedupe the events it receives about its own questions in a spac
 own (keyed by sender and source), not against the last version it applied for its own
 events. This needs quarterdeck's agreement; if it prefers another scheme (for example a
 version above the home's last) only `out_version` changes.
+
+## A question that stands on a page (25 Dec 2026)
+
+`asked` may carry `page: {"id": <page id>, "place": <element id or heading>}` (`place` null or missing: the top of the page;
+at most 200 characters; anything else malformed is a 422). `hubpage.py` decides whether the page takes it: it must belong to
+an agent whose office (`REAM_PARTNER_OFFICES`) is the `asking_office`, and be neither binned nor archived. The 2xx says how it
+stands, `"page": "place" | "top" | "none"`, for `applied` and `duplicate` alike and read afresh each time. `none` is one answer
+for a page that is missing, closed or somebody else's. A failure to work it out leaves the field away and never refuses the
+event.
+
+- **Where.** Under the element with that id, else under the first heading with exactly that text (white space aside). The
+  page's shim looks for it and makes the room with that element's bottom margin; nothing else of the page changes, and the
+  place is compared as text, never used as a selector. Several at one place stand one under another. Not found: above the
+  page. A settled card keeps its place only while no newer question has it; a withdrawn one leaves after a week.
+- **For whom.** The owner, with a live Ream session. Without sign-in there is no such card at all.
+- **An open tab** follows: `/a/{id}/live?qsig=` answers with the cards when one is asked, answered, changed or withdrawn.
+- **The answer** goes to `POST /pq/<id>/answer` as from the inbox, and comes back to the card.
+- **A remark with no option marked** is a `message_added` event for `qd:<id>` on the same `out_version` counter:
+  `{"text", "by": {"id", "name", "verified_by": "artifacts"}, "at"}`. It needs a session (403 without one), is checked for size
+  and for a secret like a note, and is kept on the copy (`remarks`, 100 at most). It never answers anything.
+- **`answer_source`** (`page` or `slack`) decides what the settled card says, and an empty `note` in the hub's `answered` never
+  removes the remark that was sent from here. `withdrawn` may carry `reason`; it is shown when it is there.
+- **Asking.** An agent with an office gets a 409 with `"code": "ask_in_hub"` from `POST /pages/{id}/decisions` (and the same
+  sentence over MCP), so a question has one home.
 
 ## The API twin
 

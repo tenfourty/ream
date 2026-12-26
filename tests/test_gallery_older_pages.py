@@ -138,3 +138,6 @@ def test_a_bad_cursor_is_ignored(client, db):
     put(db, "bosun", "Only")
     assert client.get("/?older=garbage").status_code == 200
     assert client.get("/?older=a|b|c|d|e").status_code == 200
+    for ident in ("a%00b", "a%20b"):
+        got = client.get(f"/?older=|0|0|2026-01-01T00:00:00Z|{ident}")
+        assert got.status_code == 200 and "Only" in got.text

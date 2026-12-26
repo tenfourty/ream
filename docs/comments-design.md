@@ -220,8 +220,8 @@ into one thread, oldest first.
   `"outcomes"`. In the gallery the thread renders in the settled entry right
   under the note, with a plain no-script reply form, `id="note-<decision>"`, a
   "new reply" tag and the entry open when an agent wrote since his previous
-  visit. A thread whose root predates the decision's current answer (he
-  re-answered) is labelled "About an earlier answer". The comment drawer, its
+  visit. A thread whose root predates the decision's answer (he asked back
+  before answering) is labelled "About this question". The comment drawer, its
   open-thread count and the all-pages view leave these threads out; a closed
   answered decision with a thread stays visible, one without stays hidden.
 - **Telling people.** His reply raises `comment_added` for the page's owner and
@@ -319,7 +319,8 @@ It replaces the pill above selected words, and the trip to the box in the panel.
 - **Its form is a copy of the panel's own,** so pictures, posting in place and failures are the same code. After Send the
   card closes and a line says "Sent to the agent."; the panel is not opened.
 - **Nothing typed is lost.** A click in the page, Escape, or another selection closes the card and keeps the words under
-  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload).
+  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload). Signing out
+  deletes them, and so does the first page somebody else opens there after signing in.
 - **Typing without a click.** With words selected the keyboard is in the page's frame, so the page's shim passes on the
   first keys (`artifact-comment-type`). The page is not trusted: at most four single characters, only into an open card
   nobody has typed in, only while the frame has the keyboard, and nothing is ever sent by it. While the keyboard is in the
