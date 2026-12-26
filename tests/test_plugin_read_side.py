@@ -41,6 +41,10 @@ class EP:
 
 @pytest.fixture()
 def world(monkeypatch):
+    # Other files borrow this fixture, without this file's `plugin_loader` mark: CI's second run
+    # has REAM_PLUGINS=none, and then nothing they install would load.
+    monkeypatch.delenv("REAM_PLUGINS", raising=False)
+    monkeypatch.delenv("ARTIFACTS_PLUGINS", raising=False)
     monkeypatch.setattr(plugin_api, "_failures", {})
     monkeypatch.setattr(plugin_api, "_loaded", [])
     monkeypatch.setattr(readside, "_CONTRIBUTORS", [])
