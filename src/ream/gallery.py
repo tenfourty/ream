@@ -3699,8 +3699,11 @@ function seq(){var ids=order.length?order:Array.prototype.map.call(
 function askMark(id){try{f.contentWindow.postMessage({type:"artifact-mark-show",id:id},o)}catch(x){}}
 function navSettle(){clearTimeout(navT);navT=setTimeout(function(){navT=0;if(nav){nav.ph=2;askMark(nav.id)}},150)}
 function go(id){hide();clearTimeout(ht);ht=0;pend=null;var mine=nav={id:id,ph:0};askMark(id);
-  // A mark the page cannot show never answers: do not hold the hover cards off for it.
-  setTimeout(function(){if(nav===mine&&mine.ph===0)nav=null},1500)}
+  // A mark the page cannot show never answers: do not hold the hover cards off for it. The
+  // page may only be slow, so an answer that comes later still opens the card, unless something
+  // else was pressed or shown meanwhile.
+  setTimeout(function(){if(nav===mine&&mine.ph===0)mine.late=true},1500)}
+function going(){return !!nav&&!nav.late}
 function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   var c=document.createElement("div");c.className="hovercard";c.setAttribute("role","dialog");
   c.setAttribute("aria-label","Comment");c.setAttribute("data-mark-id",id);
@@ -3779,7 +3782,7 @@ window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
   var op=d.type==="artifact-mark-open";
-  if(!op&&d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||nav)return;
+  if(!op&&d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||going())return;
   // Nothing is shown over a comment being written because the pointer passed a mark.
   if(!op&&d.type==="artifact-mark-hover"&&bar&&!bar.hidden)return;
   if(d.type==="artifact-mark-leave"){clearTimeout(ht);ht=0;pend=null;if(hc)grace();return}
@@ -3790,10 +3793,10 @@ window.addEventListener("message",function(e){try{
     if(!hc||hid!==d.id)show(d.id,q,document.activeElement===f);stay=true;return}
   if(hc&&hid===d.id)return;
   if(pend&&pend.id===d.id){pend.r=q;return}
-  hide();pend={id:d.id,r:q};clearTimeout(ht);
+  nav=null;hide();pend={id:d.id,r:q};clearTimeout(ht);
   ht=setTimeout(function(){ht=0;var p=pend;pend=null;if(p)show(p.id,p.r)},150)
 }catch(x){}});
-window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy()||(hc&&hc.classList&&hc.classList.contains("hsheet")))return;clearTimeout(ht);ht=0;pend=null;hide()});
+window.addEventListener("scroll",function(){if(going()){if(nav.ph===1)navSettle();return}if(busy()||(hc&&hc.classList&&hc.classList.contains("hsheet")))return;clearTimeout(ht);ht=0;pend=null;hide()});
 if(document.addEventListener){
   document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}
     // Not for a press on the notice: it stands above a sheet and would move away under the finger.
@@ -4285,7 +4288,7 @@ window.addEventListener("message",function(e){try{
   if(vpf()){if(nav&&nav.id===d.id)nav=null}
   else{if(nav&&nav.id===d.id&&nav.ph===2){var n2=nav;nav=null;
     if(fin(q.left)&&fin(q.width)&&fin(q.height))show(n2.id,{top:q.top,left:q.left,width:q.width,height:q.height},true);return}
-  if(nav&&nav.id===d.id&&nav.ph===0){nav.ph=1;navSettle()}}
+  if(nav&&nav.id===d.id&&nav.ph===0){nav.ph=1;nav.late=false;navSettle()}}
   var fr=f.getBoundingClientRect(),y=window.scrollY+fr.top+(vpf()?-barH():q.top-(window.innerHeight||0)/3);
   if(window.scrollTo)window.scrollTo({top:Math.max(0,y),behavior:"smooth"})}catch(x){}});
 // THE CHANGED-SINCE STRIP (runcove-5t3oj.56). A part's name in the strip, or in a review
@@ -4412,7 +4415,16 @@ function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
 // The reply being written in the list: /comments.js has its words, this keeps the cursor.
 function cursor(){var i=document.activeElement,li=i&&i.name==="body"&&P.contains(i)&&i.closest("li.thread");
   return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd}:null}
+// A press in the list is never drawn away from under the finger, as on the card: a click is a
+// press and a release on the same element. What came meanwhile is drawn once it is over, or
+// after a second, should the release never be told.
+var down=false,held=null;
+function up(){if(!down)return;down=false;
+  setTimeout(function(){var d=held;held=null;if(d&&!down)apply(d)},0)}
+if(HAS&&P.addEventListener)P.addEventListener("pointerdown",function(e){down=e.button===0});
+["pointerup","pointercancel"].forEach(function(n){window.addEventListener(n,up,true)});
 function apply(d){
+  if(down){held=d;setTimeout(up,1000);return}held=null;
   var t=document.createElement("template");t.innerHTML=d.panel;
   var na=t.content&&t.content.firstElementChild;if(!na)return;
   // What is open in the list stays open.

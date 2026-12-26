@@ -219,6 +219,53 @@ def test_the_card_has_a_cross_and_keeps_what_was_half_done(browser, served, db):
         ctx.close()
 
 
+@pytest.mark.parametrize("late", ("the page answers", "the list is drawn anew"))
+def test_a_pressed_row_opens_its_card(browser, served, db, late):
+    """The page can stand still for longer than anybody waits, and the list can be drawn anew
+    between press and release. The card opens all the same, with what was half done."""
+    origin, ident = served
+    root = _asked(db, ident, 2)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    # The first answer after `slow` is set reaches the gallery that much later.
+    ctx.add_init_script(
+        "addEventListener('message', e => {"
+        " if (!window.slow || e.data?.type !== 'artifact-mark-at') return;"
+        " const {data, origin, source} = e, ms = window.slow; window.slow = 0;"
+        " e.stopImmediatePropagation(); setTimeout(() => dispatchEvent("
+        "new MessageEvent('message', {data, origin, source})), ms)})"
+    )
+    pg.reload(wait_until="load")
+    try:
+        pg.locator(".cbtn").click()
+        row = pg.locator(f"#thread-{root.id} .crow")
+        row.click()
+        card = pg.locator(".hovercard")
+        card.locator("label.opt").nth(1).click()
+        card.get_by_role("button", name="Close").click()
+        pg.locator(".cbtn").click()
+        row.hover()
+        if late == "the page answers":
+            pg.evaluate("window.slow = 2200")
+            row.click()
+            # Off the page's words, or resting on them would open the card too.
+            pg.mouse.move(2, 60)
+        else:
+            old = row.element_handle()
+            pg.mouse.down()
+            pg.evaluate(
+                "document.dispatchEvent("
+                "new CustomEvent('ream-refresh', {detail: {handled: false}}))"
+            )
+            pg.wait_for_timeout(500)
+            pg.mouse.up()
+            pg.wait_for_function("e => !e.isConnected", arg=old, timeout=5000)
+        card.locator("input:checked").wait_for(state="attached", timeout=8000)
+        assert card.locator("input:checked").get_attribute("value") == "b"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_thread_stands_once_when_the_refresh_comes_before_the_answer(
     browser, served, db
 ):
