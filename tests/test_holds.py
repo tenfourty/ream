@@ -143,12 +143,12 @@ def test_a_held_mark_is_in_no_agent_read(db):
     feed = client.get("/api/v1/events?since=0", headers=auth).json()
     assert held.id not in [e.get("ref_id") for e in feed]
 
-    seen = comments.list_for_artifact(db, page.id, include_held=True)
+    seen = comments.list_for_artifact(db, page.id, unsent_of="jeremy")
     assert held.id in [c.id for c in seen]
     assert held.id not in [c.id for c in comments.list_for_artifact(db, page.id)]
-    grouped = comments.across_pages(db)
+    grouped = comments.across_pages(db, unsent_of="jeremy")
     assert held.id in [c.id for g in grouped for c in g.rows]
-    marks = comments.marks_for_page(db, page.id)
+    marks = comments.marks_for_page(db, page.id, unsent_of="jeremy")
     [shown] = [m for m in marks if m["id"] == held.id]
     assert shown["held"] is True
     assert shown["kind"] == "", "a held mark's kind is not sent to the page"
@@ -323,7 +323,8 @@ def _comment_events(db, ids):
 
 def _held_flags(db, page):
     return {
-        c.id: c.held for c in comments.list_for_artifact(db, page.id, include_held=True)
+        c.id: c.held
+        for c in comments.list_for_artifact(db, page.id, unsent_of="jeremy")
     }
 
 

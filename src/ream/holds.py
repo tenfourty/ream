@@ -60,17 +60,18 @@ def page_mode(conn, artifact_id: str, *, lock: bool = False) -> str | None:
     return "held" if "held" in modes else "live"
 
 
-def held_count(conn_or_db, artifact_id: str) -> int:
-    """Open held root marks on the page, for the review card. Takes a connection
-    or a Database."""
+def held_count(conn_or_db, artifact_id: str, person: str) -> int:
+    """`person`'s own open held root marks on the page, for their review card. Takes a
+    connection or a Database."""
     sql = (
         "select count(*) from comment where artifact_id = %s and held"
         " and thread_root is null and resolved_at is null"
+        " and author_kind = 'human' and author = %s"
     )
     if hasattr(conn_or_db, "connect"):
         with conn_or_db.connect() as conn:
-            return conn.execute(sql, (artifact_id,)).fetchone()[0]
-    return conn_or_db.execute(sql, (artifact_id,)).fetchone()[0]
+            return conn.execute(sql, (artifact_id, person)).fetchone()[0]
+    return conn_or_db.execute(sql, (artifact_id, person)).fetchone()[0]
 
 
 def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]:
