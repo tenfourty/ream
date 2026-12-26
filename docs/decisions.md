@@ -2675,4 +2675,7 @@ only to the person who wrote it. Every listing takes the person it is for (`unse
 and a listing that names nobody holds nothing unsent. The review card counts a person's own. A thread that is not sent yet
 cannot be answered or resolved by anybody else, with the answer of a comment that is not there.
 
+A form that is not sent yet follows the rule unsent answers have: with sign-in on its draft carries the person's id in the
+browser, and signing out, or another person signing in, deletes it in every open tab.
+
 **Unchanged:** the review's verdict, or switching it to live, sends every held comment of the page, whoever wrote it.

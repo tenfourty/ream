@@ -1917,20 +1917,21 @@ try{Object.keys(localStorage).forEach(function(k){
   if(k.indexOf(P)===0){var d=get(k);if(!d||!(Date.now()-d.t<30*DAY))drop(k)}})}catch(e){}
 // UNSENT WORDS ARE ONE PERSON'S. With sign-in on the page says who is signed in, and what this
 // browser holds for anybody else goes: choices carry their person in the key, the comments'
-// unfinished words (/comments.js, a tab's own) go by who last used the tab. Signing out
+// unfinished words (/comments.js) and a form's (/forms.js), a tab's own, by who last used it. Signing out
 // deletes all of it, in every open tab.
 var U="ream.comments.unsent:",WHO="ream.viewer",OUT="ream-signed-out",
   viewer=document.body.getAttribute("data-viewer");
 function wipe(name,start,not){try{var s=window[name];Object.keys(s).forEach(function(k){
   if(k.indexOf(start)===0&&!(not&&k.indexOf(not)===0))s.removeItem(k)})}catch(e){}}
+function tab(){[U,"artifact-form:"].forEach(function(k){wipe("sessionStorage",k)})}
 if(viewer){
   wipe("localStorage",P,P+viewer+":");
-  try{if(sessionStorage.getItem(WHO)!==viewer){wipe("sessionStorage",U);sessionStorage.setItem(WHO,viewer)}}catch(e){}
+  try{if(sessionStorage.getItem(WHO)!==viewer){tab();sessionStorage.setItem(WHO,viewer)}}catch(e){}
 }
 function forget(){
   document.querySelectorAll("form").forEach(function(f){HTMLFormElement.prototype.reset.call(f)});
   document.dispatchEvent(new Event("ream-forget"));
-  wipe("localStorage",P);wipe("sessionStorage",U);wipe("sessionStorage",WHO);
+  wipe("localStorage",P);tab();wipe("sessionStorage",WHO);
 }
 document.addEventListener("submit",function(e){
   if(e.target.getAttribute("action")!=="/signout")return;forget();
