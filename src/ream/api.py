@@ -481,6 +481,10 @@ class ReplyBody(BaseModel):
     body: str
 
 
+class CommentEditBody(BaseModel):
+    body: str
+
+
 class CommentBody(BaseModel):
     body: str
     quote: str = ""
@@ -2068,6 +2072,33 @@ def _deleted_view(row: comments.CommentRow) -> dict:
     return out
 
 
+# The first level of `ream` whose `wait` knows `comment_edited`.
+EDITED_LEVEL = 29
+
+
+def _as_reopened(db: Database, rows: list[dict]) -> list[dict]:
+    """A `comment_edited` as an older `ream wait` understands it: `thread_reopened` on the
+    thread, which it prints whoever wrote last. Such a tool updates itself at its next call; one
+    that cannot must not sleep through the change."""
+    ids = sorted({r["ref_id"] for r in rows if r["kind"] == "comment_edited"})
+    if not ids:
+        return rows
+    with db.connect() as conn:
+        roots = dict(
+            conn.execute(
+                "select id, coalesce(thread_root, id) from comment"  # noqa: S608 -- only placeholders
+                f" where id in ({', '.join(['%s'] * len(ids))})",
+                tuple(ids),
+            ).fetchall()
+        )
+    return [
+        {**r, "kind": "thread_reopened", "ref_id": roots.get(r["ref_id"], r["ref_id"])}
+        if r["kind"] == "comment_edited"
+        else r
+        for r in rows
+    ]
+
+
 def comment_delete(db: Database, agent: str, comment_id: str) -> dict:
     """DELETE /comments/{id}, for the route and the MCP `comment` tool. Soft, and only a
     comment this agent wrote: someone else's and a missing one answer alike (404)."""
@@ -2080,6 +2111,42 @@ def comment_delete(db: Database, agent: str, comment_id: str) -> dict:
             409, "this question was answered, so it stays with its answer"
         ) from exc
     return _deleted_view(row)
+
+
+def comment_edit(
+    db: Database, agent: str, comment_id: str, body: str, later: list
+) -> dict:
+    """PATCH /comments/{id}, for the route and the MCP `comment` tool: new words for a comment
+    this agent wrote. `later` as for `add_comment`: an agent's words get their second scan."""
+    try:
+        row = comments.edit(db, comment_id, body, author_kind="agent", author=agent)
+    except store.NotFound as exc:
+        raise HTTPException(404, "no such comment") from exc
+    except comments.EditRefused as exc:
+        raise HTTPException(409, {"code": exc.code, "detail": exc.detail}) from exc
+    except store.BodyTooLarge as exc:
+        raise HTTPException(
+            413,
+            {
+                "field": exc.field,
+                "size": exc.size,
+                "detail": f"{exc.field} exceeds the size limit",
+            },
+        ) from exc
+    except store.InvalidText as exc:
+        raise HTTPException(
+            422, {"field": exc.field, "detail": f"{exc.field} is not valid UTF-8"}
+        ) from exc
+    except store.SecretFound as found:
+        raise HTTPException(
+            422, _refused_detail(found.field, found.findings)
+        ) from found
+    except store.ScanFailed as exc:
+        raise HTTPException(
+            503, {"field": exc.field, "detail": _SCAN_FAILED_DETAIL}
+        ) from exc
+    later.append(partial(comments.second_scan, db, row.id))
+    return row.__dict__
 
 
 def comment_restore(db: Database, agent: str, comment_id: str) -> dict:
@@ -3967,6 +4034,22 @@ def agent_router(
         left disappears."""
         return comment_delete(db, agent, comment_id)
 
+    @router.patch("/comments/{comment_id}")
+    def edit_comment(
+        comment_id: str,
+        payload: CommentEditBody,
+        background: BackgroundTasks,
+        agent: str = Depends(caller),
+    ):
+        """Change the words of a comment you wrote (any page you can still read). Whoever was
+        told of the comment is told of the change (`comment_edited`); the earlier words stay in
+        `edits`. 409 for a question with options, or in a resolved thread."""
+        later: list = []
+        out = comment_edit(db, agent, comment_id, payload.body, later)
+        for task in later:
+            background.add_task(task)
+        return out
+
     @router.post("/comments/{comment_id}/restore")
     def restore_comment(comment_id: str, agent: str = Depends(caller)):
         return comment_restore(db, agent, comment_id)
@@ -4829,6 +4912,7 @@ def agent_router(
         ),
         agent: str = Depends(caller),
         seat_session: str | None = Depends(session),
+        tool: str | None = Header(None, alias=clientlevel.CLIENT_HEADER),
     ):
         # The mechanism a nudge is only ever an optimisation on top of (the
         # doorbell, a plug-in's after-commit sink since step 9d): an agent anywhere with a key -- not just one
@@ -4932,6 +5016,8 @@ def agent_router(
             }
             for row in rows
         ]
+        if 0 < clientlevel.level_of(tool) < EDITED_LEVEL:
+            cleaned = _as_reopened(db, cleaned)
         return JSONResponse(
             jsonable_encoder(cleaned),
             headers=_both_headers(

@@ -274,7 +274,7 @@ def test_a_remark_without_an_option_asks_back_and_leaves_it_open(
     assert _reply(client, seats, ask.id, body="ten pounds").status_code == 201
     for path in (f"/a/{page.id}", "/inbox"):
         html = client.get(path).text
-        assert html.count("what does b cost?") == 1, path
+        assert html.count("<p>what does b cost?</p>") == 1, path
         assert html.count("ten pounds") == 1, path
         assert f'action="/d/{ask.id}/answer"' in html, path
     # Answered after that, the thread moves under the answer.

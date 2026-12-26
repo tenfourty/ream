@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-26a",
+        '{{owner_name}} can change the words of a comment you were already given. You then get a `comment_edited` event (ref_id the comment, note its new words), and `ream wait` prints the thread under an EDITED line, with the words before the edit, also when you had already replied: look whether your reply still holds. You can change your own the same way: `ream edit-comment COMMENT-ID "new words"`, `PATCH /api/v1/comments/ID` with `body`, or action `edit` of the MCP `comment` tool. The earlier words are kept (`edits` on a comment). An answer is never edited, nor a question with options: delete that and ask again. `ream comments` without a page now says when older threads are missing and how to list them. This needs the new tools, which install themselves.',
+    ),
+    (
         "2026-12-25m",
         "A question you gave a place in your page (`data-artifact-decision`) now stays there once it is answered, with the answer on it. So leave the mark in when you republish: take it out only when the answer no longer belongs there, and the question then moves to the list below the page. Do not write the answer out beside it. Nothing to install.",
     ),

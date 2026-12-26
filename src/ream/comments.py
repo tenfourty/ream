@@ -166,9 +166,13 @@ _OWN_EDIT_WAITS = (
     "comment.edit_held is not null and comment.author_kind = 'human'"
     " and comment.author = %s"
 )
-# When a comment last said something: an edit is said when it is sent, so a thread whose
-# comment was edited after the agent's reply is with the agent again.
-_SAID_AT = "coalesce(comment.edited_at, comment.created_at)"
+# When a comment last said something. A person's edit is said when it is sent, so a thread
+# whose comment was edited after the agent's reply is with the agent again; an agent's own
+# edit answers nobody, so it counts from when it was written (`decide._said_at` is the same).
+_SAID_AT = (
+    "case when comment.author_kind = 'human'"
+    " then coalesce(comment.edited_at, comment.created_at) else comment.created_at end"
+)
 # Everything a person may be shown of a comment: two `%s`, both that person.
 _SHOWN_TO = f"{_NOT_WITHDRAWN} and {_STILL_SHOWN_TO} and {_SENT_OR_OWN}"
 
@@ -2451,10 +2455,11 @@ class NeverSent(Exception):
 
 
 def _edit_mark(row) -> str:
-    """Which text a row holds for its writer, as `edit`'s `seen` names it."""
+    """Which text a row holds for its writer, as `edit`'s `seen` names it. Never empty: a form
+    field with nothing in it reaches the route as if it had not been sent."""
     if row[24] is not None:
         return row[24]["at"]
-    return row[23].isoformat() if row[23] is not None else ""
+    return row[23].isoformat() if row[23] is not None else "first"
 
 
 def edit(
@@ -2488,6 +2493,10 @@ def edit(
         found = _own_row(conn, comment_id, author_kind, author)
         if found is None or found[16] is not None:
             raise store.NotFound()
+        if author_kind == "agent" and (
+            store._owned(conn, found[1], author, as_reader=True) is None
+        ):
+            raise store.NotFound()  # the page was closed to it, or binned, since
         store._check_secrets(body, "body", agent=author, artifact_id=found[1])
         with conn.transaction():
             # The locks sending takes, in its order: the review, then the comment.
@@ -2905,7 +2914,7 @@ def second_scan(db: Database, comment_id: str) -> str:
     try:
         with db.connect() as conn:
             row = conn.execute(
-                "select body, quote, options from comment"
+                "select body, quote, options, edits from comment"
                 " where id = %s and (withdrawn_at is null or withdrawn_kind = %s)"
                 " and author_kind = 'agent'",
                 (comment_id, _SCAN_HOLD),
@@ -2919,7 +2928,9 @@ def second_scan(db: Database, comment_id: str) -> str:
                 (datetime.now(UTC), comment_id),
             )
         # The quote was only ever built-in scanned; the scanners see it too.
-        scanned_text = body + "\n" + quote
+        # So are the texts before an edit, which readers can still open.
+        earlier = [e["body"] for e in row[3] or []]
+        scanned_text = "\n".join([body, quote, *earlier])
         # A `block` scanner that fails leaves the comment unscanned for the sweeper to
         # retry (an outage must not wipe comments); a publish under `block` still fails
         # closed. Until it is cleared the comment is hidden (reversibly), not shown

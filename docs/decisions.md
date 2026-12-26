@@ -2701,3 +2701,26 @@ review was for are sent, as before. With one reader nothing changes.
 
 **Not chosen:** sending everybody's with the verdict (words go out that their writer had not finished); not holding the
 comments of a person whose review it is not (they would go out one by one while the page says comments wait).
+
+## A comment can be changed after it was sent (26 Dec 2026)
+
+**Chosen:** everyone has Edit on their own comments, beside Delete; an agent has `PATCH /api/v1/comments/{id}`,
+`ream edit-comment` and the MCP `comment` tool's `edit`. A comment nobody else was given simply changes. One that was sent is
+sent again: the earlier text is kept in `comment.edits` with its time (at most 20), readers see "edited", which opens to before
+and now, and whoever was told of the comment gets a `comment_edited` event with the new words. While a review holds what people
+write on the page, the new words wait like a comment (`comment.edit_held`): only their writer sees them, everybody else reads
+the ones they were given, and the writer's verdict sends them.
+
+**A person's edit counts as said when it is sent**, so a thread the agent had answered is with the agent again: its reply was
+to the earlier words. An agent's own edit answers nobody and changes nothing about whose turn it is. An open question with
+options still waits for the person.
+
+**Not editable:** an answer, a question with options, a comment in a resolved thread, a deleted one. Someone else's comment
+answers like a missing one. A form opened on an older text is refused rather than written over the newer one.
+
+**An older `ream wait` does not know the new kind.** The tools' level rises to 29, so it updates itself at its next call, which a
+waiting one makes within a minute. For one that cannot update, `/events` answers the change as `thread_reopened`, which every
+such tool prints whoever wrote last.
+
+**Not chosen:** changing the text silently (the agent works from words that are gone); a second comment instead of an edit
+(the thread then holds two texts, and which one counts is a guess); writing over the earlier text without keeping it.

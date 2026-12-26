@@ -626,17 +626,17 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cmt.gone p{color:var(--muted);font-style:italic}
 /* Edit stands in the comment's own line and "edited" at the end of its words; what they open
    takes the lines below. */
-.cedit,.cedited{display:inline-block;margin-left:var(--space-5)}
+.cedit{display:inline-block;margin-left:var(--space-5)}
 .cedit[open]{display:block;margin-left:0}
 .cedit > summary,.cedited > summary{cursor:pointer;list-style:none;color:var(--muted);
   font:var(--text-sm)/1.4 var(--sans-system);text-decoration:underline}
 .cedited > summary{font-size:var(--text-xs);text-decoration-style:dotted}
 .cedit > summary::-webkit-details-marker,.cedited > summary::-webkit-details-marker{display:none}
 .cedit[open] > summary,.cedit[open] ~ .cdel,.cedit[open] ~ p,.cedit[open] ~ .cwords{display:none}
-.cwords{margin:.15rem 0 0}
-.cmt .cwords > p{margin:0}
-.cmt .cwords > p:has(+ .cedited:not([open])){display:inline}
-.cedited[open]{display:block;margin:var(--space-2) 0 0}
+/* One line height for the words and "edited", which stays at their end when its box opens. */
+.cwords{margin:.15rem 0 0;font-size:var(--text-md);line-height:1.55}
+.cmt .cwords > p,.cedited,.cedited > summary{display:inline}
+.cedited > summary{margin-left:var(--space-5);line-height:inherit}
 .cedform{margin:var(--space-4) 0 0}
 .cedform textarea{display:block;box-sizing:border-box;width:100%;resize:none;max-height:14rem;overflow-y:auto;
   padding:var(--space-4) var(--space-6);border:1px solid var(--accent);border-radius:.45rem;background:var(--paper);
@@ -5628,7 +5628,7 @@ def _edit_form(row) -> str:
     """The reader's own comment as a box in its own place. A <details>, so it opens with
     scripts off too; /comments.js posts it in place and keeps what is typed."""
     held = getattr(row, "held", False)
-    seen = row.edited_at or ""
+    seen = row.edited_at or "first"
     return (
         '<details class="cedit"><summary>Edit</summary>'
         f'<form class="cedform" method="post" action="/c/{escape(row.id)}/edit">'
@@ -6045,7 +6045,12 @@ def _render_comments(
         return max(
             enumerate(messages(root)),
             key=lambda x: (
-                (x[1].edited_at if not x[1].edit_waits else None) or x[1].created_at,
+                (
+                    x[1].edited_at
+                    if x[1].author_kind == "human" and not x[1].edit_waits
+                    else None
+                )
+                or x[1].created_at,
                 x[0],
             ),
         )[1]

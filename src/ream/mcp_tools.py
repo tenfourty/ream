@@ -260,6 +260,8 @@ _REAM: dict[str, Callable[[str, dict], bool]] = {
             "archived_at",
             "pinned_at",
             "deleted_at",
+            "edited_at",
+            "at",
             "seen_at",
             "checked_at",
             "changed_at",
@@ -994,9 +996,9 @@ def _get_template(call: Call, arguments: dict[str, Any]) -> dict:
 
 
 def _comment_writer(obj: dict, key: str):
-    """A comment's body and session are its author's (bare when the owner wrote it); its
+    """A comment's body (and its earlier ones, `edits`) and session are its author's (bare when the owner wrote it); its
     quote and anchor are the page's text, so they stay with the page's agent."""
-    if "author_kind" not in obj or key not in ("body", "session"):
+    if "author_kind" not in obj or key not in ("body", "session", "edits"):
         return None
     if obj["author_kind"] != "agent" and obj.get("author") == settings.owner_id():
         return OWNER
@@ -2643,7 +2645,15 @@ _COMMENT_FIELDS = {
     k: k
     for k in ("body", "quote", "anchor", "thread_root", "kind", "images", "options")
 }
-_COMMENT_ACTIONS = ("comment", "resolve", "reopen", "delete", "restore", "upload_image")
+_COMMENT_ACTIONS = (
+    "comment",
+    "resolve",
+    "reopen",
+    "edit",
+    "delete",
+    "restore",
+    "upload_image",
+)
 
 
 def _picture_bytes(arguments: dict[str, Any]) -> bytes:
@@ -2682,10 +2692,9 @@ def _upload_image(call: Call, arguments: dict[str, Any]) -> dict:
     description=(
         "Comment on a page you may read (action comment, the default; thread_root replies "
         "under a thread; anchor {kind: text, quote, section?} pins it to a passage), "
-        "resolve or reopen a thread on your own page (not one a "
-        "person started: reply), or delete a comment "
-        "you wrote (action delete) and take that back within ten minutes (action "
-        "restore). To add pictures: action upload_image with page_id and data (one "
+        "resolve or reopen a thread on your own page (not one a person started: reply), "
+        "reword a comment you wrote (edit, with body), delete it, or restore it within "
+        "ten minutes. To add pictures: action upload_image with page_id and data (one "
         "PNG, JPEG or WebP, base64, at most 5 MB once decoded) answers an image_id; "
         "name up to four of them in images on a comment within the hour. Not for "
         "putting a choice to the person: use ask."
@@ -2709,7 +2718,7 @@ def _upload_image(call: Call, arguments: dict[str, Any]) -> dict:
             "page_id": PAGE_ID,
             "comment_id": {
                 "type": "string",
-                "description": "A thread's root comment (resolve, reopen), or a comment you wrote (delete, restore).",
+                "description": "A thread's root comment (resolve, reopen), or a comment you wrote (edit, delete, restore).",
             },
             "body": {"type": "string"},
             "quote": {"type": "string"},
@@ -2749,6 +2758,14 @@ def _comment(call: Call, arguments: dict[str, Any]) -> ToolOutput | dict:
     action = _choice(arguments, "action", _COMMENT_ACTIONS)
     if action == "upload_image":
         return _upload_image(call, arguments)
+    if action == "edit":
+        _only(arguments, {"action", "comment_id", "body"})
+        comment_id = _str(arguments, "comment_id", required=True)
+        body = _str(arguments, "body", required=True)
+        later: list = []
+        out = api.comment_edit(call.db, call.agent, comment_id, body, later)
+        call.after.extend(later)
+        return ToolOutput({"comment": jsonable_encoder(out)}, written_by=call.agent)
     if action != "comment":
         _only(arguments, {"action", "comment_id"})
         comment_id = _str(arguments, "comment_id", required=True)

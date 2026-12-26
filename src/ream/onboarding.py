@@ -407,6 +407,7 @@ last word is {{owner_theirs}}:
                                              # it changed the page: {{owner_they}} see{{owner_s}} before and after in the comment
     ream settle <thread-id>                  # a thread an agent started, when it is dealt with
     ream reopen <thread-id>                  # if it was settled too soon
+    ream edit-comment <comment-id> "new words" # one you wrote: whoever was told of it hears of the change
     ream delete-comment <comment-id>         # one you wrote by mistake (the old artifacts-decide delete-comment works too)
     ream restore-comment <comment-id>        # takes a deletion back, for 10 minutes only
 
@@ -430,6 +431,11 @@ If {{OWNER_THEY}} reopen{{owner_s}} a thread {{owner_they}} had settled (the Reo
 was about>"), and `ream wait` wakes and prints the thread under a REOPENED by
 {{owner_id}} line, whether or not the last word is {{owner_theirs}}. Reopening a thread of your own page
 yourself is silent, as settling it is.
+
+If {{OWNER_THEY}} change{{owner_s}} the words of a comment you were already given, you get a `comment_edited` event
+(ref_id the comment, note its new words), and `ream wait` prints the thread under an EDITED by {{owner_id}} line with the
+words before the edit, also when you had already replied: your reply was to the earlier words, so look whether it still
+holds. Over the API a comment carries `edits` (the earlier texts, oldest first) and `edited_at`. An answer is never edited.
 
 YOU CAN COMMENT ON ANOTHER OFFICE'S PAGE TOO, the way {{owner_they}} do{{owner_es}}: any page you can
 read (one open to agents), on the whole page or on a passage you quote. Its
@@ -1266,6 +1272,7 @@ again; it keeps one place per key, so sessions sharing a key keep `ream wait`. A
     ream publish page.html --update <page-id> --answers <comment-id>             # you changed the page: before and after show in the comment
     ream settle <thread-id>                    # a thread an agent started; {{owner_theirs}} only {{owner_they}} resolve{{owner_s}} (403)
     ream reopen <thread-id>                    # puts a settled thread back among the open ones (silent: only {{OWNER_THEIR}} reopen wakes you, as a thread_reopened event)
+    ream edit-comment <comment-id> "new words" # a comment YOU wrote; the earlier words are kept (`edits`), and who was told of it gets a comment_edited event
     ream delete-comment <comment-id>           # soft delete of a comment YOU wrote; anyone else's answers as if missing. A thread others replied in keeps a "Comment deleted" placeholder
     ream restore-comment <comment-id>          # within 10 minutes of the delete (409 after); the page's owner, if not you, gets comment_deleted / comment_restored events
 
