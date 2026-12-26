@@ -4,6 +4,7 @@ be cut in two."""
 
 import shlex
 
+import httpx
 import pytest
 from test_client import key_file, live  # noqa: F401
 
@@ -65,8 +66,6 @@ def test_each_thread_is_whole_and_comes_once(db, page):
 def test_the_service_says_whether_there_are_older_ones(
     db, page, live, key_file, two_at_a_time
 ):
-    import httpx
-
     _five(db, page)
     head = {"Authorization": f"Bearer {key_file[1]}"}
     url, seen, after = f"{live}/api/v1/comments", [], ""
@@ -113,3 +112,57 @@ def test_a_filter_that_finds_nothing_says_so_of_this_part_only(
     out = capsys.readouterr().out
     assert "no open comment threads with an outdated pin among these" in out
     assert "ream comments --outdated --after " in out
+
+
+def test_a_thread_older_than_the_newest_500_is_answered_and_settled(
+    db, page, live, key_file, capsys
+):
+    path, _ = key_file
+    old = comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="ops-seat",
+        agent="ops-seat",
+        body="the first of 501",
+    )
+    for n in range(500):
+        _say(db, page, f"word{n}.")
+    newest = comments.list_for_agent(db, "ops-seat")
+    assert newest.older and old.id not in {r.id for r in newest}
+    assert _run(["reply", old.id, "still true"], path) == 0
+    # The reply made it the newest; two more threads and it is out of the list again.
+    comments.delete(
+        db,
+        comments.list_for_agent(db, "ops-seat", thread=old.id)[0].id,
+        author_kind="agent",
+        author="ops-seat",
+    )
+    assert old.id not in {r.id for r in comments.list_for_agent(db, "ops-seat")}
+    assert _run(["settle", old.id], path) == 0
+    assert f"settled {old.id}" in capsys.readouterr().out
+
+
+def test_one_thread_by_its_id_comes_whole_and_only_from_pages_of_ones_own(
+    db, page, live, key_file, two_at_a_time
+):
+    _, token = key_file
+    said = _five(db, page)
+    head = {"Authorization": f"Bearer {token}"}
+
+    def ask(ident, **more):
+        got = httpx.get(
+            f"{live}/api/v1/comments", params={"thread": ident, **more}, headers=head
+        )
+        assert got.status_code == 200 and got.headers["x-ream-truncated"] == "false"
+        return sorted(_bodies(got.json()))
+
+    assert ask(said[1].id) == ["word1."] and ask(said[0].id) == ["word0.", "word5."]
+    theirs = store.publish(db, "other", "Board", PAGE, agents_can_read=True)
+    assert ask(_say(db, theirs, "not yours").id) == ask("a" * 26) == []
+    odd = httpx.get(f"{live}/api/v1/comments", params={"thread": "\x00"}, headers=head)
+    assert odd.status_code in (200, 422)
+    comments.resolve(db, said[1].id, by="jeremy")
+    assert ask(said[1].id) == [] and ask(said[1].id, include_resolved=True) == [
+        "word1."
+    ]
