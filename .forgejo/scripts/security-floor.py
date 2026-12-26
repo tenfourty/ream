@@ -29,6 +29,7 @@ HEAD_SHA. Standard library only.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -72,7 +73,7 @@ def call(url, token, body=None):
             )
             with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as answer:
                 return answer.read()
-        except OSError as err:
+        except (OSError, http.client.HTTPException) as err:  # the second: an answer cut short, or not HTTP
             code = err.code if isinstance(err, urllib.error.HTTPError) else None
             if attempt == TRIES or (code is not None and code < 500):
                 raise Unanswered(f"the forge did not answer {path} ({code or type(err).__name__})") from None
@@ -149,17 +150,26 @@ def read_list(env):
 # ---- the change
 
 
-def git(git_dir, *args, **env):
-    done = subprocess.run(  # noqa: S603 -- a fixed command, no shell; the names are git's own ids
-        ["git", "--git-dir", git_dir, "-c", "core.quotePath=false", *args],  # noqa: S607 -- the image's own git
-        check=False,  # judged below
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **env},
-    )
-    if done.returncode:
-        raise Refused(f"git {args[0]} failed: the change cannot be read, or it conflicts with main")
-    return done.stdout
+def git(git_dir, *args, no=None, **env):
+    """What git prints. `no` is what its exit code 1 means, where that is an answer: refused at once. Any other failure is
+    git's own trouble (every command here can be run again), so it is tried again like the forge, and then refused too.
+    Each one is in the log with git's exit code and words: a check that is red by chance must say why."""
+    for attempt in range(1, TRIES + 1):
+        done = subprocess.run(  # noqa: S603 -- a fixed command, no shell; the names are git's own ids
+            ["git", "--git-dir", git_dir, "-c", "core.quotePath=false", *args],  # noqa: S607 -- the image's own git
+            check=False,  # judged below
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **env},
+        )
+        if done.returncode == 0:
+            return done.stdout
+        if done.returncode == 1 and no:
+            raise Refused(no)
+        print(f"git {args[0]} ended with {done.returncode}: {done.stderr.decode('utf-8', 'replace').strip()[-300:]!a}")
+        if attempt < TRIES:
+            time.sleep(2 * attempt)
+    raise Refused(f"git {args[0]} failed {TRIES} times (exit code {done.returncode}), so the change cannot be read")
 
 
 def parse_name_status(raw):
@@ -188,9 +198,11 @@ def parse_name_status(raw):
 def changed_paths(git_dir, head):
     """What the branch changed since it left main, and what merging it would change on main: a path in either counts."""
     main = "refs/heads/main"
-    if len(git(git_dir, "merge-base", "--all", main, head).split()) != 1:
-        raise Refused("main and the head have more than one merge base: merge main into the branch")
-    tree = git(git_dir, "merge-tree", "--write-tree", main, head).split(b"\n", 1)[0].decode("ascii", "replace")
+    bases = git(git_dir, "merge-base", "--all", main, head, no="the branch has no commit in common with main").split()
+    if len(bases) != 1:
+        raise Refused(f"main and the head have {len(bases)} merge bases, not one: merge main into the branch")
+    clash = "the change conflicts with main: merge main into the branch"
+    tree = git(git_dir, "merge-tree", "--write-tree", main, head, no=clash).split(b"\n", 1)[0].decode("ascii", "replace")
     if not SHA.fullmatch(tree):
         raise Refused("the merge with main cannot be computed")
     diff = ("diff", "--name-status", "-z", "--no-renames", "--ignore-submodules=none")
