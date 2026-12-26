@@ -265,14 +265,6 @@ def test_replies_nest_unnumbered_and_resolved_marks_are_left_out(db):
         quote="Rotate the keys every 90 days.",
         anchor=RANGE1,
     )
-    comments.add(
-        db,
-        artifact_id=page.id,
-        author_kind="agent",
-        author="seat",
-        body="because",
-        thread_root=root.id,
-    )
     settled = _human(
         db,
         page,
@@ -283,6 +275,15 @@ def test_replies_nest_unnumbered_and_resolved_marks_are_left_out(db):
     )
     comments.resolve(db, settled.id, by="jeremy")
     _answer(db, row, "b")
+    # The verdict sends the marks, and only then can the agent reply to one.
+    comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="seat",
+        body="because",
+        thread_root=root.id,
+    )
     message, data = review.render(db, row.id, agent="seat")
     assert "   - seat: because" in message
     assert "He left 1 mark:" in message
