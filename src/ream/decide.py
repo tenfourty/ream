@@ -30,13 +30,14 @@ import json
 import os
 import random
 import re
+import shlex
 import sys
 import tempfile
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from ream import (
     envnames,
@@ -1034,6 +1035,17 @@ def _message_lines(m: dict, thread: dict, who: str) -> list[str]:
     return [f"  {who}: {m.get('body') if body else '(no note)'}"]
 
 
+def _older_threads(headers: dict, args) -> str:
+    """The line under a list of threads that is not all of them, or ""."""
+    if (_header(headers, "truncated") or "").lower() != "true":
+        return ""
+    flags = " --outdated" * args.outdated + " --no-images" * args.no_images
+    return (
+        "Older comment threads are NOT in this list. To see them:\n"
+        f"  ream comments{flags} --after {shlex.quote(_header(headers, 'next') or '')}"
+    )
+
+
 def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
     head = "NEEDS YOUR REPLY" if thread["needs_reply"] else "replied"
     lines = [
@@ -1089,10 +1101,19 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
 
 
 def _open_threads(
-    key: str, base: str, page: str | None = None, office: str | None = None
+    key: str,
+    base: str,
+    page: str | None = None,
+    office: str | None = None,
+    after: str | None = None,
+    headers_out: dict | None = None,
 ) -> list[dict]:
+    """One page's threads, all of them; without a page the newest across the agent's pages
+    (`headers_out` says whether there are older ones, `after` goes on from there)."""
     url = f"{base}/pages/{page}/comments" if page else f"{base}/comments"
-    rows = _request("GET", url, key, None)
+    if after:
+        url += "?" + urlencode({"after": after})
+    rows = _request("GET", url, key, None, headers_out=headers_out)
     me = None
     if any(r.get("author_kind") == "agent" for r in rows):
         me = (_request("GET", f"{_api_base()}/me", key, None) or {}).get("agent")
@@ -2770,6 +2791,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     threads.add_argument("--page", metavar="ARTIFACT-ID", help="only this page")
     threads.add_argument(
+        "--after",
+        metavar="PLACE",
+        help="the threads before those already listed; a list across your pages that is"
+        " not complete ends with the command to use",
+    )
+    threads.add_argument(
         "--outdated",
         action="store_true",
         help="only the threads whose pinned spot a republish removed",
@@ -3183,9 +3210,20 @@ def main(argv: list[str] | None = None) -> int:
             if args.artifact and args.page and args.artifact != args.page:
                 raise UsageError("comments lists one page: name it once")
             args.page = args.page or args.artifact
+            if args.page and args.after:
+                raise UsageError(
+                    "one page's comments are always listed whole: no --after"
+                )
+            seen: dict = {}
             found = _open_threads(
-                key, base, args.page, _office_of(declared_session(args.session))
+                key,
+                base,
+                args.page,
+                _office_of(declared_session(args.session)),
+                args.after,
+                seen,
             )
+            older = "" if args.page else _older_threads(seen, args)
             if args.outdated:
                 found = [t for t in found if t["anchor_state"] == "outdated"]
             if not found:
@@ -3193,12 +3231,17 @@ def main(argv: list[str] | None = None) -> int:
                     "no open comment threads"
                     + (" with an outdated pin" if args.outdated else "")
                     + (" on that page" if args.page else "")
+                    + (" among these" if older else "")
                 )
+                if older:
+                    print(older)
                 return 0
             found.sort(key=lambda t: not t["needs_reply"])
             if not args.no_images:
                 _fetch_images(found, key, base)
             print("\n\n".join(_fmt_thread(t, on_page=bool(args.page)) for t in found))
+            if older:
+                print("\n" + older)
             return 0
         if args.cmd == "comment":
             if args.section and not args.quote:

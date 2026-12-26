@@ -485,7 +485,9 @@ at the top of the page's comments. Read it for what it says and answer it. A pin
 says where it was. `ream comments --outdated` lists just those;
 over the API, GET /api/v1/pages/<id>/comments and GET /api/v1/comments
 return `anchor_state` (current, edited or outdated), `anchor_note` and, for an
-edited pin, `anchor_current` (what stands there now) on every row, and take ?anchor_state=outdated to list only the gone spots. Ids on your
+edited pin, `anchor_current` (what stands there now) on every row, and take ?anchor_state=outdated to list only the gone spots.
+GET /api/v1/comments answers the 500 threads spoken in last: with `X-Ream-Truncated: true` there are older ones, and
+`X-Ream-Next` goes back as ?after= (`ream comments` prints the command). Ids on your
 headings and sections help: a pin is re-found by its id when the words change. A quote reworded
 slightly under the same heading (at least 24 characters, about 80% alike) is also edited, with the
 new words in anchor_current; one reworded heavily, or moved to another section, is outdated.

@@ -3975,20 +3975,33 @@ def agent_router(
     def list_all_comments(
         include_resolved: bool = False,
         anchor_state: str | None = None,
+        after: str = Query("", max_length=200),
+        response: Response = None,
         agent: str = Depends(caller),
     ):
         """Every comment across the pages the caller owns, newest first.
         Threads under his decision notes (`anchor.kind == "decision"`) are
         included on purpose; `artifacts-decide` labels them. `anchor_state` as
-        on a page's comments."""
+        on a page's comments.
+
+        The 500 threads spoken in last, each whole. Paged as GET /decisions:
+        `X-Ream-Truncated` on every response, and `X-Ream-Next` when there are older ones,
+        to pass as `after`."""
         _check_anchor_state(anchor_state)
-        return [
-            row.__dict__
-            for row in comments.list_for_agent(
-                db, agent, include_resolved=include_resolved
+        try:
+            rows = comments.list_for_agent(
+                db, agent, include_resolved=include_resolved, older=after
             )
-            if _in_state(row, anchor_state)
-        ]
+        except ValueError as exc:
+            raise HTTPException(
+                422, {"field": "after", "detail": "no such place to go on from"}
+            ) from exc
+        response.headers.update(
+            _both_headers({"x-ream-truncated": "true" if rows.older else "false"})
+        )
+        if rows.older:
+            response.headers.update(_both_headers({"x-ream-next": rows.older}))
+        return [row.__dict__ for row in rows if _in_state(row, anchor_state)]
 
     @router.post("/artifacts/{artifact_id}/reviews", status_code=201)
     def ask_review(
