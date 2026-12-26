@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from test_client import key_file, live  # noqa: F401
+from test_mcp import call_tool, on, token, unfence  # noqa: F401
 
 from ream import (
     api,
@@ -20,7 +21,7 @@ from ream import (
     store,
     watches,
 )
-from ream.app import create_gallery_app
+from ream.app import create_app, create_gallery_app
 
 PAGE = "<!doctype html><title>Plan</title><p>We paint on Thursday.</p>"
 OLD, NEW, NEWER = "Make it Friday", "Make it Saturday", "Make it Sunday"
@@ -440,3 +441,40 @@ def test_the_command_edits(db, live, key_file, ops, capsys, monkeypatch):
     assert decide.main(args) == 0
     assert f"edited {row.id}" in capsys.readouterr().out
     assert _listed(db, ops, row.id).body == "In version 3"
+
+
+# -- over MCP ----------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def mcp_client(db):
+    return TestClient(create_app(db), follow_redirects=False)
+
+
+def test_the_mcp_tool_edits_and_fences_both_texts(mcp_client, on, token, db):
+    page = store.publish(db, "mcp-seat", "Plan", PAGE)
+    row = _agents(db, page, "In version 2", author="mcp-seat")
+    error, got = call_tool(
+        mcp_client, token, "comment", action="edit", comment_id=row.id, body="In v3"
+    )
+    assert not error, got
+    assert unfence(got["comment"]["body"]) == "In v3"
+    (earlier,) = got["comment"]["edits"]
+    assert unfence(earlier["body"]) == "In version 2" and earlier["at"][:2] == "20"
+    error, said = call_tool(
+        mcp_client, token, "comment", action="edit", comment_id=row.id
+    )
+    assert error and "body" in said
+
+
+def test_an_app_reads_the_owners_new_words_in_whats_new(mcp_client, on, token, db):
+    page = store.publish(db, "mcp-seat", "Plan", PAGE)
+    row = _his(db, page)
+    _edit(db, row)
+    _, got = call_tool(mcp_client, token, "whats_new", since=0)
+    last = got["events"][-1]
+    assert (last["kind"], last["ref_id"], last["note"]) == (
+        "comment_edited",
+        row.id,
+        NEW,
+    )
