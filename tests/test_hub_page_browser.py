@@ -354,6 +354,10 @@ def test_a_mark_belongs_to_one_question(tab, hub, paper, db):
     card.get_by_text("(b) Delete it").click()
     pg.route("**/live?*", lambda route: route.abort())
     pg.route("**/comments-live?*", lambda route: route.abort())
+    pg.evaluate(  # and the question it has out already is dropped, as in a hidden tab
+        "() => {Object.defineProperty(document, 'hidden', {value: true});"
+        " document.dispatchEvent(new Event('visibilitychange'))}"
+    )
     hub("asked", page=at(paper, PLACE), title="Close the port?", options=other)
     card.get_by_role("button", name="Send").click()
     card.get_by_text("Close the port?").wait_for()
