@@ -1903,8 +1903,11 @@ document.querySelectorAll(".mlink input").forEach(function(i){
 # stand on a page and in the inbox. Everything works without it; it adds: the unsent choice
 # is kept in this browser and said to be unsent, a letter marks its option, Ctrl/Cmd+Enter
 # sends, Enter on an option marks it instead of sending, and Send is grey until one is marked.
-# A draft goes when the answer on the server is no longer the one it was made against (sent
-# from here, given in Slack, relayed by an agent), and after 30 days.
+# WORDS KEPT HERE GO FOR ONE REASON ONLY: the page shows that the server holds exactly these,
+# sent from here (`data-has`, `_stored`). Not because a save looked fine, a question was
+# answered or gone, or another draft exists: then they are moved or shown. Otherwise only the
+# person takes them away (empties the box, presses Remove, signs out), or 30 days do. A mark
+# without words is dropped when the answer is no longer the one it was made against.
 _ASKS_JS = """(function(){
 "use strict";
 var P="ream-answer:",DAY=864e5;
@@ -1955,28 +1958,27 @@ document.addEventListener("pointerdown",function(e){
 document.addEventListener("click",function(e){
   if(!pressed||e.target!==pressed)return;pressed=null;e.target.checked=false;
   e.target.dispatchEvent(new Event("change",{bubbles:true}))});
-// What was sent is dropped only once the server shows it. A save that failed looks the same
-// here (the letter may well be the one that stood there), so the words are compared.
-function arrived(d,f,was){return !!d.sent&&(d.l||"")===was&&
-  String(d.n||"").trim()===(f.getAttribute("data-note")||"").trim()}
+function words(d){return d?String(d.n||"").trim():""}
+function put(k,d){try{localStorage.setItem(k,JSON.stringify(d));return true}catch(e){return false}}
+// What the server holds, as [draft, letter, words]; no letter named: whichever it was.
+function arrived(){document.querySelectorAll("[data-has]").forEach(function(e){
+  JSON.parse(e.getAttribute("data-has")).forEach(function(h){var d=get(P+h[0]);
+    if(d&&d.sent&&(h[1]===null||(d.l||"")===h[1])&&words(d)===h[2].trim())drop(P+h[0])})})}
 // The box for a remark under an answer: its words are kept like an unsent choice.
 function hold(f){
   if(f.reamHeld)return;f.reamHeld=true;
   var key=P+f.getAttribute("data-draft"),t=f.querySelector("textarea"),d=get(key),sent=false;
   // An answer begun here when the question was answered elsewhere: its mark is gone, its words
   // wait as a remark.
-  var from=key.replace(":remark:",":"),b=from!==key&&get(from),card=f.closest(".ask");
-  if(b){
-    var n=String(b.n||"").trim(),on=card&&card.querySelector('input[type="radio"]:checked');
-    function flat(x){return x.replace(/\\s+/g,"")}
-    drop(from);
-    if(n&&!d&&!(b.sent&&on&&on.value===b.l&&flat(card.textContent).indexOf(flat(n))>=0)){
-      d={n:b.n,t:Date.now()};try{localStorage.setItem(key,JSON.stringify(d))}catch(e){}
-      var p=document.createElement("p");p.className="unsent on";p.setAttribute("role","status");
-      p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}}
+  var from=key.replace(":remark:",":"),b=from!==key&&get(from);
+  if(b&&!words(b))drop(from);
+  else if(b&&!d){
+    d={n:b.n,p:at,t:Date.now()};if(put(key,d))drop(from);
+    var p=document.createElement("p");p.className="unsent on";p.setAttribute("role","status");
+    p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}
   function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
-    try{localStorage.setItem(key,JSON.stringify({n:t.value,p:at,sent:sent?1:0,t:Date.now()}))}catch(e){}}
-  if(d&&!arrived(d,f,"")){if(!t.value)t.value=String(d.n||"")}else if(d)drop(key);
+    put(key,{n:t.value,p:at,sent:sent?1:0,t:Date.now()})}
+  if(d&&!t.value)t.value=String(d.n||"");
   f.addEventListener("input",keep);
   f.addEventListener("submit",function(e){if(sent){e.preventDefault();return}sent=true;keep()});
   window.addEventListener("pageshow",function(e){if(e.persisted&&sent)location.reload()});
@@ -2003,23 +2005,23 @@ function wire(f){
   function changed(){
     if(sent)return;  // leaving the box after Ctrl+Enter: a change event, once it is on its way
     if(!show()){drop(key);return}
-    try{localStorage.setItem(key,JSON.stringify({l:marked(),o:label(on()),q:asked(),p:at||d&&d.p,n:note.value,was:was,t:Date.now()}))}catch(e){}
+    put(key,{l:marked(),o:label(on()),q:asked(),p:at||d&&d.p,n:note.value,was:was,t:Date.now()});
   }
   function mark(r){r.checked=true;r.focus();changed()}
   // What the form asks, where the server gives it a name: another question has another.
   function asked(){var h=f.querySelector('input[name="asked"]');return h?h.value:""}
   var d=get(key),from=f.getAttribute("data-before"),e=!d&&from&&get(P+from);
   // This question took the place of one he had begun to answer: the words come along.
-  if(e){drop(P+from);if(!e.sent&&String(e.n||"").trim()){
-    e.q="-";e.was=was;d=e;try{localStorage.setItem(key,JSON.stringify(e))}catch(x){}}}
+  if(e&&!words(e))drop(P+from);
+  else if(e){e.q="-";e.was=was;e.sent=0;d=e;if(put(key,e))drop(P+from)}
   // A mark comes back only to the option it was put on, the words always.
-  var moved=false,words=d?String(d.n||""):"";
-  if(d&&!arrived(d,f,was)){
+  var moved=false;
+  if(d){
     var m=radios.filter(function(r){return !!d.l&&r.value===d.l&&label(r)===d.o&&asked()===(d.q||"")})[0];
     moved=d.was!==was||!!d.l&&!m;
     if(m&&!moved)m.checked=true;
-    if(moved&&!words.trim())drop(key);else note.value=words;
-  }else if(d)drop(key);
+    if(moved&&!words(d))drop(key);else note.value=String(d.n||"");
+  }
   if(show()&&moved)say.textContent="This question was answered or has changed. Your mark is gone, your words are still here.";
   f.addEventListener("change",changed);
   f.addEventListener("input",changed);
@@ -2027,7 +2029,7 @@ function wire(f){
   f.addEventListener("submit",function(e){
     if(sent){e.preventDefault();return}
     sent=true;
-    var x=get(key);if(x){x.sent=1;try{localStorage.setItem(key,JSON.stringify(x))}catch(q){}}
+    var x=get(key);if(x){x.sent=1;put(key,x)}
   });
   // Back to a page the browser kept whole: it still shows the choice as unsent. Ask again.
   window.addEventListener("pageshow",function(e){if(e.persisted&&sent)location.reload()});
@@ -2040,24 +2042,24 @@ function wire(f){
     if(r){e.preventDefault();mark(r)}
   });
 }
-function wireAll(){document.querySelectorAll("form.choose").forEach(wire);
+function wireAll(){arrived();document.querySelectorAll("form.choose").forEach(wire);
   document.querySelectorAll(".nreply[data-draft]").forEach(hold);boxes();left()}
 // Words begun for a question that no longer stands on this page: withdrawn, or gone with a new
-// version. They are shown, once, with a way to be rid of them.
-var at=(location.pathname.match(/^[/]a[/][a-z0-9]+/)||[""])[0];
+// version. They are shown until he removes them.
+var at=(location.pathname.match(/^[/]a[/][a-z0-9]+/)||[""])[0],told=Object.create(null);
 function left(){if(!at)return;var here=Object.create(null);
   document.querySelectorAll("form[data-draft]").forEach(function(f){here[P+f.getAttribute("data-draft")]=1});
   try{Object.keys(localStorage).forEach(function(k){
-    if(k.indexOf(P)!==0||here[k])return;var d=get(k),n=d?String(d.n||"").trim():"";
+    if(k.indexOf(P)!==0||here[k]||told[k])return;var d=get(k),n=words(d);
     if(!n||d.p!==at)return;
     var s=document.getElementById("artifact-sheet"),c=document.createElement("div"),
       a=document.createElement("p"),q=document.createElement("p"),b=document.createElement("button");
-    if(!s)return;drop(k);
+    if(!s)return;told[k]=1;
     c.className="ask off";c.setAttribute("role","status");a.className="qsent";q.className="ctext";
     a.textContent="A question you had begun to answer is no longer on this page. "+
       (d.sent?"The agent may not have got these words:":"These words were not sent:");
     q.textContent=n;b.type="button";b.className="ghost";b.textContent="Remove";
-    b.addEventListener("click",function(){c.remove()});
+    b.addEventListener("click",function(){drop(k);c.remove()});
     c.appendChild(a);c.appendChild(q);c.appendChild(b);s.parentNode.insertBefore(c,s)})}catch(e){}}
 wireAll();
 // A question asked, or changed, while the page is open (gallery.js has put its card in).
@@ -2067,7 +2069,6 @@ var m=/^#sent-([a-z0-9]{1,64})$/.exec(location.hash);
 if(m){
   var to=document.querySelector("#note-"+m[1]+" .nreply");
   try{history.replaceState(null,"",location.pathname+location.search+(to?"#note-"+m[1]:""))}catch(e){}
-  try{Object.keys(localStorage).forEach(function(k){if(k.indexOf(P)===0&&k.slice(-m[1].length)===m[1])drop(k)})}catch(e){}
   var t=document.createElement("div"),w=document.createElement("span");
   t.className="newer senttoast";t.setAttribute("role","status");w.textContent="Sent.";t.appendChild(w);
   if(to){
@@ -6442,7 +6443,6 @@ def _answer_form(
     chosen: str | None = None,
     hidden: str = "",
     remark_alone: bool = False,
-    noted: str = "",
     typed: dict | None = None,
     before: str = "",
 ) -> str:
@@ -6452,8 +6452,7 @@ def _answer_form(
     submit button, so a browser without scripts does the same. With nothing marked it
     refuses to send, unless `remark_alone`: then the remark goes to the agent and the
     question stays open. `draft` names the unsent choice `_ASKS_JS` keeps in this browser: the
-    person, the question and, for a review, its round. `noted` is the remark the server holds:
-    a draft that was sent is dropped only when it is that one, so a failed save loses nothing.
+    person, the question and, for a review, its round.
     `typed` is an answer that did not count ({"answer", "text"}): marked and written again,
     and not sent. `before` names the draft of the question this one took the place of.
     """
@@ -6473,7 +6472,7 @@ def _answer_form(
         f'<form class="choose" method="post" action="{escape(action)}"'
         f' autocomplete="off" data-draft="{escape(draft)}"'
         + (f' data-before="{escape(before)}"' if before else "")
-        + f' data-answer="{escape(chosen or "")}" data-note="{escape(noted)}"'
+        + f' data-answer="{escape(chosen or "")}"'
         f"{' data-alone' if remark_alone else ''}>{hidden}"
         f'<div class="opts" role="radiogroup" aria-label="{escape(question)}">'
         f"{rows}</div>"
@@ -6590,6 +6589,44 @@ def _hub_asked(copy) -> str:
     return f'<input type="hidden" name="asked" value="{hubpage.asked_as(copy)}">'
 
 
+def _has(stored: list) -> str:
+    """The attribute that tells `_ASKS_JS` what the server holds of this reader's words, as
+    [draft, letter, words]; the one thing that lets it drop words it kept."""
+    lines = [[k, letter, text.replace("\r\n", "\n")] for k, letter, text in stored]
+    return f' data-has="{escape(json.dumps(lines))}"' if lines else ""
+
+
+def _stored(rows: list, threads: dict | None, rounds: dict | None, person: str) -> list:
+    """For `_has`: the answers to these questions, and what was written last under each. A
+    review's letter may have been settled on the way in (marks ask for changes), so none is
+    named."""
+    out = []
+    for r in rows:
+        key, review = f"{person}:{r.id}", getattr(r, "kind", "question") == "review"
+        if review and (rounds or {}).get(r.id) is not None:
+            key += f":{int(rounds[r.id])}"
+        if r.answer is not None:
+            out.append((key, None if review else r.answer, r.answer_note or ""))
+        if last := _last_remark((threads or {}).get(r.id) or []):
+            out += [(key, "", last), (f"{person}:remark:{r.id}", "", last)]
+    return out
+
+
+def _hub_stored(c, person: str) -> list:
+    """`_stored` for a question from the hub. An answer the hub did not take is not held."""
+    key = f"{person}:pq:{c.qid}"
+    said = [(c.answer, c.answer_note), (c.pending_answer, c.pending_note)]
+    out = [(key, letter, note or "") for letter, note in said if letter]
+    out += [
+        (key, r.get("answer") or "", r["text"])
+        for r in c.remarks
+        if r.get("counted") is not False
+    ]
+    if last := _hub_last(c):
+        out.append((f"{person}:remark:pq:{c.qid}", "", last))
+    return out
+
+
 def _hub_before(copy, person: str) -> str:
     """The draft of the question this one replaced: its words come along, its mark does not."""
     return f"{person}:pq:{copy.replaces.rpartition(':')[2]}" if copy.replaces else ""
@@ -6611,7 +6648,8 @@ def _render_slack_question(copy, now: datetime, person: str = "") -> str:
     if back:
         ctx += f'<p class="qsent">{_NOT_COUNTED}</p>'
     return (
-        f'<li class="ask" id="i-{escape(copy.id)}">{_slack_head(copy)}'
+        f'<li class="ask" id="i-{escape(copy.id)}"{_has(_hub_stored(copy, person))}>'
+        f"{_slack_head(copy)}"
         f'<p class="q">{escape(copy.title)}</p>{ctx}'
         f'<p class="qmeta">{meta}</p>'
         f"{form}"
@@ -6738,10 +6776,13 @@ def _hub_cards(copies: list, page_id: str, now: datetime, person: str) -> list:
             continue
         cls, inner = _hub_inner(c, copies, page_id, now, person)
         place = f' data-place="{escape(c.place)}"' if c.source in anchored else ""
+        # With what it holds of the question it took the place of, whose words come along.
+        was = [b for b in copies if c.replaces and c.replaces in (b.source, b.qid)]
+        held = _has([x for b in (*was, c) for x in _hub_stored(b, person)])
         card = (
             f'<div class="{cls}" id="q-qd-{escape(c.qid)}"'
             f"{'' if _hub_waits(c) else ' data-done'}"
-            f' data-decision-id="{escape(c.source)}"{place}'
+            f' data-decision-id="{escape(c.source)}"{place}{held}'
             f' data-hub="{escape(hubpage.state_of(c))}">'
             f'<p class="q">{escape(c.title)}</p>{inner}</div>'
         )
@@ -6819,8 +6860,7 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         return "ask done", (
             f'<div class="opts sent">{rows}</div>{talk}{said}'
             f'<form class="nreply" method="post" action="/pq/{escape(c.qid)}/answer"'
-            f' data-draft="{escape(person)}:remark:pq:{escape(c.qid)}"'
-            f' data-note="{escape(_hub_last(c))}">'
+            f' data-draft="{escape(person)}:remark:pq:{escape(c.qid)}">'
             f'{to}<textarea name="note" rows="1" placeholder="Add a remark"'
             ' aria-label="Add a remark" required></textarea><button type="submit">Send</button></form>'
         )
@@ -6834,7 +6874,6 @@ def _hub_inner(c, copies: list, page_id: str, now: datetime, person: str) -> tup
         draft=f"{person}:pq:{c.qid}",
         recommended=c.recommended,
         remark_alone=True,
-        noted=_hub_last(c),
         hidden=to + _hub_asked(c),
         typed=back,
         before=_hub_before(c, person),
@@ -6927,11 +6966,11 @@ def _render_inbox(
                 chosen=d.answer,
                 hidden='<input type="hidden" name="next" value="inbox">',
                 remark_alone=True,
-                noted=_last_remark((threads or {}).get(d.id) or []),
             )
             talk = _open_talk((threads or {}).get(d.id) or [])
             out.append(
-                f'<li class="ask" id="i-{escape(d.id)}">'
+                f'<li class="ask" id="i-{escape(d.id)}"'
+                f"{_has(_stored([d], threads, None, person))}>"
                 f'<p class="ihead"><span>Question</span>'
                 f'<a href="{page}">{title}</a>'
                 f"<span>from {escape(item.office)}</span></p>"
@@ -7078,8 +7117,7 @@ def _render_decisions(
         root = first.thread_root or first.id
         form = (
             f'<form class="nreply" method="post" action="/c/{escape(row.artifact_id)}"'
-            f' data-draft="{escape(person or "")}:remark:{escape(row.id)}"'
-            f' data-note="{escape(_last_remark(thread))}">'
+            f' data-draft="{escape(person or "")}:remark:{escape(row.id)}">'
             f'<input type="hidden" name="thread_root" value="{escape(root)}">'
             f'<textarea name="body" rows="1" placeholder="Reply" aria-label="Reply under {under}">'
             "</textarea>"
@@ -7316,9 +7354,6 @@ def _render_decisions(
             + (f":{int(round_n)}" if round_n is not None else ""),
             recommended=row.recommended,
             chosen=row.answer,
-            noted=row.answer_note
-            if row.answer is not None
-            else _last_remark((note_threads or {}).get(row.id) or []),
             hidden=round_field,
             before=f"{person or ''}:{row.replaces}" if row.replaces else "",
         )
@@ -10001,6 +10036,9 @@ def gallery_router(db: Database) -> APIRouter:
             if row[3] is None and row[7] is None
             else None
         )
+        rounds = decisions.current_round_numbers(
+            db, [r.id for r in every_row if getattr(r, "kind", "") == "review"]
+        )
         asks_above, settled_below = _render_decisions(
             shown_rows,
             hub=_hub_cards(hub_copies, artifact_id, datetime.now(UTC), person.id)
@@ -10034,14 +10072,7 @@ def gallery_router(db: Database) -> APIRouter:
                 else 0
             ),
             shown_version=row[5],
-            rounds=decisions.current_round_numbers(
-                db,
-                [
-                    r.id
-                    for r in decision_rows
-                    if getattr(r, "kind", "") == "review" and r.answer is None
-                ],
-            ),
+            rounds=rounds,
         )
         # A fresh pass per view, good once and for minutes (homelab-ij8.101), minted only
         # on a page Jeremy's Authelia session can load. It travels in the iframe's src, and
@@ -10144,6 +10175,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # with what the server says is current and offers the new one
                 # rather than swapping it (homelab-ij8.74, his own ruling).
                 f' data-version="{int(row[5])}" data-csig="{csig}"'
+                f"{_has(_stored(every_row, note_threads, rounds, person.id))}"
                 f'{qsig}><iframe id="artifact-frame"'
                 f"{runtime_marker}"
                 f' src="{src}" sandbox="{sandbox}" title="{escape(row[0])}"></iframe></div>'

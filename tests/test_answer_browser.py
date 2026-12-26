@@ -174,7 +174,7 @@ def test_a_kept_mark_does_not_move_to_another_option(browser, served, db):
         ctx.close()
 
 
-def test_words_for_a_withdrawn_question_are_shown_once(browser, served, db):
+def test_words_for_a_withdrawn_question_stay_until_he_removes_them(browser, served, db):
     origin, ident = served
     row = _ask(db, ident)
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
@@ -187,8 +187,13 @@ def test_words_for_a_withdrawn_question_are_shown_once(browser, served, db):
         left.wait_for()
         assert "half a thou" in left.inner_text()
         pg.reload()
-        pg.wait_for_timeout(300)
+        left.wait_for()
+        assert "half a thou" in left.inner_text()
+        left.get_by_role("button", name="Remove").click()
         assert left.count() == 0 and _answer(db, row) == (None, "")
+        pg.reload()
+        pg.wait_for_timeout(300)
+        assert left.count() == 0
         assert not errors, errors
     finally:
         ctx.close()
@@ -291,6 +296,8 @@ def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served
             more.press("Control+Enter")
         thread = comments.note_threads(db, ident)[row.id]
         assert thread[-1].body == "one more thing\nand another"
+        # Both are on the server, line ends and all, so nothing of them is kept here.
+        assert pg.evaluate("Object.keys(localStorage).length") == 0
         assert not errors, errors
     finally:
         ctx.close()
@@ -845,3 +852,65 @@ def test_signing_out_forgets_a_reply(signed_in, served, db, sending):
     assert row.locator(".cpics-say").text_content() == ""
     assert "Not sent yet" not in row.locator(".clast").text_content()
     assert not pg.errors, pg.errors
+
+
+def test_a_reply_begun_stays_when_the_answer_above_it_is_sent(browser, served, db):
+    """An agent wrote (a) down for him and there is talk under it. He begins a reply, then
+    puts the answer right: sending that takes nothing else away."""
+    origin, ident = served
+    row = _ask(db, ident)
+    decisions.record_elsewhere(
+        db, row.id, letter="a", note="", source="terminal", recorded_by="seat"
+    )
+    comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="agent",
+        author="seat",
+        body="noted",
+        anchor={"kind": "decision", "decision_id": row.id},
+    )
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    reply = pg.locator(f"#note-{row.id} .nreply textarea")
+    try:
+        _open_settled(pg)
+        reply.fill("a reply not sent yet")
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        assert _answer(db, row) == ("b", "")
+        for _ in range(2):
+            assert reply.input_value() == "a reply not sent yet"
+            pg.reload()
+        # The answer did arrive, and only the reply is still kept here.
+        assert pg.evaluate("Object.keys(localStorage)") == [
+            f"ream-answer:jeremy:remark:{row.id}"
+        ]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_remark_is_not_taken_for_sent_because_the_card_has_its_word(
+    browser, served, db
+):
+    """The save fails, and an app notes the same letter for him: his short remark is part of a
+    word on the card, and still nobody has got it."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        note = form.locator("[name=note]")
+        note.fill("a")
+        _send_refused(ctx, pg, note)
+        decisions.answer(db, row.id, letter="b", by="jeremy")
+        pg.goto(f"{origin}/a/{ident}")
+        _open_settled(pg)
+        box = pg.locator(f"#set-{row.id} .nreply textarea")
+        assert box.input_value() == "a"
+        assert not errors, errors
+    finally:
+        ctx.close()

@@ -491,7 +491,8 @@ def test_an_answer_that_did_not_count_is_back_in_the_form(world, paper):
     def card(**kw):
         c = copy("qd:x1", page_id=paper.id, place="key", asking_office="warpgate", **kw)
         ((_, text),) = gallery._hub_cards([c], paper.id, datetime.now(UTC), "jeremy")
-        return c, text
+        # What is seen: without the list of what the server holds, for the page's script.
+        return c, re.sub(r' data-has="[^"]*"', "", text)
 
     said = [
         {"text": "first <b>", "at": "2026-12-25T09:00:00+00:00", "answer": None},
