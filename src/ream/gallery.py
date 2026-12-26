@@ -532,6 +532,8 @@ body.ctouch .cclose{width:2.75rem;height:2.75rem}
   border-top:1px solid var(--line)}
 .cfoot .cnew{margin:0}
 .cunplaced{padding:0 .95rem}
+.cunsent{margin:0 .95rem var(--space-6);padding:.7rem .8rem;border:1px solid var(--line);border-left:3px solid var(--now);border-radius:8px;font-size:var(--text-md);line-height:1.45}
+.cunsent p{margin:0 0 .6rem}
 .cdrafts{padding:0 .95rem}
 .cclose{display:inline-flex;align-items:center;justify-content:center;
   width:1.75rem;height:1.75rem;border:0;border-radius:.45rem;background:transparent;
@@ -5502,11 +5504,16 @@ def _version_block(row) -> str:
 
 
 def _bubble(
-    row, tokens: dict[str, str] | None = None, options: list | None = None
+    row,
+    tokens: dict[str, str] | None = None,
+    options: list | None = None,
+    reader: str | None = None,
+    left: bool = False,
 ) -> str:
     """One message in a thread: who, via which session, when, and what. With `tokens` (one
     per picture id, minted together by the caller), the pictures it carries. `options` are
-    those of the question it answers, if it chose one."""
+    those of the question it answers, if it chose one. `reader` (the owner when not named) is
+    who may delete it, if they wrote it; `left`: held, and no verdict of theirs will send it."""
     who = "Jeremy" if row.author_kind == "human" else escape(row.author) + " (agent)"
     # The office is the part of the caller's session label before the first
     # "/", and only what the caller said: a key several offices share cannot
@@ -5532,7 +5539,11 @@ def _bubble(
     # paragraph at all; what it IS is already the tag on its quote, in
     # `quoted()` below (final review, Item 4a).
     note = f"<p>{escape(_said_in(row, options))}</p>" if _said_in(row, options) else ""
-    held = '<span class="htag">held</span>' if getattr(row, "held", False) else ""
+    held = (
+        f'<span class="htag">{"not sent" if left else "held"}</span>'
+        if getattr(row, "held", False)
+        else ""
+    )
     if getattr(row, "deleted_at", None):
         # Its author took it back out; replies under it keep the thread whole. No words,
         # no pictures, no actions.
@@ -5540,11 +5551,11 @@ def _bubble(
             f'<li class="cmt gone {escape(row.author_kind)}">'
             "<p>Comment deleted</p></li>"
         )
-    # Delete is his own comments only (the route answers 404 to anything else).
+    # Delete is the reader's own comments only (the route answers 404 to anything else).
     # An answer is final, so it has none.
     own = (
         row.author_kind == "human"
-        and row.author == settings.owner_id()
+        and row.author == (reader or settings.owner_id())
         and not getattr(row, "answer", None)
     )
     delete = (
@@ -5596,6 +5607,28 @@ def _before_after(was: str, now: str) -> str:
     return " ".join(out) if same >= 0.6 * max(1, len(old)) else _whole(old, new)
 
 
+# Why comments wait for their writer to send them (`holds.why_unsent`), by reason.
+_UNSENT_WHY = {
+    "theirs": "The review on this page is somebody else\u2019s, so its verdict will not send"
+    " what you write.",
+    "ended": "The review ended before you sent them.",
+    "live": "The review now sends comments as they are written; these are from before.",
+}
+
+
+def _unsent_note(artifact_id: str, count: int, why: str) -> str:
+    """Above the list: how many of the reader's own comments are not sent, why, and the button
+    that sends them."""
+    one = count == 1
+    return (
+        '<div class="cunsent"><p><b>'
+        f"{count} comment{'' if one else 's'} of yours {'is' if one else 'are'} not sent."
+        f"</b> {_UNSENT_WHY[why]} Only you see {'it' if one else 'them'}.</p>"
+        f'<form method="post" action="/a/{escape(artifact_id)}/comments/send">'
+        f'<button type="submit">Send {"it" if one else "them"} now</button></form></div>'
+    )
+
+
 def _render_comments(
     rows: list,
     artifact_id: str,
@@ -5603,6 +5636,7 @@ def _render_comments(
     only_thread: str | None = None,
     db: Database | None = None,
     comments_default: str | None = None,
+    reader: str | None = None,
 ) -> str:
     """The conversation on a page: threads, replies, and a box to start one --
     and, with `everywhere`, every page's conversations in the same drawer.
@@ -5625,6 +5659,9 @@ def _render_comments(
 
     `only_thread` (a root id) returns just that one thread's <li>, rendered by
     the very same helper the drawer uses, for the in-place post.
+
+    `reader` is whom it is drawn for (the owner when not named): the comments they may
+    delete, and what they still have to send.
     """
     roots = [r for r in rows if r.thread_root is None]
     replies: dict[str, list] = {}
@@ -5647,8 +5684,25 @@ def _render_comments(
     def options_of(row) -> list | None:
         return asked.get(getattr(row, "answer_to", None))
 
+    # Why the reader's unsent comments on a page wait for them, "" when they do not.
+    why: dict[str, str] = {}
+    if db is not None and reader is not None:
+        waiting_on = {
+            r.artifact_id
+            for r in [*rows, *(r for page in everywhere or [] for r in page.rows)]
+            if getattr(r, "held", False) and not r.deleted_at
+        }
+        if waiting_on:
+            with db.connect() as conn:
+                why = {
+                    page: holds.why_unsent(conn, page, reader) for page in waiting_on
+                }
+
+    def left(row) -> bool:
+        return bool(getattr(row, "held", False) and why.get(row.artifact_id))
+
     def bubble(row) -> str:
-        return _bubble(row, tokens, options_of(row))
+        return _bubble(row, tokens, options_of(row), reader, left(row))
 
     def question(root):
         """The question with options that waits in this thread, or None: the person's next
@@ -5776,8 +5830,9 @@ def _render_comments(
         return [r for r in said if not getattr(r, "deleted_at", None)] or said[:1]
 
     def waits(root) -> bool:
-        """An agent wrote last, so the thread waits for the person."""
-        return messages(root)[-1].author_kind != "human"
+        """An agent wrote last, or something in it is theirs to send: it waits for the person."""
+        said = messages(root)
+        return said[-1].author_kind != "human" or any(left(r) for r in said)
 
     def choices(asks) -> str:
         """The options, on top of the thread's own reply box: marking one sends nothing, Send
@@ -5809,6 +5864,8 @@ def _render_comments(
         state_line = (
             "Resolved"
             if resolved
+            else "Not sent yet"
+            if any(left(r) for r in messages(root))
             else "Needs your answer"
             if waiting
             else "The agent answered"
@@ -5938,6 +5995,9 @@ def _render_comments(
             '<p class="cunplaced" id="marks-unplaced" hidden></p>'
         )
     ]
+    if why.get(artifact_id):
+        mine_left = sum(1 for r in rows if left(r) and not r.deleted_at)
+        out.append(_unsent_note(artifact_id, mine_left, why[artifact_id]))
     # Whether this page offers a comment on what is selected or pointed at
     # (/comments.js; remembered in the browser).
     offer = (
@@ -7136,7 +7196,7 @@ def _render_decisions(
         )
         html = (
             f'<div class="nthread" id="note-{escape(row.id)}"><p class="nhead">{head}</p>'
-            f'<ul class="bubbles">{"".join(_bubble(m) for m in thread)}</ul>'
+            f'<ul class="bubbles">{"".join(_bubble(m, reader=person) for m in thread)}</ul>'
             f"{form}</div>"
         )
         return html, fresh
@@ -9741,7 +9801,12 @@ def gallery_router(db: Database) -> APIRouter:
         return {
             "sig": sig,
             "panel": _render_comments(
-                rows, artifact_id, everywhere, db=db, comments_default=comments_default
+                rows,
+                artifact_id,
+                everywhere,
+                db=db,
+                comments_default=comments_default,
+                reader=person.id,
             ),
             "open": sum(
                 1 for c in rows if c.thread_root is None and c.resolved_at is None
@@ -10137,12 +10202,18 @@ def gallery_router(db: Database) -> APIRouter:
             for c in comment_rows
             if not c.deleted_at
         }
+        # Threads with something in them the reader still has to send (as the list says).
+        to_send = {c.thread_root or c.id for c in comment_rows if c.held}
+        if to_send:
+            with db.connect() as conn:
+                if not holds.why_unsent(conn, artifact_id, person.id):
+                    to_send = set()
         for_him = sum(
             1
             for c in comment_rows
             if c.thread_root is None
             and c.resolved_at is None
-            and last_by.get(c.id) == "agent"
+            and (last_by.get(c.id) == "agent" or c.id in to_send)
         )
         # Only when he asks for it. `across_pages` reads the CURRENT BODY of
         # every page that has a quoting comment, to say whether each quote is
@@ -10204,7 +10275,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # about a page is read once you have read the page; putting it
                 # above would be the mistake Jeremy already named about the
                 # questions -- "it feels odd to have the questions at the top".
-                f"{_render_comments(comment_rows, artifact_id, everywhere, db=db, comments_default=row[8])}"
+                f"{_render_comments(comment_rows, artifact_id, everywhere, db=db, comments_default=row[8], reader=person.id)}"
                 f"{_rename_dialog(artifact_id, row[0])}"
                 f"{_link_dialog(artifact_id)}"
                 # The open marks /comments.js posts into the frame to be
@@ -11711,7 +11782,7 @@ def gallery_router(db: Database) -> APIRouter:
                 )
                 payload = {
                     "html": _render_comments(
-                        rows, artifact_id, only_thread=root, db=db
+                        rows, artifact_id, only_thread=root, db=db, reader=person.id
                     ),
                     "thread_root": root,
                     "marks": comments.marks_for_page(
@@ -11764,6 +11835,17 @@ def gallery_router(db: Database) -> APIRouter:
         except store.NotFound as exc:
             raise HTTPException(404, "no such comment") from exc
         return RedirectResponse(f"/a/{row.artifact_id}#comments", status_code=303)
+
+    @router.post("/a/{artifact_id}/comments/send")
+    def send_comments(
+        artifact_id: str,
+        person: people.Person = people.CURRENT,
+        _guard: None = Depends(_same_origin_write),
+    ):
+        """The reader sends their own comments still held on this page (`holds.send`)."""
+        access.require_page_read(db, person, artifact_id)
+        holds.send(db, artifact_id, person.id)
+        return RedirectResponse(f"/a/{artifact_id}#comments", status_code=303)
 
     @router.post("/c/{comment_id}/reopen")
     def reopen_comment(

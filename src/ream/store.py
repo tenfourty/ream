@@ -2606,7 +2606,7 @@ def _set_aside_open_questions(
     """
     now = datetime.now(UTC)
     rows = conn.execute(
-        "select id, question, session, kind, asked_by from decision"  # noqa: S608 -- clause from the db layer, no caller input
+        "select id, question, session, kind, asked_by, addressed_to from decision"  # noqa: S608 -- clause from the db layer, no caller input
         " where artifact_id = %s and answered_at is null and closed_at is null"
         " order by created_at, id" + conn.for_update(),
         (artifact_id,),
@@ -2617,13 +2617,20 @@ def _set_aside_open_questions(
         "select agent from artifact where id = %s", (artifact_id,)
     ).fetchone()[0]
     if any(row[3] == "review" for row in rows):
-        # A set-aside review gets no verdict while the page is away; his held
-        # marks go to the agent now rather than stay invisible. A reopened review
-        # starts with none held.
+        # A set-aside review gets no verdict while the page is away; what the person it is
+        # for still holds goes to the agent now rather than stay invisible. A reopened
+        # review starts with none of theirs held.
         from ream import holds
 
-        holds.release(conn, artifact_id, emit=True, emissions=emissions)
-    for decision_id, question, asked_by_session, kind, asker in rows:
+        for person in sorted(
+            {
+                holds.review_person(conn, artifact_id, r[5])
+                for r in rows
+                if r[3] == "review"
+            }
+        ):
+            holds.release(conn, artifact_id, person, emit=True, emissions=emissions)
+    for decision_id, question, asked_by_session, kind, asker, _ in rows:
         if kind == "question":
             emissions.append(
                 events.emit(

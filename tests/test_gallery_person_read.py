@@ -57,6 +57,7 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("GET", "/a/{artifact_id}/forms.json"): "read",
     ("POST", "/a/{artifact_id}/forms/{form}"): "read",
     ("POST", "/a/{artifact_id}/changes-strip"): "read",
+    ("POST", "/a/{artifact_id}/comments/send"): "read",
     ("GET", "/thumb/{artifact_id}.png"): "read",
     ("POST", "/c/{artifact_id}"): "read",
     ("POST", "/c/{artifact_id}/image"): "read",

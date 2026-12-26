@@ -2678,4 +2678,20 @@ cannot be answered or resolved by anybody else, with the answer of a comment tha
 A form that is not sent yet follows the rule unsent answers have: with sign-in on its draft carries the person's id in the
 browser, and signing out, or another person signing in, deletes it in every open tab.
 
-**Unchanged:** the review's verdict, or switching it to live, sends every held comment of the page, whoever wrote it.
+**Unchanged here, changed in the next entry:** the review's verdict, or switching it to live, sends every held comment of the
+page, whoever wrote it.
+
+## A verdict sends its own person's comments (26 Dec 2026)
+
+**Chosen:** a verdict, and switching a review to live, send the held comments of the person who does it and nobody else's.
+"Approved" becomes "Approved with notes" only through that person's own. Everyone else's stay with their writer, unsent. The
+comment list says how many there are and why, and has a button that sends them (`holds.send`); each can be deleted instead. The
+same note is there from the first comment for a person whose review it is not, because no verdict will send theirs.
+
+**When nobody ends the review by hand** (the agent closes it, the page is archived or binned), the comments of the person the
+review was for are sent, as before. With one reader nothing changes.
+
+**No agent's twin:** an agent never learns of an unsent comment, so it has none to send.
+
+**Not chosen:** sending everybody's with the verdict (words go out that their writer had not finished); not holding the
+comments of a person whose review it is not (they would go out one by one while the page says comments wait).

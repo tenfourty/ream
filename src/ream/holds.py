@@ -1,5 +1,10 @@
-"""Hold or live: whether Jeremy's marks on a page under review reach the agent
-as he makes them (`live`) or wait for his verdict (`held`).
+"""Hold or live: whether a person's marks on a page under review reach the agent
+as they make them (`live`) or wait for the verdict (`held`).
+
+Held marks are sent by the person who wrote them and nobody else: with their verdict, by
+their switch to live, or on their own (`send`, for a person whose review it is not, or whose
+marks were still held when somebody else ended it). When nobody ends the review by hand (the
+agent closes it, the page is archived), the marks of the person it was for are sent.
 
 The mode is a server-side preference (`human_pref`, one per person), never a cookie, so every
 device he uses agrees. Each review stores the mode it was opened under
@@ -10,7 +15,7 @@ inside the caller's own transaction.
 
 from datetime import UTC, datetime
 
-from ream import events, folders
+from ream import agents, events, folders
 from ream.db import in_list
 
 MODES = ("held", "live")
@@ -74,8 +79,50 @@ def held_count(conn_or_db, artifact_id: str, person: str) -> int:
     return conn_or_db.execute(sql, (artifact_id, person)).fetchone()[0]
 
 
-def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]:
-    """Make every held comment of the page visible to the agent; returns the ids.
+def review_person(conn, artifact_id: str, addressed_to: str | None) -> str:
+    """Whom a review on this page is for: the person it is addressed to, else the page's owner."""
+    if addressed_to is not None:
+        return addressed_to
+    row = conn.execute(
+        "select agent from artifact where id = %s", (artifact_id,)
+    ).fetchone()
+    return agents.page_owners(conn, row[0])[0]
+
+
+def why_unsent(conn, artifact_id: str, person: str) -> str:
+    """Why `person`'s held comments on this page will not go by themselves, or "" when they go
+    with the person's own verdict. `ended`: no review is open any more; `live`: the open review
+    sends as people write, and these are from before; `theirs`: the review is somebody else's,
+    whose verdict sends only that person's."""
+    mode = page_mode(conn, artifact_id)
+    if mode != "held":
+        return "ended" if mode is None else "live"
+    for (addressed_to,) in conn.execute(
+        "select addressed_to from decision where artifact_id = %s and kind = 'review'"
+        " and answer is null and closed_at is null and review_mode = 'held'",
+        (artifact_id,),
+    ).fetchall():
+        if review_person(conn, artifact_id, addressed_to) == person:
+            return ""
+    return "theirs"
+
+
+def send(db, artifact_id: str, person: str) -> int:
+    """`person` sends what they hold on this page, now; returns how many comments went. There is
+    no agent's twin: an agent never learns of an unsent comment, so it has none to send."""
+    emissions: list = []
+    with db.connect() as conn, conn.transaction():
+        sent = release(conn, artifact_id, person, emit=True, emissions=emissions)
+    for emission in emissions:
+        emission.fire()
+    return len(sent)
+
+
+def release(
+    conn, artifact_id: str, person: str, *, emit: bool, emissions: list
+) -> list[str]:
+    """Make `person`'s held comments on the page visible to the agent; returns the ids. Nobody
+    else's: those stay their writer's, unsent (`why_unsent`).
 
     With `emit`, one `comment_added` event per released ROOT comment, built as
     `comments.add` builds it. Without it (a verdict, whose message carries the marks)
@@ -89,9 +136,10 @@ def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]
 
     released = conn.execute(
         "update comment set held = false where artifact_id = %s and held"
+        " and author_kind = 'human' and author = %s"
         " returning id, thread_root, kind, quote, body, author, created_at, resolved_at,"
         " author_kind, withdrawn_at, deleted_at, answer_to, answer",
-        (artifact_id,),
+        (artifact_id, person),
     ).fetchall()
     if released:
         page_id, title, agent, page_session = conn.execute(
@@ -169,17 +217,17 @@ def release(conn, artifact_id: str, *, emit: bool, emissions: list) -> list[str]
     return [r[0] for r in released]
 
 
-def approved_letter(conn, artifact_id: str, letter: str) -> str:
-    """`a` (Approved) becomes `b` (Approved with notes) while an open held ROOT
-    mark of his exists on the page; every other letter passes through. Call it
+def approved_letter(conn, artifact_id: str, letter: str, person: str) -> str:
+    """`a` (Approved) becomes `b` (Approved with notes) while an open held ROOT mark of
+    `person`, whose verdict it is, exists on the page; every other letter passes through. Call it
     inside the verdict's transaction, after locking the decision row."""
     if letter != "a":
         return letter
     held = conn.execute(
         "select 1 from comment where artifact_id = %s and held"
-        " and author_kind = 'human' and thread_root is null and resolved_at is null"
-        " limit 1",
-        (artifact_id,),
+        " and author_kind = 'human' and author = %s"
+        " and thread_root is null and resolved_at is null limit 1",
+        (artifact_id, person),
     ).fetchone()
     return "b" if held is not None else letter
 
@@ -188,7 +236,7 @@ def set_review_mode(
     db, decision_id: str, mode: str, person: str | None = None
 ) -> tuple[str, int]:
     """`person`'s switch on an open review: remember `mode` for them, and on `live` release
-    what is held, with events. Returns (artifact_id, released_count). Takes the
+    what they hold, with events. Returns (artifact_id, released_count). Takes the
     decision row `for update`, the same lock a verdict takes, so a flip and a
     verdict serialise."""
     from ream import decisions, store
@@ -211,9 +259,15 @@ def set_review_mode(
             "update decision set review_mode = %s where id = %s", (mode, decision_id)
         )
         set_mode(conn, mode, person)
-        # Another open review on the page may still hold his marks.
+        # Another open review on the page may still hold them.
         released = (
-            release(conn, artifact_id, emit=True, emissions=emissions)
+            release(
+                conn,
+                artifact_id,
+                person or folders.his(),
+                emit=True,
+                emissions=emissions,
+            )
             if mode == "live" and page_mode(conn, artifact_id) != "held"
             else []
         )

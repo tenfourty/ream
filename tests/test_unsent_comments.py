@@ -170,7 +170,8 @@ def test_an_unsent_thread_is_no_thread_to_another_reader(app, db, page, who):
 
 
 def test_sent_comments_are_everybodys(app, db, page):
-    holds.set_review_mode(db, page.review.id, "live")
+    for who in READERS:
+        assert holds.send(db, page.id, who) == 2
     for who in READERS:
         html = _client(app, who).get(f"/a/{page.id}").text
         assert all(words in html for words in WORDS.values())

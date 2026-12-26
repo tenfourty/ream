@@ -1040,7 +1040,7 @@ def add(
                 # withdrawal of the root now waits for this reply, and one that
                 # got in first is seen here.
                 still = conn.execute(
-                    "select 1 from comment where id = %s"  # noqa: S608 -- clause from the db layer, no caller input
+                    "select held from comment where id = %s"  # noqa: S608 -- clause from the db layer, no caller input
                     " and withdrawn_at is null"
                     # A question and what ends it take turns: one at a time, answered once.
                     + (
@@ -1052,6 +1052,9 @@ def add(
                 ).fetchone()
                 if still is None:
                     raise NoSuchThread()
+                # What is said in a thread that is not sent yet is not sent yet either,
+                # whatever has become of the review.
+                held = held or bool(still[0])
                 waiting = open_question(conn, thread_root, held=author_kind == "human")
                 if options is not None and waiting is not None:
                     raise AskRefused(
@@ -1878,6 +1881,9 @@ def signature(db: Database, artifact_id: str, *, unsent_of: str | None = None) -
             f" from comment where artifact_id = %s and {_SENT_OR_OWN}",
             (artifact_id, unsent_of),
         ).fetchone()
+        # Why their unsent comments are still unsent is shown too, and can change without them.
+        why = holds.why_unsent(conn, artifact_id, unsent_of or "") if row[5] else ""
+    row = (*row, why)
     return hashlib.sha256(repr(tuple(str(v) for v in row)).encode()).hexdigest()[:16]
 
 
