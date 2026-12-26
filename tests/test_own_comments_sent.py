@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from test_holds import _until_waiting_on_a_lock
 
 from ream import comments, decisions, holds, people, review, store
 from ream.app import create_gallery_app
@@ -472,6 +473,58 @@ def test_two_who_send_at_once_leave_one_answer(db):
             t.join(30)
         said = _said(db, page)
         assert len(said) == 2 and sum(1 for _, letter, _ in said if letter) == 1, said
+
+
+@pytest.mark.postgres_only  # waits for a lock through pg_stat_activity
+@pytest.mark.parametrize("act", ("resolve", "reopen"))
+@pytest.mark.parametrize("stored", ("start first", "start last"))
+def test_a_question_taken_back_and_its_thread_settled_do_not_block_each_other(
+    db, asked, monkeypatch, stored, act
+):
+    """Settling or reopening updates the whole thread, its rows in the order they are stored in.
+    The delete stops between its two locks until the other statement waits for one."""
+    root = asked.root.id
+    if act == "reopen":
+        comments.resolve(db, root, by="jeremy")
+    with db.connect() as conn:
+        if stored == "start last":  # an updated row is stored anew, after the others
+            conn.execute("update comment set body = body where id = %s", (root,))
+        kind = type(conn)
+    real, locks, out = kind.for_update, [], {}
+    between, go = threading.Event(), threading.Event()
+
+    def for_update(conn, *args):
+        if threading.current_thread() is back:
+            locks.append(1)
+            if len(locks) == 2:
+                between.set()
+                assert go.wait(20)
+        return real(conn, *args)
+
+    def run(name, call):
+        try:
+            call()
+            out[name] = "done"
+        except Exception as exc:  # noqa: BLE001 -- the assertion below shows which
+            out[name] = type(exc).__name__
+
+    def take_back():
+        comments.delete(db, asked.question.id, author_kind="agent", author="seat")
+
+    def settle():
+        getattr(comments, act)(db, root, by="jeremy")
+
+    back = threading.Thread(target=run, args=("back", take_back))
+    other = threading.Thread(target=run, args=("other", settle))
+    monkeypatch.setattr(kind, "for_update", for_update)
+    back.start()
+    assert between.wait(10)
+    other.start()
+    _until_waiting_on_a_lock(db)
+    go.set()
+    back.join(20)
+    other.join(20)
+    assert out == {"back": "done", "other": "done"}
 
 
 def test_the_writer_reads_who_was_first(db, asked, monkeypatch):

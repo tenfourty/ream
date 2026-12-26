@@ -2100,6 +2100,17 @@ class PersonsThread(Exception):
     """An agent tried to resolve a thread a person started: only a person resolves it."""
 
 
+def _lock_thread(conn, root_id: str) -> None:
+    """Take a thread's start before any other row of it, as whoever settles or reopens a
+    thread, or takes a question or an answer back, does. An update of the whole thread takes
+    its rows in the order they are stored in, so two of these could otherwise block each
+    other."""
+    conn.execute(
+        "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+        (root_id,),
+    ).fetchone()
+
+
 def resolve(
     db: Database, comment_id: str, *, by: str, agent: str | None = None
 ) -> CommentRow:
@@ -2190,6 +2201,7 @@ def resolve(
                 ):
                     raise ReplyOwed()
             with conn.transaction():
+                _lock_thread(conn, root_id)
                 conn.execute(
                     "update comment set resolved_at = %s, resolved_by = %s,"
                     " resolved_version = (select current_version from artifact"
@@ -2297,6 +2309,7 @@ def reopen(
         ).fetchone()
         summary = _reopened_summary(root_quote, "" if gone is not None else root_body)
         with conn.transaction():
+            _lock_thread(conn, root_id)
             conn.execute(
                 "update comment set resolved_at = null, resolved_by = null,"
                 " resolved_version = null"
@@ -2404,13 +2417,10 @@ def _set_deleted(
             return _row_to_comment(row)
         with conn.transaction():
             # Whether it is sent is read under the locks that sending takes, in its order (the
-            # thread of an answer, then the comment): one sent a moment ago is told to the
-            # agent, and an answer sent a moment ago stays.
-            if row[19] is not None:
-                conn.execute(
-                    "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
-                    (row[3],),
-                ).fetchone()
+            # thread of a question or an answer, then the comment): one sent a moment ago is
+            # told to the agent, and an answer sent a moment ago stays.
+            if row[18] is not None or row[19] is not None:
+                _lock_thread(conn, row[3])
             held = bool(
                 conn.execute(
                     "select held from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
