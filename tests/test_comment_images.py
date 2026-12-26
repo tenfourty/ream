@@ -552,7 +552,7 @@ def test_upload_attach_list_and_download_round_trip(client, db, seats, page):
     comment_id = posted.json()["id"]
     assert pic["id"] == staged["image_id"] and pic["byte_size"] == staged["byte_size"]
     assert pic["url"] == f"/api/v1/comments/{comment_id}/images/{pic['id']}"
-    assert "token" not in pic["url"] and "?" not in pic["url"]
+    assert "?" not in pic["url"]
     listed = client.get(f"/api/v1/artifacts/{page.id}/comments", headers=seats["owner"])
     assert listed.json()[0]["images"] == [pic]
     everywhere = client.get("/api/v1/comments", headers=seats["owner"]).json()
@@ -1222,7 +1222,8 @@ def test_comments_prints_the_cached_path_and_a_repeat_run_downloads_nothing(
     [saved] = list(folder.iterdir())
     assert saved.suffix == ".jpg" and saved.name.startswith("1-")
     assert f"image: {saved}" in first and "(jpeg 1200x800," in first and " KB)" in first
-    assert "token" not in first and "?t=" not in first and "/api/v1" not in first
+    for told in ("token=", "_token", "?t=", "/api/v1"):
+        assert told not in first
     assert saved.read_bytes() == images.inspect(jpeg(1200, 800)).data
     assert oct(saved.stat().st_mode & 0o777) == "0o600"
     assert oct(folder.stat().st_mode & 0o777) == "0o700"

@@ -1904,36 +1904,58 @@ def signature(db: Database, artifact_id: str, *, unsent_of: str | None = None) -
     return hashlib.sha256(repr(tuple(str(v) for v in row)).encode()).hexdigest()[:16]
 
 
+class AgentComments(list):
+    """What `list_for_agent` answers: the rows, and the cursor for the older threads when there
+    are any ("" when these are the last)."""
+
+    older: str = ""
+
+
 def list_for_agent(
-    db: Database, agent: str, *, include_resolved: bool = False, limit: int = 500
-) -> list[CommentRow]:
+    db: Database,
+    agent: str,
+    *,
+    include_resolved: bool = False,
+    limit: int = 500,
+    older: str = "",
+) -> AgentComments:
     """Every comment across every artifact `agent` owns, newest first -- the
     polling surface an agent uses to find what Jeremy said, so newest matters
     more than oldest and a hard `limit` protects an agent with a very long history
     from pulling its entire back catalogue on every poll.
 
+    THE LIMIT COUNTS THREADS, by the last thing said in each, and each of them is whole: a
+    limit on comments left a reply without the comment it answers. `.older` of the answer is
+    the cursor for the next lot. ValueError for a cursor that is not one of ours.
+
     Threads under his decision notes (anchor kind "decision") are included on
     purpose: they are comments, and `artifacts-decide` labels them."""
-    # As in list_for_artifact: every interpolated piece is a fixed module constant.
-    sql = (
-        f"select {_COLUMNS} from comment"  # noqa: S608 -- clause from the db layer, no caller input
-        " join artifact on artifact.id = comment.artifact_id"
+    source = (
+        " from comment join artifact on artifact.id = comment.artifact_id"
         # A deleted page's threads leave the agent's list too (ij8.110): they
         # kept listing as NEEDS YOUR REPLY and waking its waiter.
-        f" where artifact.agent = %s and artifact.deleted_at is null"
+        " where artifact.agent = %s and artifact.deleted_at is null"
         f" and not comment.held and {_VISIBLE}"
     )
     if not include_resolved:
-        sql += f" and {_ROOT_RESOLVED_AT} is null"
-    sql += " order by comment.created_at desc, comment.id desc limit %s"
+        source += f" and {_ROOT_RESOLVED_AT} is null"
+    if older and not _older_than(older)[0]:
+        raise ValueError("not a cursor of this list")
     with db.connect() as conn:
-        rows = conn.execute(sql, (agent, limit)).fetchall()
+        shown, more = _newest_threads(conn, source, (agent,), limit, older)
+        rows = conn.execute(
+            f"select {_COLUMNS}{source} and {_THREAD} in {in_list(shown)}"
+            " order by comment.created_at desc, comment.id desc",
+            (agent, *shown),
+        ).fetchall()
     # THE SAME FIELD THE PER-PAGE ROUTE GIVES IT. This one returned "" for
     # every row until 21 Sep, so an agent polling its whole feed was told
     # nothing about quotes that had been edited away, while the same
     # comment read through /artifacts/<id>/comments said "changed". One of
     # those two answers was always wrong.
-    return _with_quote_state(db, [_row_to_comment(row) for row in rows])
+    out = AgentComments(_with_quote_state(db, [_row_to_comment(row) for row in rows]))
+    out.older = more
+    return out
 
 
 @dataclass(frozen=True)
@@ -1969,6 +1991,31 @@ def _older_than(cursor: str) -> tuple[str, tuple]:
         " where (t.last_at < %s or (t.last_at = %s and t.id < %s))",
         (moment, moment, ident),
     )
+
+
+_THREAD = "coalesce(comment.thread_root, comment.id)"
+
+
+def _newest_threads(
+    conn, source: str, params: tuple, limit: int, older: str
+) -> tuple[list[str], str]:
+    """The ids of the `limit` threads of `source` that were spoken in last, and the cursor for
+    the ones after them ("" when there are none). `source` is a from and where clause."""
+    after, after_params = _older_than(older) if older else ("", ())
+    # One more than is shown, to know whether there are older ones.
+    threads = conn.execute(
+        f"select t.id, t.last_at from (select {_THREAD} as id,"  # noqa: S608 -- clauses from the db layer, no caller input
+        f" max(comment.created_at) as last_at{source} group by {_THREAD}) as t{after}"
+        " order by t.last_at desc, t.id desc limit %s",
+        (*params, *after_params, limit + 1),
+    ).fetchall()
+    cursor = ""
+    if len(threads) > limit:
+        ident, last_at = threads[limit - 1]
+        cursor = (
+            f"{last_at if isinstance(last_at, str) else last_at.isoformat()}|{ident}"
+        )
+    return [row[0] for row in threads[:limit]], cursor
 
 
 def across_pages(
@@ -2022,21 +2069,12 @@ def across_pages(
         params += tuple(read_clause[1])
     if not include_resolved:
         source += f" and {_ROOT_RESOLVED_AT} is null"
-    thread = "coalesce(comment.thread_root, comment.id)"
-    after, after_params = _older_than(older) if older else ("", ())
 
     with db.connect() as conn:
-        # One more than is shown, to know whether there are older ones.
-        threads = conn.execute(
-            f"select t.id, t.last_at from (select {thread} as id,"  # noqa: S608 -- clauses from the db layer, no caller input
-            f" max(comment.created_at) as last_at{source} group by {thread}) as t{after}"
-            " order by t.last_at desc, t.id desc limit %s",
-            (*params, *after_params, limit + 1),
-        ).fetchall()
-        shown = [row[0] for row in threads[:limit]]
+        shown, more = _newest_threads(conn, source, params, limit, older)
         rows = conn.execute(
             f"select {_COLUMNS}, artifact.title, artifact.archived_at{source}"
-            f" and {thread} in {in_list(shown)}"
+            f" and {_THREAD} in {in_list(shown)}"
             " order by comment.created_at asc, comment.id asc",
             (*params, *shown),
         ).fetchall()
@@ -2074,12 +2112,8 @@ def across_pages(
         return (has_open, max(row.created_at for row in page.rows))
 
     out = PagesRead(sorted(grouped.values(), key=_rank, reverse=True))
-    out.newest = not after
-    if len(threads) > limit:
-        ident, last_at = threads[limit - 1]
-        out.older = (
-            f"{last_at if isinstance(last_at, str) else last_at.isoformat()}|{ident}"
-        )
+    out.newest = not (older and _older_than(older)[0])
+    out.older = more
     return out
 
 

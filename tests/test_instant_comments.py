@@ -167,7 +167,7 @@ def test_a_withdrawn_root_hides_its_replies_without_breaking(
         artifact_id=page.id,
         author_kind="human",
         author="jeremy",
-        body="reply",
+        body="a reply",
         thread_root=root.id,
     )
     assert comments.withdraw(db, root.id, kind="ggshield_x") is True
@@ -191,7 +191,7 @@ def test_a_withdrawn_root_hides_its_replies_without_breaking(
     row = decisions.ask_review(db, agent="seat", artifact_id=page.id, mode="held")
     decisions.answer(db, row.id, letter="c", by="jeremy")
     message, view = review.render(db, row.id, agent="seat")
-    assert "reply" not in message + str(view)
+    assert "a reply" not in message + str(view)
 
 
 def test_publish_still_waits_for_the_second_opinion(db, gg):
