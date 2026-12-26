@@ -2343,6 +2343,11 @@ class RestoreExpired(Exception):
     """The comment was deleted longer ago than `RESTORE_WINDOW`."""
 
 
+class NeverSent(Exception):
+    """Taking this deletion back would send the comment's words: it was deleted before it was
+    sent, and its thread went without them."""
+
+
 def _deleted_summary(verb: str, quote: str) -> str:
     about = " ".join((quote or "").split())[:120]
     return f'{verb} a comment on "{about}"' if about else f"{verb} a comment"
@@ -2387,7 +2392,13 @@ def _keep_answered(conn, row, deleting: bool) -> None:
 
 
 def _set_deleted(
-    db: Database, comment_id: str, *, author_kind: str, author: str, deleting: bool
+    db: Database,
+    comment_id: str,
+    *,
+    author_kind: str,
+    author: str,
+    deleting: bool,
+    send: bool = False,
 ) -> CommentRow:
     """Delete (or restore) a comment its author wrote. `author_kind` and `author` are both
     matched: the owner's comments are human and carry `settings.owner_id()`, an agent's are
@@ -2429,6 +2440,18 @@ def _set_deleted(
             )
             row = (*row[:13], held, *row[14:])
             _keep_answered(conn, row, deleting)
+            # A person's deletion of what the agent had is always told to it: with none told,
+            # the agent never had these words.
+            if (
+                not (deleting or held or send)
+                and author_kind == "human"
+                and not conn.execute(
+                    "select 1 from event where artifact_id = %s"
+                    " and kind = 'comment_deleted' and ref_id = %s limit 1",
+                    (row[1], comment_id),
+                ).fetchone()
+            ):
+                raise NeverSent()
             if deleting:
                 conn.execute(
                     "update comment set deleted_at = %s, deleted_by = %s"
@@ -2476,11 +2499,22 @@ def delete(
 
 
 def restore(
-    db: Database, comment_id: str, *, author_kind: str, author: str
+    db: Database,
+    comment_id: str,
+    *,
+    author_kind: str,
+    author: str,
+    send: bool = False,
 ) -> CommentRow:
-    """Take back a deletion within `RESTORE_WINDOW`. See `_set_deleted`."""
+    """Take back a deletion within `RESTORE_WINDOW`. See `_set_deleted`. Where that would send
+    words nobody but their writer has read, `NeverSent` is raised unless `send` says so."""
     return _set_deleted(
-        db, comment_id, author_kind=author_kind, author=author, deleting=False
+        db,
+        comment_id,
+        author_kind=author_kind,
+        author=author,
+        deleting=False,
+        send=send,
     )
 
 

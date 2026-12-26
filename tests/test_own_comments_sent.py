@@ -322,6 +322,49 @@ def test_a_reply_under_a_deleted_start_goes_and_can_be_answered(db):
     assert not _write(db, page, "ann", "Thanks.", thread_root=root.id).held
 
 
+def _undo(client, row, query=""):
+    return client.post(
+        f"/c/{row.id}/restore{query}",
+        headers={"Accept": "application/json", "Sec-Fetch-Site": "same-origin"},
+        follow_redirects=False,
+    )
+
+
+@pytest.mark.parametrize("end", ("send", "close", "verdict"))
+def test_taking_a_deletion_back_sends_no_words_unasked(db, monkeypatch, end):
+    """The start of the thread was deleted unsent, and the thread went without its words. Taking
+    the deletion back would send them, so the person is asked first."""
+    page = _page(db, writers=("jeremy",))
+    root = page.roots["jeremy"]
+    _write(db, page, "jeremy", "REPLYWORDS", thread_root=root.id)
+    client = _client(db, "jeremy", monkeypatch)
+    _delete(db, "jeremy", root)
+    {
+        "send": lambda: _by_send(db, page, "jeremy"),
+        "close": lambda: _close(db, page),
+        "verdict": lambda: _by_page(db, page, "jeremy", "c"),
+    }[end]()
+    asked = _undo(client, root)
+    assert (asked.status_code, asked.json()) == (409, {"code": "never_sent"})
+    heard = _agent_hears(db, page)
+    assert "REPLYWORDS" in heard and WORDS["jeremy"] not in heard
+    assert _undo(client, root, "?send=1").json() == {"id": root.id, "deleted": False}
+    assert WORDS["jeremy"] in _agent_hears(db, page)
+    # The agent has the words now: from here on a deletion is taken back as any other.
+    _delete(db, "jeremy", root)
+    assert _undo(client, root).status_code == 200
+
+
+def test_a_deletion_of_words_still_unsent_is_taken_back_without_a_question(
+    db, monkeypatch
+):
+    page = _page(db, writers=("jeremy",))
+    root = page.roots["jeremy"]
+    _delete(db, "jeremy", root)
+    assert _undo(_client(db, "jeremy", monkeypatch), root).status_code == 200
+    assert _held(db, page) == {"jeremy"}
+
+
 @pytest.mark.parametrize("answers", (True, False))
 def test_a_delete_that_read_before_the_send_knows_it_was_sent(
     db, asked, monkeypatch, answers

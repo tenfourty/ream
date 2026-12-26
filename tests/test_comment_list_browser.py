@@ -321,3 +321,37 @@ def test_comments_left_unsent_say_so_and_are_sent_from_the_list(
         assert not errors, errors
     finally:
         ctx.close()
+
+
+def test_undo_asks_before_it_sends_words_that_were_never_sent(browser, served, db):
+    """The start of a thread is deleted unsent and the review ends: the thread goes without its
+    words. Undo says that it would send them, and only the second press does."""
+    origin, ident = served
+    review = decisions.ask_review(db, agent="seat", artifact_id=ident, mode="held")
+    root = _mark(db, ident, 3, "Shorter, please")
+    comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="human",
+        author="jeremy",
+        body="And a date",
+        thread_root=root.id,
+    )
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        row = pg.locator(f"#comments li.thread[data-mark-id='{root.id}']")
+        row.locator(".crow").click()
+        row.locator("form.cdel button").first.click()
+        toast = pg.locator(".ctoast")
+        expect(toast).to_contain_text("Deleted")
+        decisions.close(db, "seat", review.id)
+        toast.get_by_role("button", name="Undo").click()
+        expect(toast).to_contain_text("These words were never sent.")
+        assert "Shorter" not in repr(comments.list_for_artifact(db, ident))
+        toast.get_by_role("button", name="Undo and send").click()
+        expect(toast).to_have_count(0)
+        assert "Shorter" in repr(comments.list_for_artifact(db, ident))
+        assert not errors, errors
+    finally:
+        ctx.close()
