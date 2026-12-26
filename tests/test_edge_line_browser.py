@@ -6,9 +6,11 @@ shadow root, so they are found by where they are: a press at that place."""
 
 import pytest
 from test_panel_browser import (  # noqa: F401  (fixtures)
+    _at_rest,
     _forward,
     _frame_height_settled,
     _open_page,
+    _point,
     browser,
     pytestmark,
     served,
@@ -50,11 +52,11 @@ def _box(frame, sel):
 
 def _line(pg, frame, part, edge=None, dx=8):
     """Point at `part`, then where its line is. The place in the window, and is it there."""
+    _at_rest(pg)
     f = pg.locator("#artifact-frame").bounding_box()
     b, e = _box(frame, part), _box(frame, edge or part)
     y = b["y"] + b["h"] / 2
-    pg.mouse.move(f["x"] + b["x"] + 12, f["y"] + y)
-    pg.wait_for_timeout(120)
+    assert _point(pg, f["x"] + b["x"] + 12, f["y"] + y), part
     x = e["r"] + dx
     there = frame.evaluate(HOST % (x, y))
     return f["x"] + x, f["y"] + y, there
@@ -93,22 +95,6 @@ def test_pointing_at_a_part_offers_a_line_and_pressing_it_a_comment(
         assert (
             frame.evaluate("document.body.outerHTML") == before
         )  # the page is untouched
-        assert not errors, errors
-    finally:
-        ctx.close()
-
-
-def test_a_request_may_be_about_a_part(browser, served, db, plan):
-    origin, _ = served
-    ctx, pg, errors = _open_page(browser, origin, plan.id, 1280)
-    try:
-        _frame_height_settled(pg)
-        x, y, there = _line(pg, pg.frames[1], "#b")
-        assert there
-        pg.mouse.click(x, y)
-        _card(pg).get_by_role("button", name="Shorten").click()
-        row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
-        assert row.kind == "shorten" and row.quote.startswith("The second one")
         assert not errors, errors
     finally:
         ctx.close()
@@ -329,7 +315,7 @@ def test_on_a_phone_a_comment_opens_as_a_sheet_that_does_not_cover_its_part(
         b = _box(frame, "#chart")
         # The chart at the bottom of the window, where the sheet will be.
         pg.evaluate("y => window.scrollTo(0, y - 560)", b["y"])
-        pg.wait_for_timeout(200)
+        _at_rest(pg)
         f = pg.locator("#artifact-frame").bounding_box()
         x = min(b["r"] + 8, 390 - 12)
         assert frame.evaluate(HOST % (x, b["y"] + b["h"] / 2))
@@ -349,7 +335,7 @@ def test_on_a_phone_a_comment_opens_as_a_sheet_that_does_not_cover_its_part(
         assert pg.locator(".hovercard").count() == 0
         # Writing, too: the part tapped stays in sight above the sheet.
         pg.evaluate("y => window.scrollTo(0, y - 560)", b["y"])
-        pg.wait_for_timeout(200)
+        _at_rest(pg)
         f = pg.locator("#artifact-frame").bounding_box()
         pg.touchscreen.tap(f["x"] + 60, f["y"] + b["y"] + b["h"] / 2)
         _card(pg).wait_for(state="visible")

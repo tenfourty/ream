@@ -936,13 +936,20 @@ def add(
                         "this comment is resolved: nobody would answer here"
                     )
         elif effective_anchor.get("kind") == "decision":
-            # A NEW thread under his answer's note: the decision must be on
-            # this very page and answered (a closed one is fine). Not-yours
-            # was settled above, so this reads the same as an unknown id.
+            # A NEW thread under a question: it must be on this very page and
+            # answered (a closed one is fine). A PERSON may also write under an
+            # open one, to ask back before answering; an agent has the question
+            # itself for what it wants to say there. Not-yours was settled above,
+            # so this reads the same as an unknown id.
             found = conn.execute(
                 "select 1 from decision where id = %s and artifact_id = %s"
-                " and answer is not null",
-                (effective_anchor["decision_id"], artifact_id),
+                " and (answer is not null"
+                "  or (%s and kind = 'question' and closed_at is null))",
+                (
+                    effective_anchor["decision_id"],
+                    artifact_id,
+                    author_kind == "human",
+                ),
             ).fetchone()
             if found is None:
                 raise NoSuchDecision()
@@ -1390,18 +1397,21 @@ def _fill_changed(
             )
 
 
-def note_threads(db: Database, artifact_id: str) -> dict[str, list[CommentRow]]:
-    """The threads under his answer notes, by decision id: every root anchored
-    to the decision (two racing first replies make two roots; they read as one
+def note_threads(db: Database, *artifact_ids: str) -> dict[str, list[CommentRow]]:
+    """The threads under the questions of these pages, by decision id: every root
+    anchored to the decision (two racing first replies make two roots; they read as one
     thread) with all replies, oldest first. Ownership is the caller's job."""
+    if not artifact_ids:
+        return {}
     with db.connect() as conn:
         rows = conn.execute(
-            f"select {_COLUMNS} from comment where comment.artifact_id = %s"  # noqa: S608 -- clause from the db layer, no caller input
+            f"select {_COLUMNS} from comment"  # noqa: S608 -- clause from the db layer, no caller input
+            f" where comment.artifact_id in {in_list(artifact_ids)}"
             f" and {_VISIBLE} and not comment.held"
             " and (select root.anchor->>'kind' from comment as root"
             " where root.id = coalesce(comment.thread_root, comment.id)) = 'decision'"
             " order by comment.created_at asc, comment.id asc",
-            (artifact_id,),
+            artifact_ids,
         ).fetchall()
     out: dict[str, list[CommentRow]] = {}
     root_decision = {
@@ -1918,7 +1928,7 @@ def _older_than(cursor: str) -> tuple[str, tuple]:
         moment = datetime.fromisoformat(at)
     except ValueError:
         return "", ()
-    if not ident or moment.tzinfo is None:
+    if not ident.isalnum() or moment.tzinfo is None:
         return "", ()
     return (
         " where (t.last_at < %s or (t.last_at = %s and t.id < %s))",

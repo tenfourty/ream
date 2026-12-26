@@ -315,10 +315,15 @@ def answered_body(
     answer_source: str,
     recorded_by: str | None = None,
     said_at: datetime | None = None,
+    person_id: str | None = None,
 ) -> dict:
     """He answered on the page (`answer_source` 'page', verified by artifacts),
     or a seat recorded words he gave elsewhere (verified_by 'agent': artifacts
-    saw only the seat's word, named in `recorded_by`)."""
+    saw only the seat's word, named in `recorded_by`).
+
+    `answered_by.id` is `person_id`, and only for a press on the page: who was signed in to
+    Ream for that press (`people.verified_id`). It is left out, never guessed from the owner
+    or the name, when nobody was: the partner may act on the id and must not act on a name."""
     current = settings.current()
     name = current.owner_name if answered_by == current.owner_id else answered_by
     verified = {"page": "artifacts", "slack": "quarterdeck"}.get(answer_source, "agent")
@@ -329,11 +334,24 @@ def answered_body(
         "answered_at": _iso(answered_at),
         "answer_source": answer_source,
     }
+    if person_id is not None and answer_source == "page" and recorded_by is None:
+        body["answered_by"]["id"] = person_id
     if recorded_by is not None:
         body["recorded_by"] = recorded_by
     if said_at is not None:
         body["said_at"] = _iso(said_at)
     return body
+
+
+def remark_body(*, text: str, person_id: str, at: datetime) -> dict:
+    """What somebody signed in to Ream wrote under a question, never an answer."""
+    current = settings.current()
+    name = current.owner_name if person_id == current.owner_id else person_id
+    return {
+        "text": text,
+        "by": {"id": person_id, "name": name, "verified_by": "artifacts"},
+        "at": _iso(at),
+    }
 
 
 FOREIGN_PREFIX = "qd:"
@@ -896,7 +914,19 @@ INBOUND_TABLES: dict[str, tuple[str, ...]] = {
         "seen_at",
     ),
 }
-_INBOUND_JSON = ("options", "depends_on", "for_offices", "detail")
+# Columns added after plug-ins began to copy `INBOUND_TABLES` one for one. The rows carry them
+# (`hand_over_inbound`) and take them back (`release_inbound`) when a plug-in has them; one that
+# does not know them loses only where a question stands, never the question.
+INBOUND_LATER: dict[str, dict[str, object]] = {
+    "partner_question": {
+        "page_id": None,
+        "place": None,
+        "remarks": [],
+        "answer_source": None,
+        "reason": "",
+    }
+}
+_INBOUND_JSON = ("options", "depends_on", "for_offices", "detail", "remarks")
 
 
 @dataclass(frozen=True)
@@ -926,7 +956,8 @@ def hand_over_inbound(conn: Connection) -> InboundHandover:
     if lock_inbound(conn) == CORE:
         raise BridgeHeld("the partner bridge's inbound half is held by core")
     rows: dict[str, list[dict]] = {}
-    for table, cols in INBOUND_TABLES.items():
+    for table, known in INBOUND_TABLES.items():
+        cols = (*known, *INBOUND_LATER.get(table, {}))
         found = conn.execute(
             f"select {', '.join(cols)} from {table} order by {cols[0]}"  # noqa: S608 -- fixed names
         ).fetchall()
@@ -968,8 +999,11 @@ def release_inbound(
     if unknown:
         raise ValueError(f"not an inbound table: {min(unknown)!r}")
     put = 0
-    for table, cols in INBOUND_TABLES.items():
-        for row in rows.get(table, []):
+    for table, known in INBOUND_TABLES.items():
+        later = INBOUND_LATER.get(table, {})
+        cols = (*known, *later)
+        for given in rows.get(table, []):
+            row = {**later, **given}
             put += conn.execute(
                 f"insert into {table} ({', '.join(cols)})"  # noqa: S608 -- fixed names
                 f" values ({', '.join(['%s'] * len(cols))}) on conflict do nothing",

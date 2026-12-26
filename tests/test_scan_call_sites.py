@@ -195,10 +195,17 @@ SITES: dict[tuple[str, str, str, str], str] = {
         "note",
     ): "decisions.MAX_NOTE_BYTES",
     (
-        "readside.py",
-        "answer_here",
+        "partner_in.py",
+        "remark_here",
         "store._check_secrets",
-        "note",
+        "text",
+    ): "decisions.MAX_NOTE_BYTES",
+    # An answer's note or a remark, on its way to a plug-in that holds the question.
+    (
+        "readside.py",
+        "_ask_plugins",
+        "store._check_secrets",
+        "words",
     ): "decisions.MAX_NOTE_BYTES",
     ("receipts.py", "declare", "store._check_secrets", "body"): "receipts.MAX_NOTE",
     # A plug-in's own scanner, a callback handed in (`scanners.register(scan=...)`): not the

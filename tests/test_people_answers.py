@@ -4,6 +4,9 @@ person here is the `people.current` dependency overridden on the gallery app, wi
 `people.OPEN_SIGN_IN` flipped the way step 4 will. What an agent reads over `/api/v1` is unchanged:
 `answer_record` is still the one record, and `addressed_to` is never sent."""
 
+import html
+import json
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -447,3 +450,77 @@ def test_an_unapplied_relay_keeps_the_decisions_answered_at_on_the_row(
         did,
     )
     assert row[0] == row[1]
+
+
+# ---- the words the page's script may drop (`data-has`): a reader's own, nobody else's
+
+
+def _asked(db):
+    page = store.publish(db, "ops", "P", "<!doctype html><title>P</title><p>x</p>")
+    row = decisions.ask(
+        db,
+        agent="ops",
+        artifact_id=page.id,
+        question="QUESTION-WORDS?",
+        options=OPTIONS,
+    )
+    return page, row
+
+
+def _has(client, page) -> list:
+    """Every [draft, letter, words] in the page's source."""
+    found = re.findall(r'data-has="([^"]*)"', client.get(f"/a/{page.id}").text)
+    return [line for one in found for line in json.loads(html.unescape(one))]
+
+
+def test_a_closed_questions_note_is_not_in_another_readers_page(
+    db, owner_wall, ann_wall
+):
+    page, row = _asked(db)
+    decisions.answer(db, row.id, letter="a", note="NOTE-WORDS", by="jeremy")
+    decisions.close(db, "ops", row.id)
+    assert "NOTE-WORDS" not in ann_wall.get(f"/a/{page.id}").text
+    assert [f"jeremy:{row.id}", "a", "NOTE-WORDS"] in _has(owner_wall, page)
+
+
+def test_a_remark_under_a_closed_question_is_only_in_its_writers_page(
+    db, owner_wall, ann_wall
+):
+    """Closed without an answer: the writer's page still says the words arrived, so the script
+    does not call them unsent; another reader's holds nothing of the question."""
+    page, row = _asked(db)
+    sent = owner_wall.post(
+        f"/d/{row.id}/answer",
+        data={"note": "REMARK-WORDS"},
+        headers=SAME,
+        follow_redirects=False,
+    )
+    assert sent.status_code == 303, sent.text
+    decisions.close(db, "ops", row.id)
+    assert [f"jeremy:{row.id}", "", "REMARK-WORDS"] in _has(owner_wall, page)
+    text = ann_wall.get(f"/a/{page.id}").text
+    for word in ("REMARK-WORDS", "QUESTION-WORDS", row.id):
+        assert word not in text
+
+
+def test_two_readers_of_one_question_each_find_their_own_words(
+    db, owner_wall, ann_wall
+):
+    page, row = _asked(db)
+    for wall, words in ((ann_wall, "ANN-WORDS"), (owner_wall, "OWNER-WORDS")):
+        sent = wall.post(
+            f"/d/{row.id}/answer",
+            data={"note": words},
+            headers=SAME,
+            follow_redirects=False,
+        )
+        assert sent.status_code == 303, sent.text
+    # The owner wrote last; Ann's words still count as arrived for Ann.
+    assert {tuple(x) for x in _has(ann_wall, page)} == {
+        (f"ann:{row.id}", "", "ANN-WORDS"),
+        (f"ann:remark:{row.id}", "", "ANN-WORDS"),
+    }
+    assert {x[2] for x in _has(owner_wall, page)} == {"OWNER-WORDS"}
+    decisions.answer(db, row.id, letter="b", note="ANSWER-WORDS", by="jeremy")
+    assert "ANSWER-WORDS" not in {x[2] for x in _has(ann_wall, page)}
+    assert "ANSWER-WORDS" in {x[2] for x in _has(owner_wall, page)}

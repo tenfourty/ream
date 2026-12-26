@@ -78,11 +78,11 @@ error names the plug-in and, for an exception, only its **type**, never its text
 
 ## API versioning
 
-`ream.plugin_api.API_VERSION` is `(1, 5)`; `api.version` is the same tuple (1.1 added the
+`ream.plugin_api.API_VERSION` is `(1, 6)`; `api.version` is the same tuple (1.1 added the
 optional `timeout` of `api.scanner`; 1.2 added `api.sink(..., stage=)`, `api.schema`,
 `api.on_start` and `api.on_stop`; 1.3 added `api.read_side`; 1.4 added its `delivered`
 argument; 1.5 lets one plug-in register the `slack` answer source and mount a route on the partner
-inbound host, see the bridge section below; all optional: a 1.0 or 1.1 plug-in runs unchanged). A plug-in declares
+inbound host, see the bridge section below; 1.6 passes `person_id` to a read side's `answer` that has the argument; all optional: a 1.0 or 1.1 plug-in runs unchanged). A plug-in declares
 `REQUIRES_API = "1"` as module data of the module that holds `register`; the core compares the
 major number and refuses a mismatch (the server stops; a tool skips or exits as above). A plug-in
 that declares nothing is not checked. Minor releases only add registrations or optional
@@ -257,7 +257,9 @@ least one), once per plug-in, keyword only:
 |---|---|---|
 | `open_copies` | `fn(db, limit, waiting_on_him=True)` | list of `ream.readside.Copy` (`ream.partner_in.Copy` still works); `waiting_on_him=False` asks only for those he has already answered here (pending) |
 | `settled_copies` | `fn(db, since, limit)` | copies answered since `since` |
-| `answer` | `fn(db, qid, letter=, note=)` | the `Copy` after he answers it in the gallery; `store.NotFound` for one that is not yours. `qid` is `Copy.qid`: a `qd:` source with the prefix stripped, any other source whole |
+| `answer` | `fn(db, qid, letter=, note=, person_id=)` | the `Copy` after he answers it in the gallery; `person_id` (1.6, passed only when the function has the argument) is who was signed in to Ream for that press, or `None`: pass it to `partner.answered_body`, never another id in its place; `store.NotFound` for one that is not yours. `qid` is `Copy.qid`: a `qd:` source with the prefix stripped, any other source whole |
+| `page_copies` (1.6) | `fn(db, page_id)` | your copies that name this page (`Copy.page_id`, `place`), the oldest first, settled and replaced ones too; core shows only those of the page's own office |
+| `remark` (1.6) | `fn(db, qid, text=, person_id=)` | the `Copy` after a remark that answers nothing; queue `partner.remark_body(...)` as `message_added`. `person_id` is never `None` here. Raises as `answer` does |
 | `enabled` | `fn()` | whether your bridge runs here (feeds `bridge.enabled` in the listening state) |
 | `outbox_status` | `fn(db)` | a small dict of counts and codes; shown in `sinks.status()["read_side_outbox"]` and by `artifacts-admin outbox` where plug-ins are loaded (the admin shell does not load them today) |
 | `delivered` (1.4) | `fn(db, decision_ids)` | `{id: bool}` for each of these questions (home here) your outbox holds an `asked` for: `True` once it went out. The listening state's "sent to the partner" reads it beside core's own outbox, any `True` wins; a wrong shape or a raise is counted and ignored |
@@ -366,7 +368,7 @@ the deletion.
 | `inbound_owner(conn)` | who holds inbound: `"core"` or a plug-in's name. A plain read for routing and for a first look; a writer takes the lock below |
 | `lock_inbound(conn, share=False)` | the holder, with the switch row locked to the end of your transaction. **Call it first in every transaction that writes your inbound tables and write only if it returns your name**; `share=True` lets other writers through and holds off only a claim or release |
 | `claim_inbound(conn, owner)` | take inbound, in the same transaction as `hand_over_inbound` and your inserts. Refused (`BridgeHeld`) unless `owner` holds the outbound bridge or when another plug-in holds inbound; the same owner again is a no-op |
-| `hand_over_inbound(conn)` | returns and deletes every row of core's `partner_question`, `partner_version_seen` and `partner_event_seen`, as `InboundHandover(rows)`; insert them into your own tables before you commit, so a row is in one table set only (a row left in core would shadow your copy on the read side). No version counter is handed over: go on calling `next_version`. Refused while core holds inbound |
+| `hand_over_inbound(conn)` | returns and deletes every row of core's `partner_question`, `partner_version_seen` and `partner_event_seen`, as `InboundHandover(rows)` (a row may carry the columns in `partner.INBOUND_LATER` besides those of `INBOUND_TABLES`: read by name); insert them into your own tables before you commit, so a row is in one table set only (a row left in core would shadow your copy on the read side). No version counter is handed over: go on calling `next_version`. Refused while core holds inbound |
 | `release_inbound(conn, owner, read_rows)` | the undo, run **before** `release_bridge`: your rows go back and inbound returns to core. `read_rows(conn)` is **a function** that returns your rows in `hand_over_inbound`'s shape (and deletes them from your tables); the helper calls it only after it has locked the switch row, when every writer of yours has committed or is waiting, so no row written meanwhile is left behind. Do not read them beforehand and close over the result. It locks the switch row first and no decision row, so it cannot deadlock with an answer in flight. `release_bridge` is refused (`InboundHeld`) while inbound is held, and `artifacts-admin partner-bridge --release` refuses with its own message: it cannot bring your rows back |
 
 With `REAM_INTERNAL_PORT` set, the internal listener serves the partner host only at `POST /partner/v1/events`

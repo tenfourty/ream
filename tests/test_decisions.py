@@ -330,19 +330,35 @@ def test_the_answer_round_trip_is_visible_over_the_agent_api(client, db):
         assert with_answer[0]["answer"] == "a"
 
 
-def test_reanswering_replaces_the_answer_and_moves_answered_at(client, db):
+def test_the_persons_own_answer_is_final(client, db):
     token, _ = keys.mint(db, agent="ops-seat")
     page = _publish(client, token)
     created = _ask(client, token, page["id"])
 
-    first = decisions.answer(db, created["id"], letter="a", by="jeremy")
-    second = decisions.answer(
-        db, created["id"], letter="b", note="changed my mind", by="jeremy"
-    )
+    first = decisions.answer(db, created["id"], letter="a", note="as said", by="jeremy")
+    with pytest.raises(decisions.AlreadyDecided) as exc_info:
+        decisions.answer(db, created["id"], letter="b", by="jeremy")
+    assert exc_info.value.row.answer == "a"
+    # A second remark on the same letter is a second answer too.
+    with pytest.raises(decisions.AlreadyDecided):
+        decisions.answer(db, created["id"], letter="a", note="more", by="jeremy")
+    # The very same press again (two tabs, a double click) is not.
+    again = decisions.answer(db, created["id"], letter="a", note="as said", by="jeremy")
+    assert (again.answer, again.answer_note) == ("a", "as said")
+    assert again.answered_at == first.answered_at
 
-    assert second.answer == "b"
-    assert second.answer_note == "changed my mind"
-    assert second.answered_at >= first.answered_at
+
+def test_a_relayed_answer_can_be_corrected_on_the_page_once(client, db):
+    token, _ = keys.mint(db, agent="ops-seat")
+    page = _publish(client, token)
+    created = _ask(client, token, page["id"])
+    decisions.record_elsewhere(
+        db, created["id"], letter="a", note="x", source="terminal", recorded_by="ops"
+    )
+    row = decisions.answer(db, created["id"], letter="b", by="jeremy")
+    assert (row.answer, row.answer_source) == ("b", "page")
+    with pytest.raises(decisions.AlreadyDecided):
+        decisions.answer(db, created["id"], letter="a", by="jeremy")
 
 
 def test_answering_a_closed_decision_is_not_found(client, db):

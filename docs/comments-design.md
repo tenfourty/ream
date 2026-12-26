@@ -220,8 +220,8 @@ into one thread, oldest first.
   `"outcomes"`. In the gallery the thread renders in the settled entry right
   under the note, with a plain no-script reply form, `id="note-<decision>"`, a
   "new reply" tag and the entry open when an agent wrote since his previous
-  visit. A thread whose root predates the decision's current answer (he
-  re-answered) is labelled "About an earlier answer". The comment drawer, its
+  visit. A thread whose root predates the decision's answer (he asked back
+  before answering) is labelled "About this question". The comment drawer, its
   open-thread count and the all-pages view leave these threads out; a closed
   answered decision with a thread stays visible, one without stays hidden.
 - **Telling people.** His reply raises `comment_added` for the page's owner and
@@ -306,7 +306,7 @@ It replaces the numbered badges on pinned elements, and is the way to comment on
   nothing written into the page's own markup. The gallery tells it whether commenting is offered and how the page is touched
   (`artifact-comment-mode` {offer, touch}) and what a card is open on (`artifact-comment-card` {write, read}): ids, the
   quote and the anchor, never a word of a comment. The page can ask for a card to be opened; it cannot write in one or send.
-- **Explain, Shorten and Fix** may now have an `element` anchor with a quote. Shorten is not offered on a chart, picture or table.
+- **Explain, Shorten and Fix** may have an `element` anchor with a quote.
 - The switch in the panel turns this off too, as does a page published with comments off.
 
 ## The writing card (25 Dec 2026)
@@ -314,12 +314,13 @@ It replaces the numbered badges on pinned elements, and is the way to comment on
 It replaces the pill above selected words, and the trip to the box in the panel.
 
 - **Select words and type.** The card opens beside the passage, or under it where there is no room, and as a sheet at the
-  bottom of a window under 640px. It holds a box, Send, Explain, Shorten, Fix and Picture. A part picked by its
+  bottom of a window under 640px. It holds a box, a picture button and Send, in one line. A part picked by its
   line, or tapped, opens the same card with its name on it.
 - **Its form is a copy of the panel's own,** so pictures, posting in place and failures are the same code. After Send the
   card closes and a line says "Sent to the agent."; the panel is not opened.
 - **Nothing typed is lost.** A click in the page, Escape, or another selection closes the card and keeps the words under
-  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload).
+  "Unfinished" at the top of the panel, in this tab only (`sessionStorage`; pictures only until a reload). Signing out
+  deletes them, and so does the first page somebody else opens there after signing in.
 - **Typing without a click.** With words selected the keyboard is in the page's frame, so the page's shim passes on the
   first keys (`artifact-comment-type`). The page is not trusted: at most four single characters, only into an open card
   nobody has typed in, only while the frame has the keyboard, and nothing is ever sent by it. While the keyboard is in the
@@ -329,7 +330,8 @@ It replaces the pill above selected words, and the trip to the box in the panel.
 
 ## Explain, shorten, fix (9 Nov 2026)
 
-Three more kinds, sent from the writing card to the page's agent: `explain`, `shorten` and `fix`.
+Three more kinds: `explain`, `shorten` and `fix`. The writing card no longer has buttons for them (`docs/decisions.md`,
+"The writing card has no Explain, Shorten and Fix"); older threads and the API keep them.
 They are kinds of message, not a convention in the body, so an agent acts on `kind` and never
 parses the words. Like `remove` and `looks_good` they need a `range` anchor and a quote, and
 they are his: refused with 422 on a page the caller does not own. Unlike those two they always

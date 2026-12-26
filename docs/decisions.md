@@ -2438,7 +2438,7 @@ and Ctrl+Enter sends.
 **Chosen:** the comments panel is one list in three groups: what waits for the person ("For you"), what is with the agent,
 and what is resolved, folded with its count. A row says what the comment is about and the last thing said; it opens in place
 to the thread and takes the page to the words. The search looks through all three, unsent comments included. The page's
-questions still open have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
+questions have a row too, which leads to the card. The number on the bar counts what waits for the person, and the open
 ones only when nothing does.
 
 **Before and after:** where the page now says something else at the spot, the thread shows the words that went and the ones
@@ -2510,6 +2510,17 @@ a comment written meanwhile moves nothing, and the panel that refreshes itself a
 **The search stays in the browser** and looks only in what is listed; when that is not everything, it says so.
 One page's own list is not cut and needs none of this.
 
+## The writing card has no Explain, Shorten and Fix (25 Dec 2026)
+
+Nobody pressed them. On the pages one agent could read, people had started 214 comments, 122 of them on
+selected words since the buttons came on 9 November, and none was such a request. People write what they want, and the card takes the
+first key they press, so a button saves nothing. Without them the card is one line: the box, a picture
+button and Send.
+
+**Only the buttons go.** The kinds stay in the database, the API and the agents' tools: older threads
+keep their label and are still owed a reply, and a gallery tab opened before the change still sends them.
+Taking the kinds out as well would need a migration and gain nothing.
+
 ## A reply being written is one record, and a mark belongs to one question (25 Dec 2026)
 
 A reply shows in two places: in the card beside the words and in its row of the list. Each had
@@ -2524,6 +2535,10 @@ it is on its way. The card and the row only show it.
 
 - A mark returns only to the same option of the same question. Otherwise it is gone, the words
   stay, and the page says so. A page's own questions keep the option's text for the same reason.
+- The hub may ask something else under the same id, so its form names what it asked (`asked`, a digest of the words and the
+  options). An answer to another wording is not taken, and the person is shown the question as it is now.
+- Words begun for a page's question go along to the one that took its place. If the question has left the page they are shown
+  there once, as words that were not sent.
 - While a reply is on its way neither place can send it or be written in.
 - Nothing is ever posted a second time by itself, and a failure does not leave the page. The plain
   form post that used to follow one is gone: after a refusal it replaced the page, and after a lost
@@ -2561,6 +2576,10 @@ its command or its MCP tools. Where one stumbled, the words or the answer at tha
   already had until they acknowledged it. The id of one question is now enough, and only that question ends the wait.
 - The first help named the verbs for comments and for finding a page only in a list of twenty, or not at all.
 
+**Looking through old answers takes none from anyone.** `questions` with `include_answered` shows the answers of every
+session under the key. It marks as picked up only those to questions the calling session asked, by its whole label, and
+nothing when no session is named: an answer shown once too often is harmless, one taken from another session's wait is lost.
+
 An option's own letter stays fenced over MCP although that is noisy: an agent chose it.
 
 ## A change on the security list waits for its approval, as a check (25 Dec 2026)
@@ -2579,3 +2598,72 @@ drift. The price is a token that reads one other repository, allowed in one work
 works but gets forgotten; and a run on the review event, which would use the pull request's own copy of the check.
 
 **What it cannot do:** anyone who may write here can post a status of that name. The release therefore keeps asking the forge.
+
+## A person's answer to a question is final (25 Dec 2026)
+
+**Chosen:** once a person has answered a question, on the page or through a verified partner, a second answer from the
+page is refused (409), as a second verdict on a review always was, and so is a relay over either. The
+options stay visible and are off. Under them stands a box for a remark, and a change of mind is written there: it reaches
+the agent as a comment on the question. The same letter and remark sent twice is not a second answer and changes nothing.
+
+**A remark can be sent without an option.** It is stored as a comment on the open question, which stays open and shows
+the thread on its card, in the inbox too. Agents answer it with `reply-note`. An agent still cannot start a thread under
+a question nobody has answered or written under.
+
+**Still correctable:** an answer an agent, or a signed-in app, wrote down for the person. They did not press it, so a
+wrong relay must not stand for good.
+
+**Why:** an agent may already have acted on the first answer. A replaced one looked, afterwards, as if it had always been
+so. This reverses "re-answering a question is allowed" of September.
+
+**What it costs:** a slip after Send cannot be undone, only corrected in words. Marking first and sending second is what
+makes a slip unlikely.
+
+**Unsent words are kept in the browser, and one rule takes them away:** the page shows that the server holds exactly these
+words. Not a save that looked fine, a question that was answered or is gone, or another text begun; then they are joined to
+what is there, or shown until the person removes them. Several rules, one per case, each lost words in a case nobody had
+thought of. Emptying the box, signing out and 30 days end them too.
+
+**Not covered:** a second press in the partner's chat still replaces the first one there; whether its buttons go off is
+the partner's to decide.
+
+## An answered question keeps its place (25 Dec 2026)
+
+**Chosen:** where the page marks a place for a question, its card stays there after it is answered, with its options off and the
+box for a remark, on a phone too. Its line in the list at the end says "It stands at its place in the page." A page that
+marks no place for it has it in the list, as before.
+
+## An answer says who gave it only when they were signed in to Ream (25 Dec 2026)
+
+**Chosen:** the `answered` event to a chat partner carries `answered_by.id`, the person's id in Ream, for a press on a page or
+in the inbox by somebody with a live Ream session, and leaves it out otherwise. The partner then acts on the id alone.
+
+**Why not send the owner's id always:** with gallery sign-in off, whoever the proxy lets in counts as the owner. An id sent
+then would vouch for a check nobody made, and the partner may start work on the strength of it. **Why not the name:** it is
+text to show, a person can change it, and two people can share one.
+
+**In order:** the id goes out first (an older partner ignores it), then the partner requires it, in the same step in which
+sign-in is switched on. A plug-in whose read side takes no `person_id` (before API 1.6) sends none: refused, never guessed.
+
+## A question asked in the chat hub stands on the page it is about (25 Dec 2026)
+
+**Chosen:** an office asks once, in the hub, and names a page and a place on it. The question stands there and in the chat
+thread, and one answer in either closes both. The hub stays its home; Ream holds a copy.
+
+**Why the place is a heading or an element id and not a slot in the page:** the question then needs no new version of the page,
+can come after the page was written, and leaves its text and its comments alone. A place that is gone puts it above the page:
+in the wrong spot is better than unseen.
+
+**Why an agent with an office can no longer ask here:** the same question in two homes had two answers. It is refused with
+the way to ask, not sent on quietly, because the hub wants things Ream's own form does not have.
+
+**Why only for somebody signed in to Ream:** the hub acts on an answer on the strength of the person's id. A card whose press
+would be refused is worse than none, so without a session it is not there.
+
+**Not chosen:** showing it in the page's own frame. A page's script could then read the question or press the answer.
+
+**When the hub says at once that an answer did not count** (`applied: false` in its reply): the card says so, never why, and
+the choice and the remark are back in the form. It may only have come too late, so nothing is claimed of the question until
+the hub's own event says how it stands. Words sent with such an answer never reached the agent, so under them the card says
+"The agent did not get this." and offers to write them as a comment on the page. No such field means not known, and the card goes on waiting. Only a plug-in that
+holds the bridge reads the reply; core's own sender does not, and there the card says after a while that nothing was confirmed.

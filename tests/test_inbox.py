@@ -194,7 +194,10 @@ def test_answering_from_the_inbox_records_it_and_returns_to_the_inbox(db, client
         headers={**HIM, **SAME_ORIGIN},
         follow_redirects=False,
     )
-    assert response.status_code == 303 and response.headers["location"] == "/inbox"
+    assert (
+        response.status_code == 303
+        and response.headers["location"] == f"/inbox#sent-{q.id}"
+    )
     row = decisions.get_owned(db, "ops", q.id)
     assert row.answer == "b" and row.answer_note == "later"
     assert ids_in(inbox_html(client)) == [other.id]
@@ -218,7 +221,7 @@ def test_the_answer_form_is_still_guarded_and_next_is_never_an_open_redirect(
         headers={**HIM, **SAME_ORIGIN},
         follow_redirects=False,
     )
-    assert ok.headers["location"] == f"/a/{page.id}"
+    assert ok.headers["location"] == f"/a/{page.id}#sent-{q.id}"
 
 
 def test_the_wall_links_to_the_inbox_with_the_count(db, client, page):
@@ -491,7 +494,7 @@ def test_only_the_exact_word_returns_to_the_inbox(db, client, page, value):
         headers={**HIM, **SAME_ORIGIN},
         follow_redirects=False,
     )
-    assert response.headers["location"] == f"/a/{page.id}"
+    assert response.headers["location"] == f"/a/{page.id}#sent-{q.id}"
 
 
 def test_own_scope_limit_counts_questions_not_reviews(db, page):

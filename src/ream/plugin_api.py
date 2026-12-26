@@ -494,6 +494,8 @@ class PluginAPI:
         enabled: Callable | None = None,
         outbox_status: Callable | None = None,
         delivered: Callable | None = None,
+        page_copies: Callable | None = None,
+        remark: Callable | None = None,
     ) -> None:
         """Contribute to what the inbox, gallery, question list and listening state read
         about questions whose home is a chat partner (API 1.3). Core's own partner code
@@ -504,7 +506,10 @@ class PluginAPI:
           (oldest first is not required; core sorts), `waiting_on_him=False` meaning only
           those he has already answered here (pending).
         - `settled_copies(db, since, limit)`: copies answered since `since`.
-        - `answer(db, qid, *, letter, note)`: he answers one in the gallery. `qid` is
+        - `answer(db, qid, *, letter, note, person_id)`: he answers one in the gallery.
+          `person_id` (API 1.6, passed only to an `answer` that has the argument) is the id of
+          the person signed in to Ream for that press, or None when sign-in is off; hand it to
+          `partner.answered_body`, and never put another id in its place. `qid` is
           `Copy.qid`: a `qd:` source with the prefix stripped, any other source whole. Return the
           `Copy`, or raise `store.NotFound` for a question that is not yours (core then
           tries the next plug-in and finally answers 404).
@@ -514,6 +519,11 @@ class PluginAPI:
         - `delivered(db, decision_ids)` (API 1.4): of these questions whose home is here,
           `{id: True|False}` for each one your outbox holds an `asked` for (sent or not
           yet); the listening state's "sent" reads it beside core's own outbox.
+        - `page_copies(db, page_id)` (API 1.6): every copy whose `page_id` is this page,
+          whatever its state, for the page's own view.
+        - `remark(db, qid, *, text, person_id)` (API 1.6): he writes under one without
+          answering it, signed in as `person_id`. Return the `Copy`, or raise
+          `store.NotFound`, as `answer` does.
 
         A copy's `source` must be unique: one core (or an earlier plug-in) already lists is
         dropped. A call that raises, or returns the wrong shape, is logged by type, counted
@@ -525,6 +535,8 @@ class PluginAPI:
             "enabled": enabled,
             "outbox_status": outbox_status,
             "delivered": delivered,
+            "page_copies": page_copies,
+            "remark": remark,
         }
         for name, fn in given.items():
             if fn is not None and not callable(fn):

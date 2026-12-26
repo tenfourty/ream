@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from ream import settings
+from ream import hubpage, readside, settings
 from ream.htmlbound import BoundedParser, Budget, TooComplex
 
 if TYPE_CHECKING:
@@ -357,6 +357,9 @@ def warnings(
     if not found:
         return []
     with db.connect() as conn:
+        row = conn.execute(
+            "select agent from artifact where id = %s", (artifact_id,)
+        ).fetchone()
         rows = conn.execute(
             "select question from decision where artifact_id = %s", (artifact_id,)
         ).fetchall()
@@ -365,7 +368,13 @@ def warnings(
             for (name,) in conn.execute("select distinct agent from agent_key")
         }
     agents.add("security")
-    asked = [set(_WORD.findall(_one_line(t).lower())) for (t,) in rows]
+    if row is None:
+        return []
+    texts = [r[0] for r in rows]
+    office = hubpage.office_of(row[0])
+    if office is not None:
+        texts += [c.question for c in readside.page_copies(db, artifact_id)]
+    asked = [set(_WORD.findall(_one_line(t).lower())) for t in texts]
     lines = [
         line
         for line, text in found
@@ -380,8 +389,12 @@ def warnings(
         left = len(lines) - _MAX_LINES
         more = f" (also line {shown}{f' and {left} more' if left > 0 else ''})"
     how = (
-        f'Ask it with `ream ask {artifact_id} --question "..." --option a="..." --option b="..."`'
-        ' and put <div data-artifact-decision="ID"></div> where it belongs.'
+        f"Ask it with the hub's ask and name this page: page {artifact_id}, place <element id "
+        "or heading>. It then stands right there and in your Slack thread, and one answer "
+        "closes both."
+        if office is not None
+        else f'Ask it with `ream ask {artifact_id} --question "..." --option a="..." --option b="..."` and '
+        'put <div data-artifact-decision="ID"></div> where it belongs.'
     )
     return [
         {

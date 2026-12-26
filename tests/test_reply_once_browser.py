@@ -37,8 +37,8 @@ GONE = "Your mark is gone, your words are still here."
 
 
 def _card_at(pg, n=30):
-    _frame_height_settled(pg)
     pg.frames[1].locator("p").nth(n).scroll_into_view_if_needed()
+    _frame_height_settled(pg)
     _marks_painted(pg.frames[1], 1)
     # Pressed, so that it stays: one that came by resting goes with the pointer. And the
     # cursor put in it: a scroll closes a card nobody is in, and a test's click scrolls.

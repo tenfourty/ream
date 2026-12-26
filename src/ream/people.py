@@ -14,6 +14,7 @@ handlers that take it do not change again.
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request
@@ -69,6 +70,19 @@ def current(request: Request) -> Person:
 
 
 CURRENT = Depends(current)
+
+
+# Who this request is signed in as, set by the gate (`signin.install_gate`) for the length of the
+# request; None with gallery sign-in off and on a path anyone may open. Only for what a page
+# tells its own scripts (`gallery._shell`): a route takes `CURRENT`.
+VIEWER: ContextVar[str | None] = ContextVar("ream_viewer", default=None)
+
+
+def verified_id(person: Person | None) -> str | None:
+    """The person's id, only when they were signed in to Ream itself for this very request
+    (`current` gave a Person with the session it came in on). With gallery sign-in off everyone
+    the proxy lets in counts as the owner: nobody is verified, so None, never the owner's id."""
+    return person.id if person is not None and person.session else None
 
 
 def require_owner(person: Person = CURRENT) -> Person:

@@ -95,7 +95,9 @@ def test_a_hand_back_after_changes_requested_shows_on_the_card(db, gallery):
     decisions.claim_round(db, "seat", rev.id, "seat/alpha")
     decisions.release_round(db, "seat", rev.id, "seat/alpha", "I ran out of context")
     html = gallery.get(f"/a/{page.id}").text
-    summary = html.split('<details class="settled">', 1)[1].split("</summary>")[0]
+    summary = html.split(f'<details class="settled" id="set-{rev.id}">', 1)[1].split(
+        "</summary>"
+    )[0]
     # In the entry's summary line, so he sees it without opening the entry.
     assert "Handed back by seat/alpha: I ran out of context" in summary
 

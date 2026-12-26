@@ -622,14 +622,15 @@ def test_a_changed_slack_answer_is_allowed_and_the_same_one_is_not_repeated(
     assert len([r for r in _outbox(db) if r[2] == "answered"]) == 2
 
 
-def test_a_page_answer_after_a_slack_one_replaces_it_as_a_page_answer(
+def test_a_verified_slack_answer_is_final_on_the_page_too(
     db, bridge, client, partner_key, page
 ):
     q = ask(db, page)
     post(client, partner_key, make("answered", f"artifacts:{q.id}", 1, pressed("a")))
-    decisions.answer(db, q.id, letter="b", by="jeremy")
+    with pytest.raises(decisions.AlreadyDecided):
+        decisions.answer(db, q.id, letter="b", by="jeremy")
     row = _row(db, q.id)
-    assert (row.answer, row.answer_source, row.recorded_by) == ("b", "page", None)
+    assert (row.answer, row.answer_source) == ("a", "slack")
 
 
 def test_a_slack_press_after_his_page_tap_is_2xx_and_the_tap_stands(
@@ -944,6 +945,18 @@ def test_the_homes_answered_finalises_it(db, bridge, app, client, gallery, partn
     html, _ids = _inbox_ids(gallery)
     assert "waiting for quarterdeck" not in html
     assert "Settled in Slack" in html and "(a) Yes" in html
+
+
+def test_the_inbox_says_where_a_settled_question_was_answered(
+    db, bridge, app, client, gallery, partner_key
+):
+    for qid, source in (("qd:q1", "page"), ("qd:q2", "slack")):
+        post(client, partner_key, make("asked", qid, 1, asked_body()))
+        body = {**pressed("a"), "answer_source": source}
+        post(client, partner_key, make("answered", qid, 2, body))
+    html, _ids = _inbox_ids(gallery)
+    assert html.count("Answered on the page: (a) Yes") == 1
+    assert html.count("Settled in Slack: (a) Yes") == 1
 
 
 def test_our_versions_for_a_copy_are_our_own_counter(

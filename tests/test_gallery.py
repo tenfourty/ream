@@ -399,33 +399,33 @@ def test_an_option_is_marked_and_only_send_sends(db):
     form = page[page.index(f'action="/d/{row.id}/answer"') :]
     form = form[: form.index("</form>")]
     assert form.count('type="radio" name="letter"') == 2
-    assert form.count(" required>") == 2 and " checked" not in form
+    # Neither is required: a remark can go without an option (the route asks for words).
+    assert " required" not in form and " checked" not in form
     assert form.count("<button") == 1
     assert '<button type="submit" class="send">Send</button>' in form
     assert "Nothing is sent until you press Send." in form
     assert f'data-draft="jeremy:{row.id}"' in form
 
 
-def test_an_answered_decision_still_offers_every_button(db):
-    """He can change his mind -- re-answering is allowed, so the form must not
-    disappear or drop a button just because a decision already has an answer."""
+def test_an_answered_decision_shows_every_option_and_takes_no_second_answer(db):
+    """The answer is final: the options stay to be read, off, his marked."""
     published, row = _publish_and_ask(db)
     decisions.answer(db, row.id, letter="a", note="go ahead", by="jeremy")
     page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
     # An answered decision now lives in the "Already decided" timeline: one quiet
     # collapsed line carrying the answer, opening to the full card.
-    assert '<details class="settled">' in page
+    assert f'<details class="settled" id="set-{row.id}">' in page
     assert '<span class="sa">(a) yes</span>' in page
     # The mark that says WHICH one is his, distinct from the recommendation:
     # the chosen button is solid and tagged, and no other button is.
     assert (
-        '<label class="opt chosen"><input type="radio" name="letter" value="a"'
-        " required checked>" in page
+        f'<label class="opt chosen"><input type="radio" name="letter-{row.id}" value="a"'
+        " disabled checked>" in page
     )
     assert "&check; your answer" in page
     assert page.count("&check; your answer") == 1
     assert "go ahead" in page
-    assert f'action="/d/{row.id}/answer"' in page
+    assert f'action="/d/{row.id}/answer"' not in page
     assert "(a) yes" in page
     assert "(b) no" in page
 
@@ -471,7 +471,7 @@ def test_answering_with_the_right_signals_redirects_and_stores_the_answer(db):
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"] == f"/a/{published.id}"
+    assert response.headers["location"] == f"/a/{published.id}#sent-{row.id}"
     updated = decisions.list_for_artifact(db, published.id, include_answered=True)[0]
     assert updated.answer == "a"
     assert updated.answer_note == "go ahead"
@@ -606,7 +606,8 @@ def test_the_chosen_option_outranks_the_recommended_one(db):
 
     # The answered decision: (b) is his, and it is the solid one.
     assert (
-        '<label class="opt chosen"><input type="radio" name="letter" value="b"' in page
+        f'<label class="opt chosen"><input type="radio" name="letter-{row.id}" value="b"'
+        in page
     )
     # The still-open decision keeps its recommendation as a hint, NOT as a
     # selection -- it must never carry the chosen class or the chosen tag.
@@ -676,7 +677,14 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     #
     # 11776 on 25 Dec 2026 (10240): questions stand at their place on a phone too. About 1200
     # bytes notice a press the page got instead, put the cards above it, and say so.
-    assert len(text.encode()) < 11776
+    #
+    # 12288 on 25 Dec 2026 (11776): about 200 bytes scroll to the question the address names
+    # once it has got its place in the page; the browser had scrolled to where it was before.
+    #
+    # 14336 on 25 Dec 2026 (12288): the chat hub's questions stand on the page. About 1900 bytes
+    # put in, change and take out their cards while the page is open, and tell the page which
+    # places to make room at.
+    assert len(text.encode()) < 14336
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text
@@ -861,7 +869,7 @@ def test_the_whole_answer_path_still_works_with_gallery_js_never_fetched(db):
 
     second = client.get(f"/a/{published.id}").text
     assert (
-        '<label class="opt chosen"><input type="radio" name="letter" value="a"'
+        f'<label class="opt chosen"><input type="radio" name="letter-{row.id}" value="a"'
         in second
     )
     assert "go ahead" in second
@@ -1011,33 +1019,32 @@ def test_every_view_names_its_controls_not_just_the_wall(db):
     assert bad == {}, f"controls with no accessible name: {bad}"
 
 
-def test_a_settled_card_says_on_itself_that_it_can_be_changed(db):
-    """Jeremy, 22 Sep 2026: "at least the ability to change the answer if we
-    press a button."
-
-    It has worked since 19 September, and was proved again on the live service
-    the same morning -- tapping a second letter replaces the answer and its
-    note. What was missing was anything SAYING so where the hand is. The section
-    carries "nothing here is locked", but that sits at the foot of the whole
-    collapsed list, after every other entry, so the card you have actually
-    opened reads as a record rather than a control.
-    """
-    published, settled = _publish_and_ask(db, question="Settled already?")
-    decisions.answer(db, settled.id, letter="a", by="jeremy")
-
+def test_a_settled_card_says_where_a_change_of_mind_goes(db):
+    """Said where the hand is, inside the opened card: his own answer takes a remark, one
+    an agent wrote down for him takes a new answer."""
+    published, mine = _publish_and_ask(db, question="Settled already?")
+    relayed = decisions.ask(
+        db,
+        agent="ops-seat",
+        artifact_id=published.id,
+        question="Said in a terminal?",
+        options=mine.options,
+    )
+    decisions.answer(db, mine.id, letter="a", by="jeremy")
+    decisions.record_elsewhere(
+        db, relayed.id, letter="a", note="", source="terminal", recorded_by="ops"
+    )
     page = TestClient(create_gallery_app(db)).get(f"/a/{published.id}").text
 
-    body = page[page.index('<div class="settled-body">') :]
-    card = body[: body.index("</details>")]
-    assert "mark a different option and press Send" in card, (
-        "the affordance belongs inside the opened card, not only under the list"
-    )
-    assert card.index("mark a different option") < card.index("<form"), (
-        "and above the options it describes"
-    )
-    # The section-level line stays: it is what tells him before he opens
-    # anything that none of this is final.
-    assert "nothing here is locked" in page
+    def card(row):
+        body = page[page.index(f'id="set-{row.id}"') :]
+        return body[: body.index("</details>")]
+
+    assert "If you change your mind, say so in a remark." in card(mine)
+    assert f'action="/d/{mine.id}/answer"' not in card(mine)
+    assert "mark the right option and press Send" in card(relayed)
+    assert f'action="/d/{relayed.id}/answer"' in card(relayed)
+    assert "nothing here is locked" not in page
 
 
 def _detail(db, title="Board"):
