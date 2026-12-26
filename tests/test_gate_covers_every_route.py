@@ -72,6 +72,7 @@ GATED = {
     "/c/{artifact_id}",
     "/c/{artifact_id}/image",
     "/c/{comment_id}/delete",
+    "/c/{comment_id}/edit",
     "/c/{comment_id}/reopen",
     "/c/{comment_id}/resolve",
     "/c/{comment_id}/restore",

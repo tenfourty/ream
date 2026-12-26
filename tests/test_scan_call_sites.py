@@ -128,6 +128,12 @@ SITES: dict[tuple[str, str, str, str], str] = {
     ): "comments.MAX_COMMENT_BYTES",
     (
         "comments.py",
+        "edit",
+        "store._check_secrets",
+        "body",
+    ): "comments.MAX_COMMENT_BYTES",
+    (
+        "comments.py",
         "add",
         "store._check_secrets",
         "effective_quote",
