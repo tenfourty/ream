@@ -1573,7 +1573,25 @@ _MENUS_TAG = '<script src="/menus.js" defer></script>'
 #
 # `land`: after Send, or by a link to a question, the card has only now got its place, and
 # the page still grows for a moment, so one jump would end short of it. The view goes along
-# for five seconds at most, and no longer once the reader has scrolled or is typing.
+# for five seconds at most, and no longer once the reader has scrolled or is typing. Only
+# the window is scrolled: `scrollIntoView` also scrolls the inside of the sheet, as long as the
+# question hangs over its end, and when that snaps back the browser moves the window along,
+# which looked like the reader's hand. A page that gets shorter takes the view with it too.
+#
+# The heights sent back (`place`):
+# Tell the page how tall each control it asked for actually turned out,
+# so its slot can reserve exactly that room. Without this the control is
+# positioned over content that never moved aside and the page reads as
+# broken. This is the COMPLETE set of slots filled this round, not just
+# the ones whose number moved: a slot the page still marks but nothing
+# fills any more -- a withdrawn question, which is no longer anchorable --
+# must collapse rather than leave a reserved gap, and the page can only
+# know that from a list it can diff against its own marks.
+#
+# Sent only when the whole set differs from the last one sent, which is
+# what keeps this from oscillating with the watcher on the page's side:
+# the page reserves room, its height changes, it reports again, the
+# controls measure the same, the set is identical, nothing is sent.
 _GALLERY_JS = """(function(){
 "use strict";
 var iframe=document.getElementById("artifact-frame");
@@ -1700,11 +1718,12 @@ window.addEventListener("message",function(event){
 });
 function land(){
   if(since<0)return;
-  var goal=location.hash&&document.getElementById(location.hash.slice(1)),up=goal,on=document.activeElement;
+  var goal=location.hash&&document.getElementById(location.hash.slice(1)),up=goal,on=document.activeElement,r;
   while(up&&up!==sheet)up=up.parentNode;
   if(!since)since=Date.now();
-  if(Date.now()-since>5000||(stood!==null&&Math.abs(window.scrollY-stood)>2)||(on&&/^(INPUT|TEXTAREA)$/.test(on.tagName))){since=-1;return}
-  if(up){goal.scrollIntoView({block:"center"});stood=window.scrollY}
+  if(Date.now()-since>5000||(stood!==null&&Math.abs(window.scrollY-Math.min(stood,document.documentElement.scrollHeight-window.innerHeight))>2)
+    ||(on&&/^(INPUT|TEXTAREA)$/.test(on.tagName))){since=-1;return}
+  if(up){r=goal.getBoundingClientRect();window.scrollBy(0,r.top+(r.height-window.innerHeight)/2);stood=window.scrollY}
 }
 function place(){
       var seen=new Set();var sizes=[];
@@ -1733,19 +1752,7 @@ function place(){
       if(lifting)homes.forEach(function(h,e){
         if(e.hasAttribute("data-hub")&&!seen.has(e.getAttribute("data-decision-id")))down(e)});
       if(lifting)land();
-      // Tell the page how tall each control it asked for actually turned out,
-      // so its slot can reserve exactly that room. Without this the control is
-      // positioned over content that never moved aside and the page reads as
-      // broken. This is the COMPLETE set of slots filled this round, not just
-      // the ones whose number moved: a slot the page still marks but nothing
-      // fills any more -- a withdrawn question, which is no longer anchorable --
-      // must collapse rather than leave a reserved gap, and the page can only
-      // know that from a list it can diff against its own marks.
-      //
-      // Sent only when the whole set differs from the last one sent, which is
-      // what keeps this from oscillating with the watcher on the page's side:
-      // the page reserves room, its height changes, it reports again, the
-      // controls measure the same, the set is identical, nothing is sent.
+      // The heights, for the page's slots: see the comment above this script.
       //
       // `above`: slots whose question stays in the block above the page (a phone), so
       // the page can say so at the empty place.

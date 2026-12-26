@@ -589,12 +589,19 @@ def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, 
         pg.wait_for_function(LIFTED)
         form = _form(pg, row)
         form.locator("label.opt").nth(1).click()
+        # The question hangs over the page's end until the page makes room for it. Only the
+        # window may scroll then: the page's own box would snap back and take the view along.
+        pg.add_init_script(
+            "document.addEventListener('scroll', e => {"
+            " if (e.target.id === 'artifact-sheet') window.inner = true}, true)"
+        )
         with pg.expect_navigation():
             form.locator(".send").click()
         pg.wait_for_function(LIFTED)
         pg.wait_for_function(seen, timeout=4000)
         pg.wait_for_timeout(600)
         assert pg.evaluate(seen)
+        assert not pg.evaluate("window.inner"), "the page's own box was scrolled"
         # The reader moves on: a page that changes its size does not fetch them back.
         # (Within the five seconds, so it is the scroll that ends it.)
         pg.evaluate("window.scrollTo(0, 0)")
@@ -602,6 +609,38 @@ def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, 
         pg.frames[-1].evaluate("document.body.style.paddingBottom = '700px'")
         pg.wait_for_timeout(600)
         assert pg.evaluate("scrollY") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_the_view_goes_along_after_the_page_got_shorter(browser, served, db):
+    """The browser cannot leave the view below the page's end: that is not the reader's hand."""
+    origin, _ = served
+    page, row = _placed(db, tall=120)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    near = (
+        "() => { const r = document.querySelector('.sheet .ask').getBoundingClientRect();"
+        " return Math.abs((r.top + r.bottom - innerHeight) / 2) < 150 }"
+    )
+    try:
+        pg.wait_for_function(LIFTED)
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        pg.wait_for_function(LIFTED)
+        pg.wait_for_function(near, timeout=4000)
+        pg.frames[-1].evaluate(
+            "() => {for (const p of [...document.querySelectorAll('p')].slice(-12)) p.remove()}"
+        )
+        pg.wait_for_timeout(200)
+        moved = pg.evaluate("scrollY")
+        # Then the page grows above the question.
+        pg.frames[-1].evaluate("document.body.style.paddingTop = '700px'")
+        pg.wait_for_function(
+            f"y => scrollY > y + 300 && ({near})()", arg=moved, timeout=4000
+        )
         assert not errors, errors
     finally:
         ctx.close()
