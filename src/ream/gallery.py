@@ -624,6 +624,32 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cdel button{padding:0 var(--space-4);cursor:pointer;border:0;background:none;color:var(--muted);
   font:var(--text-sm)/1.4 var(--sans-system);text-decoration:underline}
 .cmt.gone p{color:var(--muted);font-style:italic}
+/* Edit stands in the comment's own line and "edited" at the end of its words; what they open
+   takes the lines below. */
+.cedit{display:inline-block;margin-left:var(--space-5)}
+.cedit[open]{display:block;margin-left:0}
+.cedit > summary,.cedited > summary{cursor:pointer;list-style:none;color:var(--muted);
+  font:var(--text-sm)/1.4 var(--sans-system);text-decoration:underline}
+.cedited > summary{font-size:var(--text-xs);text-decoration-style:dotted}
+.cedit > summary::-webkit-details-marker,.cedited > summary::-webkit-details-marker{display:none}
+.cedit[open] > summary,.cedit[open] ~ .cdel,.cedit[open] ~ p,.cedit[open] ~ .cwords{display:none}
+/* One line height for the words and "edited", which stays at their end when its box opens. */
+.cwords{margin:.15rem 0 0;font-size:var(--text-md);line-height:1.55}
+.cmt .cwords > p,.cedited,.cedited > summary{display:inline}
+.cedited > summary{margin-left:var(--space-5);line-height:inherit}
+.cedform{margin:var(--space-4) 0 0}
+.cedform textarea{display:block;box-sizing:border-box;width:100%;resize:none;max-height:14rem;overflow-y:auto;
+  padding:var(--space-4) var(--space-6);border:1px solid var(--accent);border-radius:.45rem;background:var(--paper);
+  color:var(--ink);font:var(--text-md)/1.55 var(--sans-short)}
+.cedrow{display:flex;flex-wrap:wrap;gap:var(--space-4);align-items:center;margin-top:var(--space-4)}
+.cedrow button{padding:var(--space-4) var(--space-7);cursor:pointer;border:1px solid var(--line);border-radius:.45rem;
+  background:var(--chip);color:var(--ink);font:var(--text-sm)/1.4 var(--sans-short)}
+.cedrow button[type=submit]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.cmt p.cedsay{flex:1 1 100%;margin:0;color:var(--now);font-size:var(--text-sm)}
+.cedsay:empty{display:none}
+body:not(.cjs) .cedno{display:none}
+body.ctouch .cedform textarea{font-size:1rem}
+body.ctouch .cedrow button{min-height:2.5rem}
 .cnew,.creply{flex-wrap:wrap}
 .creply > .opts,.creply > .unsent{flex:1 1 100%}
 .creply > .opts{margin:0 0 var(--space-2)}
@@ -3466,8 +3492,9 @@ function asked(){var r=here(),seen=Object.create(null);if(!r)return;
 // A reply begun and not sent shows on its row.
 function begun(li){var d=box(li),t=li.querySelector(".clast"),w=wip[li.getAttribute("data-mark-id")];if(!d||!t)return;
   if(li.said===undefined)li.said=t.textContent;
-  var v=w&&li.querySelector("[name=body]")?(w.o+" "+w.t).trim()||(w.p.length?"a picture":""):"";
-  t.textContent=v?(w.sent?"Sending: ":"Not sent yet: ")+v:li.said;t.classList.toggle("unsent-row",!!v)}
+  var v=w&&li.querySelector(".creply [name=body]")?(w.o+" "+w.t).trim()||(w.p.length?"a picture":""):"";
+  var x=v?"":editing(li);
+  t.textContent=v?(w.sent?"Sending: ":"Not sent yet: ")+v:x?"Edit not sent yet: "+x:li.said;t.classList.toggle("unsent-row",!!(v||x))}
 function sift(){var w=find?find.value.trim().toLowerCase():"",any=0;
   function hit(e){var t=e.card?text(e)+" "+text(e.card):e.classList.contains("thread")?
       all(".cquote,.cwhole,.cmt p,.cwas,.clast",e).map(text).join(" "):text(e);
@@ -3489,7 +3516,7 @@ function count(){var r=here(),c=document.querySelector(".cbtn"),o=P.querySelecto
   if(!n){if(s)s.remove();c.classList.remove("has");return}
   if(!s){s=document.createElement("span");c.appendChild(s)}
   c.classList.add("has");s.className=y?"cn you":"cn";s.textContent=y?y+" for you":String(n)}
-function list(){Object.keys(wip).forEach(settle);if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
+function list(){Object.keys(wip).forEach(settle);Object.keys(eds).forEach(edShow);if(P)edRead(P);if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
 if(P&&B&&B.classList){
   B.classList.add("cjs");
   var x0=P.querySelector(".cclose");
@@ -3521,6 +3548,7 @@ if(P&&B&&B.classList){
   // Capture, so this runs before gallery.js: an open dialog or menu is what
   // Escape closes first, and the panel only when nothing else is open.
   window.addEventListener("keydown",function(e){
+    if(edEscape(e))return;
     if(e.key==="Escape"&&hc){hide();if(e.stopPropagation)e.stopPropagation();return}
     if(e.key==="Escape"&&escHook&&!document.querySelector(".dlg:target,details.menu[open]")&&escHook()){
       if(e.stopPropagation)e.stopPropagation();return}
@@ -3559,14 +3587,14 @@ var hc=null,hid=null,stay=false,hr=null,want=null,ht=0,hg=0,pend=null;
 // its release; a resync then waits (`rs`) and runs once the click has been delivered.
 var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
-function busy(){var i=hc&&hc.querySelector?hc.querySelector("[name=body]"):null;
-  return !!(i&&(document.activeElement===i||i.value||pick(hc)||begunHere(hid)))}
+function busy(){var i=hc&&hc.querySelector?hc.querySelector(".creply [name=body]"):null;
+  return !!(i&&(document.activeElement===i||i.value||pick(hc)||begunHere(hid)))||!!(hc&&hc.querySelector&&hc.querySelector(".cedit[open]"))}
 // A REPLY BEGUN is one record for each thread: its words, its mark with the question it belongs
 // to, its pictures, why it was not sent, and whether it is on its way. The card at the words and
 // the list's row only show it. So closing one, a refresh or a failure cannot lose a part of it,
 // a mark never moves to another question, and while it is on its way neither place can send or
 // change it.
-var wip=Object.create(null);
+var wip=Object.create(null),eds=Object.create(null);
 function root(fm){if(!fm||!/(^|\\s)creply(\\s|$)/.test(fm.className||""))return "";
   var n=fm;while(n&&!(n.getAttribute&&n.getAttribute("data-mark-id")))n=n.parentNode;
   return n?n.getAttribute("data-mark-id"):""}
@@ -3639,7 +3667,7 @@ function lift(e,q){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=documen
 function grow(t){if(!t||!t.style)return;t.style.height="";
   var h=(t.scrollHeight||0)+(t.offsetHeight||0)-(t.clientHeight||0);
   if(t.value&&h>(t.offsetHeight||0))t.style.height=h+"px"}
-function ours(t){return t&&t.name==="body"&&t.tagName==="TEXTAREA"&&t.form&&/(^|\\s)(cnew|creply)(\\s|$)/.test(t.form.className||"")}
+function ours(t){return t&&t.name==="body"&&t.tagName==="TEXTAREA"&&t.form&&/(^|\\s)(cnew|creply|cedform)(\\s|$)/.test(t.form.className||"")}
 if(document.addEventListener){
   document.addEventListener("input",function(e){if(ours(e.target))grow(e.target)});
   document.addEventListener("keydown",function(e){var t=e.target;
@@ -3735,7 +3763,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
   c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));
+  host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));edRead(c);edForms(c).forEach(function(x){edShow(edId(x))});
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
@@ -3776,7 +3804,7 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
 function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,li=thread(id),a=hc.querySelector("form.creply"),
     b=li&&li.querySelector("form.creply"),i=a&&words(a),fo=!!i&&document.activeElement===i,at=fo?[i.selectionStart,i.selectionEnd]:null,st=stay;
   if(!li){hide();return}
-  if(want!==id&&i&&(fo||i.value||pick(hc)||begunHere(id))&&(!b||asking(a)===asking(b)))return;want=null;
+  if(want!==id&&(i&&(fo||i.value||pick(hc)||begunHere(id))&&(!b||asking(a)===asking(b))||hc.querySelector(".cedit[open]")))return;want=null;
   show(id,hr);stay=st;var n=hc&&hc.querySelector("form.creply")&&words(hc.querySelector("form.creply"));
   if(n&&fo&&n.focus){n.focus();if(n.setSelectionRange)n.setSelectionRange(at[0],at[1])}}catch(x){}}
 window.addEventListener("message",function(e){try{
@@ -3961,7 +3989,7 @@ function place(fm,html){
   old.parentNode.replaceChild(li,old);if(od&&nd)nd.open=od.open;file(li,g);list();sortPanel();
   // A card open on it is drawn again from the thread as it now is.
   if(hc&&hid===id){var r=hr,st=stay;hide();show(id,r);stay=st;
-    var ni=inCard&&hc?hc.querySelector("[name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
+    var ni=inCard&&hc?hc.querySelector(".creply [name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
 function cleared(fm){
   var b=fm.querySelector("[name=body]");if(b){b.value="";grow(b)}clearPics(fm);
   if(fm===wf){last=null;bar.hidden=true;hint("Sent to the agent.")}}
@@ -4017,6 +4045,69 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   upload(fm,mine).then(go,function(err){
     // A TypeError is the connection's; its words are the browser's own, not for a reader.
     refused(fm,err&&!(err instanceof TypeError)&&err.message||"The picture was not sent.")})});
+// CHANGING YOUR OWN COMMENT. One record for each comment being changed, as for a reply begun:
+// its box is in the list and in the card, both show the record, and a refresh, a closed card or
+// a failure loses nothing. It goes when it is sent or given up, or at a sign-out.
+function edForms(n){return n&&n.querySelectorAll?Array.prototype.slice.call(n.querySelectorAll("form.cedform")):[]}
+// "edited" opened to before and now stays open when the list or the card is drawn anew.
+var red={};
+function edRead(n){if(n.querySelectorAll)Array.prototype.forEach.call(n.querySelectorAll(".cedited"),function(d){if(red[d.getAttribute("data-c")])d.open=true})}
+function edNote(d,on){var c=d.getAttribute("data-c");if(on)red[c]=1;else delete red[c]}
+function edId(fm){return (fm.getAttribute("action")||"").split("/")[2]||""}
+function edViews(id){return edForms(document).filter(function(x){return edId(x)===id})}
+function editing(li){var v="";edForms(li).forEach(function(x){var w=eds[edId(x)];if(w&&!v&&w.t!==w.was)v=w.t.trim()||"no words"});return v}
+function edShow(id){var w=eds[id];edViews(id).forEach(function(x){var i=words(x),d=x.parentNode;if(!w)return;
+  if(i.value!==w.t)i.value=w.t;if(!d.open)d.open=true;grow(i);lock(x,w.sent);x.querySelector(".cedsay").textContent=w.why})}
+function edOpen(d){var x=d.querySelector("form.cedform"),id=edId(x),i=words(x);if(eds[id]){edShow(id);return}
+  eds[id]={t:i.value,was:i.value,seen:x.querySelector("[name=seen]").value,why:"",sent:false,era:era};edShow(id);
+  i.focus();if(i.setSelectionRange)i.setSelectionRange(i.value.length,i.value.length)}
+function edShut(id,x){var w=eds[id];delete eds[id];
+  edViews(id).forEach(function(y){var i=words(y),d=y.parentNode;lock(y,false);if(w)i.value=w.was;y.querySelector(".cedsay").textContent="";d.open=false;
+    var li=d.closest("li.thread");if(li&&P&&P.contains(li))begun(li);
+    if(y===x)d.querySelector("summary").focus({preventScroll:true})})}
+// Escape gives up a change nothing was typed for, and nothing else with it (the list and the
+// card ask here first); one with words in it stays, as a reply does.
+function edEscape(e){var x=e.key==="Escape"&&e.target&&e.target.form,w=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")&&eds[edId(x)];
+  if(!w||w.sent||w.t!==w.was)return false;e.preventDefault();e.stopImmediatePropagation();edShut(edId(x),x);return true}
+if(document.addEventListener){
+  // At the click: the browser tells of a toggle a moment later, and the list may be drawn anew
+  // in between, which would lose the press.
+  document.addEventListener("click",function(e){var s=e.target&&e.target.closest?e.target.closest("summary"):null,d=s&&s.parentNode;
+    if(!d||!d.classList||e.defaultPrevented)return;
+    if(d.classList.contains("cedited"))edNote(d,!d.open);
+    else if(d.classList.contains("cedit")&&!d.open){e.preventDefault();edOpen(d)}});
+  document.addEventListener("toggle",function(e){var d=e.target;
+    if(d&&d.classList&&d.classList.contains("cedited")){if(d.isConnected)edNote(d,d.open)}
+    if(d&&d.classList&&d.classList.contains("cedit")&&d.open&&d.isConnected)edOpen(d)},true);
+  document.addEventListener("input",function(e){var x=e.target.form,id=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")?edId(x):"",w=id&&eds[id];
+    if(!w||w.sent)return;w.t=e.target.value;w.why="";edShow(id);edViews(id).forEach(function(y){var li=y.closest("li.thread");if(li)begun(li)})});
+  document.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest(".cedno"):null;if(b)edShut(edId(b.form),b.form)});
+  window.addEventListener("keydown",edEscape,true);
+  document.addEventListener("submit",function(e){var x=e.target;
+    if(!x||!/(^|\\s)cedform(\\s|$)/.test(x.className||"")||typeof fetch!=="function"||typeof FormData!=="function")return;
+    e.preventDefault();var id=edId(x),w=eds[id];if(!w||w.sent)return;
+    if(w.t===w.was){edShut(id,x);return}
+    var li=x.closest("li.thread,.hovercard"),tid=li?li.getAttribute("data-mark-id"):null,body=new FormData(),done=false;
+    body.append("body",w.t);if(w.seen!==null)body.append("seen",w.seen);
+    w.sent=true;w.why="";w.era=era;edShow(id);
+    fetch(x.action,{method:"POST",body:body,headers:{Accept:"application/json"},credentials:"same-origin"})
+    .then(function(r){
+      if(r.ok&&!r.redirected){done=true;return ""}
+      if(r.redirected||r.status===401)return "You are signed out. Sign in in another tab, then send it again.";
+      if(r.status===404)return "This comment is gone.";
+      // Changed in another window: what it says there is what a second press replaces.
+      var c=r.clone();return c.json().catch(function(){return null}).then(function(j){
+        if(j&&j.code==="changed"){w.seen=null;return "You changed this comment in another window. Send again to replace that."}
+        return refusal(r,"The server could not save it. Try again in a moment.")})})
+    .catch(function(){return "The answer did not come back. Send it again."})
+    .then(function(why){
+      if(eds[id]!==w)return;
+      if(done){delete eds[id];edViews(id).forEach(function(y){lock(y,false);y.parentNode.open=false});
+        // Under a question the thread is part of the page, not of the list.
+        if(!tid){location.reload();return}
+        refreshPanel(tid);return}
+      w.sent=false;w.why="Not sent. "+why.charAt(0).toUpperCase()+why.slice(1)+(/[.!?]$/.test(why)?"":".");edShow(id);
+      if(!edViews(id).some(function(y){return y.getClientRects().length}))hint(w.why+" Your words are in the comments.",9000)})})}
 // DELETING YOUR OWN COMMENT: the Delete form in a bubble (the panel's, or the card's copy of
 // it) is posted with fetch, then the panel is refreshed like a settle; a toast offers Undo
 // for a few seconds (the server allows ten minutes). Any failure falls back to a plain submit.
@@ -4131,7 +4222,7 @@ function putBy(){
   wi.value="";clearPics(wf);last=null}
 // Signed out, in this tab or another (/menus.js): nothing typed or attached here is kept, nor
 // what is on its way if it comes back.
-document.addEventListener("ream-forget",function(){ds=[];era++;
+document.addEventListener("ream-forget",function(){ds=[];era++;Object.keys(eds).forEach(function(id){edShut(id)});
   Object.keys(wip).forEach(function(id){var w=wip[id],li=thread(id);w.t=w.l=w.q=w.o=w.why="";w.p=[];w.about=null;
     views(id).forEach(fill);if(!w.sent)delete wip[id];if(li)begun(li)});
   if(!(wf.dataset&&wf.dataset.busy)){wi.value="";clearPics(wf)}
@@ -4413,9 +4504,10 @@ var qsig=sh.getAttribute("data-qsig");
 var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
 var KEEP=/(^|\\s)(chead|cunplaced|cfoot|cdrafts)(\\s|$)/;
 function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
-// The reply being written in the list: /comments.js has its words, this keeps the cursor.
+// The reply or the change being written in the list: /comments.js has its words, this keeps the
+// cursor (`f`: the form of a change, which /comments.js opens again).
 function cursor(){var i=document.activeElement,li=i&&i.name==="body"&&P.contains(i)&&i.closest("li.thread");
-  return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd}:null}
+  return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd,f:i.form.className==="cedform"?i.form.getAttribute("action"):""}:null}
 // A press in the list is never drawn away from under the finger, as on the card: a click is a
 // press and a release on the same element. What came meanwhile is drawn once it is over, or
 // after a second, should the release never be told.
@@ -4440,10 +4532,11 @@ function apply(d){
     if(kept(c))return;P.insertBefore(c,foot)});
   open.forEach(function(id){var li=document.getElementById(id),x=li&&li.querySelector("details");if(x)x.open=true});
   Array.prototype.forEach.call(P.querySelectorAll(".cpane-resolved"),function(x,i){if(done[i])x.open=true});
-  var li=at&&document.getElementById(at.id),i=li&&li.querySelector("[name=body]");
-  if(i&&i.focus)i.focus();
+  var li=at&&document.getElementById(at.id),i=li&&li.querySelector(at.f?'form[action="'+at.f+'"] [name=body]':".creply [name=body]");
+  if(i&&i.focus&&!at.f)i.focus();
   mk.textContent=JSON.stringify(d.marks||[]);
   document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}));
+  if(i&&at.f)i.focus({preventScroll:true});
   if(i&&i.setSelectionRange)i.setSelectionRange(at.a,at.b)}
 // With all pages listed the panel asks for the same lot again, the newest or an older one.
 var scope=/(^|[?&])comments=all/.test(location.search)?"&comments=all"+((/[?&]older=[^&]*/.exec(location.search)||[""])[0].replace("?","&")):"";
@@ -5535,6 +5628,36 @@ def _version_block(row) -> str:
     )
 
 
+def _edited(row) -> str:
+    """Beside the time of a comment its writer changed: "edited", which opens to what went and
+    what came. Of several changes, the last."""
+    edits = getattr(row, "edits", None)
+    if not edits:
+        return ""
+    return (
+        f'<details class="cedited" data-c="{escape(row.id)}">'
+        '<summary>edited</summary><div class="cwas">'
+        f"<p>Before and now</p><p>{_before_after(edits[-1]['body'], row.body)}</p>"
+        "</div></details>"
+    )
+
+
+def _edit_form(row) -> str:
+    """The reader's own comment as a box in its own place. A <details>, so it opens with
+    scripts off too; /comments.js posts it in place and keeps what is typed."""
+    held = getattr(row, "held", False)
+    seen = row.edited_at or "first"
+    return (
+        '<details class="cedit"><summary>Edit</summary>'
+        f'<form class="cedform" method="post" action="/c/{escape(row.id)}/edit">'
+        f'<input type="hidden" name="seen" value="{escape(seen)}">'
+        f'<textarea name="body" rows="1" aria-label="Your comment">\n{escape(row.body)}</textarea>'
+        f'<div class="cedrow"><button type="submit">{"Save" if held else "Send"}</button>'
+        '<button type="button" class="cedno">Cancel</button>'
+        '<p class="cedsay" role="status"></p></div></form></details>'
+    )
+
+
 def _bubble(
     row,
     tokens: dict[str, str] | None = None,
@@ -5543,13 +5666,14 @@ def _bubble(
     left: bool = False,
     name: str | None = None,
     late: str = "",
+    resolved: bool = False,
 ) -> str:
     """One message in a thread: who, via which session, when, and what. With `tokens` (one
     per picture id, minted together by the caller), the pictures it carries. `options` are
     those of the question it answers, if it chose one. `reader` (the owner when not named) is
     who may delete it, if they wrote it; `left`: held, and no verdict of theirs will send it. `name` is the
     person who wrote it, when that is not the owner; `late` says why the answer in it no longer
-    counts as one."""
+    counts as one; a `resolved` thread's comments are not edited."""
     who = (
         escape(name or "Jeremy")
         if row.author_kind == "human"
@@ -5578,10 +5702,14 @@ def _bubble(
     # not a rendering of anything anyone said, so a bodiless mark gets no
     # paragraph at all; what it IS is already the tag on its quote, in
     # `quoted()` below (final review, Item 4a).
-    note = f"<p>{escape(_said_in(row, options))}</p>" if _said_in(row, options) else ""
+    said = escape(_said_in(row, options))
+    note = f"<p>{said}</p>" if said else ""
+    if note and (edited := _edited(row)):
+        note = f'<div class="cwords">{note}{edited}</div>'
+    waits = getattr(row, "edit_waits", False)
     held = (
-        f'<span class="htag">{"not sent" if left else "held"}</span>'
-        if getattr(row, "held", False)
+        f'<span class="htag">{"edit " if waits else ""}{"not sent" if left else "held"}</span>'
+        if waits or getattr(row, "held", False)
         else ""
     )
     if getattr(row, "deleted_at", None):
@@ -5604,6 +5732,9 @@ def _bubble(
         if own
         else ""
     )
+    # An answer's words are part of the answer: they stay, or go with it.
+    if own and row.body and not getattr(row, "answer", None) and not resolved:
+        delete = _edit_form(row) + delete
     return (
         f'<li class="cmt {escape(row.author_kind)}">'
         f'<span class="cwho">{who}</span>'
@@ -5731,7 +5862,7 @@ def _render_comments(
         waiting_on = {
             r.artifact_id
             for r in [*rows, *(r for page in everywhere or [] for r in page.rows)]
-            if getattr(r, "held", False) and not r.deleted_at
+            if (r.held or r.edit_waits) and not r.deleted_at
         }
         if waiting_on:
             with db.connect() as conn:
@@ -5740,7 +5871,10 @@ def _render_comments(
                 }
 
     def left(row) -> bool:
-        return bool(getattr(row, "held", False) and why.get(row.artifact_id))
+        return bool(
+            (getattr(row, "held", False) or getattr(row, "edit_waits", False))
+            and why.get(row.artifact_id)
+        )
 
     # The people but the owner who wrote here, by the name each is shown under.
     others = {
@@ -5780,6 +5914,12 @@ def _render_comments(
             return "The agent took this question back, so yours goes as a remark."
         return ""
 
+    settled_ids = {
+        r.id
+        for r in [*rows, *(r for page in everywhere or [] for r in page.rows)]
+        if r.thread_root is None and r.resolved_at is not None
+    }
+
     def bubble(row) -> str:
         return _bubble(
             row,
@@ -5789,6 +5929,7 @@ def _render_comments(
             left(row),
             names.get(row.author) if row.author_kind == "human" else None,
             late(row),
+            (row.thread_root or row.id) in settled_ids,
         )
 
     def question(root):
@@ -5916,10 +6057,30 @@ def _render_comments(
         said = [r for r in [root, *replies.get(root.id, [])]]
         return [r for r in said if not getattr(r, "deleted_at", None)] or said[:1]
 
+    def last_said(root):
+        """What was said last: a comment edited since the agent's reply is with the agent
+        again (`comments.marks_for_page` reads the same)."""
+        return max(
+            enumerate(messages(root)),
+            key=lambda x: (
+                (
+                    x[1].edited_at
+                    if x[1].author_kind == "human" and not x[1].edit_waits
+                    else None
+                )
+                or x[1].created_at,
+                x[0],
+            ),
+        )[1]
+
     def waits(root) -> bool:
-        """An agent wrote last, or something in it is theirs to send: it waits for the person."""
-        said = messages(root)
-        return said[-1].author_kind != "human" or any(left(r) for r in said)
+        """An agent wrote last or asks something, or something in it is theirs to send: it
+        waits for the person."""
+        return (
+            last_said(root).author_kind != "human"
+            or question(root) is not None
+            or any(left(r) for r in messages(root))
+        )
 
     def choices(asks) -> str:
         """The options, on top of the thread's own reply box: marking one sends nothing, Send
@@ -5937,7 +6098,7 @@ def _render_comments(
         kids = "".join(bubble(r) for r in replies.get(root.id, []))
         resolved = root.resolved_at is not None
         yours = not resolved and waits(root)
-        last = messages(root)[-1]
+        last = last_said(root)
         ask = comments.LABEL.get(getattr(last, "kind", "comment"), "")
         done = getattr(last, "changed", None)
         words = (
@@ -11970,6 +12131,54 @@ def gallery_router(db: Database) -> APIRouter:
                 409, "an answer stays: write a reply if it has changed"
             ) from exc
         return _delete_answer(request, row)
+
+    @router.post("/c/{comment_id}/edit")
+    def edit_comment(
+        request: Request,
+        comment_id: str,
+        body: str = Form(""),
+        seen: str | None = Form(None),
+        person: people.Person = people.CURRENT,
+        _guard: None = Depends(_same_origin_write),
+    ):
+        """The reader changes the words of their own comment (`comments.edit`)."""
+        access.require_row_read(db, person, "comment", comment_id)
+        try:
+            row = comments.edit(
+                db,
+                comment_id,
+                body.replace("\r\n", "\n"),
+                author_kind="human",
+                author=person.id,
+                seen=seen,
+            )
+        except store.NotFound as exc:
+            raise HTTPException(404, "no such comment") from exc
+        except comments.AnswerFinal as exc:
+            raise HTTPException(
+                409, "an answer stays: write a reply if it has changed"
+            ) from exc
+        except comments.EditRefused as exc:
+            return JSONResponse(
+                {"code": exc.code, "detail": exc.detail}, status_code=409
+            )
+        except store.BodyTooLarge as exc:
+            raise HTTPException(413, f"{exc.field} exceeds the size limit") from exc
+        except store.InvalidText as exc:
+            raise HTTPException(422, f"{exc.field} is not valid UTF-8") from exc
+        except store.SecretFound as exc:
+            raise HTTPException(
+                422, f"{exc.field} looks like it contains a secret"
+            ) from exc
+        except store.ScanFailed as exc:
+            raise HTTPException(503, _SCAN_FAILED_DETAIL) from exc
+        if "application/json" in request.headers.get("accept", ""):
+            return {"id": row.id, "edited": bool(row.edits), "waits": row.edit_waits}
+        note = (row.anchor or {}).get("decision_id")
+        return RedirectResponse(
+            f"/a/{row.artifact_id}#{f'note-{note}' if note else 'comments'}",
+            status_code=303,
+        )
 
     @router.post("/c/{comment_id}/restore")
     def restore_comment(

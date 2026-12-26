@@ -338,7 +338,8 @@ def _slow_picture(ctx, outcomes):
 
 
 def _with_picture(card, words, n=1):
-    card.locator("[name=body]").fill(words)
+    # Not the box to change a comment that is already there.
+    card.locator('[name=body]:not([aria-label="Your comment"])').fill(words)
     card.locator("input.cfile").set_input_files(
         {"name": "a.png", "mimeType": "image/png", "buffer": png(20, 20)}
     )
@@ -472,7 +473,7 @@ def test_a_reply_whose_card_is_gone_goes_to_the_panel_when_its_picture_fails(
         _rest_on(pg, 1)
         card = pg.locator(".hovercard")
         _with_picture(card, "half an answer")
-        card.locator("[name=body]").press("Enter")
+        card.locator(".creply [name=body]").press("Enter")
         _until(pg, lambda: go.held)
         pg.keyboard.press("Escape")
         assert card.count() == 0

@@ -61,6 +61,7 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("GET", "/thumb/{artifact_id}.png"): "read",
     ("POST", "/c/{artifact_id}"): "read",
     ("POST", "/c/{artifact_id}/image"): "read",
+    ("POST", "/c/{comment_id}/edit"): "read",
     ("POST", "/c/{comment_id}/resolve"): "read",
     ("POST", "/c/{comment_id}/reopen"): "read",
     ("POST", "/c/{comment_id}/delete"): "read",

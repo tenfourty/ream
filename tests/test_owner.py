@@ -691,9 +691,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 25 Dec 2026: the comment box has no Explain, Shorten and Fix buttons any more.
 # agents.txt re-taken on 25 Dec 2026 for a person's answer being final (a paragraph after `reply-note`: a change of mind, and a remark sent without an option, come as comments under the question); skill.md, agent.json and the help digests did not move.
 # agents.txt re-taken on 25 Dec 2026 for an answered question keeping its place (one sentence after "do not write it out in the page as well"); skill.md, agent.json and the help digests did not move.
+# agents.txt and skill.md re-taken on 26 Dec 2026 for changing a comment (`ream edit-comment`; in agents.txt also a paragraph on `comment_edited`); agent.json did not move.
 GOLDEN = {
-    "agents.txt": "5125492aaca2b276c455393440e5c4cf711b2a7b5dbbe0ac32e0738507f34c69",
-    "skill.md": "71e6160bdb7678dc236af619e78ae9001aa07958b2c23e772405c9a8e4fcf12c",
+    "agents.txt": "4d11c228c226082fa33bb1d04a7990ff8b0bfb29f046ca91b602fd3179116fa3",
+    "skill.md": "d10613bbdbc11aef150470fd9b1013d19013ee46b62dfdc1d97b59c960d418a7",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -738,7 +739,7 @@ NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these ne
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
     "artifacts-publish": "f9135a63c8e2c5ca805694135bb2708038c8eddee7744ce0cf74e7a769bf43f0",
-    "artifacts-decide": "9962b31b64f039c7ea3e99429effdc7937a9a9d9b748765434fe05a13fc6e4c1",
+    "artifacts-decide": "162f08551a0c188c4f3f3dc93165ad68e0f7035203330fa6f0fd59d7437c6d19",
 }
 
 

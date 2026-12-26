@@ -8,12 +8,16 @@ too, and all of it stays right while the page is open.
 Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
 """
 
+import re
+
 import pytest
 from playwright.sync_api import expect
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
     _mark,
+    _marks_painted,
     _open_page,
+    _rest_on,
     browser,
     served,
 )
@@ -104,14 +108,14 @@ def test_the_list_has_what_waits_for_him_first_and_a_row_opens_in_place(
         li.locator(".crow").click()
         assert li.locator(".cstate").inner_text() == "The agent answered"
         # Every open thread has its own reply box, picture button and note, and Resolve.
-        for part in ("[name=body]", ".cattach", "form.cresolve button"):
+        for part in (".creply [name=body]", ".cattach", "form.cresolve button"):
             assert li.locator(part).first.is_visible(), part
         pg.wait_for_function("b => Math.abs(scrollY - b) > 400", arg=before)
         # One open at a time, and pressing the row again shuts it where it is.
         pg.locator(f"#thread-{mine.id} .crow").click()
-        assert not li.locator("[name=body]").is_visible()
+        assert not li.locator(".creply [name=body]").is_visible()
         pg.locator(f"#thread-{mine.id} .crow").click()
-        assert not pg.locator(f"#thread-{mine.id} [name=body]").is_visible()
+        assert not pg.locator(f"#thread-{mine.id} .creply [name=body]").is_visible()
         assert not errors, errors
     finally:
         ctx.close()
@@ -191,7 +195,7 @@ def test_a_half_typed_reply_shows_on_its_row_and_an_answer_moves_it_up(
         _panel(pg)
         li = pg.locator(f"#thread-{root.id}")
         li.locator(".crow").click()
-        li.locator("[name=body]").fill("half a rep")
+        li.locator(".creply [name=body]").fill("half a rep")
         comments.add(
             db,
             artifact_id=ident,
@@ -202,8 +206,8 @@ def test_a_half_typed_reply_shows_on_its_row_and_an_answer_moves_it_up(
             thread_root=root.id,
         )
         pg.locator(f".cg-you #thread-{root.id}").wait_for(timeout=10000)
-        assert li.locator("[name=body]").input_value() == "half a rep"
-        assert li.locator("[name=body]").is_visible(), "it is still open"
+        assert li.locator(".creply [name=body]").input_value() == "half a rep"
+        assert li.locator(".creply [name=body]").is_visible(), "it is still open"
         assert pg.inner_text(".cbtn .cn") == "1 for you"
         li.locator(".crow").click()
         assert li.locator(".clast").inner_text() == "Not sent yet: half a rep"
@@ -221,7 +225,7 @@ def test_on_a_phone_a_row_shows_the_comment_at_its_place(browser, served, db):
         _panel(pg)
         # The whole page has no place to go to: that one opens in the list.
         pg.locator(f"#thread-{whole.id} .crow").click()
-        assert pg.locator(f"#thread-{whole.id} [name=body]").is_visible()
+        assert pg.locator(f"#thread-{whole.id} .creply [name=body]").is_visible()
         pg.locator(f"#thread-{far.id} .crow").click()
         card = pg.locator(".hovercard")
         card.wait_for(state="visible", timeout=8000)
@@ -389,5 +393,224 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
         expect(toast).to_have_count(0)
         row = comments.list_for_artifact(db, ident, include_resolved=True)[0]
         assert (row.deleted_at, row.resolved_at) == (None, None)
+    finally:
+        ctx.close()
+
+
+# -- changing a comment that is already there --------------------------------------------------
+
+
+def _edit_box(where):
+    where.locator(".cedit > summary").first.click()
+    box = where.locator(".cedform textarea").first
+    expect(box).to_be_focused()
+    return box
+
+
+def _body(db, ident, comment_id):
+    rows = comments.list_for_artifact(db, ident, include_resolved=True)
+    return next(r.body for r in rows if r.id == comment_id)
+
+
+def test_ones_own_comment_is_changed_in_its_place(browser, served, db):
+    """The words become a box; what is typed survives an answer that arrives meanwhile, and once
+    sent "edited" stays where it is when it opens to before and now."""
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        box = _edit_box(li)
+        assert box.input_value() == "Make it Friday"
+        box.fill("Make it Saturday")
+        box.evaluate("i => i.setSelectionRange(4, 6)")
+        comments.add(
+            db,
+            artifact_id=ident,
+            author_kind="agent",
+            author="seat",
+            body="IT IS FRIDAY NOW",
+            agent="seat",
+            thread_root=root.id,
+        )
+        li.get_by_text("IT IS FRIDAY NOW").last.wait_for(timeout=10000)
+        assert box.is_visible() and box.input_value() == "Make it Saturday"
+        expect(box).to_be_focused()
+        assert box.evaluate("i => [i.selectionStart, i.selectionEnd]") == [4, 6]
+        assert _body(db, ident, root.id) == "Make it Friday", "nothing went by itself"
+        li.locator(".cedform").get_by_role("button", name="Send").click()
+        word = li.locator(".cedited > summary")
+        word.wait_for(timeout=8000)
+        assert _body(db, ident, root.id) == "Make it Saturday"
+        assert li.locator(".cstate").inner_text() == "With the agent"
+        # In one step: the list may be drawn anew between finding the word and measuring it.
+        at = """id => {const r = document.querySelector('#thread-' + id + ' .cedited > summary')
+          .getBoundingClientRect(); return [r.x, r.y, r.width, r.height]}"""
+        shut = pg.evaluate(at, root.id)
+        word.click()
+        assert li.locator(".cedited del").inner_text() == "Friday"
+        assert li.locator(".cedited ins").inner_text() == "Saturday"
+        assert pg.evaluate(at, root.id) == shut, "the word itself does not move"
+        _say(
+            db, ident, "ANOTHER ONE"
+        )  # the list is drawn anew: what was opened stays open
+        pg.get_by_text("ANOTHER ONE").first.wait_for(state="attached", timeout=10000)
+        assert li.locator(".cedited ins").is_visible()
+        # Other people's comments have no Edit.
+        assert li.locator(".cedit").count() == 1
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_a_comment_is_changed_in_its_card(browser, served, db):
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday", at=3)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        _panel(pg)
+        pg.locator(f"#thread-{root.id} .crow").click()
+        card = pg.locator(".hovercard")
+        card.wait_for(state="visible", timeout=8000)
+        _edit_box(card).fill("Make it Saturday")
+        card.locator(".cedform").get_by_role("button", name="Send").click()
+        card.locator(".cedited").wait_for(timeout=8000)
+        assert _body(db, ident, root.id) == "Make it Saturday"
+        assert "Make it Saturday" in card.locator(".cwords").inner_text()
+        assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_change_that_does_not_arrive_keeps_its_words(browser, served, db):
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, _errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        box = _edit_box(li)
+        box.fill("Make it Saturday")
+        send = li.locator(".cedform").get_by_role("button", name="Send")
+        pg.route("**/c/*/edit", lambda route: route.fulfill(status=503, body=""))
+        send.click()
+        expect(li.locator(".cedsay")).not_to_be_empty(timeout=8000)
+        assert box.is_enabled() and box.input_value() == "Make it Saturday"
+        pg.unroute("**/c/*/edit")
+        # Meanwhile it was changed in another window: this one says so and loses nothing.
+        comments.edit(
+            db, root.id, "Make it Sunday", author_kind="human", author="jeremy"
+        )
+        send.click()
+        expect(li.locator(".cedsay")).to_contain_text("another window", timeout=8000)
+        assert box.input_value() == "Make it Saturday"
+        assert _body(db, ident, root.id) == "Make it Sunday"
+    finally:
+        ctx.close()
+
+
+def test_a_change_given_up_leaves_the_comment_as_it_was(browser, served, db):
+    """Escape shuts a box nothing was typed in; with words in it, only Cancel does."""
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        box = _edit_box(li)
+        box.press("Escape")
+        assert not box.is_visible() and pg.locator("#cfind").is_visible()
+        box = _edit_box(li)
+        box.fill("Make it Sat")
+        box.press("Escape")
+        assert _body(db, ident, root.id) == "Make it Friday"
+        if not pg.locator("#cfind").is_visible():
+            pg.locator(".cbtn").click()
+        assert box.is_visible() and box.input_value() == "Make it Sat"
+        li.locator(".cedform").get_by_role("button", name="Cancel").click()
+        assert not box.is_visible()
+        assert _edit_box(li).input_value() == "Make it Friday"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_with_scripts_off_a_comment_can_still_be_changed(browser, served, db):
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, _errors = _open_page(
+        browser, origin, ident, 1280, js=False, hash_="#comments"
+    )
+    try:
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        li.locator(".cedit > summary").click()
+        assert not li.get_by_role("button", name="Cancel").is_visible()
+        li.locator(".cedform textarea").fill("Make it Saturday")
+        with pg.expect_navigation():
+            li.locator(".cedform").get_by_role("button", name="Send").click()
+        assert _body(db, ident, root.id) == "Make it Saturday"
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("what", ("edited", "Edit"))
+def test_what_is_pressed_as_the_list_is_drawn_anew_opens(browser, served, db, what):
+    """An update that arrives during a press is drawn right after the release: before the browser
+    says that the press opened something. It is open in the new list all the same."""
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    comments.edit(db, root.id, "Make it Saturday", author_kind="human", author="jeremy")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        word = li.locator("summary", has_text=re.compile(f"^{what}$"))
+        # The page's own timers, held here: the order is this one every time.
+        word.evaluate("""s => { const real = window.setTimeout; window.due = [];
+          window.setTimeout = (f, ms, ...a) => ms === 1000 ? (window.waits = true, 1)
+            : ms === 0 ? (window.due.push(f), 1) : real(f, ms, ...a);
+          s.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0})) }""")
+        _say(db, ident, "ANOTHER ONE")
+        pg.wait_for_function("() => window.waits", timeout=10000)
+        word.evaluate("""s => { s.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}));
+          s.click(); window.due.forEach(f => f()) }""")
+        assert pg.get_by_text("ANOTHER ONE").count(), "the list was drawn anew"
+        if what == "edited":
+            expect(li.locator(".cedited ins")).to_have_text("Saturday")
+            expect(li.locator(".cedited ins")).to_be_visible(timeout=3000)
+        else:
+            expect(li.locator(".cedform textarea")).to_be_focused(timeout=3000)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_the_card_over_ones_own_comment_closes_when_the_pointer_goes(
+    browser, served, db
+):
+    """The words in its Edit box are the comment's own, not a reply begun: the card does not wait
+    for them. While the box is open it stays."""
+    origin, ident = served
+    _say(db, ident, "Make it Friday", at=3)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _marks_painted(pg.frames[-1], 1)
+        _rest_on(pg, 3)
+        card = pg.locator(".hovercard")
+        box = _edit_box(card)
+        pg.mouse.move(5, 5)
+        pg.wait_for_timeout(600)
+        assert box.is_visible()
+        card.locator(".cedform").get_by_role("button", name="Cancel").click()
+        pg.mouse.move(5, 5)
+        card.wait_for(state="detached", timeout=3000)
+        assert not errors, errors
     finally:
         ctx.close()

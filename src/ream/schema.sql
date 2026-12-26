@@ -1702,3 +1702,10 @@ alter table partner_question add column if not exists answer_source text;
 alter table partner_question add column if not exists reason text not null default '';
 create index if not exists partner_question_page on partner_question (page_id)
     where page_id is not null;
+
+-- A comment its writer edited (`comments.edit`): the earlier texts somebody else had been given
+-- (`edits`: [{"body", "at"}], oldest first), when it was last edited, and a new text its writer has
+-- not sent yet (`edit_held`: {"body", "at"}). SQLite: step 54. An older image ignores the columns.
+alter table comment add column if not exists edits jsonb;
+alter table comment add column if not exists edited_at timestamptz;
+alter table comment add column if not exists edit_held jsonb;

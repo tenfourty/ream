@@ -93,14 +93,14 @@ def test_marking_sends_nothing_and_send_answers_in_place(browser, served, db):
         assert not row.locator("input:checked").count(), "pressed again, taken back"
         assert send.is_disabled()
         opts.nth(1).click()
-        row.locator("[name=body]").fill("Not on Friday")
+        row.locator(".creply [name=body]").fill("Not on Friday")
         assert note.inner_text() == "(b) and your remark are not sent yet."
         assert _said(db, ident) == []
         address = pg.url
         send.click()
-        row.locator(".bubbles").get_by_text("(b) All day. Not on Friday").wait_for(
-            timeout=10000
-        )
+        row.locator(".bubbles p").filter(
+            has_text="(b) All day. Not on Friday"
+        ).wait_for(timeout=10000)
         assert pg.url == address, "sent in place"
         assert _said(db, ident) == [("b", "Not on Friday")]
         assert not pg.locator(f"#thread-{root.id} label.opt").count()
@@ -119,8 +119,8 @@ def test_letters_mark_and_enter_sends_with_words_or_without(browser, served, db)
         row.locator("input[name=letter]").first.focus()
         pg.keyboard.press("b")
         assert row.locator("input:checked").get_attribute("value") == "b"
-        row.locator("[name=body]").press("Enter")
-        row.locator(".bubbles").get_by_text("(b) All day").wait_for(timeout=10000)
+        row.locator(".creply [name=body]").press("Enter")
+        row.locator(".bubbles p").filter(has_text="(b) All day").wait_for(timeout=10000)
         assert _said(db, ident) == [("b", "")]
         assert not errors, errors
     finally:
@@ -133,9 +133,9 @@ def test_words_alone_are_a_reply_and_the_options_go(browser, served, db):
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
         row = _row(pg, root)
-        row.locator("[name=body]").fill("Neither, really")
+        row.locator(".creply [name=body]").fill("Neither, really")
         assert "You can mark an option too" in row.locator(".unsent").inner_text()
-        row.locator("[name=body]").press("Enter")
+        row.locator(".creply [name=body]").press("Enter")
         pg.locator(f"#thread-{root.id} label.opt").first.wait_for(
             state="detached", timeout=10000
         )
@@ -178,7 +178,9 @@ def test_the_card_at_the_words_answers_too(browser, served, db):
         pg.wait_for_timeout(800)
         assert card.is_visible()
         card.locator("form.creply > button[type=submit]").click()
-        card.locator(".bubbles").get_by_text("(a) Nights only").wait_for(timeout=10000)
+        card.locator(".bubbles p").filter(has_text="(a) Nights only").wait_for(
+            timeout=10000
+        )
         assert _said(db, ident) == [("a", "")]
         assert not errors, errors
     finally:
@@ -197,7 +199,7 @@ def test_the_card_has_a_cross_and_keeps_what_was_half_done(browser, served, db):
         green = "e => getComputedStyle(e).backgroundColor"
         before = send.evaluate(green)
         card.locator("label.opt").nth(1).click()
-        card.locator("[name=body]").fill("Not on Friday")
+        card.locator(".creply [name=body]").fill("Not on Friday")
         assert send.evaluate(green) != before, (
             "Send shows that there is something to send"
         )
@@ -207,12 +209,12 @@ def test_the_card_has_a_cross_and_keeps_what_was_half_done(browser, served, db):
         pg.locator(".cbtn").click()
         pg.locator(f"#thread-{root.id} .crow").click()
         assert card.locator("input:checked").get_attribute("value") == "b"
-        assert card.locator("[name=body]").input_value() == "Not on Friday"
+        assert card.locator(".creply [name=body]").input_value() == "Not on Friday"
         send.click()
-        card.locator(".bubbles").get_by_text("(b) All day. Not on Friday").wait_for(
-            timeout=10000
-        )
-        assert card.locator("[name=body]").input_value() == ""
+        card.locator(".bubbles p").filter(
+            has_text="(b) All day. Not on Friday"
+        ).wait_for(timeout=10000)
+        assert card.locator(".creply [name=body]").input_value() == ""
         assert _said(db, ident) == [("b", "Not on Friday")]
         assert not errors, errors
     finally:
@@ -324,7 +326,7 @@ def test_a_thread_stands_once_when_the_refresh_comes_before_the_answer(
         row = _row(pg, root)
         row.locator("label.opt").nth(1).click()
         row.locator("form.creply > button[type=submit]").click()
-        row.locator(".bubbles").get_by_text("(b) All day").wait_for(timeout=40000)
+        row.locator(".bubbles p").filter(has_text="(b) All day").wait_for(timeout=40000)
         (route, answer) = held[0]
         route.fulfill(response=answer)
         pg.wait_for_timeout(500)
@@ -350,7 +352,9 @@ def test_on_a_phone_it_all_fits(browser, served, db):
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         )
         sheet.locator("form.creply > button[type=submit]").click()
-        sheet.locator(".bubbles").get_by_text("(b) All day").wait_for(timeout=10000)
+        sheet.locator(".bubbles p").filter(has_text="(b) All day").wait_for(
+            timeout=10000
+        )
         assert _said(db, ident) == [("b", "")]
         assert not errors, errors
     finally:
@@ -383,7 +387,7 @@ def test_a_mark_goes_to_the_panel_with_the_reply_when_its_picture_fails(
         pg.locator(".cchordhint", has_text="Your reply is in the comments.").wait_for()
         row = _row(pg, root)
         assert row.locator("input:checked").get_attribute("value") == "b"
-        assert row.locator("[name=body]").input_value() == "Not on Friday"
+        assert row.locator(".creply [name=body]").input_value() == "Not on Friday"
         assert row.locator(".cpic").count() == 1
         assert (
             row.locator(".unsent").inner_text()

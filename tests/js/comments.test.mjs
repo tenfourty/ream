@@ -35,9 +35,10 @@ function el(tag) {
              for (const k of ["className", "textContent", "name", "type", "value", "action"]) n[k] = this[k];
              n.requestSubmit = () => { n.submits = (n.submits || 0) + 1; };
              n.attrs = { ...this.attrs }; if (deep) this.children.forEach((c) => n.appendChild(c.cloneNode(true))); return n; },
-           // "tag", ".cls", "tag.cls" or "input[name=x]", over descendants.
-           querySelectorAll(sel) { const out = [];
-             (function walk(n) { n.children.forEach((c) => { if (matches(c, sel)) out.push(c); walk(c); }); })(this); return out; },
+           // "tag", ".cls", "tag.cls" or "input[name=x]", over descendants; "a b": b inside a.
+           querySelectorAll(sel) { const out = [], [last, within] = sel.split(" ").reverse();
+             const inside = (c) => { for (let p = c.parentNode; p; p = p.parentNode) if (matches(p, within)) return true; return false; };
+             (function walk(n) { n.children.forEach((c) => { if (matches(c, last) && (!within || inside(c))) out.push(c); walk(c); }); })(this); return out; },
            querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
            closest(sel) {
              // A tag, or a class (".x"), or a comma list of either.

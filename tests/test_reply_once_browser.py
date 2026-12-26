@@ -47,7 +47,7 @@ def _card_at(pg, n=30):
         pg.frames[1].locator("p").nth(n).click(position={"x": 20, "y": 8})
         card.wait_for()
         if pg.evaluate("""() => {
-            const box = document.querySelector(".hovercard [name=body]");
+            const box = document.querySelector(".hovercard .creply [name=body]");
             if (box) box.focus({preventScroll: true});
             return !!box}"""):
             return card
@@ -138,7 +138,9 @@ def test_a_mark_belongs_to_one_question(browser, served, db, where, what):
                 pg.locator(".cbtn").click()
                 at.locator(".crow").click()
         _send(at)
-        at.locator(".bubbles").get_by_text("Not on Friday").wait_for(timeout=10000)
+        at.locator(".bubbles p").filter(has_text="Not on Friday").wait_for(
+            timeout=10000
+        )
         assert _said(db, ident)[-1] == (None, "Not on Friday")
         assert _box(at).input_value() == ""
         assert not errors, errors
@@ -169,7 +171,7 @@ def test_a_reply_on_its_way_can_be_sent_only_once(browser, served, db):
         assert _box(card).input_value() == "hello" and not _box(card).is_editable()
         _box(card).press("Enter")
         held[0].continue_()
-        card.locator(".bubbles").get_by_text("hello").wait_for(timeout=10000)
+        card.locator(".bubbles p").filter(has_text="hello").wait_for(timeout=10000)
         assert _box(card).input_value() == "" and _box(card).is_editable()
         assert _box(row).input_value() == ""
         assert len(held) == 1 and _said(db, ident) == [(None, "hello")]
@@ -207,7 +209,9 @@ def test_a_send_that_fails_keeps_everything_and_says_why(browser, served, db, cl
         _send(at)
         _until(pg, lambda: len(held) == 2)
         held[1].continue_()
-        at.locator(".bubbles").get_by_text("a second thought").wait_for(timeout=10000)
+        at.locator(".bubbles p").filter(has_text="a second thought").wait_for(
+            timeout=10000
+        )
         assert _said(db, ident) == [("b", "hello. And a second thought")]
         assert not errors, errors
     finally:
@@ -230,7 +234,7 @@ def test_a_picture_stays_with_its_words_when_the_card_closes(browser, served, db
         card = _card_at(pg)
         assert card.locator(".cpic").count() == 1
         _send(card)
-        card.locator(".bubbles").get_by_text("see this").wait_for(timeout=10000)
+        card.locator(".bubbles p").filter(has_text="see this").wait_for(timeout=10000)
         assert card.locator(".cpic").count() == 0 and row.locator(".cpic").count() == 0
         last = comments.list_for_artifact(db, ident, include_resolved=True)[-1]
         assert last.body == "see this" and len(last.images) == 1
@@ -323,7 +327,7 @@ def test_with_all_pages_listed_a_thread_stays_with_its_page(browser, served, db)
         row.locator(".crow").click()
         _box(row).fill("I see")
         _send(row)
-        pg.locator(f"#thread-{root.id} .bubbles").get_by_text("I see").wait_for(
+        pg.locator(f"#thread-{root.id} .bubbles p").filter(has_text="I see").wait_for(
             timeout=10000
         )
         assert pg.locator(f"#thread-{root.id}").count() == 1
@@ -361,7 +365,9 @@ def test_a_refused_answer_stays_on_the_page(browser, served, db, where):
         said.wait_for(timeout=10000)
         assert said.text_content().startswith("Not sent. This question no longer waits")
         assert pg.url.startswith(f"{origin}/a/{ident}")
-        at.locator(".bubbles").get_by_text("(a) Nights only").wait_for(timeout=10000)
+        at.locator(".bubbles p").filter(has_text="(a) Nights only").wait_for(
+            timeout=10000
+        )
         assert _box(at).input_value() == "Not on Friday"
         assert at.locator("label.opt").count() == 0
         assert len(held) == 1 and _said(db, ident) == [("a", "")]
@@ -385,7 +391,7 @@ def test_a_reply_that_was_saved_is_not_offered_again(browser, served, db):
         row = _row(pg, root)
         _box(row).fill("hello")
         _send(row)
-        row.locator(".bubbles").get_by_text("hello").wait_for(timeout=40000)
+        row.locator(".bubbles p").filter(has_text="hello").wait_for(timeout=40000)
         assert _box(row).input_value() == "" and _box(row).is_editable()
         assert pg.evaluate("window.stillHere") is True
         assert _said(db, ident) == [(None, "hello")]

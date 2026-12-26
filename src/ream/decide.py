@@ -768,6 +768,16 @@ def _office_of(label: str | None) -> str:
     return (label or "").split("/", 1)[0].strip()
 
 
+def _said_at(row: dict) -> str:
+    """When a comment last said something: a person's edit counts from when it was sent."""
+    edited = row.get("edited_at") if row.get("author_kind") == "human" else None
+    return edited or row.get("created_at") or ""
+
+
+def _last_said(messages: list[dict]) -> dict:
+    return max(reversed(messages), key=_said_at)
+
+
 def _threads(
     rows: list[dict], me: str | None = None, office: str | None = None
 ) -> list[dict]:
@@ -780,7 +790,7 @@ def _threads(
         thread["messages"].append(row)
     out = []
     for thread in roots.values():
-        first, last = thread["messages"][0], thread["messages"][-1]
+        first, last = thread["messages"][0], _last_said(thread["messages"])
         thread["artifact_id"] = first.get("artifact_id")
         thread["quote"] = first.get("quote") or ""
         thread["kind"] = first.get("kind") or "comment"
@@ -1055,6 +1065,11 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
         lines.append(
             f"  REOPENED by {thread['reopened_by']}: it was settled, and is open again"
         )
+    if thread.get("edited_by"):
+        lines.append(
+            f"  EDITED by {thread['edited_by']}: read the words again, what you did "
+            "answers the earlier ones"
+        )
     if thread.get("decision_id"):
         lines.append("  under decision " + str(thread["decision_id"]))
     if thread.get("element"):
@@ -1083,6 +1098,8 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
         # nothing after the colon reads as a rendering bug, not as the
         # acknowledgement it is (final review, Item 4b).
         lines.extend(_message_lines(m, thread, who))
+        if m.get("edits"):
+            lines.append(f"    before the edit: {m['edits'][-1].get('body', '')}")
     # A thread a person started is theirs to resolve: the service refuses an agent (403).
     done = (
         ""
@@ -1287,8 +1304,10 @@ def _question_mark(decision: str) -> str:
 
 
 def _thread_mark(thread: dict) -> str:
-    # Per last message: his new reply in an old thread is news.
-    return f"t:{thread['id']}@{thread['messages'][-1].get('id', '')}"
+    # Per last message: his new reply in an old thread is news, and so are new words in one.
+    last = _last_said(thread["messages"])
+    edited = f"+{last['edited_at']}" if last.get("edits") else ""
+    return f"t:{thread['id']}@{last.get('id', '')}{edited}"
 
 
 def _hears(session: str, office: str | None) -> bool:
@@ -1730,7 +1749,7 @@ def _wait(args, key: str, base: str) -> int:
     )
     kinds = {"decision_answered"}
     if not args.answers_only:
-        kinds.update(("comment_added", "thread_reopened"))
+        kinds.update(("comment_added", "comment_edited", "thread_reopened"))
     outage = _Outage()
     while time.monotonic() < deadline:
         # Never hold past the moment a held-back answer of ours falls due, so
@@ -1820,11 +1839,27 @@ def _wait(args, key: str, base: str) -> int:
                 and (not page or r.get("artifact_id") == page)
                 and _belongs(r.get("session"), office, key_agent)
             }
-            if reopened and not args.answers_only:
+            # So are new words in a comment somebody already sent.
+            edited = {
+                r["ref_id"]: r.get("actor") or "someone"
+                for r in rows
+                if r.get("kind") == "comment_edited"
+                and r.get("ref_id")
+                and (not page or r.get("artifact_id") == page)
+                and _belongs(r.get("session"), office, key_agent)
+            }
+            if (reopened or edited) and not args.answers_only:
                 have = {t["id"] for t in waiting_threads}
                 for t in _open_threads(key, base, page, office):
-                    if t["id"] in reopened:
-                        t["reopened_by"] = reopened[t["id"]]
+                    by = next(
+                        (edited[m["id"]] for m in t["messages"] if m["id"] in edited),
+                        None,
+                    )
+                    if t["id"] in reopened or by:
+                        if t["id"] in reopened:
+                            t["reopened_by"] = reopened[t["id"]]
+                        if by:
+                            t["edited_by"] = by
                         if t["id"] in have:
                             waiting_threads = [
                                 t if w["id"] == t["id"] else w for w in waiting_threads
@@ -2090,7 +2125,8 @@ def _wait_question(args, key: str, base: str) -> int:
                         relook
                         or event.get("ref_id") == wanted
                         or (
-                            event.get("kind") in ("comment_added", "thread_reopened")
+                            event.get("kind")
+                            in ("comment_added", "comment_edited", "thread_reopened")
                             and event.get("artifact_id") == row["artifact_id"]
                         )
                     )
@@ -2219,7 +2255,7 @@ def _wait_review(args, key: str, base: str) -> int:
             for t in threads
             if t["needs_reply"]
             and t["messages"][0].get("author_kind") == "human"
-            and t["messages"][-1].get("author_kind") == "human"
+            and _last_said(t["messages"]).get("author_kind") == "human"
             and _after(t["messages"][0].get("created_at"), since)
         ]
         if not fresh:
@@ -2243,7 +2279,9 @@ def _wait_review(args, key: str, base: str) -> int:
         file=sys.stderr,
         flush=True,
     )
-    kinds = {"decision_answered"} | (set() if args.verdict_only else {"comment_added"})
+    kinds = {"decision_answered"} | (
+        set() if args.verdict_only else {"comment_added", "comment_edited"}
+    )
     relook = False
     outage = _Outage()
     while True:
@@ -2914,6 +2952,14 @@ def build_parser() -> argparse.ArgumentParser:
         " your own page: only {{owner_their}} reopen wakes you, as a thread_reopened event)",
     )
     reopen.add_argument("thread", metavar="THREAD-ID")
+    edit_comment = subs.add_parser(
+        "edit-comment",
+        help="change the words of a comment you wrote: whoever was told of it is told of"
+        " the change, and the earlier words are kept. Not a question with options (delete it"
+        " and ask again), and not in a settled thread",
+    )
+    edit_comment.add_argument("comment", metavar="COMMENT-ID")
+    edit_comment.add_argument("body")
     delete_comment = subs.add_parser(
         "delete-comment",
         help="delete a comment you wrote, softly: readers stop seeing it (a thread others"
@@ -2968,6 +3014,7 @@ def main(argv: list[str] | None = None) -> int:
         "comment",
         "settle",
         "reopen",
+        "edit-comment",
         "delete-comment",
         "restore-comment",
     ):
@@ -3291,6 +3338,12 @@ def main(argv: list[str] | None = None) -> int:
             # is for, and the service answers 404 for one that is not yours.
             _request("POST", f"{base}/comments/{args.thread}/reopen", key, {})
             print(f"reopened {args.thread}")
+            return 0
+        if args.cmd == "edit-comment":
+            _request(
+                "PATCH", f"{base}/comments/{args.comment}", key, {"body": args.body}
+            )
+            print(f"edited {args.comment}")
             return 0
         if args.cmd == "delete-comment":
             row = _request("DELETE", f"{base}/comments/{args.comment}", key, None)

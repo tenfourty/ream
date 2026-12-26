@@ -80,6 +80,9 @@ KINDS = (
     # for the page owner's own act on its own comment, nor for a comment still held back.
     "comment_deleted",
     "comment_restored",
+    # A comment's writer changed its words after they were sent (26 Dec 2026; `comments.edit`).
+    # ref_id is the comment, `note` its words now. Never written for the page owner's own edit.
+    "comment_edited",
     # A signed-in app put a question on this agent's page (MCP design 11.4). ref_id is the
     # question; the answer goes to the app, not here. Never written for a question an agent
     # asks on its own page.
