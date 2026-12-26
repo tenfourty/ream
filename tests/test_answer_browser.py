@@ -914,3 +914,45 @@ def test_a_remark_is_not_taken_for_sent_because_the_card_has_its_word(
         assert not errors, errors
     finally:
         ctx.close()
+
+
+def test_words_from_an_old_tab_go_below_a_remark_begun_in_a_new_one(
+    browser, served, db
+):
+    """Answered in one tab, where a remark is begun; the other still shows the open question
+    and its Send is refused. Both texts wait in the one box, in both tabs, and are sent."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    box = f"#set-{row.id} .nreply textarea"
+    both = "begun in the new tab\nwords from the old tab"
+    try:
+        decisions.answer(db, row.id, letter="a", by="jeremy")
+        new = ctx.new_page()
+        new.goto(f"{origin}/a/{ident}")
+        _open_settled(new)
+        new.locator(box).fill("begun in the new tab")
+        form = _form(pg, row)
+        form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("words from the old tab")
+        with pg.expect_navigation():
+            form.locator(".send").click()
+        assert "That answer stands" in pg.content()
+        pg.goto(f"{origin}/a/{ident}")
+        for _ in range(2):
+            _open_settled(pg)
+            assert pg.locator(box).input_value() == both
+            pg.reload()
+        new.wait_for_function(
+            "([q, t]) => document.querySelector(q).value === t", arg=[box, both]
+        )
+        new.locator(box).press("Control+End")
+        new.keyboard.type("!")
+        with new.expect_navigation():
+            new.keyboard.press("Control+Enter")
+        assert comments.note_threads(db, ident)[row.id][-1].body == both + "!"
+        assert _answer(db, row) == ("a", "")
+        assert new.evaluate("Object.keys(localStorage).length") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()

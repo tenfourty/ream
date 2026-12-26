@@ -1959,6 +1959,8 @@ document.addEventListener("click",function(e){
   if(!pressed||e.target!==pressed)return;pressed=null;e.target.checked=false;
   e.target.dispatchEvent(new Event("change",{bubbles:true}))});
 function words(d){return d?String(d.n||"").trim():""}
+// Words that join others go below them.
+function below(d,b){return words(d)?String(d.n).replace(/\\s+$/,"")+"\\n"+b.n:b.n}
 function put(k,d){try{localStorage.setItem(k,JSON.stringify(d));return true}catch(e){return false}}
 // What the server holds, as [draft, letter, words]; no letter named: whichever it was.
 function arrived(){document.querySelectorAll("[data-has]").forEach(function(e){
@@ -1969,16 +1971,19 @@ function hold(f){
   if(f.reamHeld)return;f.reamHeld=true;
   var key=P+f.getAttribute("data-draft"),t=f.querySelector("textarea"),d=get(key),sent=false;
   // An answer begun here when the question was answered elsewhere: its mark is gone, its words
-  // wait as a remark.
+  // wait as a remark, below one already begun.
   var from=key.replace(":remark:",":"),b=from!==key&&get(from);
   if(b&&!words(b))drop(from);
-  else if(b&&!d){
-    d={n:b.n,p:at,t:Date.now()};if(put(key,d))drop(from);
+  else if(b){
+    d={n:below(d,b),p:at,t:Date.now()};if(put(key,d))drop(from);
     var p=document.createElement("p");p.className="unsent on";p.setAttribute("role","status");
     p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}
   function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
     put(key,{n:t.value,p:at,sent:sent?1:0,t:Date.now()})}
   if(d&&!t.value)t.value=String(d.n||"");
+  // Another tab added words to these: here too, or the next key pressed here would take them away.
+  window.addEventListener("storage",function(e){var x=e.key===key&&e.newValue&&!sent&&get(key);
+    if(x&&!x.sent){t.value=String(x.n||"");grow(t)}});
   f.addEventListener("input",keep);
   f.addEventListener("submit",function(e){if(sent){e.preventDefault();return}sent=true;keep()});
   window.addEventListener("pageshow",function(e){if(e.persisted&&sent)location.reload()});
@@ -2010,10 +2015,11 @@ function wire(f){
   function mark(r){r.checked=true;r.focus();changed()}
   // What the form asks, where the server gives it a name: another question has another.
   function asked(){var h=f.querySelector('input[name="asked"]');return h?h.value:""}
-  var d=get(key),from=f.getAttribute("data-before"),e=!d&&from&&get(P+from);
+  var d=get(key),from=f.getAttribute("data-before"),e=from&&get(P+from);
   // This question took the place of one he had begun to answer: the words come along.
   if(e&&!words(e))drop(P+from);
-  else if(e){e.q="-";e.was=was;e.sent=0;d=e;if(put(key,e))drop(P+from)}
+  else if(e){d=d?Object.assign(d,{n:below(d,e),sent:0}):Object.assign(e,{q:"-",was:was,sent:0});
+    if(put(key,d))drop(P+from)}
   // A mark comes back only to the option it was put on, the words always.
   var moved=false;
   if(d){

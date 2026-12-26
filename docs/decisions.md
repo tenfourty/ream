@@ -2619,6 +2619,11 @@ so. This reverses "re-answering a question is allowed" of September.
 **What it costs:** a slip after Send cannot be undone, only corrected in words. Marking first and sending second is what
 makes a slip unlikely.
 
+**Unsent words are kept in the browser, and one rule takes them away:** the page shows that the server holds exactly these
+words. Not a save that looked fine, a question that was answered or is gone, or another text begun; then they are joined to
+what is there, or shown until the person removes them. Several rules, one per case, each lost words in a case nobody had
+thought of. Emptying the box, signing out and 30 days end them too.
+
 **Not covered:** a second press in the partner's chat still replaces the first one there; whether its buttons go off is
 the partner's to decide.
 
