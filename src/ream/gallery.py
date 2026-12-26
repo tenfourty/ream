@@ -1278,7 +1278,8 @@ body.ctouch .hovercard .creply [name=body]{min-height:2.5rem;font-size:1rem}
 .newer button.ghost{background:var(--chip);color:var(--ink);border-color:var(--line)}
 /* Undo after Resolve or Delete: over the hover card, and on a phone above the comments
    panel (z-index 45), which would otherwise cover it. */
-.ctoast{z-index:75}
+.ctoast{z-index:75;width:max-content}
+.ctoast button{white-space:nowrap}
 @media (max-width:40rem){body.cpanel-open .ctoast{bottom:9.5rem}}
 
 /* --- the list view ---------------------------------------------------------
@@ -3787,7 +3788,9 @@ window.addEventListener("message",function(e){try{
 }catch(x){}});
 window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy()||(hc&&hc.classList&&hc.classList.contains("hsheet")))return;clearTimeout(ht);ht=0;pend=null;hide()});
 if(document.addEventListener){
-  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide();
+  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}
+    // Not for a press on the notice: it stands above a sheet and would move away under the finger.
+    if(hc&&!(hc.contains&&hc.contains(e.target))&&!(tt&&tt.contains&&tt.contains(e.target)))hide();
     else if(hc&&e.button===0)pr=true});
   var unpress=function(){if(!pr)return;pr=false;
     if(rs){rs=false;setTimeout(function(){if(!pr&&want===null)resync()},0)}};
@@ -4018,7 +4021,11 @@ function undoToast(did,url,then){dropToast();
   var u=document.createElement("button");u.type="button";u.textContent="Undo";
   u.addEventListener("click",function(){u.disabled=true;
     fetch(url,{method:"POST",headers:{Accept:"application/json"},redirect:"manual",credentials:"same-origin"})
-    .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");dropToast();then()})
+    .then(function(r){if(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)){dropToast();then();return}
+      if(!r||r.status!==409||!r.json)throw new Error("status");
+      return r.json().then(function(j){if(!j||j.code!=="never_sent"||/send=1$/.test(url))throw new Error("status");
+        url+="?send=1";s.textContent="These words were never sent.";u.textContent="Undo and send";u.disabled=false;
+        if(tt===t){clearTimeout(tm);tm=setTimeout(dropToast,15000)}})})
     .catch(function(){u.disabled=false;s.textContent="Could not undo \\u00b7"})});
   t.appendChild(u);host().appendChild(t);tt=t;tm=setTimeout(dropToast,15000)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
@@ -11947,14 +11954,18 @@ def gallery_router(db: Database) -> APIRouter:
     def restore_comment(
         request: Request,
         comment_id: str,
+        send: bool = False,
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
         access.require_row_read(db, person, "comment", comment_id)
         try:
             row = comments.restore(
-                db, comment_id, author_kind="human", author=person.id
+                db, comment_id, author_kind="human", author=person.id, send=send
             )
+        except comments.NeverSent:
+            # The page asks, and sends `send=1` with the second press.
+            return JSONResponse({"code": "never_sent"}, status_code=409)
         except store.NotFound as exc:
             raise HTTPException(404, "no such comment") from exc
         except comments.RestoreExpired as exc:
