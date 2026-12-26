@@ -453,6 +453,9 @@ def test_an_unfinished_comment_keeps_a_dashed_line(browser, served, db, plan):
         pg.mouse.click(x, y)
         _card(pg).wait_for(state="visible")
         assert _card(pg).locator("[name=body]").input_value() == "half a thought"
+        # Off the line: a pointer resting on it opens the comment's card a moment after it is
+        # sent, and the line is then drawn as the open one.
+        pg.mouse.move(2, 60)
         _card(pg).locator("[name=body]").press("Enter")
         assert _wait_for(pg, lambda: _mine(db, plan.id))[0].body == "half a thought"
         solid = [["", "Comment here"]]
