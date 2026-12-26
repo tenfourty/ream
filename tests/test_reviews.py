@@ -308,7 +308,7 @@ def test_page_level_comments_come_last_and_agent_roots_are_left_out(db):
         artifact_id=page.id,
         author_kind="agent",
         author="seat",
-        body="mine",
+        body="my own",
         anchor={"kind": "page"},
     )
     _answer(db, row, "c")
@@ -318,7 +318,7 @@ def test_page_level_comments_come_last_and_agent_roots_are_left_out(db):
         f"2. General feedback about the page (mark {general.id})"
     )
     assert f'1. Looks good: "Email the team when done." (mark {ranged.id})' in message
-    assert "mine" not in message
+    assert "my own" not in message
 
 
 def test_a_quote_is_one_line_and_at_most_300_characters():

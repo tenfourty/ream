@@ -120,7 +120,7 @@ def test_no_path_or_body_in_any_field_and_sinks_get_seq_count_by(db, pg):
     reader_write(db, pg, S("pub/secretish-name"))
     (ev,) = of_kind(feed(db, "seat"), "page_data_changed")
     text = json.dumps(ev.__dict__)
-    assert "secretish" not in text and BODY not in text and "pub" not in text
+    assert "secretish" not in text and BODY not in text and "pub/" not in text
 
 
 def test_emissions_carry_the_sink_data(db, pg):

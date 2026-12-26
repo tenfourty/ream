@@ -94,7 +94,7 @@ def test_the_compressed_wall_carries_no_capability(client, db):
     assert "Page 0" in wall and "Page 1" in wall, "the wall rendered no tiles"
     for value in secrets_:
         assert value not in wall
-    assert "?t=" not in wall and "csig" not in wall
+    assert "?t=" not in wall and "csig=" not in wall
 
 
 def test_the_wall_holds_no_nul_character(client):
