@@ -2688,6 +2688,12 @@ page, whoever wrote it.
 comment list says how many there are and why, and has a button that sends them (`holds.send`); each can be deleted instead. The
 same note is there from the first comment for a person whose review it is not, because no verdict will send theirs.
 
+**What is not sent counts for its writer alone.** An unsent answer to an agent's question in a comment ends the question for its
+writer and for nobody else, and the agent may still take the question back. An answer is final, and the first one *sent* is the
+answer: another person's then goes as a remark, "(b)" and their words, and their page says so, and who was first, before they
+send it. An unsent answer can be deleted; a sent one cannot. A deleted thread stays, as "Comment deleted", only for those who
+can see a reply in it.
+
 **When nobody ends the review by hand** (the agent closes it, the page is archived or binned), the comments of the person the
 review was for are sent, as before. With one reader nothing changes.
 

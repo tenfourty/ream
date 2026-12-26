@@ -534,6 +534,10 @@ body.ctouch .cclose{width:2.75rem;height:2.75rem}
 .cunplaced{padding:0 .95rem}
 .cunsent{margin:0 .95rem var(--space-6);padding:.7rem .8rem;border:1px solid var(--line);border-left:3px solid var(--now);border-radius:8px;font-size:var(--text-md);line-height:1.45}
 .cunsent p{margin:0 0 .6rem}
+.cunsent button{padding:var(--space-4) var(--space-7);border:1px solid var(--accent);border-radius:.45rem;background:var(--accent);
+  color:var(--on-accent);font:600 var(--text-md) var(--sans-short);cursor:pointer}
+body.ctouch .cunsent button{min-height:2.75rem}
+.cmt p.clate{color:var(--muted);font-size:var(--text-sm)}
 .cdrafts{padding:0 .95rem}
 .cclose{display:inline-flex;align-items:center;justify-content:center;
   width:1.75rem;height:1.75rem;border:0;border-radius:.45rem;background:transparent;
@@ -5509,12 +5513,20 @@ def _bubble(
     options: list | None = None,
     reader: str | None = None,
     left: bool = False,
+    name: str | None = None,
+    late: str = "",
 ) -> str:
     """One message in a thread: who, via which session, when, and what. With `tokens` (one
     per picture id, minted together by the caller), the pictures it carries. `options` are
     those of the question it answers, if it chose one. `reader` (the owner when not named) is
-    who may delete it, if they wrote it; `left`: held, and no verdict of theirs will send it."""
-    who = "Jeremy" if row.author_kind == "human" else escape(row.author) + " (agent)"
+    who may delete it, if they wrote it; `left`: held, and no verdict of theirs will send it. `name` is the
+    person who wrote it, when that is not the owner; `late` says why the answer in it no longer
+    counts as one."""
+    who = (
+        escape(name or "Jeremy")
+        if row.author_kind == "human"
+        else escape(row.author) + " (agent)"
+    )
     # The office is the part of the caller's session label before the first
     # "/", and only what the caller said: a key several offices share cannot
     # tell them apart, so it reads "via session", never as a fact.
@@ -5552,11 +5564,11 @@ def _bubble(
             "<p>Comment deleted</p></li>"
         )
     # Delete is the reader's own comments only (the route answers 404 to anything else).
-    # An answer is final, so it has none.
+    # An answer is final once it is sent, so it has none; one that no verdict will send has.
     own = (
         row.author_kind == "human"
         and row.author == (reader or settings.owner_id())
-        and not getattr(row, "answer", None)
+        and (left or not getattr(row, "answer", None))
     )
     delete = (
         f'<form class="cdel" method="post" action="/c/{escape(row.id)}/delete">'
@@ -5570,7 +5582,8 @@ def _bubble(
         f"{via}"
         f'<span class="cwhen">{escape(when)}</span>'
         f"{held}{delete}"
-        f"{note}{_version_block(row)}{_pictures(row, tokens)}</li>"
+        f"{note}{f'<p class="clate">{escape(late)}</p>' if late else ''}"
+        f"{_version_block(row)}{_pictures(row, tokens)}</li>"
     )
 
 
@@ -5701,8 +5714,54 @@ def _render_comments(
     def left(row) -> bool:
         return bool(getattr(row, "held", False) and why.get(row.artifact_id))
 
+    # The people but the owner who wrote here, by the name each is shown under.
+    others = {
+        r.author
+        for r in [*rows, *(r for page in everywhere or [] for r in page.rows)]
+        if r.author_kind == "human" and r.author != settings.owner_id()
+    }
+    names: dict[str, str] = {}
+    if others:
+        names = {who: agents.person_label(who, None) for who in others}
+        if db is not None:
+            with db.connect() as conn:
+                found = conn.execute(
+                    f"select id, name from person where id in {in_list(others)}",  # noqa: S608 -- placeholders only
+                    tuple(others),
+                ).fetchall()
+            names |= {r[0]: agents.person_label(r[0], r[1]) for r in found}
+
+    def late(row) -> str:
+        """Why an answer that is not sent yet will go as a remark: somebody else ended the
+        question first, or the agent took it back (`holds.release` is the rule), or ""."""
+        if not getattr(row, "held", False) or not getattr(row, "answer", None):
+            return ""
+        first = next(
+            (
+                r
+                for r in replies.get(row.thread_root, [])
+                if r.answer_to == row.answer_to and not r.held and not r.deleted_at
+            ),
+            None,
+        )
+        if first is not None:
+            who = names.get(first.author) or settings.owner_name()
+            did = "answered" if first.answer else "wrote under"
+            return f"{who} {did} this question first, so yours goes as a remark."
+        if options_of(row) is None:
+            return "The agent took this question back, so yours goes as a remark."
+        return ""
+
     def bubble(row) -> str:
-        return _bubble(row, tokens, options_of(row), reader, left(row))
+        return _bubble(
+            row,
+            tokens,
+            options_of(row),
+            reader,
+            left(row),
+            names.get(row.author) if row.author_kind == "human" else None,
+            late(row),
+        )
 
     def question(root):
         """The question with options that waits in this thread, or None: the person's next
@@ -11728,8 +11787,8 @@ def gallery_router(db: Database) -> APIRouter:
         except comments.QuestionGone as exc:
             raise HTTPException(
                 409,
-                "this question no longer waits for an answer: you answered it or wrote "
-                "under it already, or the agent took it back.",
+                "this question no longer waits for an answer: somebody answered it or "
+                "wrote under it already, or the agent took it back.",
             ) from exc
         except decisions.InvalidAnswer as exc:
             raise HTTPException(422, "not one of this question's options") from exc

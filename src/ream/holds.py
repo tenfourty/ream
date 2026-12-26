@@ -118,6 +118,38 @@ def send(db, artifact_id: str, person: str) -> int:
     return len(sent)
 
 
+def _settle_answers(conn, artifact_id: str, person: str) -> None:
+    """Before `person`'s held replies are sent: one that answers a question somebody else ended
+    first, or the agent took back, becomes a remark with the letter in its words. An answer is
+    final, and the first one SENT is the answer. The thread is locked as `comments.add` locks it,
+    so two people sending at once take turns."""
+    from ream import comments
+
+    mine = conn.execute(
+        "select id, thread_root, answer_to, answer, body from comment"
+        " where artifact_id = %s and held and author_kind = 'human' and author = %s"
+        " and answer_to is not null and deleted_at is null and withdrawn_at is null"
+        " order by created_at, id",
+        (artifact_id, person),
+    ).fetchall()
+    for root in sorted({r[1] for r in mine}):
+        conn.execute(
+            "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+            (root,),
+        ).fetchone()
+    answered: set[str] = set()
+    for cid, root, question, letter, body in mine:
+        waiting = comments.open_question(conn, root, unsent_of=None)
+        if question not in answered and waiting is not None and waiting[0] == question:
+            answered.add(question)
+            continue
+        said = f"({letter}) {body}".strip() if letter else body
+        conn.execute(
+            "update comment set answer = null, answer_to = null, body = %s where id = %s",
+            (said, cid),
+        )
+
+
 def release(
     conn, artifact_id: str, person: str, *, emit: bool, emissions: list
 ) -> list[str]:
@@ -134,6 +166,7 @@ def release(
     transaction has committed, as `comments.add` does for a live comment."""
     from ream import comments, watches
 
+    _settle_answers(conn, artifact_id, person)
     released = conn.execute(
         "update comment set held = false where artifact_id = %s and held"
         " and author_kind = 'human' and author = %s"

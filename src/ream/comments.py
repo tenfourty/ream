@@ -134,16 +134,24 @@ _ROOT_RESOLVED_AT = (
 # deleted ROOT that still has a live reply under it stays, so the thread is not torn in
 # two; a deleted reply, and a thread with nothing live left in it, are gone from every read.
 # `RESTORE_WINDOW` is how long the author may take it back.
+#
+# A reply that is not sent yet keeps the thread for its writer and for nobody else: `_VISIBLE`
+# is for an agent, and for a listing that names no reader; `_SHOWN_TO` (below) for a person.
 _STILL_SHOWN = (
     "(comment.deleted_at is null or exists (select 1 from comment as live"
     " where live.thread_root = comment.id and live.deleted_at is null"
-    " and live.withdrawn_at is null))"
+    " and live.withdrawn_at is null and not live.held))"
 )
-_VISIBLE = (
-    "comment.withdrawn_at is null and (select root.withdrawn_at from comment as root"  # noqa: S608 -- fixed constants
+# The same for a person: one `%s`, that person.
+_STILL_SHOWN_TO = _STILL_SHOWN.replace(
+    "not live.held",
+    "(not live.held or (live.author_kind = 'human' and live.author = %s))",
+)
+_NOT_WITHDRAWN = (
+    "comment.withdrawn_at is null and (select root.withdrawn_at from comment as root"
     " where root.id = coalesce(comment.thread_root, comment.id)) is null"
-    f" and {_STILL_SHOWN}"
 )
+_VISIBLE = f"{_NOT_WITHDRAWN} and {_STILL_SHOWN}"
 
 # A comment that is not sent yet is its writer's alone: every listing a person is shown takes
 # this clause with that person bound (`unsent_of`). None matches nobody, so a listing that names
@@ -151,6 +159,8 @@ _VISIBLE = (
 _SENT_OR_OWN = (
     "(not comment.held or (comment.author_kind = 'human' and comment.author = %s))"
 )
+# Everything a person may be shown of a comment: two `%s`, both that person.
+_SHOWN_TO = f"{_NOT_WITHDRAWN} and {_STILL_SHOWN_TO} and {_SENT_OR_OWN}"
 
 # How long after deleting a comment its author may restore it, for the gallery's "Deleted ·
 # Undo" and the API's restore route alike.
@@ -719,18 +729,21 @@ def _event_note(kind: str, body: str) -> str:
     return _mark_note(kind, body) if LABEL.get(kind) else body
 
 
-def open_question(conn, root_id: str, *, held: bool) -> tuple[str, list] | None:
-    """The question with options that still waits in a thread, (its id, its options), or None. The
-    person's next reply ends it, whether it names an option or not. `held` counts a reply the
-    agent cannot see yet (page review)."""
+def open_question(
+    conn, root_id: str, *, unsent_of: str | None
+) -> tuple[str, list] | None:
+    """The question with options that still waits in a thread, (its id, its options), or None. A
+    person's next reply ends it, whether it names an option or not. A reply that is not sent yet
+    ends it for its writer (`unsent_of`) and for nobody else; None counts only what is sent."""
     row = conn.execute(
         "select q.id, q.options from comment q where q.thread_root = %s"
         " and q.options is not null and q.deleted_at is null and q.withdrawn_at is null"
         " and not exists (select 1 from comment p where p.answer_to = q.id"
         " and p.thread_root = q.thread_root"
-        " and p.deleted_at is null and p.withdrawn_at is null and (%s or not p.held))"
+        " and p.deleted_at is null and p.withdrawn_at is null"
+        " and (not p.held or p.author = %s))"
         " order by q.created_at desc, q.id desc limit 1",
-        (root_id, held),
+        (root_id, unsent_of),
     ).fetchone()
     return None if row is None else (row[0], row[1])
 
@@ -923,10 +936,10 @@ def add(
                 " comment.resolved_at from comment"
                 " where comment.id = %s and comment.artifact_id = %s"
                 " and comment.thread_root is null and comment.withdrawn_at is null"
-                f" and {_STILL_SHOWN}"
+                f" and {_STILL_SHOWN_TO}"
                 # An unsent thread does not exist as far as anybody but its writer can tell.
                 f" and {_SENT_OR_OWN}",
-                (thread_root, artifact_id, author if agent is None else None),
+                (thread_root, artifact_id, *[author if agent is None else None] * 2),
             ).fetchone()
             if root is None:
                 raise NoSuchThread()
@@ -1055,7 +1068,11 @@ def add(
                 # What is said in a thread that is not sent yet is not sent yet either,
                 # whatever has become of the review.
                 held = held or bool(still[0])
-                waiting = open_question(conn, thread_root, held=author_kind == "human")
+                waiting = open_question(
+                    conn,
+                    thread_root,
+                    unsent_of=author if author_kind == "human" else None,
+                )
                 if options is not None and waiting is not None:
                     raise AskRefused(
                         "a question with options is still open in this thread: one at a time."
@@ -1801,13 +1818,13 @@ def list_for_artifact(
     # parameter below, not string-built.
     sql = (
         f"select {_COLUMNS} from comment where comment.artifact_id = %s"  # noqa: S608 -- clause from the db layer, no caller input
-        f" and {_VISIBLE} and {_SENT_OR_OWN}"
+        f" and {_SHOWN_TO}"
     )
     if not include_resolved:
         sql += f" and {_ROOT_RESOLVED_AT} is null"
     sql += " order by comment.created_at asc, comment.id asc"
     with db.connect() as conn:
-        rows = conn.execute(sql, (artifact_id, unsent_of)).fetchall()
+        rows = conn.execute(sql, (artifact_id, unsent_of, unsent_of)).fetchall()
     # The page as it is NOW, read only when something actually quotes it --
     # see `_with_quote_state`, which every listing in this module shares so
     # that an agent is never told "this quote is gone" on one route and
@@ -1847,10 +1864,10 @@ def marks_for_page(
             "select id, kind, quote, anchor, held, author_kind from comment"  # noqa: S608 -- fixed constant
             " where artifact_id = %s and thread_root is null"
             " and resolved_at is null and withdrawn_at is null"
-            f" and {_STILL_SHOWN} and {_SENT_OR_OWN}"
+            f" and {_STILL_SHOWN_TO} and {_SENT_OR_OWN}"
             " and anchor->>'kind' in ('range', 'quote', 'element')"
             " order by created_at asc, id asc",
-            (artifact_id, unsent_of),
+            (artifact_id, unsent_of, unsent_of),
         ).fetchall()
     return [
         {
@@ -1993,14 +2010,13 @@ def across_pages(
     """
     source = (
         " from comment join artifact on artifact.id = comment.artifact_id"  # noqa: S608 -- fixed constants
-        f" where artifact.deleted_at is null and {_VISIBLE}"
+        f" where artifact.deleted_at is null and {_SHOWN_TO}"
         # A thread under his answer's note belongs to that decision's entry,
         # not to a page's conversations.
         " and (select root.anchor->>'kind' from comment as root"
         " where root.id = coalesce(comment.thread_root, comment.id)) <> 'decision'"
-        f" and {_SENT_OR_OWN}"
     )
-    params: tuple = (unsent_of,)
+    params: tuple = (unsent_of, unsent_of)
     if read_clause is not None:
         source += f" and {read_clause[0]}"
         params += tuple(read_clause[1])
@@ -2117,8 +2133,8 @@ def resolve(
         if agent is None:
             row = conn.execute(
                 f"select {_COLUMNS} from comment where comment.id = %s"  # noqa: S608 -- fixed constant, not caller input
-                f" and {_VISIBLE} and {_SENT_OR_OWN}",
-                (comment_id, by),
+                f" and {_SHOWN_TO}",
+                (comment_id, by, by),
             ).fetchone()
         else:
             row = conn.execute(
@@ -2249,8 +2265,8 @@ def reopen(
         if agent is None:
             row = conn.execute(
                 f"select {_COLUMNS} from comment where comment.id = %s"  # noqa: S608 -- fixed constant, not caller input
-                f" and {_VISIBLE} and {_SENT_OR_OWN}",
-                (comment_id, actor),
+                f" and {_SHOWN_TO}",
+                (comment_id, actor, actor),
             ).fetchone()
         else:
             row = conn.execute(
@@ -2335,9 +2351,11 @@ def _own_row(conn, comment_id: str, author_kind: str, author: str):
 
 
 def _keep_answered(conn, row, deleting: bool) -> None:
-    """An answer is final, and so is the question it was given to; and a question taken back
-    does not come back beside a newer one. Under the lock `add` answers and asks under."""
-    if row[20] is not None:
+    """An answer is final once it is sent, and so is the question it was given to; and a
+    question taken back does not come back beside a newer one. An answer that is not sent yet is
+    its writer's to delete, and nothing tells an agent of it. Under the lock `add` answers and
+    asks under."""
+    if row[20] is not None and not row[13]:
         raise AnswerFinal()
     if row[18] is None:
         return
@@ -2346,11 +2364,12 @@ def _keep_answered(conn, row, deleting: bool) -> None:
         (row[3],),
     ).fetchone()
     if conn.execute(
-        "select 1 from comment where answer_to = %s and answer is not null limit 1",
+        "select 1 from comment where answer_to = %s and answer is not null"
+        " and not held limit 1",
         (row[0],),
     ).fetchone():
         raise AnswerFinal()
-    if not deleting and open_question(conn, row[3], held=False) is not None:
+    if not deleting and open_question(conn, row[3], unsent_of=None) is not None:
         raise AskRefused("a newer question is open in this thread: one at a time")
 
 

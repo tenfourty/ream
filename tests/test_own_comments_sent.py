@@ -2,6 +2,7 @@
 switch to live, or their own press. What another person still holds stays theirs, unsent, with the
 reason on the page, and no agent hears of it."""
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -250,3 +251,188 @@ def test_an_unsent_comment_can_be_deleted_after_the_review(db, monkeypatch):
     body = _body(client, page)
     assert WORDS["ann"] not in body and "cunsent" not in body
     assert root not in _agent_hears(db, page)
+
+
+# --- counting: what is not sent counts for its writer alone -------------------------------
+
+OPTIONS = [
+    {"letter": "a", "label": "Nights only"},
+    {"letter": "b", "label": "All day"},
+]
+
+
+@pytest.fixture()
+def asked(db):
+    """A sent thread with the agent's question in it, on a page whose review holds comments."""
+    page = SimpleNamespace(
+        id=store.publish(db, "seat", "Plan", PAGE, agents_can_read=True).id
+    )
+    page.root = _write(db, page, "jeremy", "Is that enough?")
+    page.question = _agent(db, page, "Which one?", options=OPTIONS)
+    page.review = decisions.ask_review(
+        db, agent="seat", artifact_id=page.id, mode="held"
+    )
+    return page
+
+
+def _agent(db, page, body, **kw):
+    return comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="seat",
+        agent="seat",
+        body=body,
+        thread_root=page.root.id,
+        **kw,
+    )
+
+
+def _choose(db, page, who, letter, body=""):
+    return _write(
+        db,
+        page,
+        who,
+        body,
+        thread_root=page.root.id,
+        answer=(page.question.id, letter),
+    )
+
+
+def _said(db, page):
+    """What the agent reads in the thread after its question: who, the option, the words."""
+    rows = comments.list_for_artifact(db, page.id, include_resolved=True)
+    after = [r for r in rows if r.thread_root and r.author_kind == "human"]
+    return [(r.author, r.answer, r.body) for r in after]
+
+
+@pytest.mark.parametrize("first", READERS)
+def test_an_unsent_answer_ends_the_question_for_its_writer_only(
+    db, asked, monkeypatch, first
+):
+    other = "ann" if first == "jeremy" else "jeremy"
+    assert _choose(db, asked, first, "a").held
+    with pytest.raises(comments.QuestionGone):
+        _choose(db, asked, first, "b")
+    client = _client(db, other, monkeypatch)
+    assert 'name="answer_to"' in _body(client, asked)
+    got = client.post(
+        f"/c/{asked.id}",
+        data={
+            "thread_root": asked.root.id,
+            "answer_to": asked.question.id,
+            "letter": "b",
+        },
+        headers=SAME,
+        follow_redirects=False,
+    )
+    assert got.status_code == 303, got.text
+    assert 'name="answer_to"' not in _body(client, asked)
+
+
+@pytest.mark.parametrize("first", READERS)
+def test_the_first_answer_sent_counts_and_the_other_goes_as_a_remark(db, asked, first):
+    other = "ann" if first == "jeremy" else "jeremy"
+    # Written first, sent second: what counts is the sending.
+    _choose(db, asked, other, "b", "and on Sundays")
+    _choose(db, asked, first, "a")
+    assert holds.send(db, asked.id, first) == 1
+    assert _said(db, asked) == [(first, "a", "")]
+    assert holds.send(db, asked.id, other) == 1
+    assert sorted(_said(db, asked)) == sorted(
+        [(first, "a", ""), (other, None, "(b) and on Sundays")]
+    )
+    with db.connect() as conn:
+        told = conn.execute(
+            "select actor, summary from event where kind = 'comment_added' order by seq"
+        ).fetchall()
+    assert told[-2:] == [(first, "(a) Nights only"), (other, "(b) and on Sundays")]
+
+
+@pytest.mark.postgres_only  # two connections writing at once
+def test_two_who_send_at_once_leave_one_answer(db):
+    for _ in range(8):
+        page = SimpleNamespace(id=store.publish(db, "seat", "Plan", PAGE).id)
+        page.root = _write(db, page, "jeremy", "Is that enough?")
+        page.question = _agent(db, page, "Which one?", options=OPTIONS)
+        decisions.ask_review(db, agent="seat", artifact_id=page.id, mode="held")
+        _choose(db, page, "jeremy", "a")
+        _choose(db, page, "ann", "b")
+        start = threading.Barrier(2)
+
+        def send(who, start=start, page=page):
+            start.wait()
+            holds.send(db, page.id, who)
+
+        threads = [threading.Thread(target=send, args=(who,)) for who in READERS]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        said = _said(db, page)
+        assert len(said) == 2 and sum(1 for _, letter, _ in said if letter) == 1, said
+
+
+def test_the_writer_reads_who_was_first(db, asked, monkeypatch):
+    _choose(db, asked, "ann", "b", "and on Sundays")
+    client = _client(db, "ann", monkeypatch)
+    assert 'class="clate"' not in _body(client, asked)
+    _choose(db, asked, "jeremy", "a")
+    assert 'class="clate"' not in _body(client, asked), "nothing of an unsent answer"
+    holds.send(db, asked.id, "jeremy")
+    line = "Jeremy answered this question first, so yours goes as a remark."
+    assert line in _body(client, asked)
+    holds.send(db, asked.id, "ann")
+    body = _body(client, asked)
+    assert line not in body and "(b) and on Sundays" in body
+    assert "(a) Nights only" in body
+
+
+def test_an_answer_whose_question_was_taken_back_goes_as_a_remark(
+    db, asked, monkeypatch
+):
+    _choose(db, asked, "ann", "b")
+    # The agent is told nothing of the unsent answer: its question is still its own to take back.
+    comments.delete(db, asked.question.id, author_kind="agent", author="seat")
+    body = _body(_client(db, "ann", monkeypatch), asked)
+    assert "The agent took this question back, so yours goes as a remark." in body
+    holds.send(db, asked.id, "ann")
+    assert _said(db, asked) == [("ann", None, "(b)")]
+
+
+def test_an_unsent_answer_can_be_deleted_and_a_sent_one_cannot(db, asked):
+    unsent = _choose(db, asked, "ann", "b")
+    comments.delete(db, unsent.id, author_kind="human", author="ann")
+    again = _choose(db, asked, "ann", "a")
+    holds.send(db, asked.id, "ann")
+    with pytest.raises(comments.AnswerFinal):
+        comments.delete(db, again.id, author_kind="human", author="ann")
+
+
+@pytest.mark.parametrize("writer", READERS)
+def test_a_deleted_thread_stays_only_for_the_writer_of_an_unsent_reply(
+    db, monkeypatch, writer
+):
+    other = "ann" if writer == "jeremy" else "jeremy"
+    page = _page(db, writers=())
+    page.root = _write(db, page, other, "TAKENBACK")
+    holds.send(db, page.id, other)
+    _write(db, page, writer, "STILLHERE", thread_root=page.root.id)
+    comments.delete(db, page.root.id, author_kind="human", author=other)
+    assert comments.list_for_artifact(db, page.id, include_resolved=True) == []
+    assert comments.list_for_agent(db, "seat", include_resolved=True) == []
+    seen = {
+        who: [
+            comments.list_for_artifact(db, page.id, unsent_of=who),
+            [r for g in comments.across_pages(db, unsent_of=who) for r in g.rows],
+        ]
+        for who in READERS
+    }
+    assert seen[other] == [[], []]
+    assert [len(rows) for rows in seen[writer]] == [2, 2]
+    assert "Comment deleted" not in _body(_client(db, other, monkeypatch), page)
+    with pytest.raises(comments.NoSuchThread):
+        _write(db, page, other, "more", thread_root=page.root.id)
+    # Sent, it keeps the thread for everybody.
+    holds.send(db, page.id, writer)
+    assert len(comments.list_for_agent(db, "seat", include_resolved=True)) == 2

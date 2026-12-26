@@ -18,7 +18,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     served,
 )
 
-from ream import comments, decisions, thumbs
+from ream import comments, decisions, holds, people, thumbs
 
 pytestmark = [
     pytest.mark.skipif(
@@ -279,5 +279,45 @@ def test_with_scripts_off_the_list_still_opens_and_its_rows_too(browser, served,
         assert li.locator("form.creply [name=body]").is_visible()
         assert pg.locator("#cwhole [name=body]").is_visible()
         assert pg.locator("#comments .cscope a", has_text="All pages").is_visible()
+    finally:
+        ctx.close()
+
+
+def test_comments_left_unsent_say_so_and_are_sent_from_the_list(
+    browser, served, db, monkeypatch
+):
+    """A person's own comments that no verdict sends: the open page learns that the review is
+    over, says how many are not sent and why, and one press sends them."""
+    origin, ident = served
+    ann = people.Person(id="ann", name="Ann", is_owner=False)
+    monkeypatch.setattr(people, "owner_person", lambda: ann)
+    review = decisions.ask_review(db, agent="seat", artifact_id=ident, mode="held")
+    with db.connect() as conn:
+        conn.execute(
+            "update decision set addressed_to = 'ann' where id = %s", (review.id,)
+        )
+    for body in ("Shorter, please", "And a date"):
+        comments.add(
+            db, artifact_id=ident, author_kind="human", author="ann", body=body
+        )
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        note = pg.locator("#comments .cunsent")
+        assert note.count() == 0 and pg.locator("#comments .htag").count() == 2
+        # The page's owner ends it elsewhere, so nothing of Ann's goes with it.
+        with db.connect() as conn:
+            conn.execute(
+                "update decision set addressed_to = null where id = %s", (review.id,)
+            )
+        decisions.answer(db, review.id, letter="a", by="jeremy")
+        expect(note).to_contain_text("2 comments of yours are not sent.", timeout=8000)
+        expect(note).to_contain_text("The review ended before you sent them.")
+        assert holds.held_count(db, ident, "ann") == 2
+        note.get_by_role("button", name="Send them now").click()
+        pg.wait_for_url("**#comments")
+        expect(pg.locator("#comments .htag")).to_have_count(0, timeout=8000)
+        assert note.count() == 0 and holds.held_count(db, ident, "ann") == 0
+        assert not errors, errors
     finally:
         ctx.close()
