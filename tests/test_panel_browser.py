@@ -904,7 +904,7 @@ def test_a_mark_made_across_a_deletion_stores_the_live_words(browser, served, db
         for _ in range(50):
             rows = [
                 c
-                for c in comments.list_for_artifact(db, ident, include_held=True)
+                for c in comments.list_for_artifact(db, ident, unsent_of="jeremy")
                 if c.author_kind == "human"
             ]
             if rows:

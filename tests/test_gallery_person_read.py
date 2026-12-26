@@ -705,7 +705,10 @@ FORM = {"state": "hide", "body": "hi", "letter": "a"}
 # Statements that look a page up from a comment or decision id: they read the page's id and
 # nothing of its content, which is how the read check learns which page to ask about.
 ID_LOOKUPS = (
-    "select artifact_id from comment where id = %s",
+    (
+        "select artifact_id from comment where id = %s"
+        " and (not held or (author_kind = 'human' and author = %s))"
+    ),
     "select artifact_id from decision where id = %s",
 )
 CONTENT_READ = re.compile(

@@ -88,10 +88,16 @@ def require_row_read(db, person: people.Person, table: str, row_id: str) -> None
         return
     if table not in ("comment", "decision"):
         raise ValueError(table)
+    # Another person's unsent comment is not there either.
+    own = (
+        " and (not held or (author_kind = 'human' and author = %s))"
+        if table == "comment"
+        else ""
+    )
     with db.connect() as conn:
         row = conn.execute(
-            f"select artifact_id from {table} where id = %s",  # noqa: S608 -- `table` is one of two fixed names
-            (row_id,),
+            f"select artifact_id from {table} where id = %s{own}",  # noqa: S608 -- `table` is one of two fixed names
+            (row_id, person.id) if own else (row_id,),
         ).fetchone()
     require_page_read(db, person, row[0] if row else "")
 

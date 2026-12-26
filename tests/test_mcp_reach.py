@@ -125,7 +125,7 @@ def test_an_app_comments_on_an_offices_page_as_the_owner_via_its_host(db, closed
     out = _tool(_as(db, app), "comment", page_id=closed, body="a thought")
     assert out["isError"] is False, out
     assert "Jeremy, via claude.ai" in out["structuredContent"]["comment"]["author_name"]
-    stored = comments.list_for_artifact(db, closed, include_held=True)
+    stored = comments.list_for_artifact(db, closed, unsent_of="jeremy")
     assert [(c.author, c.body) for c in stored] == [(app.agent, "a thought")]
     # The second scan runs after the call, outside the app's reach, and checks no
     # page ownership: it scans the app's comment on the office's closed page.

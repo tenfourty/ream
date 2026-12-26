@@ -58,7 +58,7 @@ def _press_page(pg):
 def _mine(db, ident):
     return [
         c
-        for c in comments.list_for_artifact(db, ident, include_held=True)
+        for c in comments.list_for_artifact(db, ident, unsent_of="jeremy")
         if c.author_kind == "human"
     ]
 
