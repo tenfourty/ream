@@ -552,8 +552,11 @@ def test_the_card_stays_while_the_pointer_is_on_it(browser, served, db):
         pg.frames[1].evaluate("parent.postMessage({type: 'artifact-mark-leave'}, '*')")
         pg.wait_for_timeout(500)
         assert card.count() == 1, "closed under the pointer"
-        frame = pg.locator("#artifact-frame").bounding_box()
-        pg.mouse.move(frame["x"] + 2, box["y"] + 2, steps=3)
+        # To the gallery's own bar, not into the frame: where the frame has a process of its
+        # own, the simulated pointer goes in without the gallery being told that it left the
+        # card. A real pointer is reported to both.
+        bar = pg.locator(".cbtn").bounding_box()
+        pg.mouse.move(bar["x"] + 5, bar["y"] + 5, steps=3)
         card.wait_for(state="detached", timeout=3000)
         assert not errors, errors
     finally:
