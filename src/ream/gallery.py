@@ -1278,7 +1278,8 @@ body.ctouch .hovercard .creply [name=body]{min-height:2.5rem;font-size:1rem}
 .newer button.ghost{background:var(--chip);color:var(--ink);border-color:var(--line)}
 /* Undo after Resolve or Delete: over the hover card, and on a phone above the comments
    panel (z-index 45), which would otherwise cover it. */
-.ctoast{z-index:75}
+.ctoast{z-index:75;width:max-content}
+.ctoast button{white-space:nowrap}
 @media (max-width:40rem){body.cpanel-open .ctoast{bottom:9.5rem}}
 
 /* --- the list view ---------------------------------------------------------
@@ -4023,7 +4024,7 @@ function undoToast(did,url,then){dropToast();
     .then(function(r){if(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)){dropToast();then();return}
       if(!r||r.status!==409||!r.json)throw new Error("status");
       return r.json().then(function(j){if(!j||j.code!=="never_sent"||/send=1$/.test(url))throw new Error("status");
-        url+="?send=1";s.textContent="These words were never sent. \\u00b7";u.textContent="Undo and send";u.disabled=false;
+        url+="?send=1";s.textContent="These words were never sent.";u.textContent="Undo and send";u.disabled=false;
         if(tt===t){clearTimeout(tm);tm=setTimeout(dropToast,15000)}})})
     .catch(function(){u.disabled=false;s.textContent="Could not undo \\u00b7"})});
   t.appendChild(u);host().appendChild(t);tt=t;tm=setTimeout(dropToast,15000)}

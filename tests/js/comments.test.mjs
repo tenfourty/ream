@@ -1170,7 +1170,7 @@ const withDelete = (li, cid) => { const f = el("form"); f.className = "cdel"; f.
   g.clk.advance(14000);
   toastOf(g).children[1].on.click({}); await tick(); await tick(); await tick();
   const t = toastOf(g);
-  ok(t && t.children[0].textContent === "These words were never sent. \u00b7" && t.children[1].textContent === "Undo and send" && t.children[1].disabled === false
+  ok(t && t.children[0].textContent === "These words were never sent." && t.children[1].textContent === "Undo and send" && t.children[1].disabled === false
      && fetches.length === 2, "an Undo that would send words asks first");
   g.clk.advance(14000); ok(toastOf(g) === t, "and stands its full time again");
   t.children[1].on.click({}); await tick(); await tick();
