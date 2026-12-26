@@ -153,6 +153,10 @@ jobs:
         if: matrix.part == 'rest'
         run: .forgejo/scripts/smoke.sh check
 
+      - name: wait-postgres.sh selftest
+        if: matrix.part == 'rest'
+        run: .forgejo/scripts/wait-postgres.sh --selftest
+
       # Likewise the suite's three kinds (scaling, postgres, sqlite): each test in exactly one shard of each, and
       # the three jobs' matrices are the script's counts. Collects the suite twice, no browser needed.
       - name: suite shards cover every test
@@ -230,17 +234,10 @@ jobs:
 
       # The postgres service container has no declared HEALTHCHECK, so Actions
       # starts it and moves straight on -- nothing here waits for it to accept
-      # connections. This loop is that wait: plain python3 (present on this
+      # connections. The script is that wait: plain python3 (present on this
       # runner image; see docs/services/forge/readme.md), no extra dependency.
       - name: wait for postgres
-        run: |
-          for i in $(seq 1 30); do
-            python3 -c "import socket; socket.create_connection(('postgres', 5432), timeout=1).close()" \
-              && exit 0
-            sleep 1
-          done
-          echo "postgres never became reachable on port 5432" >&2
-          exit 1
+        run: .forgejo/scripts/wait-postgres.sh postgres 5432 120
 
       - run: uv sync --frozen --all-extras
 
@@ -298,17 +295,10 @@ jobs:
 
       # The postgres service container has no declared HEALTHCHECK, so Actions
       # starts it and moves straight on -- nothing here waits for it to accept
-      # connections. This loop is that wait: plain python3 (present on this
+      # connections. The script is that wait: plain python3 (present on this
       # runner image; see docs/services/forge/readme.md), no extra dependency.
       - name: wait for postgres
-        run: |
-          for i in $(seq 1 30); do
-            python3 -c "import socket; socket.create_connection(('postgres', 5432), timeout=1).close()" \
-              && exit 0
-            sleep 1
-          done
-          echo "postgres never became reachable on port 5432" >&2
-          exit 1
+        run: .forgejo/scripts/wait-postgres.sh postgres 5432 120
 
       - run: uv sync --frozen --all-extras
 
@@ -411,14 +401,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: wait for postgres
-        run: |
-          for i in $(seq 1 30); do
-            python3 -c "import socket; socket.create_connection(('postgres', 5432), timeout=1).close()" \
-              && exit 0
-            sleep 1
-          done
-          echo "postgres never became reachable on port 5432" >&2
-          exit 1
+        run: .forgejo/scripts/wait-postgres.sh postgres 5432 120
 
       - run: uv sync --frozen --all-extras
 
