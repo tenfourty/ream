@@ -1917,20 +1917,21 @@ try{Object.keys(localStorage).forEach(function(k){
   if(k.indexOf(P)===0){var d=get(k);if(!d||!(Date.now()-d.t<30*DAY))drop(k)}})}catch(e){}
 // UNSENT WORDS ARE ONE PERSON'S. With sign-in on the page says who is signed in, and what this
 // browser holds for anybody else goes: choices carry their person in the key, the comments'
-// unfinished words (/comments.js, a tab's own) go by who last used the tab. Signing out
+// unfinished words (/comments.js) and a form's (/forms.js), a tab's own, by who last used it. Signing out
 // deletes all of it, in every open tab.
 var U="ream.comments.unsent:",WHO="ream.viewer",OUT="ream-signed-out",
   viewer=document.body.getAttribute("data-viewer");
 function wipe(name,start,not){try{var s=window[name];Object.keys(s).forEach(function(k){
   if(k.indexOf(start)===0&&!(not&&k.indexOf(not)===0))s.removeItem(k)})}catch(e){}}
+function tab(){[U,"artifact-form:"].forEach(function(k){wipe("sessionStorage",k)})}
 if(viewer){
   wipe("localStorage",P,P+viewer+":");
-  try{if(sessionStorage.getItem(WHO)!==viewer){wipe("sessionStorage",U);sessionStorage.setItem(WHO,viewer)}}catch(e){}
+  try{if(sessionStorage.getItem(WHO)!==viewer){tab();sessionStorage.setItem(WHO,viewer)}}catch(e){}
 }
 function forget(){
   document.querySelectorAll("form").forEach(function(f){HTMLFormElement.prototype.reset.call(f)});
   document.dispatchEvent(new Event("ream-forget"));
-  wipe("localStorage",P);wipe("sessionStorage",U);wipe("sessionStorage",WHO);
+  wipe("localStorage",P);tab();wipe("sessionStorage",WHO);
 }
 document.addEventListener("submit",function(e){
   if(e.target.getAttribute("action")!=="/signout")return;forget();
@@ -9593,7 +9594,7 @@ def gallery_router(db: Database) -> APIRouter:
             ).fetchone()
         if row is None:
             raise HTTPException(404, "no such page")
-        sig = comments.signature(db, artifact_id)
+        sig = comments.signature(db, artifact_id, unsent_of=person.id)
         if since and wait > 0 and sig == since and _watchers.acquire(blocking=False):
             try:
                 deadline = time.monotonic() + wait
@@ -9601,7 +9602,7 @@ def gallery_router(db: Database) -> APIRouter:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or events.wait_for_shutdown(min(1.0, remaining)):
                         break
-                    sig = comments.signature(db, artifact_id)
+                    sig = comments.signature(db, artifact_id, unsent_of=person.id)
             finally:
                 _watchers.release()
         if since and sig == since:
@@ -9640,7 +9641,11 @@ def gallery_router(db: Database) -> APIRouter:
         if row is None:
             raise HTTPException(404, "no such page")
         n = int(row[0])
-        sig = comments.signature(db, artifact_id) if csig is not None else ""
+        sig = (
+            comments.signature(db, artifact_id, unsent_of=person.id)
+            if csig is not None
+            else ""
+        )
         if qsig is not None:
             with db.connect() as conn:
                 its = conn.execute(
@@ -9677,7 +9682,7 @@ def gallery_router(db: Database) -> APIRouter:
                         break
                     n = int(cur[0])
                     if csig is not None:
-                        sig = comments.signature(db, artifact_id)
+                        sig = comments.signature(db, artifact_id, unsent_of=person.id)
                     hub = asked()
                     if moved():
                         break
@@ -9721,13 +9726,14 @@ def gallery_router(db: Database) -> APIRouter:
         sig: str,
         person: people.Person,
     ) -> dict:
-        rows = _page_comment_rows(artifact_id)
+        rows = _page_comment_rows(artifact_id, person)
         everywhere = (
             comments.across_pages(
                 db,
                 include_resolved=True,
                 older=comments_older,
                 read_clause=access.page_read_clause(person),
+                unsent_of=person.id,
             )
             if comments_scope == "all"
             else None
@@ -9740,16 +9746,16 @@ def gallery_router(db: Database) -> APIRouter:
             "open": sum(
                 1 for c in rows if c.thread_root is None and c.resolved_at is None
             ),
-            "marks": comments.marks_for_page(db, artifact_id),
+            "marks": comments.marks_for_page(db, artifact_id, unsent_of=person.id),
         }
 
-    def _page_comment_rows(artifact_id: str) -> list:
+    def _page_comment_rows(artifact_id: str, person: people.Person) -> list:
         # The drawer is about the page: a thread under a decision's note lives
         # under that decision, never in the drawer or its count.
         return [
             c
             for c in comments.list_for_artifact(
-                db, artifact_id, include_resolved=True, include_held=True
+                db, artifact_id, include_resolved=True, unsent_of=person.id
             )
             if (c.anchor or {}).get("kind") != "decision"
         ]
@@ -9916,8 +9922,8 @@ def gallery_router(db: Database) -> APIRouter:
         ]
         # Read BEFORE the rows: a change landing between the two is then seen by
         # /live.js as newer than what the page drew, never missed.
-        csig = comments.signature(db, artifact_id)
-        comment_rows = _page_comment_rows(artifact_id)
+        csig = comments.signature(db, artifact_id, unsent_of=person.id)
+        comment_rows = _page_comment_rows(artifact_id, person)
         # ROUND 2 AND LATER (page review step 4): the frame opens on what
         # changed since the version he sent back, and the card says the round,
         # offers Hide/Show changes and lists his earlier marks. The fallback
@@ -10072,7 +10078,7 @@ def gallery_router(db: Database) -> APIRouter:
             ),
             outcomes=decisions.outcomes_for_artifact(db, artifact_id),
             held_count=(
-                holds.held_count(db, artifact_id)
+                holds.held_count(db, artifact_id, person.id)
                 if any(
                     getattr(r, "kind", "") == "review"
                     and r.answer is None
@@ -10148,6 +10154,7 @@ def gallery_router(db: Database) -> APIRouter:
                 include_resolved=True,
                 older=comments_older,
                 read_clause=access.page_read_clause(person),
+                unsent_of=person.id,
             )
             if comments_scope == "all"
             else None
@@ -10207,7 +10214,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # to it), and outside the comments panel, which stays
                 # script-free markup.
                 '<script type="application/json" id="artifact-marks">'
-                f"{_script_json(comments.marks_for_page(db, artifact_id))}</script>",
+                f"{_script_json(comments.marks_for_page(db, artifact_id, unsent_of=person.id))}</script>",
                 # gallery.js reads the content origin straight off this iframe's own
                 # `src` -- fixed ids, not a class selector, so a future second iframe
                 # on this page could never be mistaken for this one.
@@ -11677,6 +11684,8 @@ def gallery_router(db: Database) -> APIRouter:
             ) from None
         except comments.NoSuchDecision:
             raise HTTPException(404, "no such decision") from None
+        except comments.NoSuchThread:
+            raise HTTPException(404, "no such comment") from None
         except store.NotFound as exc:
             raise HTTPException(404, "no such page") from exc
         note_decision = (
@@ -11698,14 +11707,16 @@ def gallery_router(db: Database) -> APIRouter:
             try:
                 root = row.thread_root or row.id
                 rows = comments.list_for_artifact(
-                    db, artifact_id, include_resolved=True, include_held=True
+                    db, artifact_id, include_resolved=True, unsent_of=person.id
                 )
                 payload = {
                     "html": _render_comments(
                         rows, artifact_id, only_thread=root, db=db
                     ),
                     "thread_root": root,
-                    "marks": comments.marks_for_page(db, artifact_id),
+                    "marks": comments.marks_for_page(
+                        db, artifact_id, unsent_of=person.id
+                    ),
                 }
             except Exception:
                 # The comment IS saved. A 500 here would make the script post it

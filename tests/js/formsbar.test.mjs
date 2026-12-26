@@ -34,20 +34,21 @@ const DATA = { artifact_id: "art1", forms: [{
       options: [{ value: "cat", label: "Cat" }, { value: "dog", label: "Dog" }] },
   ] }] };
 
-function build({ draft = null, fetchImpl, form = {}, draftVersion = null, noForms = false } = {}) {
+function build({ draft = null, fetchImpl, form = {}, draftVersion = null, noForms = false, viewer = null, kept = {} } = {}) {
   const bar = node("div"), dataEl = node("script"), frame = node("iframe");
   dataEl.textContent = JSON.stringify({ ...DATA, forms: noForms ? [] : [{ ...DATA.forms[0], ...form }] });
   frame.attrs.src = ORIGIN + "/p/tok/";
   const win = { posted: [], postMessage(m, o) { this.posted.push([m, o]); } };
   frame.contentWindow = win;
   const body = node("body"); body.classList = { add() {} };
-  const store = {};
+  if (viewer) body.attrs["data-viewer"] = viewer;
+  const store = { ...kept };
   if (draft) store["artifact-form:art1:rollout"] = JSON.stringify(draft);
   if (draftVersion !== null) store["artifact-form:art1:rollout:v"] = String(draftVersion);
-  const listeners = {};
+  const listeners = {}, onDocument = {};
   const document = {
     body, getElementById: (id) => ({ "artifact-frame": frame, "artifact-forms-bar": bar, "artifact-forms": dataEl })[id] ?? null,
-    createElement: node, addEventListener() {}, removeEventListener() {},
+    createElement: node, addEventListener: (t, fn) => (onDocument[t] ||= []).push(fn), removeEventListener() {},
   };
   const fetched = [];
   const scope = {
@@ -61,6 +62,7 @@ function build({ draft = null, fetchImpl, form = {}, draftVersion = null, noForm
   new Function(...names, src)(...names.map((n) => scope[n]));
   return {
     bar, win, store, fetched, body,
+    forget: () => (onDocument["ream-forget"] || []).forEach((fn) => fn()),
     count: () => all(bar).find((n) => n.className === "fcount").textContent,
     go: () => all(bar).find((n) => n.className === "fgo"),
     send: (m, over = {}) => (listeners.message || []).forEach((fn) =>
@@ -85,6 +87,20 @@ const snap = (values, load = false) => ({ type: "artifact-form", form: "rollout"
   ok(g.count() === "0 of 3 answered", "ignores a message from another origin, another source or another type");
   g.send(snap({ region: "a", nope: "x", why: {} }));
   ok(g.count() === "1 of 3 answered", "keeps only stored field names (and sane value types)");
+}
+{
+  const mine = { "artifact-form:ann:art1:rollout": JSON.stringify({ why: "mine" }) };
+  const g = build({ viewer: "ann", kept: mine, draft: { why: "nobody's" } });
+  g.send(snap({ region: null, why: "", pets: [] }, true));
+  const filled = JSON.stringify(g.win.posted);
+  ok(filled.includes("mine") && !filled.includes("nobody's"), "a signed-in reader is given back only their own draft");
+  const other = build({ viewer: "sam", kept: mine });
+  other.send(snap({ region: null, why: "", pets: [] }, true));
+  ok(!JSON.stringify(other.win.posted).includes("mine"), "and never another person's");
+  g.forget();
+  const before = JSON.stringify(g.store);
+  g.send(snap({ region: "a", why: "later", pets: [] }));
+  ok(JSON.stringify(g.store) === before, "nothing is kept after signing out");
 }
 {
   const g = build({ draft: { region: "b", why: "kept", bogus: "x" } });

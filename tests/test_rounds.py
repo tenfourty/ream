@@ -323,7 +323,8 @@ def test_held_mode_carries_over_into_round_two(db):
     held_in_two = _mark(db, page)
     assert held_in_two.held, "a mark in round 2 of a held review is held"
     flags = {
-        c.id: c.held for c in comments.list_for_artifact(db, page.id, include_held=True)
+        c.id: c.held
+        for c in comments.list_for_artifact(db, page.id, unsent_of="jeremy")
     }
     assert flags == {held_in_one.id: False, held_in_two.id: True}
     decisions.answer(db, review.id, letter="a", by="jeremy", round=2)

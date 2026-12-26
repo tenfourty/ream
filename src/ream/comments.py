@@ -145,6 +145,13 @@ _VISIBLE = (
     f" and {_STILL_SHOWN}"
 )
 
+# A comment that is not sent yet is its writer's alone: every listing a person is shown takes
+# this clause with that person bound (`unsent_of`). None matches nobody, so a listing that names
+# no reader holds nothing unsent.
+_SENT_OR_OWN = (
+    "(not comment.held or (comment.author_kind = 'human' and comment.author = %s))"
+)
+
 # How long after deleting a comment its author may restore it, for the gallery's "Deleted ·
 # Undo" and the API's restore route alike.
 RESTORE_WINDOW = timedelta(minutes=10)
@@ -917,9 +924,9 @@ def add(
                 " where comment.id = %s and comment.artifact_id = %s"
                 " and comment.thread_root is null and comment.withdrawn_at is null"
                 f" and {_STILL_SHOWN}"
-                # A held thread does not exist as far as the agent can tell.
-                " and (not comment.held or %s)",
-                (thread_root, artifact_id, agent is None),
+                # An unsent thread does not exist as far as anybody but its writer can tell.
+                f" and {_SENT_OR_OWN}",
+                (thread_root, artifact_id, author if agent is None else None),
             ).fetchone()
             if root is None:
                 raise NoSuchThread()
@@ -1775,11 +1782,14 @@ def list_for_artifact(
     artifact_id: str,
     *,
     include_resolved: bool = False,
-    include_held: bool = False,
+    unsent_of: str | None = None,
 ) -> list[CommentRow]:
     """Roots and replies together, oldest first (`id` breaks a tie on `created_at`,
     which two comments can share). Ownership is the caller's job -- this function
     trusts `artifact_id` outright, exactly as `store`'s own listing helpers do.
+
+    `unsent_of` is the person the listing is for: their own unsent comments are in it, and
+    nobody else's ever is. An agent's listing names nobody.
 
     Threads under his decision notes (anchor kind "decision") are included on
     purpose: they are comments, and `artifacts-decide` labels them."""
@@ -1788,15 +1798,13 @@ def list_for_artifact(
     # parameter below, not string-built.
     sql = (
         f"select {_COLUMNS} from comment where comment.artifact_id = %s"  # noqa: S608 -- clause from the db layer, no caller input
-        f" and {_VISIBLE}"
+        f" and {_VISIBLE} and {_SENT_OR_OWN}"
     )
-    if not include_held:
-        sql += " and not comment.held"
     if not include_resolved:
         sql += f" and {_ROOT_RESOLVED_AT} is null"
     sql += " order by comment.created_at asc, comment.id asc"
     with db.connect() as conn:
-        rows = conn.execute(sql, (artifact_id,)).fetchall()
+        rows = conn.execute(sql, (artifact_id, unsent_of)).fetchall()
     # The page as it is NOW, read only when something actually quotes it --
     # see `_with_quote_state`, which every listing in this module shares so
     # that an agent is never told "this quote is gone" on one route and
@@ -1804,7 +1812,9 @@ def list_for_artifact(
     return _with_quote_state(db, [_row_to_comment(row) for row in rows])
 
 
-def marks_for_page(db: Database, artifact_id: str) -> list[dict]:
+def marks_for_page(
+    db: Database, artifact_id: str, *, unsent_of: str | None = None
+) -> list[dict]:
     """The open marks the page shim paints: id, kind, quote and anchor only,
     NEVER the note -- the page is agent HTML on its own origin and must not read
     what Jeremy wrote about it (page review design, Security).
@@ -1814,29 +1824,30 @@ def marks_for_page(db: Database, artifact_id: str) -> list[dict]:
     on the page, not a second mark; a settled thread has nothing left to point at; and a page-level or
     point anchor has no text to paint.
 
-    A held mark's quote is still visible to page scripts, because the dotted
-    underline needs it; its note and its kind are not (kind is sent as "").
+    A held mark is handed only to the frame of the person who made it (`unsent_of`). Its
+    quote is visible to page scripts there, because the dotted underline needs it; its note
+    and its kind are not (kind is sent as "").
 
     `yours` says that an agent wrote last in the thread, so it waits for the person: its
     line and its words are drawn amber. Who wrote last, never what."""
     with db.connect() as conn:
         last = dict(
             conn.execute(
-                "select thread_root, author_kind from comment"
+                "select thread_root, author_kind from comment"  # noqa: S608 -- fixed constant
                 " where artifact_id = %s and thread_root is not null"
-                " and withdrawn_at is null and deleted_at is null"
+                f" and withdrawn_at is null and deleted_at is null and {_SENT_OR_OWN}"
                 " order by created_at asc, id asc",
-                (artifact_id,),
+                (artifact_id, unsent_of),
             ).fetchall()
         )
         rows = conn.execute(
             "select id, kind, quote, anchor, held, author_kind from comment"  # noqa: S608 -- fixed constant
             " where artifact_id = %s and thread_root is null"
             " and resolved_at is null and withdrawn_at is null"
-            f" and {_STILL_SHOWN}"
+            f" and {_STILL_SHOWN} and {_SENT_OR_OWN}"
             " and anchor->>'kind' in ('range', 'quote', 'element')"
             " order by created_at asc, id asc",
-            (artifact_id,),
+            (artifact_id, unsent_of),
         ).fetchall()
     return [
         {
@@ -1851,20 +1862,21 @@ def marks_for_page(db: Database, artifact_id: str) -> list[dict]:
     ]
 
 
-def signature(db: Database, artifact_id: str) -> str:
-    """A short token that changes whenever anything Jeremy's panel shows for this
-    page changes: a comment or reply added, a thread settled or reopened, a
-    comment withdrawn or let through a hold, a comment deleted or restored. One aggregate over the page's own
-    rows (indexed on `artifact_id`), so a held read can look at it every second
+def signature(db: Database, artifact_id: str, *, unsent_of: str | None = None) -> str:
+    """A short token that changes whenever anything the panel of `unsent_of` shows for this
+    page changes: a comment or reply added, a thread settled or reopened, a comment
+    withdrawn or let through a hold, a comment deleted or restored. Another reader's unsent
+    comment changes nothing. One aggregate over the page's own rows (indexed on
+    `artifact_id`), so a held read can look at it every second
     without it costing anything. Not a version number and not meant to be
     ordered: the gallery only asks "is it still what I showed?"."""
     with db.connect() as conn:
         row = conn.execute(
-            "select count(*), max(created_at), count(resolved_at), max(resolved_at),"
+            "select count(*), max(created_at), count(resolved_at), max(resolved_at),"  # noqa: S608 -- fixed constant
             " count(withdrawn_at), coalesce(sum(case when held then 1 else 0 end), 0),"
             " count(deleted_at), max(deleted_at)"
-            " from comment where artifact_id = %s",
-            (artifact_id,),
+            f" from comment where artifact_id = %s and {_SENT_OR_OWN}",
+            (artifact_id, unsent_of),
         ).fetchone()
     return hashlib.sha256(repr(tuple(str(v) for v in row)).encode()).hexdigest()[:16]
 
@@ -1943,6 +1955,7 @@ def across_pages(
     limit: int = 200,
     older: str = "",
     read_clause: tuple[str, tuple] | None = None,
+    unsent_of: str | None = None,
 ) -> PagesRead:
     """Every page's conversations, grouped by page, most recently active page
     first (homelab-ij8.18's "all pages" filter).
@@ -1969,7 +1982,8 @@ def across_pages(
     the kind of thing that gets lost.
 
     `read_clause` is a person's read predicate over `artifact` (`access.page_read_clause`; None
-    for the owner, who reads everything): a page closed to that person is left out.
+    for the owner, who reads everything): a page closed to that person is left out. `unsent_of`
+    is that same person: their own unsent comments are here, nobody else's.
     """
     source = (
         " from comment join artifact on artifact.id = comment.artifact_id"  # noqa: S608 -- fixed constants
@@ -1978,11 +1992,12 @@ def across_pages(
         # not to a page's conversations.
         " and (select root.anchor->>'kind' from comment as root"
         " where root.id = coalesce(comment.thread_root, comment.id)) <> 'decision'"
+        f" and {_SENT_OR_OWN}"
     )
-    params: tuple = ()
+    params: tuple = (unsent_of,)
     if read_clause is not None:
         source += f" and {read_clause[0]}"
-        params = tuple(read_clause[1])
+        params += tuple(read_clause[1])
     if not include_resolved:
         source += f" and {_ROOT_RESOLVED_AT} is null"
     thread = "coalesce(comment.thread_root, comment.id)"
@@ -2096,8 +2111,8 @@ def resolve(
         if agent is None:
             row = conn.execute(
                 f"select {_COLUMNS} from comment where comment.id = %s"  # noqa: S608 -- fixed constant, not caller input
-                f" and {_VISIBLE}",
-                (comment_id,),
+                f" and {_VISIBLE} and {_SENT_OR_OWN}",
+                (comment_id, by),
             ).fetchone()
         else:
             row = conn.execute(
@@ -2228,8 +2243,8 @@ def reopen(
         if agent is None:
             row = conn.execute(
                 f"select {_COLUMNS} from comment where comment.id = %s"  # noqa: S608 -- fixed constant, not caller input
-                f" and {_VISIBLE}",
-                (comment_id,),
+                f" and {_VISIBLE} and {_SENT_OR_OWN}",
+                (comment_id, actor),
             ).fetchone()
         else:
             row = conn.execute(

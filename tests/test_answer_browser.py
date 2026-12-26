@@ -704,7 +704,7 @@ def test_a_remark_under_an_answer_is_kept_when_the_save_fails(browser, served, d
 
 
 DRAFTS = """() => [localStorage, sessionStorage].flatMap(s => Object.keys(s)
-  .filter(k => /^ream-answer:|unsent/.test(k)).map(k => s.getItem(k)))
+  .filter(k => /^ream-answer:|^artifact-form:|unsent/.test(k)).map(k => s.getItem(k)))
   .filter(v => v !== "[]").sort()"""
 
 
@@ -742,6 +742,11 @@ def signed_in(browser, served, db):
               + location.pathname.split("/")[2],
               JSON.stringify([{quote: "words", anchor: {}, text: "half a comment"}]))"""
         )
+        pg.evaluate(
+            """() => sessionStorage.setItem("artifact-form:jeremy:"
+              + location.pathname.split("/")[2] + ":f",
+              JSON.stringify({why: "half a form"}))"""
+        )
         pg.reload()
         _form(pg, row).locator("[name=note]").fill("half a remark")
         yield ctx, pg, row
@@ -758,6 +763,7 @@ def test_signing_out_deletes_what_was_not_sent_in_every_tab(signed_in, served):
     other = ctx.new_page()
     other.goto(f"{origin}/")  # the wall: no question there, and the menu is
     assert "half a remark" in _kept(pg) and "half a comment" in _kept(pg)
+    assert "half a form" in _kept(pg)
     other.locator("details.profile > summary").click()
     with other.expect_navigation():
         other.get_by_role("button", name="Sign out").click()
@@ -777,6 +783,7 @@ def test_another_person_does_not_find_them_and_the_same_one_does(signed_in, serv
     pg.goto(f"{origin}/a/{ident}")
     _said(pg, row, "Your remark is not sent yet.")
     assert "half a comment" in _kept(pg) and "half a comment" in pg.content()
+    assert "half a form" in _kept(pg)
     with db.connect() as conn:
         conn.execute(
             "insert into person (id, name, created_at) values (%s, %s, %s)",

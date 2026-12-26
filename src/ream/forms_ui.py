@@ -261,7 +261,9 @@ try{data=JSON.parse(document.getElementById("artifact-forms").textContent)}catch
 if(!data||!frame||!bar||!Array.isArray(data.forms))return;
 var origin;try{origin=new URL(frame.getAttribute("src"),location.href).origin}catch(e){return}
 var FMX=200,FMV=10000,by=Object.create(null);
-function key(f){return"artifact-form:"+data.artifact_id+":"+f.form}
+// The draft is this tab's and one person's: with sign-in on their id is in its key.
+var who=document.body.getAttribute("data-viewer");who=who?who+":":"";
+function key(f){return"artifact-form:"+who+data.artifact_id+":"+f.form}
 function isBlank(spec,v){
   if(spec.type==="checkbox"&&!(spec.options&&spec.options.length))return false;
   if(spec.type==="checkbox")return!Array.isArray(v)||!v.length;
@@ -285,7 +287,9 @@ function load(f){try{var s=sessionStorage.getItem(key(f));if(!s)return null;
   d=clean(f,d);
   if(sessionStorage.getItem(key(f)+":v")!==String(f.version))(f.stale||[]).forEach(function(x){delete d[x.name]});
   return Object.keys(d).length?d:null}catch(e){return null}}
-function save(f){try{sessionStorage.setItem(key(f),JSON.stringify(f.values));sessionStorage.setItem(key(f)+":v",String(f.version))}catch(e){}}
+// Signing out deletes what this tab holds (`_ASKS_JS`), so nothing is written after it.
+var over=false;document.addEventListener("ream-forget",function(){over=true});
+function save(f){if(over)return;try{sessionStorage.setItem(key(f),JSON.stringify(f.values));sessionStorage.setItem(key(f)+":v",String(f.version))}catch(e){}}
 // What the page's controls are filled with on load: his own stored answers (carried over a
 // republish included), and over them any non-blank value of the tab's draft. Relayed answers
 // and stale ones are shown by the gallery but never written into the page.
