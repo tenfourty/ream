@@ -2510,6 +2510,17 @@ a comment written meanwhile moves nothing, and the panel that refreshes itself a
 **The search stays in the browser** and looks only in what is listed; when that is not everything, it says so.
 One page's own list is not cut and needs none of this.
 
+## The writing card has no Explain, Shorten and Fix (25 Dec 2026)
+
+Nobody pressed them. On the pages one agent could read, people had started 214 comments, 122 of them on
+selected words since the buttons came on 9 November, and none was such a request. People write what they want, and the card takes the
+first key they press, so a button saves nothing. Without them the card is one line: the box, a picture
+button and Send.
+
+**Only the buttons go.** The kinds stay in the database, the API and the agents' tools: older threads
+keep their label and are still owed a reply, and a gallery tab opened before the change still sends them.
+Taking the kinds out as well would need a migration and gain nothing.
+
 ## A reply being written is one record, and a mark belongs to one question (25 Dec 2026)
 
 A reply shows in two places: in the card beside the words and in its row of the list. Each had

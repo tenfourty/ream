@@ -688,9 +688,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and the artifacts-decide help re-taken on 25 Dec 2026 for where a question stands and what its card no longer says (at its place in the page or above it, never both; nothing of sessions or listeners but the `pickup` line); skill.md and agent.json did not move.
 # agents.txt and skill.md re-taken on 25 Dec 2026 for the writing card ("comment pill" reads "comment box" in three and one places); agent.json and the help digests did not move.
 # agents.txt re-taken on 25 Dec 2026 for the line at the edge (parts of a page picked by a line or a tap; the three requests may be about one).
+# agents.txt and skill.md re-taken on 25 Dec 2026: the comment box has no Explain, Shorten and Fix buttons any more.
 GOLDEN = {
-    "agents.txt": "1da5878038f46e95b7fd2ab27267d71f9fe17cc865dce1c956dcb4c053a1f9e2",
-    "skill.md": "afa04c26f14e51e48898cc7c27475fe0b41ed130d5f98ad7cd9a577c3e4a0b35",
+    "agents.txt": "dfe110bf4ac6237a55c1c68407779942c6d766ac61121309a0c489ff46cc7fb1",
+    "skill.md": "71e6160bdb7678dc236af619e78ae9001aa07958b2c23e772405c9a8e4fcf12c",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
