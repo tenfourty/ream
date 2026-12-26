@@ -445,12 +445,14 @@ details.settled > summary:hover{border-color:var(--accent)}
 /* the page itself */
 /* position:relative -- gallery.js positions a moved decision block against THIS box,
    not the viewport, so its top/left are the iframe's own page coordinates unchanged.
-   overflow:hidden stays for the iframe's rounded corners; a slot's rect is always
+   overflow:clip is for the iframe's rounded corners (hidden where clip is unknown), and
+   unlike hidden it cannot be scrolled: the browser, going to #note by itself, scrolled this
+   box as well as the window while a question hung over its end. A slot's rect is always
    inside the iframe's own content box (the height in the same message already sizes
    it), so it stays inside this box too -- there is no case where keeping it clips a
    block that is actually where the page said its slot was. */
 .sheet{position:relative;border:1px solid var(--line);border-radius:.7rem;
-  overflow:hidden;background:var(--card);box-shadow:var(--shadow)}
+  overflow:hidden;overflow:clip;background:var(--card);box-shadow:var(--shadow)}
 /* height:78vh is the SCRIPT-OFF floor: a fixed-height scrolling frame, exactly
    today's behaviour. gallery.js overrides it with an inline style once the framed
    page reports its real height -- inline always wins over this rule's specificity,
@@ -647,6 +649,7 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cedrow button[type=submit]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .cmt p.cedsay{flex:1 1 100%;margin:0;color:var(--now);font-size:var(--text-sm)}
 .cedsay:empty{display:none}
+.cmt p.cedstay{margin:var(--space-4) 0 0;color:var(--muted);font-size:var(--text-sm)}
 body:not(.cjs) .cedno{display:none}
 body.ctouch .cedform textarea{font-size:1rem}
 body.ctouch .cedrow button{min-height:2.5rem}
@@ -5647,6 +5650,13 @@ def _edit_form(row) -> str:
     scripts off too; /comments.js posts it in place and keeps what is typed."""
     held = getattr(row, "held", False)
     seen = row.edited_at or "first"
+    # A comment nobody has got yet keeps no earlier words.
+    stay = (
+        ""
+        if held
+        else '<p class="cedstay">Everyone can still see the earlier words. '
+        "To remove them, delete the comment.</p>"
+    )
     return (
         '<details class="cedit"><summary>Edit</summary>'
         f'<form class="cedform" method="post" action="/c/{escape(row.id)}/edit">'
@@ -5654,7 +5664,7 @@ def _edit_form(row) -> str:
         f'<textarea name="body" rows="1" aria-label="Your comment">\n{escape(row.body)}</textarea>'
         f'<div class="cedrow"><button type="submit">{"Save" if held else "Send"}</button>'
         '<button type="button" class="cedno">Cancel</button>'
-        '<p class="cedsay" role="status"></p></div></form></details>'
+        f'<p class="cedsay" role="status"></p></div>{stay}</form></details>'
     )
 
 

@@ -3,6 +3,8 @@
 Driven in the real gallery (a browser, the page in its own origin), on a laptop and as a touch
 phone."""
 
+import zlib
+
 import pytest
 from test_comment_images import png
 from test_panel_browser import (  # noqa: F401  (fixtures)
@@ -340,10 +342,14 @@ def _slow_picture(ctx, outcomes):
 def _with_picture(card, words, n=1):
     # Not the box to change a comment that is already there.
     card.locator('[name=body]:not([aria-label="Your comment"])').fill(words)
+    red = zlib.compress(
+        (b"\x00" + b"\xff\x00\x00" * 20) * 20
+    )  # one the browser can read
     card.locator("input.cfile").set_input_files(
-        {"name": "a.png", "mimeType": "image/png", "buffer": png(20, 20)}
+        {"name": "a.png", "mimeType": "image/png", "buffer": png(20, 20, idat=red)}
     )
-    card.locator(".cpic").nth(n - 1).wait_for()
+    # Drawn first by its name and anew once it is read: only then does it keep its place.
+    card.locator(".cpic").nth(n - 1).locator("canvas").wait_for()
 
 
 def _until(pg, fn):

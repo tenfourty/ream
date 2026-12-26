@@ -300,6 +300,18 @@ def test_the_form_stands_only_on_ones_own(db, page, client):
     assert _press(client, theirs, NEW).status_code == 404
 
 
+def test_the_box_says_that_the_earlier_words_stay(db, page, client):
+    """Only where they do: a comment not sent yet just changes."""
+    line = (
+        "Everyone can still see the earlier words. To remove them, delete the comment."
+    )
+    _his(db, page)
+    assert line in client.get(f"/a/{page.id}").text
+    decisions.ask_review(db, agent="seat", artifact_id=page.id, mode="held")
+    _his(db, page)
+    assert client.get(f"/a/{page.id}").text.count(line) == 1
+
+
 def test_without_scripts_the_form_leads_back_to_the_page(db, page, client):
     row = _his(db, page)
     got = client.post(
