@@ -3644,7 +3644,7 @@ var told="";
 function tellCard(){var w=bar&&!bar.hidden&&last?{quote:last.quote,anchor:last.anchor}:null,
     m={type:"artifact-comment-card",write:w,read:hid},k=JSON.stringify(m);
   if(k===told||(!told&&!w&&!hid))return;told=k;try{f.contentWindow.postMessage(m,o)}catch(x){}}
-function grace(){clearTimeout(hg);if(stay)return;hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
+function grace(){clearTimeout(hg);if(stay)return;hg=setTimeout(function(){hg=0;if(!busy()&&!(hc&&hc.matches&&hc.matches(":hover")))hide()},250)}
 // BACK AND FORWARD. The frame lists the placed marks top to bottom (`order` on
 // `artifact-marks-placed`); the sequence is those still open in the panel. Going
 // to one closes this card, scrolls the page there (the same `artifact-mark-show` /
