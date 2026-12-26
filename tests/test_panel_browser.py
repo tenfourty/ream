@@ -586,7 +586,7 @@ def test_a_reply_being_typed_survives_and_full_screen_shows_the_card(
         shot = os.environ.get("REAM_HOVER_SHOT2")
         if shot:
             pg.screenshot(path=shot)
-        box = card.locator("[name=body]")
+        box = card.locator(".creply [name=body]")
         assert box.is_visible()
         box.type("half a thought")
         _point_at(pg, 5)
@@ -723,7 +723,7 @@ def test_the_card_replies_and_settles_in_place(browser, served, db):
             timeout=10000,
         )
         card = _rest_on(pg, 3)
-        box = card.locator("[name=body]")
+        box = card.locator(".creply [name=body]")
         box.click()
         box.type("A REPLY FROM THE CARD")
         box.press("Enter")
@@ -765,7 +765,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         pg.evaluate("() => { window.stayed = true }")
         card = _rest_on(pg, 3)
         assert "1 of 2" in card.inner_text()
-        card.locator("[name=body]").fill("HALF A REPLY")
+        card.locator(".creply [name=body]").fill("HALF A REPLY")
         _resolve_from_card(pg, db, ident, first.id)
         shown = (
             "t => { const c = document.querySelector('.hovercard');"
@@ -777,7 +777,9 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
 
         pg.locator(".ctoast button", has_text="Undo").click()
         pg.wait_for_function(shown, arg="FIRSTNOTE", timeout=8000)
-        assert pg.locator(".hovercard [name=body]").input_value() == "HALF A REPLY"
+        assert (
+            pg.locator(".hovercard .creply [name=body]").input_value() == "HALF A REPLY"
+        )
         assert not _resolved(db, ident, first.id)
         assert not pg.locator(".ctoast").count()
 
@@ -1288,7 +1290,7 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
 
         # He starts typing a reply; then a second thread arrives from the agent.
         pg.click(f"#thread-{root.id} .crow")
-        pg.click(f"#thread-{root.id} [name=body]")
+        pg.click(f"#thread-{root.id} .creply [name=body]")
         pg.keyboard.type("half a rep")
         second = _agent_mark(
             db, ident, "AGENT-TWO", "Paragraph 9: a sentence that wraps", 10
@@ -1296,7 +1298,7 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
         pg.wait_for_selector(f"#thread-{second.id}", timeout=10000)
         assert pg.inner_text(".cbtn .cn") == "2 for you"
         _marks_painted(frame, 2)
-        assert pg.input_value(f"#thread-{root.id} [name=body]") == "half a rep"
+        assert pg.input_value(f"#thread-{root.id} .creply [name=body]") == "half a rep"
 
         # A reply from the agent lands in the thread he is looking at.
         comments.add(

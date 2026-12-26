@@ -534,7 +534,7 @@ def test_an_answered_question_stays_at_its_place(browser, served, db):
             card = pg.locator(".sheet .ask.done")
             assert card.locator(".q").inner_text() == row.question
             assert card.locator("input[type=radio]:not([disabled])").count() == 0
-            assert card.locator("[name=body]").is_visible()
+            assert card.locator(".creply [name=body]").is_visible()
             held = pg.frames[-1].evaluate(
                 "() => parseFloat(document.querySelector('[data-artifact-decision]')"
                 ".style.minHeight)"

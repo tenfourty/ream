@@ -3492,7 +3492,7 @@ function asked(){var r=here(),seen=Object.create(null);if(!r)return;
 // A reply begun and not sent shows on its row.
 function begun(li){var d=box(li),t=li.querySelector(".clast"),w=wip[li.getAttribute("data-mark-id")];if(!d||!t)return;
   if(li.said===undefined)li.said=t.textContent;
-  var v=w&&li.querySelector("[name=body]")?(w.o+" "+w.t).trim()||(w.p.length?"a picture":""):"";
+  var v=w&&li.querySelector(".creply [name=body]")?(w.o+" "+w.t).trim()||(w.p.length?"a picture":""):"";
   var x=v?"":editing(li);
   t.textContent=v?(w.sent?"Sending: ":"Not sent yet: ")+v:x?"Edit not sent yet: "+x:li.said;t.classList.toggle("unsent-row",!!(v||x))}
 function sift(){var w=find?find.value.trim().toLowerCase():"",any=0;
@@ -3516,7 +3516,7 @@ function count(){var r=here(),c=document.querySelector(".cbtn"),o=P.querySelecto
   if(!n){if(s)s.remove();c.classList.remove("has");return}
   if(!s){s=document.createElement("span");c.appendChild(s)}
   c.classList.add("has");s.className=y?"cn you":"cn";s.textContent=y?y+" for you":String(n)}
-function list(){Object.keys(wip).forEach(settle);Object.keys(eds).forEach(edShow);if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
+function list(){Object.keys(wip).forEach(settle);Object.keys(eds).forEach(edShow);if(P)edRead(P);if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
 if(P&&B&&B.classList){
   B.classList.add("cjs");
   var x0=P.querySelector(".cclose");
@@ -3587,7 +3587,7 @@ var hc=null,hid=null,stay=false,hr=null,want=null,ht=0,hg=0,pend=null;
 // its release; a resync then waits (`rs`) and runs once the click has been delivered.
 var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
-function busy(){var i=hc&&hc.querySelector?hc.querySelector("[name=body]"):null;
+function busy(){var i=hc&&hc.querySelector?hc.querySelector(".creply [name=body]"):null;
   return !!(i&&(document.activeElement===i||i.value||pick(hc)||begunHere(hid)))||!!(hc&&hc.querySelector&&hc.querySelector(".cedit[open]"))}
 // A REPLY BEGUN is one record for each thread: its words, its mark with the question it belongs
 // to, its pictures, why it was not sent, and whether it is on its way. The card at the words and
@@ -3763,7 +3763,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
   c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));edForms(c).forEach(function(x){edShow(edId(x))});
+  host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));edRead(c);edForms(c).forEach(function(x){edShow(edId(x))});
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
@@ -3989,7 +3989,7 @@ function place(fm,html){
   old.parentNode.replaceChild(li,old);if(od&&nd)nd.open=od.open;file(li,g);list();sortPanel();
   // A card open on it is drawn again from the thread as it now is.
   if(hc&&hid===id){var r=hr,st=stay;hide();show(id,r);stay=st;
-    var ni=inCard&&hc?hc.querySelector("[name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
+    var ni=inCard&&hc?hc.querySelector(".creply [name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
 function cleared(fm){
   var b=fm.querySelector("[name=body]");if(b){b.value="";grow(b)}clearPics(fm);
   if(fm===wf){last=null;bar.hidden=true;hint("Sent to the agent.")}}
@@ -4049,6 +4049,9 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
 // its box is in the list and in the card, both show the record, and a refresh, a closed card or
 // a failure loses nothing. It goes when it is sent or given up, or at a sign-out.
 function edForms(n){return n&&n.querySelectorAll?Array.prototype.slice.call(n.querySelectorAll("form.cedform")):[]}
+// "edited" opened to before and now stays open when the list or the card is drawn anew.
+var red={};
+function edRead(n){if(n.querySelectorAll)Array.prototype.forEach.call(n.querySelectorAll(".cedited"),function(d){if(red[d.getAttribute("data-c")])d.open=true})}
 function edId(fm){return (fm.getAttribute("action")||"").split("/")[2]||""}
 function edViews(id){return edForms(document).filter(function(x){return edId(x)===id})}
 function editing(li){var v="";edForms(li).forEach(function(x){var w=eds[edId(x)];if(w&&!v&&w.t!==w.was)v=w.t.trim()||"no words"});return v}
@@ -4067,6 +4070,7 @@ function edEscape(e){var x=e.key==="Escape"&&e.target&&e.target.form,w=x&&/(^|\\
   if(!w||w.sent||w.t!==w.was)return false;e.preventDefault();e.stopImmediatePropagation();edShut(edId(x),x);return true}
 if(document.addEventListener){
   document.addEventListener("toggle",function(e){var d=e.target;
+    if(d&&d.classList&&d.classList.contains("cedited")){var c=d.getAttribute("data-c");if(d.open)red[c]=1;else if(d.isConnected)delete red[c]}
     if(d&&d.classList&&d.classList.contains("cedit")&&d.open&&d.isConnected)edOpen(d)},true);
   document.addEventListener("input",function(e){var x=e.target.form,id=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")?edId(x):"",w=id&&eds[id];
     if(!w||w.sent)return;w.t=e.target.value;w.why="";edShow(id);edViews(id).forEach(function(y){var li=y.closest("li.thread");if(li)begun(li)})});
@@ -4493,9 +4497,10 @@ var qsig=sh.getAttribute("data-qsig");
 var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
 var KEEP=/(^|\\s)(chead|cunplaced|cfoot|cdrafts)(\\s|$)/;
 function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
-// The reply being written in the list: /comments.js has its words, this keeps the cursor.
+// The reply or the change being written in the list: /comments.js has its words, this keeps the
+// cursor (`f`: the form of a change, which /comments.js opens again).
 function cursor(){var i=document.activeElement,li=i&&i.name==="body"&&P.contains(i)&&i.closest("li.thread");
-  return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd}:null}
+  return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd,f:i.form.className==="cedform"?i.form.getAttribute("action"):""}:null}
 // A press in the list is never drawn away from under the finger, as on the card: a click is a
 // press and a release on the same element. What came meanwhile is drawn once it is over, or
 // after a second, should the release never be told.
@@ -4520,10 +4525,11 @@ function apply(d){
     if(kept(c))return;P.insertBefore(c,foot)});
   open.forEach(function(id){var li=document.getElementById(id),x=li&&li.querySelector("details");if(x)x.open=true});
   Array.prototype.forEach.call(P.querySelectorAll(".cpane-resolved"),function(x,i){if(done[i])x.open=true});
-  var li=at&&document.getElementById(at.id),i=li&&li.querySelector("[name=body]");
-  if(i&&i.focus)i.focus();
+  var li=at&&document.getElementById(at.id),i=li&&li.querySelector(at.f?'form[action="'+at.f+'"] [name=body]':".creply [name=body]");
+  if(i&&i.focus&&!at.f)i.focus();
   mk.textContent=JSON.stringify(d.marks||[]);
   document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}));
+  if(i&&at.f)i.focus({preventScroll:true});
   if(i&&i.setSelectionRange)i.setSelectionRange(at.a,at.b)}
 // With all pages listed the panel asks for the same lot again, the newest or an older one.
 var scope=/(^|[?&])comments=all/.test(location.search)?"&comments=all"+((/[?&]older=[^&]*/.exec(location.search)||[""])[0].replace("?","&")):"";
@@ -5622,7 +5628,8 @@ def _edited(row) -> str:
     if not edits:
         return ""
     return (
-        '<details class="cedited"><summary>edited</summary><div class="cwas">'
+        f'<details class="cedited" data-c="{escape(row.id)}">'
+        '<summary>edited</summary><div class="cwas">'
         f"<p>Before and now</p><p>{_before_after(edits[-1]['body'], row.body)}</p>"
         "</div></details>"
     )
