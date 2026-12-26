@@ -147,6 +147,68 @@ def _frame_height_settled(pg):
                  return f && parseFloat(f.style.height) >= 200}""",
         timeout=10000,
     )
+    _at_rest(pg)
+
+
+# In the frame: answers a ping once it has laid out and drawn, and notes where the pointer was.
+_ANSWERS = """() => {if (window.__rest) return; window.__rest = {};
+  addEventListener('pointermove', e => {__rest.x = e.clientX; __rest.y = e.clientY}, true);
+  addEventListener('message', e => {if (e.data && e.data.type === 'test-ping')
+    requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage(
+      {type: 'test-pong', n: e.data.n, w: innerWidth, h: innerHeight}, '*')))})}"""
+
+# In the gallery: a ping there and back, so whatever either side had sent the other before it
+# has been dealt with; then any scroll still gliding is stopped where it is, and its last scroll
+# event let out. What comes back is the whole state, and a free point of the frame to point at.
+_REST = """n => new Promise(done => {
+  const f = document.getElementById('artifact-frame');
+  const on = e => {if (!e.data || e.data.type !== 'test-pong' || e.data.n !== n) return;
+    removeEventListener('message', on);
+    scrollTo({top: scrollY, left: scrollX, behavior: 'instant'});
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const r = f.getBoundingClientRect(), x = Math.max(r.left, 0) + 2;
+      const y = [.5, .3, .7, .15, .85].map(p => innerHeight * p)
+        .find(y => document.elementFromPoint(x, y) === f);
+      done({same: e.data.w === f.clientWidth && e.data.h === f.clientHeight,
+            is: [r.left, r.top, r.width, r.height, scrollY], x, y: y === undefined ? null : y})}))};
+  addEventListener('message', on);
+  f.contentWindow.postMessage({type: 'test-ping', n}, '*')})"""
+
+
+def _point(pg, x, y):
+    """The mouse to a place in the window: true once the page has it there and has drawn what
+    it does about it, false if the pointer went elsewhere."""
+    left, top = pg.evaluate(
+        "() => {const r = document.getElementById('artifact-frame').getBoundingClientRect();"
+        " return [r.left, r.top]}"
+    )
+    pg.mouse.move(x, y - 1)
+    pg.mouse.move(x, y)
+    return pg.frames[1].evaluate(
+        """([x, y]) => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(
+          () => done(Math.abs(__rest.x - x) < 1.5 && Math.abs(__rest.y - y) < 1.5))))""",
+        [x - left, y - top],
+    )
+
+
+def _at_rest(pg):
+    """Until nothing moves any more and a press lands where the page says it does. Three things
+    are not over when the call that starts them returns: the gallery glides to a comment for
+    half a second, the frame gets its new size when the panel opens or closes, and until the
+    frame is drawn for the first time the pointer goes to the gallery around it. A press in
+    between goes elsewhere, or a late scroll closes the card it opened."""
+    frame, before = pg.frames[1], None
+    frame.evaluate(_ANSWERS)
+    for n in range(200):
+        now = pg.evaluate(_REST, n)
+        still, before = now["same"] and now["is"] == before, now["is"]
+        if not still:
+            continue
+        if now["y"] is None:  # nothing of the frame is free to point at
+            return
+        if _point(pg, now["x"], now["y"]):
+            return
+    raise AssertionError("the page does not come to rest")
 
 
 def _geometry(pg):
