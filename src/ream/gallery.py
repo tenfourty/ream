@@ -649,6 +649,7 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cedrow button[type=submit]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .cmt p.cedsay{flex:1 1 100%;margin:0;color:var(--now);font-size:var(--text-sm)}
 .cedsay:empty{display:none}
+.cmt p.cedstay{margin:var(--space-4) 0 0;color:var(--muted);font-size:var(--text-sm)}
 body:not(.cjs) .cedno{display:none}
 body.ctouch .cedform textarea{font-size:1rem}
 body.ctouch .cedrow button{min-height:2.5rem}
@@ -5649,6 +5650,13 @@ def _edit_form(row) -> str:
     scripts off too; /comments.js posts it in place and keeps what is typed."""
     held = getattr(row, "held", False)
     seen = row.edited_at or "first"
+    # A comment nobody has got yet keeps no earlier words.
+    stay = (
+        ""
+        if held
+        else '<p class="cedstay">Everyone can still see the earlier words. '
+        "To remove them, delete the comment.</p>"
+    )
     return (
         '<details class="cedit"><summary>Edit</summary>'
         f'<form class="cedform" method="post" action="/c/{escape(row.id)}/edit">'
@@ -5656,7 +5664,7 @@ def _edit_form(row) -> str:
         f'<textarea name="body" rows="1" aria-label="Your comment">\n{escape(row.body)}</textarea>'
         f'<div class="cedrow"><button type="submit">{"Save" if held else "Send"}</button>'
         '<button type="button" class="cedno">Cancel</button>'
-        '<p class="cedsay" role="status"></p></div></form></details>'
+        f'<p class="cedsay" role="status"></p></div>{stay}</form></details>'
     )
 
 
