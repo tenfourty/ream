@@ -4052,12 +4052,13 @@ function edForms(n){return n&&n.querySelectorAll?Array.prototype.slice.call(n.qu
 // "edited" opened to before and now stays open when the list or the card is drawn anew.
 var red={};
 function edRead(n){if(n.querySelectorAll)Array.prototype.forEach.call(n.querySelectorAll(".cedited"),function(d){if(red[d.getAttribute("data-c")])d.open=true})}
+function edNote(d,on){var c=d.getAttribute("data-c");if(on)red[c]=1;else delete red[c]}
 function edId(fm){return (fm.getAttribute("action")||"").split("/")[2]||""}
 function edViews(id){return edForms(document).filter(function(x){return edId(x)===id})}
 function editing(li){var v="";edForms(li).forEach(function(x){var w=eds[edId(x)];if(w&&!v&&w.t!==w.was)v=w.t.trim()||"no words"});return v}
 function edShow(id){var w=eds[id];edViews(id).forEach(function(x){var i=words(x),d=x.parentNode;if(!w)return;
   if(i.value!==w.t)i.value=w.t;if(!d.open)d.open=true;grow(i);lock(x,w.sent);x.querySelector(".cedsay").textContent=w.why})}
-function edOpen(d){var x=d.querySelector("form.cedform"),id=edId(x),i=words(x);if(eds[id]){grow(i);return}
+function edOpen(d){var x=d.querySelector("form.cedform"),id=edId(x),i=words(x);if(eds[id]){edShow(id);return}
   eds[id]={t:i.value,was:i.value,seen:x.querySelector("[name=seen]").value,why:"",sent:false,era:era};edShow(id);
   i.focus();if(i.setSelectionRange)i.setSelectionRange(i.value.length,i.value.length)}
 function edShut(id,x){var w=eds[id];delete eds[id];
@@ -4069,8 +4070,14 @@ function edShut(id,x){var w=eds[id];delete eds[id];
 function edEscape(e){var x=e.key==="Escape"&&e.target&&e.target.form,w=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")&&eds[edId(x)];
   if(!w||w.sent||w.t!==w.was)return false;e.preventDefault();e.stopImmediatePropagation();edShut(edId(x),x);return true}
 if(document.addEventListener){
+  // At the click: the browser tells of a toggle a moment later, and the list may be drawn anew
+  // in between, which would lose the press.
+  document.addEventListener("click",function(e){var s=e.target&&e.target.closest?e.target.closest("summary"):null,d=s&&s.parentNode;
+    if(!d||!d.classList||e.defaultPrevented)return;
+    if(d.classList.contains("cedited"))edNote(d,!d.open);
+    else if(d.classList.contains("cedit")&&!d.open){e.preventDefault();edOpen(d)}});
   document.addEventListener("toggle",function(e){var d=e.target;
-    if(d&&d.classList&&d.classList.contains("cedited")){var c=d.getAttribute("data-c");if(d.open)red[c]=1;else if(d.isConnected)delete red[c]}
+    if(d&&d.classList&&d.classList.contains("cedited")){if(d.isConnected)edNote(d,d.open)}
     if(d&&d.classList&&d.classList.contains("cedit")&&d.open&&d.isConnected)edOpen(d)},true);
   document.addEventListener("input",function(e){var x=e.target.form,id=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")?edId(x):"",w=id&&eds[id];
     if(!w||w.sent)return;w.t=e.target.value;w.why="";edShow(id);edViews(id).forEach(function(y){var li=y.closest("li.thread");if(li)begun(li)})});

@@ -8,6 +8,8 @@ too, and all of it stays right while the page is open.
 Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
 """
 
+import re
+
 import pytest
 from playwright.sync_api import expect
 from test_panel_browser import (  # noqa: F401  (fixtures)
@@ -443,11 +445,14 @@ def test_ones_own_comment_is_changed_in_its_place(browser, served, db):
         word.wait_for(timeout=8000)
         assert _body(db, ident, root.id) == "Make it Saturday"
         assert li.locator(".cstate").inner_text() == "With the agent"
-        shut = word.bounding_box()
+        # In one step: the list may be drawn anew between finding the word and measuring it.
+        at = """id => {const r = document.querySelector('#thread-' + id + ' .cedited > summary')
+          .getBoundingClientRect(); return [r.x, r.y, r.width, r.height]}"""
+        shut = pg.evaluate(at, root.id)
         word.click()
         assert li.locator(".cedited del").inner_text() == "Friday"
         assert li.locator(".cedited ins").inner_text() == "Saturday"
-        assert word.bounding_box() == shut, "the word itself does not move"
+        assert pg.evaluate(at, root.id) == shut, "the word itself does not move"
         _say(
             db, ident, "ANOTHER ONE"
         )  # the list is drawn anew: what was opened stays open
@@ -550,6 +555,39 @@ def test_with_scripts_off_a_comment_can_still_be_changed(browser, served, db):
         with pg.expect_navigation():
             li.locator(".cedform").get_by_role("button", name="Send").click()
         assert _body(db, ident, root.id) == "Make it Saturday"
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("what", ("edited", "Edit"))
+def test_what_is_pressed_as_the_list_is_drawn_anew_opens(browser, served, db, what):
+    """An update that arrives during a press is drawn right after the release: before the browser
+    says that the press opened something. It is open in the new list all the same."""
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    comments.edit(db, root.id, "Make it Saturday", author_kind="human", author="jeremy")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        word = li.locator("summary", has_text=re.compile(f"^{what}$"))
+        # The page's own timers, held here: the order is this one every time.
+        word.evaluate("""s => { const real = window.setTimeout; window.due = [];
+          window.setTimeout = (f, ms, ...a) => ms === 1000 ? (window.waits = true, 1)
+            : ms === 0 ? (window.due.push(f), 1) : real(f, ms, ...a);
+          s.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0})) }""")
+        _say(db, ident, "ANOTHER ONE")
+        pg.wait_for_function("() => window.waits", timeout=10000)
+        word.evaluate("""s => { s.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}));
+          s.click(); window.due.forEach(f => f()) }""")
+        assert pg.get_by_text("ANOTHER ONE").count(), "the list was drawn anew"
+        if what == "edited":
+            expect(li.locator(".cedited ins")).to_have_text("Saturday")
+            expect(li.locator(".cedited ins")).to_be_visible(timeout=3000)
+        else:
+            expect(li.locator(".cedform textarea")).to_be_focused(timeout=3000)
+        assert not errors, errors
     finally:
         ctx.close()
 
