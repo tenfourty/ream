@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from test_holds import _until_waiting_on_a_lock
 
 from ream import comments, decisions, holds, people, review, store
 from ream.app import create_gallery_app
@@ -321,6 +322,49 @@ def test_a_reply_under_a_deleted_start_goes_and_can_be_answered(db):
     assert not _write(db, page, "ann", "Thanks.", thread_root=root.id).held
 
 
+def _undo(client, row, query=""):
+    return client.post(
+        f"/c/{row.id}/restore{query}",
+        headers={"Accept": "application/json", "Sec-Fetch-Site": "same-origin"},
+        follow_redirects=False,
+    )
+
+
+@pytest.mark.parametrize("end", ("send", "close", "verdict"))
+def test_taking_a_deletion_back_sends_no_words_unasked(db, monkeypatch, end):
+    """The start of the thread was deleted unsent, and the thread went without its words. Taking
+    the deletion back would send them, so the person is asked first."""
+    page = _page(db, writers=("jeremy",))
+    root = page.roots["jeremy"]
+    _write(db, page, "jeremy", "REPLYWORDS", thread_root=root.id)
+    client = _client(db, "jeremy", monkeypatch)
+    _delete(db, "jeremy", root)
+    {
+        "send": lambda: _by_send(db, page, "jeremy"),
+        "close": lambda: _close(db, page),
+        "verdict": lambda: _by_page(db, page, "jeremy", "c"),
+    }[end]()
+    asked = _undo(client, root)
+    assert (asked.status_code, asked.json()) == (409, {"code": "never_sent"})
+    heard = _agent_hears(db, page)
+    assert "REPLYWORDS" in heard and WORDS["jeremy"] not in heard
+    assert _undo(client, root, "?send=1").json() == {"id": root.id, "deleted": False}
+    assert WORDS["jeremy"] in _agent_hears(db, page)
+    # The agent has the words now: from here on a deletion is taken back as any other.
+    _delete(db, "jeremy", root)
+    assert _undo(client, root).status_code == 200
+
+
+def test_a_deletion_of_words_still_unsent_is_taken_back_without_a_question(
+    db, monkeypatch
+):
+    page = _page(db, writers=("jeremy",))
+    root = page.roots["jeremy"]
+    _delete(db, "jeremy", root)
+    assert _undo(_client(db, "jeremy", monkeypatch), root).status_code == 200
+    assert _held(db, page) == {"jeremy"}
+
+
 @pytest.mark.parametrize("answers", (True, False))
 def test_a_delete_that_read_before_the_send_knows_it_was_sent(
     db, asked, monkeypatch, answers
@@ -472,6 +516,58 @@ def test_two_who_send_at_once_leave_one_answer(db):
             t.join(30)
         said = _said(db, page)
         assert len(said) == 2 and sum(1 for _, letter, _ in said if letter) == 1, said
+
+
+@pytest.mark.postgres_only  # waits for a lock through pg_stat_activity
+@pytest.mark.parametrize("act", ("resolve", "reopen"))
+@pytest.mark.parametrize("stored", ("start first", "start last"))
+def test_a_question_taken_back_and_its_thread_settled_do_not_block_each_other(
+    db, asked, monkeypatch, stored, act
+):
+    """Settling or reopening updates the whole thread, its rows in the order they are stored in.
+    The delete stops between its two locks until the other statement waits for one."""
+    root = asked.root.id
+    if act == "reopen":
+        comments.resolve(db, root, by="jeremy")
+    with db.connect() as conn:
+        if stored == "start last":  # an updated row is stored anew, after the others
+            conn.execute("update comment set body = body where id = %s", (root,))
+        kind = type(conn)
+    real, locks, out = kind.for_update, [], {}
+    between, go = threading.Event(), threading.Event()
+
+    def for_update(conn, *args):
+        if threading.current_thread() is back:
+            locks.append(1)
+            if len(locks) == 2:
+                between.set()
+                assert go.wait(20)
+        return real(conn, *args)
+
+    def run(name, call):
+        try:
+            call()
+            out[name] = "done"
+        except Exception as exc:  # noqa: BLE001 -- the assertion below shows which
+            out[name] = type(exc).__name__
+
+    def take_back():
+        comments.delete(db, asked.question.id, author_kind="agent", author="seat")
+
+    def settle():
+        getattr(comments, act)(db, root, by="jeremy")
+
+    back = threading.Thread(target=run, args=("back", take_back))
+    other = threading.Thread(target=run, args=("other", settle))
+    monkeypatch.setattr(kind, "for_update", for_update)
+    back.start()
+    assert between.wait(10)
+    other.start()
+    _until_waiting_on_a_lock(db)
+    go.set()
+    back.join(20)
+    other.join(20)
+    assert out == {"back": "done", "other": "done"}
 
 
 def test_the_writer_reads_who_was_first(db, asked, monkeypatch):

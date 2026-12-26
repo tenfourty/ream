@@ -1161,6 +1161,20 @@ const withDelete = (li, cid) => { const f = el("form"); f.className = "cdel"; f.
   toastOf(g).children[1].on.click({}); await tick(); await tick();
   ok(toastOf(g) && toastOf(g).children[0].textContent === "Could not undo \u00b7" && toastOf(g).children[1].disabled === false,
      "an Undo the server refuses says so and can be tried again"); }
+{ // Its thread was sent without it meanwhile: Undo says that it would send the words, and asks.
+  const fetches = [];
+  const g = build({ marks: HMARKS, threads: hthreads(), fetchImpl: (url) => { fetches.push(url);
+    return Promise.resolve(/restore$/.test(url) ? { ok: false, status: 409, json: () => Promise.resolve({ code: "never_sent" }) } : { ok: true, status: 200 }); } });
+  g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];
+  g.submit(withDelete(g.tlist.children[1], "c9")); await tick(); await tick();
+  g.clk.advance(14000);
+  toastOf(g).children[1].on.click({}); await tick(); await tick(); await tick();
+  const t = toastOf(g);
+  ok(t && t.children[0].textContent === "These words were never sent." && t.children[1].textContent === "Undo and send" && t.children[1].disabled === false
+     && fetches.length === 2, "an Undo that would send words asks first");
+  g.clk.advance(14000); ok(toastOf(g) === t, "and stands its full time again");
+  t.children[1].on.click({}); await tick(); await tick();
+  ok(fetches[2] === "/c/c9/restore?send=1" && !toastOf(g), "the second press sends them"); }
 { let reloaded = 0;
   const g = build({ marks: HMARKS, threads: hthreads(), fetchImpl: () => Promise.reject(new Error("net")) });
   g.location.reload = () => { reloaded++; };

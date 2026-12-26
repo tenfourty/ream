@@ -321,3 +321,73 @@ def test_comments_left_unsent_say_so_and_are_sent_from_the_list(
         assert not errors, errors
     finally:
         ctx.close()
+
+
+def test_undo_asks_before_it_sends_words_that_were_never_sent(browser, served, db):
+    """The start of a thread is deleted unsent and the review ends: the thread goes without its
+    words. Undo says that it would send them, and only the second press does."""
+    origin, ident = served
+    review = decisions.ask_review(db, agent="seat", artifact_id=ident, mode="held")
+    root = _mark(db, ident, 3, "Shorter, please")
+    comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="human",
+        author="jeremy",
+        body="And a date",
+        thread_root=root.id,
+    )
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        row = pg.locator(f"#comments li.thread[data-mark-id='{root.id}']")
+        row.locator(".crow").click()
+        row.locator("form.cdel button").first.click()
+        toast = pg.locator(".ctoast")
+        expect(toast).to_contain_text("Deleted")
+        decisions.close(db, "seat", review.id)
+        toast.get_by_role("button", name="Undo").click()
+        expect(toast).to_contain_text("These words were never sent.")
+        assert "Shorter" not in repr(comments.list_for_artifact(db, ident))
+        toast.get_by_role("button", name="Undo and send").click()
+        expect(toast).to_have_count(0)
+        assert "Shorter" in repr(comments.list_for_artifact(db, ident))
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("act", ("Delete", "Resolve"))
+def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
+    """The notice stands above the card at the bottom. The tap on Undo closed the card first, so
+    the notice moved down and the tap reached whatever came under the finger."""
+    origin, ident = served
+    root = _mark(db, ident, 3, "Shorter, please")
+    comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="human",
+        author="jeremy",
+        body="And a date",
+        thread_root=root.id,
+    )
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    try:
+        pg.goto(f"{origin}/a/{ident}")
+        pg.locator(".cbtn").tap()
+        pg.locator(f"#comments li.thread[data-mark-id='{root.id}'] .crow").tap()
+        card = pg.locator(".hovercard")
+        card.get_by_role("button", name=act).first.tap()
+        toast = pg.locator(".ctoast")
+        expect(toast).to_contain_text("Undo")
+        expect(card).to_have_count(1 if act == "Delete" else 0)
+        toast.get_by_role("button", name="Undo").tap()
+        expect(toast).to_have_count(0)
+        row = comments.list_for_artifact(db, ident, include_resolved=True)[0]
+        assert (row.deleted_at, row.resolved_at) == (None, None)
+    finally:
+        ctx.close()

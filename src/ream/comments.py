@@ -2100,6 +2100,17 @@ class PersonsThread(Exception):
     """An agent tried to resolve a thread a person started: only a person resolves it."""
 
 
+def _lock_thread(conn, root_id: str) -> None:
+    """Take a thread's start before any other row of it, as whoever settles or reopens a
+    thread, or takes a question or an answer back, does. An update of the whole thread takes
+    its rows in the order they are stored in, so two of these could otherwise block each
+    other."""
+    conn.execute(
+        "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+        (root_id,),
+    ).fetchone()
+
+
 def resolve(
     db: Database, comment_id: str, *, by: str, agent: str | None = None
 ) -> CommentRow:
@@ -2190,6 +2201,7 @@ def resolve(
                 ):
                     raise ReplyOwed()
             with conn.transaction():
+                _lock_thread(conn, root_id)
                 conn.execute(
                     "update comment set resolved_at = %s, resolved_by = %s,"
                     " resolved_version = (select current_version from artifact"
@@ -2297,6 +2309,7 @@ def reopen(
         ).fetchone()
         summary = _reopened_summary(root_quote, "" if gone is not None else root_body)
         with conn.transaction():
+            _lock_thread(conn, root_id)
             conn.execute(
                 "update comment set resolved_at = null, resolved_by = null,"
                 " resolved_version = null"
@@ -2328,6 +2341,11 @@ def reopen(
 
 class RestoreExpired(Exception):
     """The comment was deleted longer ago than `RESTORE_WINDOW`."""
+
+
+class NeverSent(Exception):
+    """Taking this deletion back would send the comment's words: it was deleted before it was
+    sent, and its thread went without them."""
 
 
 def _deleted_summary(verb: str, quote: str) -> str:
@@ -2374,7 +2392,13 @@ def _keep_answered(conn, row, deleting: bool) -> None:
 
 
 def _set_deleted(
-    db: Database, comment_id: str, *, author_kind: str, author: str, deleting: bool
+    db: Database,
+    comment_id: str,
+    *,
+    author_kind: str,
+    author: str,
+    deleting: bool,
+    send: bool = False,
 ) -> CommentRow:
     """Delete (or restore) a comment its author wrote. `author_kind` and `author` are both
     matched: the owner's comments are human and carry `settings.owner_id()`, an agent's are
@@ -2404,13 +2428,10 @@ def _set_deleted(
             return _row_to_comment(row)
         with conn.transaction():
             # Whether it is sent is read under the locks that sending takes, in its order (the
-            # thread of an answer, then the comment): one sent a moment ago is told to the
-            # agent, and an answer sent a moment ago stays.
-            if row[19] is not None:
-                conn.execute(
-                    "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
-                    (row[3],),
-                ).fetchone()
+            # thread of a question or an answer, then the comment): one sent a moment ago is
+            # told to the agent, and an answer sent a moment ago stays.
+            if row[18] is not None or row[19] is not None:
+                _lock_thread(conn, row[3])
             held = bool(
                 conn.execute(
                     "select held from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
@@ -2419,6 +2440,18 @@ def _set_deleted(
             )
             row = (*row[:13], held, *row[14:])
             _keep_answered(conn, row, deleting)
+            # A person's deletion of what the agent had is always told to it: with none told,
+            # the agent never had these words.
+            if (
+                not (deleting or held or send)
+                and author_kind == "human"
+                and not conn.execute(
+                    "select 1 from event where artifact_id = %s"
+                    " and kind = 'comment_deleted' and ref_id = %s limit 1",
+                    (row[1], comment_id),
+                ).fetchone()
+            ):
+                raise NeverSent()
             if deleting:
                 conn.execute(
                     "update comment set deleted_at = %s, deleted_by = %s"
@@ -2466,11 +2499,22 @@ def delete(
 
 
 def restore(
-    db: Database, comment_id: str, *, author_kind: str, author: str
+    db: Database,
+    comment_id: str,
+    *,
+    author_kind: str,
+    author: str,
+    send: bool = False,
 ) -> CommentRow:
-    """Take back a deletion within `RESTORE_WINDOW`. See `_set_deleted`."""
+    """Take back a deletion within `RESTORE_WINDOW`. See `_set_deleted`. Where that would send
+    words nobody but their writer has read, `NeverSent` is raised unless `send` says so."""
     return _set_deleted(
-        db, comment_id, author_kind=author_kind, author=author, deleting=False
+        db,
+        comment_id,
+        author_kind=author_kind,
+        author=author,
+        deleting=False,
+        send=send,
     )
 
 
