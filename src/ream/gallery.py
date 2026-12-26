@@ -445,12 +445,14 @@ details.settled > summary:hover{border-color:var(--accent)}
 /* the page itself */
 /* position:relative -- gallery.js positions a moved decision block against THIS box,
    not the viewport, so its top/left are the iframe's own page coordinates unchanged.
-   overflow:hidden stays for the iframe's rounded corners; a slot's rect is always
+   overflow:clip is for the iframe's rounded corners (hidden where clip is unknown), and
+   unlike hidden it cannot be scrolled: the browser, going to #note by itself, scrolled this
+   box as well as the window while a question hung over its end. A slot's rect is always
    inside the iframe's own content box (the height in the same message already sizes
    it), so it stays inside this box too -- there is no case where keeping it clips a
    block that is actually where the page said its slot was. */
 .sheet{position:relative;border:1px solid var(--line);border-radius:.7rem;
-  overflow:hidden;background:var(--card);box-shadow:var(--shadow)}
+  overflow:hidden;overflow:clip;background:var(--card);box-shadow:var(--shadow)}
 /* height:78vh is the SCRIPT-OFF floor: a fixed-height scrolling frame, exactly
    today's behaviour. gallery.js overrides it with an inline style once the framed
    page reports its real height -- inline always wins over this rule's specificity,

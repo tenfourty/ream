@@ -637,6 +637,25 @@ def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, 
         ctx.close()
 
 
+def test_the_box_around_the_page_cannot_be_scrolled(browser, served, db):
+    """A question may hang over the page's end until the page makes room. The browser, going to
+    the address's #note by itself, would scroll the box around the page as well as the window."""
+    origin, _ = served
+    page, _row = _placed(db, tall=120)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        pg.wait_for_function(LIFTED)
+        moved = pg.evaluate("""() => {
+            const box = document.getElementById("artifact-sheet"), low = document.createElement("div");
+            low.style.cssText = "position:absolute;height:300px;width:10px;top:" + box.clientHeight + "px";
+            box.appendChild(low); low.scrollIntoView({block: "end"}); box.scrollTop += 50;
+            const at = box.scrollTop; low.remove(); return at}""")
+        assert moved == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_the_view_goes_along_after_the_page_got_shorter(browser, served, db):
     """The browser cannot leave the view below the page's end: that is not the reader's hand."""
     origin, _ = served
