@@ -185,11 +185,13 @@ def test_it_follows_what_happens_elsewhere_and_keeps_what_was_typed(
     # withdrawn: the page closes up again
     hub("asked", "q6", page=at(paper, "intro"), title="Still so?")
     _lifted(pg, "q6")
-    was = _y(pg, "h2")[0]
+    # Measured in the page: after Send the view goes along with the answered question.
+    top = "document.querySelector('h2').getBoundingClientRect().top"
+    was = pg.frames[1].evaluate(top)
     hub("withdrawn", "q6")
     _card(pg, "q6").get_by_text("Withdrawn by the agent").wait_for()
     pg.wait_for_timeout(300)
-    assert _y(pg, "h2")[0] < was - 60
+    assert pg.frames[1].evaluate(top) < was - 60
     _between(pg, "q6", "#intro", "h2")
     assert not pg.errors, pg.errors
 
