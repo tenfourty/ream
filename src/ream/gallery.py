@@ -1974,6 +1974,7 @@ document.addEventListener("click",function(e){
   if(!pressed||e.target!==pressed)return;pressed=null;e.target.checked=false;
   e.target.dispatchEvent(new Event("change",{bubbles:true}))});
 function words(d){return d?String(d.n||"").trim():""}
+function still(d){return (d.l?" Your mark is gone, your":" Your")+" words are still here."}
 // Words that join others go below them.
 function below(d,b){return words(d)?String(d.n).replace(/\\s+$/,"")+"\\n"+b.n:b.n}
 function put(k,d){try{localStorage.setItem(k,JSON.stringify(d));return true}catch(e){return false}}
@@ -1992,7 +1993,7 @@ function hold(f){
   else if(b){
     d={n:below(d,b),p:at,t:Date.now()};if(put(key,d))drop(from);
     var p=document.createElement("p");p.className="unsent on";p.setAttribute("role","status");
-    p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}
+    p.textContent="This question was answered."+still(b);f.after(p)}
   function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
     put(key,{n:t.value,p:at,sent:sent?1:0,t:Date.now()})}
   if(d&&!t.value)t.value=String(d.n||"");
@@ -2043,7 +2044,7 @@ function wire(f){
     if(m&&!moved)m.checked=true;
     if(moved&&!words(d))drop(key);else note.value=String(d.n||"");
   }
-  if(show()&&moved)say.textContent="This question was answered or has changed. Your mark is gone, your words are still here.";
+  if(show()&&moved)say.textContent="This question was answered or has changed."+still(d);
   f.addEventListener("change",changed);
   f.addEventListener("input",changed);
   f.addEventListener("reset",function(){setTimeout(show)});

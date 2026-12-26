@@ -149,6 +149,29 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
         ctx.close()
 
 
+@pytest.mark.parametrize("marked", (True, False))
+def test_only_a_mark_that_was_there_is_said_to_be_gone(browser, served, db, marked):
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        form = _form(pg, row)
+        if marked:
+            form.locator("label.opt").nth(1).click()
+        form.locator("[name=note]").fill("half a thou")
+        decisions.answer(db, row.id, letter="a", by="jeremy")
+        pg.goto(f"{origin}/a/{ident}")
+        _open_settled(pg)
+        card = pg.locator(f"#set-{row.id}")
+        says = "This question was answered. "
+        says += GONE if marked else "Your words are still here."
+        card.get_by_text(says, exact=True).wait_for(timeout=5000)
+        assert card.locator(".nreply textarea").input_value() == "half a thou"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_kept_mark_does_not_move_to_another_option(browser, served, db):
     """The same question with other words behind the letter he had marked."""
     origin, ident = served
