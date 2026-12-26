@@ -647,6 +647,7 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cedrow button[type=submit]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .cmt p.cedsay{flex:1 1 100%;margin:0;color:var(--now);font-size:var(--text-sm)}
 .cedsay:empty{display:none}
+body:not(.cjs) .cedno{display:none}
 body.ctouch .cedform textarea{font-size:1rem}
 body.ctouch .cedrow button{min-height:2.5rem}
 .cnew,.creply{flex-wrap:wrap}
@@ -3547,6 +3548,7 @@ if(P&&B&&B.classList){
   // Capture, so this runs before gallery.js: an open dialog or menu is what
   // Escape closes first, and the panel only when nothing else is open.
   window.addEventListener("keydown",function(e){
+    if(edEscape(e))return;
     if(e.key==="Escape"&&hc){hide();if(e.stopPropagation)e.stopPropagation();return}
     if(e.key==="Escape"&&escHook&&!document.querySelector(".dlg:target,details.menu[open]")&&escHook()){
       if(e.stopPropagation)e.stopPropagation();return}
@@ -4059,15 +4061,17 @@ function edShut(id,x){var w=eds[id];delete eds[id];
   edViews(id).forEach(function(y){var i=words(y),d=y.parentNode;lock(y,false);if(w)i.value=w.was;y.querySelector(".cedsay").textContent="";d.open=false;
     var li=d.closest("li.thread");if(li&&P&&P.contains(li))begun(li);
     if(y===x)d.querySelector("summary").focus({preventScroll:true})})}
+// Escape gives up a change nothing was typed for, and nothing else with it (the list and the
+// card ask here first); one with words in it stays, as a reply does.
+function edEscape(e){var x=e.key==="Escape"&&e.target&&e.target.form,w=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")&&eds[edId(x)];
+  if(!w||w.sent||w.t!==w.was)return false;e.preventDefault();e.stopImmediatePropagation();edShut(edId(x),x);return true}
 if(document.addEventListener){
   document.addEventListener("toggle",function(e){var d=e.target;
     if(d&&d.classList&&d.classList.contains("cedit")&&d.open&&d.isConnected)edOpen(d)},true);
   document.addEventListener("input",function(e){var x=e.target.form,id=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")?edId(x):"",w=id&&eds[id];
     if(!w||w.sent)return;w.t=e.target.value;w.why="";edShow(id);edViews(id).forEach(function(y){var li=y.closest("li.thread");if(li)begun(li)})});
   document.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest(".cedno"):null;if(b)edShut(edId(b.form),b.form)});
-  // Escape gives up a change nothing was typed for; one with words in it stays, as a reply does.
-  window.addEventListener("keydown",function(e){var x=e.key==="Escape"&&e.target&&e.target.form,w=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")&&eds[edId(x)];
-    if(!w||w.sent||w.t!==w.was)return;e.preventDefault();e.stopImmediatePropagation();edShut(edId(x),x)},true);
+  window.addEventListener("keydown",edEscape,true);
   document.addEventListener("submit",function(e){var x=e.target;
     if(!x||!/(^|\\s)cedform(\\s|$)/.test(x.className||"")||typeof fetch!=="function"||typeof FormData!=="function")return;
     e.preventDefault();var id=edId(x),w=eds[id];if(!w||w.sent)return;

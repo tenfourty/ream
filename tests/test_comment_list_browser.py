@@ -391,3 +391,154 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
         assert (row.deleted_at, row.resolved_at) == (None, None)
     finally:
         ctx.close()
+
+
+# -- changing a comment that is already there --------------------------------------------------
+
+
+def _edit_box(where):
+    where.locator(".cedit > summary").first.click()
+    box = where.locator(".cedform textarea").first
+    expect(box).to_be_focused()
+    return box
+
+
+def _body(db, ident, comment_id):
+    rows = comments.list_for_artifact(db, ident, include_resolved=True)
+    return next(r.body for r in rows if r.id == comment_id)
+
+
+def test_ones_own_comment_is_changed_in_its_place(browser, served, db):
+    """The words become a box; what is typed survives an answer that arrives meanwhile, and once
+    sent "edited" stays where it is when it opens to before and now."""
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        box = _edit_box(li)
+        assert box.input_value() == "Make it Friday"
+        box.fill("Make it Saturday")
+        comments.add(
+            db,
+            artifact_id=ident,
+            author_kind="agent",
+            author="seat",
+            body="IT IS FRIDAY NOW",
+            agent="seat",
+            thread_root=root.id,
+        )
+        li.get_by_text("IT IS FRIDAY NOW").last.wait_for(timeout=10000)
+        assert box.is_visible() and box.input_value() == "Make it Saturday"
+        assert _body(db, ident, root.id) == "Make it Friday", "nothing went by itself"
+        li.locator(".cedform").get_by_role("button", name="Send").click()
+        word = li.locator(".cedited > summary")
+        word.wait_for(timeout=8000)
+        assert _body(db, ident, root.id) == "Make it Saturday"
+        assert li.locator(".cstate").inner_text() == "With the agent"
+        shut = word.bounding_box()
+        word.click()
+        assert li.locator(".cedited del").inner_text() == "Friday"
+        assert li.locator(".cedited ins").inner_text() == "Saturday"
+        assert word.bounding_box() == shut, "the word itself does not move"
+        # Other people's comments have no Edit.
+        assert li.locator(".cedit").count() == 1
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_a_comment_is_changed_in_its_card(browser, served, db):
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday", at=3)
+    ctx, pg, errors = _open_page(browser, origin, ident, 390)
+    try:
+        _panel(pg)
+        pg.locator(f"#thread-{root.id} .crow").click()
+        card = pg.locator(".hovercard")
+        card.wait_for(state="visible", timeout=8000)
+        _edit_box(card).fill("Make it Saturday")
+        card.locator(".cedform").get_by_role("button", name="Send").click()
+        card.locator(".cedited").wait_for(timeout=8000)
+        assert _body(db, ident, root.id) == "Make it Saturday"
+        assert "Make it Saturday" in card.locator(".cwords").inner_text()
+        assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_change_that_does_not_arrive_keeps_its_words(browser, served, db):
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, _errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        box = _edit_box(li)
+        box.fill("Make it Saturday")
+        send = li.locator(".cedform").get_by_role("button", name="Send")
+        pg.route("**/c/*/edit", lambda route: route.fulfill(status=503, body=""))
+        send.click()
+        expect(li.locator(".cedsay")).not_to_be_empty(timeout=8000)
+        assert box.is_enabled() and box.input_value() == "Make it Saturday"
+        pg.unroute("**/c/*/edit")
+        # Meanwhile it was changed in another window: this one says so and loses nothing.
+        comments.edit(
+            db, root.id, "Make it Sunday", author_kind="human", author="jeremy"
+        )
+        send.click()
+        expect(li.locator(".cedsay")).to_contain_text("another window", timeout=8000)
+        assert box.input_value() == "Make it Saturday"
+        assert _body(db, ident, root.id) == "Make it Sunday"
+    finally:
+        ctx.close()
+
+
+def test_a_change_given_up_leaves_the_comment_as_it_was(browser, served, db):
+    """Escape shuts a box nothing was typed in; with words in it, only Cancel does."""
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        box = _edit_box(li)
+        box.press("Escape")
+        assert not box.is_visible() and pg.locator("#cfind").is_visible()
+        box = _edit_box(li)
+        box.fill("Make it Sat")
+        box.press("Escape")
+        assert _body(db, ident, root.id) == "Make it Friday"
+        if not pg.locator("#cfind").is_visible():
+            pg.locator(".cbtn").click()
+        assert box.is_visible() and box.input_value() == "Make it Sat"
+        li.locator(".cedform").get_by_role("button", name="Cancel").click()
+        assert not box.is_visible()
+        assert _edit_box(li).input_value() == "Make it Friday"
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_with_scripts_off_a_comment_can_still_be_changed(browser, served, db):
+    origin, ident = served
+    root = _say(db, ident, "Make it Friday")
+    ctx, pg, _errors = _open_page(
+        browser, origin, ident, 1280, js=False, hash_="#comments"
+    )
+    try:
+        li = pg.locator(f"#thread-{root.id}")
+        li.locator(".crow").click()
+        li.locator(".cedit > summary").click()
+        assert not li.get_by_role("button", name="Cancel").is_visible()
+        li.locator(".cedform textarea").fill("Make it Saturday")
+        with pg.expect_navigation():
+            li.locator(".cedform").get_by_role("button", name="Send").click()
+        assert _body(db, ident, root.id) == "Make it Saturday"
+    finally:
+        ctx.close()

@@ -902,6 +902,9 @@ def test_signing_out_forgets_a_reply(signed_in, served, db, sending):
     go = _slow_picture(ctx, ["gone"])
     row = _row(pg, root)
     row.locator("label.opt").nth(1).click()
+    # A change to one's own comment is unsent words too.
+    row.locator(".cedit > summary").click()
+    row.locator(".cedform textarea").fill("half a change")
     _with_picture(row.locator("form.creply"), "half an answer")
     if sending:
         row.locator("form.creply > button[type=submit]").click()
@@ -920,6 +923,7 @@ def test_signing_out_forgets_a_reply(signed_in, served, db, sending):
     assert row.locator("input:checked, .cpic").count() == 0
     assert row.locator(".cpics-say").text_content() == ""
     assert "Not sent yet" not in row.locator(".clast").text_content()
+    assert "half a change" not in row.locator(".cedform textarea").input_value()
     assert not pg.errors, pg.errors
 
 
