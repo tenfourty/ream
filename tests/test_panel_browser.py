@@ -533,6 +533,33 @@ def _rest_on(pg, n, state="visible", timeout=10000):
                 ) from None
 
 
+def test_the_card_stays_while_the_pointer_is_on_it(browser, served, db):
+    """The frame says that the pointer left the words in a message of its own, which can come
+    when the pointer is on the card already. The card closes when the pointer leaves the card."""
+    origin, ident = served
+    _mark(db, ident, 30, "Shorter, please")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _frame_height_settled(pg)
+        pg.frames[1].locator("p").nth(30).scroll_into_view_if_needed()
+        _marks_painted(pg.frames[1], 1)
+        _at_rest(pg)
+        card = _rest_on(pg, 30)
+        box = card.bounding_box()
+        pg.mouse.move(box["x"] + 12, box["y"] + 12, steps=3)
+        pg.wait_for_timeout(400)
+        assert card.count() == 1
+        pg.frames[1].evaluate("parent.postMessage({type: 'artifact-mark-leave'}, '*')")
+        pg.wait_for_timeout(500)
+        assert card.count() == 1, "closed under the pointer"
+        frame = pg.locator("#artifact-frame").bounding_box()
+        pg.mouse.move(frame["x"] + 2, box["y"] + 2, steps=3)
+        card.wait_for(state="detached", timeout=3000)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_reply_being_typed_survives_and_full_screen_shows_the_card(
     browser, served, db
 ):
