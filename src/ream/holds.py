@@ -28,6 +28,11 @@ _SAID = (
     " where live.thread_root = comment.id and live.deleted_at is null"
     " and live.withdrawn_at is null))"
 )
+# What the person's verdict will send: an open mark, or the new text of a comment they edited.
+_WAITS = (
+    "author_kind = 'human' and ((held and thread_root is null and resolved_at is null"
+    f" and {_SAID}) or (edit_held is not null and deleted_at is null and withdrawn_at is null))"
+)
 _KEY = "review_mode"
 
 
@@ -75,13 +80,9 @@ def page_mode(conn, artifact_id: str, *, lock: bool = False) -> str | None:
 
 
 def held_count(conn_or_db, artifact_id: str, person: str) -> int:
-    """`person`'s own open held root marks on the page, for their review card. Takes a
-    connection or a Database."""
-    sql = (
-        "select count(*) from comment where artifact_id = %s and held"  # noqa: S608 -- fixed constant
-        f" and thread_root is null and resolved_at is null and {_SAID}"
-        " and author_kind = 'human' and author = %s"
-    )
+    """`person`'s own open held root marks on the page, and their edits that wait, for their
+    review card. Takes a connection or a Database."""
+    sql = f"select count(*) from comment where artifact_id = %s and {_WAITS} and author = %s"  # noqa: S608 -- fixed constant
     if hasattr(conn_or_db, "connect"):
         with conn_or_db.connect() as conn:
             return conn.execute(sql, (artifact_id, person)).fetchone()[0]
@@ -258,19 +259,21 @@ def release(
                 if author_kind == "human" and not comments.LABEL.get(kind)
                 else "",
             )
-    return [r[0] for r in released if r[10] is None]
+    # The page's own agent finds an edit in the journal, as it does a held comment.
+    edited = comments.send_edits(conn, artifact_id, person)
+    emissions += [e for e in edited if e.event.kind != "comment_edited"]
+    sent = [r[0] for r in released if r[10] is None]
+    return sent + sorted({e.event.ref_id for e in edited} - set(sent))
 
 
 def approved_letter(conn, artifact_id: str, letter: str, person: str) -> str:
-    """`a` (Approved) becomes `b` (Approved with notes) while an open held ROOT mark of
-    `person`, whose verdict it is, exists on the page; every other letter passes through. Call it
+    """`a` (Approved) becomes `b` (Approved with notes) while an open held ROOT mark or a waiting
+    edit of `person`, whose verdict it is, exists on the page; every other letter passes through. Call it
     inside the verdict's transaction, after locking the decision row."""
     if letter != "a":
         return letter
     held = conn.execute(
-        "select 1 from comment where artifact_id = %s and held"  # noqa: S608 -- fixed constant
-        " and author_kind = 'human' and author = %s"
-        f" and thread_root is null and resolved_at is null and {_SAID} limit 1",
+        f"select 1 from comment where artifact_id = %s and {_WAITS} and author = %s limit 1",  # noqa: S608 -- fixed constant
         (artifact_id, person),
     ).fetchone()
     return "b" if held is not None else letter

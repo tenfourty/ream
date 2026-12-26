@@ -1467,6 +1467,12 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " on partner_question (page_id) where page_id is not null"
         ),
     ),
+    # 26 Dec 2026: a comment its writer edited (`comments.edit`).
+    54: (
+        lambda conn: _add_column_once(conn, "comment", "edits", "jsonb"),
+        lambda conn: _add_column_once(conn, "comment", "edited_at", "timestamptz"),
+        lambda conn: _add_column_once(conn, "comment", "edit_held", "jsonb"),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 
