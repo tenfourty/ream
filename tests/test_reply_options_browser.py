@@ -219,7 +219,9 @@ def test_the_card_has_a_cross_and_keeps_what_was_half_done(browser, served, db):
         ctx.close()
 
 
-@pytest.mark.parametrize("late", ("the page answers", "the list is drawn anew"))
+@pytest.mark.parametrize(
+    "late", ("the page answers", "the list is drawn anew", "twice")
+)
 def test_a_pressed_row_opens_its_card(browser, served, db, late):
     """The page can stand still for longer than anybody waits, and the list can be drawn anew
     between press and release. The card opens all the same, with what was half done."""
@@ -250,12 +252,23 @@ def test_a_pressed_row_opens_its_card(browser, served, db, late):
             # Off the page's words, or resting on them would open the card too.
             pg.mouse.move(2, 60)
         else:
-            old = row.element_handle()
-            pg.mouse.down()
-            pg.evaluate(
+            refresh = (
                 "document.dispatchEvent("
                 "new CustomEvent('ream-refresh', {detail: {handled: false}}))"
             )
+            if late == "twice":
+                # An earlier press that held an update back does not end this one's hold.
+                pg.locator("#comments .chead").hover(position={"x": 4, "y": 4})
+                pg.mouse.down()
+                pg.evaluate(refresh)
+                pg.wait_for_timeout(300)
+                pg.mouse.up()
+                row.hover()
+            old = row.element_handle()
+            pg.mouse.down()
+            if late == "twice":
+                pg.wait_for_timeout(500)
+            pg.evaluate(refresh)
             pg.wait_for_timeout(500)
             pg.mouse.up()
             pg.wait_for_function("e => !e.isConnected", arg=old, timeout=5000)

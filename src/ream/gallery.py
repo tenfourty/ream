@@ -4418,13 +4418,13 @@ function cursor(){var i=document.activeElement,li=i&&i.name==="body"&&P.contains
 // A press in the list is never drawn away from under the finger, as on the card: a click is a
 // press and a release on the same element. What came meanwhile is drawn once it is over, or
 // after a second, should the release never be told.
-var down=false,held=null;
-function up(){if(!down)return;down=false;
+var down=false,held=null,limit=0;
+function up(){clearTimeout(limit);limit=0;if(!down)return;down=false;
   setTimeout(function(){var d=held;held=null;if(d&&!down)apply(d)},0)}
-if(HAS&&P.addEventListener)P.addEventListener("pointerdown",function(e){down=e.button===0});
+if(HAS&&P.addEventListener)P.addEventListener("pointerdown",function(e){clearTimeout(limit);limit=0;down=e.button===0});
 ["pointerup","pointercancel"].forEach(function(n){window.addEventListener(n,up,true)});
 function apply(d){
-  if(down){held=d;setTimeout(up,1000);return}held=null;
+  if(down){held=d;if(!limit)limit=setTimeout(up,1000);return}held=null;
   var t=document.createElement("template");t.innerHTML=d.panel;
   var na=t.content&&t.content.firstElementChild;if(!na)return;
   // What is open in the list stays open.
