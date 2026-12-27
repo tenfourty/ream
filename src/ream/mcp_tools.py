@@ -287,6 +287,7 @@ _REAM: dict[str, Callable[[str, dict], bool]] = {
             "updated_by",
             "resolved_by",
             "answered_by",
+            "owner_id",
             "acknowledged_by",
             "recorded_by",
             "page_agent",
@@ -1032,7 +1033,7 @@ def _comments(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     rows = comments.list_for_artifact(
         call.db, page_id, include_resolved=include_resolved
     )
-    out = jsonable_encoder([row.__dict__ for row in rows])
+    out = jsonable_encoder([api.comment_view(row) for row in rows])
     return ToolOutput({"comments": out}, written_by=page.agent)
 
 

@@ -394,6 +394,7 @@ def _row(**over):
         "artifact_title": "Board",
         "agent": "ops",
         "answer": None,
+        "owner_id": "jeremy",
         "answer_source": "page",
         "acknowledged_at": None,
         "answer_record": {

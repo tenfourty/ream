@@ -86,6 +86,7 @@ from ream import (
     scan,
     scanslots,
     sections,
+    settings,
     shots,
     store,
     templates,
@@ -2022,6 +2023,12 @@ def restore_page(db: Database, agent: str, artifact_id: str) -> dict:
     return store.get_owned(db, agent, artifact_id).__dict__
 
 
+def comment_view(row: comments.CommentRow) -> dict:
+    """A listed comment, with who the owner is (`owner_id`), so a reader can tell the owner's
+    words from another person's: `author_kind` is `human` for both."""
+    return {**row.__dict__, "owner_id": settings.owner_id()}
+
+
 def comment_resolve(db: Database, agent: str, comment_id: str) -> dict:
     """POST /comments/{id}/resolve, for the route and the MCP `comment` tool."""
     try:
@@ -3933,7 +3940,7 @@ def agent_router(
         rows = comments.list_for_artifact(
             db, artifact_id, include_resolved=include_resolved
         )
-        return [row.__dict__ for row in rows if _in_state(row, anchor_state)]
+        return [comment_view(row) for row in rows if _in_state(row, anchor_state)]
 
     @router.post("/artifacts/{artifact_id}/comments", status_code=201)
     def create_comment(
@@ -4090,7 +4097,7 @@ def agent_router(
         )
         if rows.older:
             response.headers.update(_both_headers({"x-ream-next": rows.older}))
-        return [row.__dict__ for row in rows if _in_state(row, anchor_state)]
+        return [comment_view(row) for row in rows if _in_state(row, anchor_state)]
 
     @router.post("/artifacts/{artifact_id}/reviews", status_code=201)
     def ask_review(
@@ -4351,7 +4358,7 @@ def agent_router(
                             else {}
                         ),
                         "outcomes": [o.__dict__ for o in outcomes.get(row.id, [])],
-                        "replies": [r.__dict__ for r in notes.get(row.id, [])],
+                        "replies": [comment_view(r) for r in notes.get(row.id, [])],
                     }
                     for row in shown
                 ]

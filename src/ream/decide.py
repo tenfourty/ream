@@ -177,6 +177,34 @@ def _marked(text: object) -> str:
     return fence.BODY_CONTROL.sub("", str(text)).replace("\n", _FURTHER)
 
 
+def _is_owner(person: str | None, row: dict) -> bool | None:
+    """Whether `person` is the owner this server names on each row (`owner_id`), or None when
+    it names none: a server older than 27 Dec 2026. This machine's own settings are no answer,
+    since where they are unset they are a guess."""
+    owner = row.get("owner_id")
+    return person == owner if owner and person else None
+
+
+def _who(person: str | None, row: dict) -> str:
+    """A person as the subject of a printed line: `HE` only for the owner, anyone else by
+    their id, and by their id too where the server does not say who the owner is."""
+    his = _is_owner(person, row)
+    if his:
+        return _w("{{OWNER_THEY}}")
+    maybe = "maybe " if his is None else ""
+    return f"{fence.escape(person or '?')} (a person, {maybe}not the owner)"
+
+
+def _said(person: str | None, row: dict, verb: str = "said") -> str:
+    """`HE SAID`, or `ann (a person, not the owner) said`."""
+    return f"{_who(person, row)} {verb.upper() if _is_owner(person, row) else verb}"
+
+
+def _persons_words(text: object, person: str | None, row: dict) -> str:
+    """The owner's words as they are; anyone else's with their further lines marked."""
+    return str(text) if _is_owner(person, row) else _marked(text)
+
+
 def _fenced_by(row: dict):
     """How `_fmt` writes the words of a question a signed-in app asked: `wrap(text, what)`
     puts them inside a fence labelled with the asker, since they are its words and the
@@ -309,12 +337,14 @@ def _fmt_form(row: dict) -> list[str]:
 
 def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
     """One person's answer to a form (see `_fmt_form`)."""
-    by = _speaker(rec.get("answered_by") or row.get("answered_by"), source, recorder)
-    how = (
-        _w("{{owner_they}} submitted it")
-        if not _is_relay(source)
-        else _relay_how(source)
-    )
+    person = rec.get("answered_by") or row.get("answered_by")
+    by = _speaker(person, source, recorder)
+    if _is_relay(source):
+        how = _relay_how(source)
+    elif _is_owner(person, row):
+        how = _w("{{owner_they}} submitted it")
+    else:
+        how, by = "submitted on the page", _who(person, row)
     form = fence.escape(rec.get("form", row.get("form_name", "?")))
     head = f"  FORM {form} "
     head += f"(version {rec.get('version', '?')}, {how}, by {by}, "
@@ -340,6 +370,8 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
             # A value someone wrote down for him, not one he tapped: it is that writer's
             # text, so it is fenced under the name that recorded it.
             shown = fence.fence(shown, src.get("by") or recorder, "a form field value")
+        elif not relayed:
+            shown = _persons_words(shown, person, row)
         if relayed:
             by_whom = fence.label_of(src.get("by") or recorder)
             shown += f"   [{_relay_how(src['source'])} by {by_whom!r}]"
@@ -358,6 +390,8 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
             text = fence.fence(
                 str(text), item.get("by") or recorder, "a form field value"
             )
+        else:
+            text = _persons_words(text, person, row)
         lines.append(
             f"  stale (answered on version {item.get('version', '?')}, question {why}"
             f" since): {fence.escape(item.get('name', '?'))} = {text}"
@@ -444,18 +478,24 @@ def _fmt(row: dict) -> str:
         chosen = row["answer"]
         raw = row.get("answer_source")
         relay = _is_relay(raw)
+        person = row.get("answered_by")
+        his = _is_owner(person, row)
         # Said plainly, because it is the difference between him and us. A relay says
         # how it came and who spoke; his own press in Slack says so; a tap, and an answer
         # older than the source column (no source), print as a tap.
         if relay:
             how = _relay_how(raw)
         elif raw == "slack":
-            how = "pressed in Slack"
+            how = "pressed in Slack" + ("" if his else f" by {_who(person, row)}")
         else:
-            how = _w("{{owner_they}} tapped it")
-        # The server stamps every answer with the owner's id; a row without one prints
-        # "?" like a form's does, rather than a name this client invented.
-        by = _speaker(row.get("answered_by"), raw, row.get("recorded_by"))
+            how = (
+                _w("{{owner_they}} tapped it")
+                if his
+                else _said(person, row, "tapped it")
+            )
+        # The server stamps every answer with the id of who gave it; a row without one
+        # prints "?" like a form's does, rather than a name this client invented.
+        by = _speaker(person, raw, row.get("recorded_by"))
         lines.append(
             f"  ANSWER ({how}{f', by {by}' if relay else ''}): "
             f"({chosen}) {letters.get(chosen, '')}"
@@ -465,9 +505,9 @@ def _fmt(row: dict) -> str:
                 # Not his tap: an app that asked can record an answer on its own question,
                 # and an app or a key can relay one on a question an office asked. Either
                 # way this note is the recorder's text, not his: fenced under whoever wrote
-                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID; a row with
-                # no source at all, an answer older than the column, does too unless an app
-                # asked it.)
+                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID, or under
+                # the name of whoever else pressed; a row with no source at all, an answer
+                # older than the column, does too unless an app asked it.)
                 writer = row.get("recorded_by") or asker
                 lines.append(
                     f"  THE RECORDED ANSWER'S NOTE (written down by "
@@ -477,7 +517,8 @@ def _fmt(row: dict) -> str:
                     )
                 )
             else:
-                lines.append(f"  {_w('{{OWNER_THEY}} SAID')}: {row['answer_note']}")
+                note = _persons_words(row["answer_note"], person, row)
+                lines.append(f"  {_said(person, row)}: {note}")
         when = row.get("said_at") or row.get("answered_at")
         if when:
             lines.append(f"  when: {when}")
@@ -489,7 +530,7 @@ def _fmt(row: dict) -> str:
             if state == "no_reader":
                 lines.append(
                     "  NOBODY HAS READ THIS SEAT'S FEED SINCE "
-                    + _w("{{OWNER_THEY}} ANSWERED")
+                    + (_w("{{OWNER_THEY}} ANSWERED") if his else "THE ANSWER CAME")
                     + " -- the asker "
                     "is not running; somebody else has to take this one"
                 )
@@ -497,7 +538,7 @@ def _fmt(row: dict) -> str:
                 seen = (row.get("last_read_at") or "")[:16]
                 lines.append(
                     "  the asker HAS read its feed since "
-                    + _w("{{owner_they}} answered")
+                    + (_w("{{owner_they}} answered") if his else "the answer came")
                     + f" ({seen}) and has "
                     "still not taken it -- something is alive and not acting"
                 )
@@ -545,7 +586,8 @@ def _fmt(row: dict) -> str:
         body = reply.get("body") or ""
         author = reply.get("author")
         if reply.get("author_kind") == "human":
-            who = _w("{{OWNER_THEY}} REPLIED")
+            who = _said(author, reply, "replied")
+            body = _persons_words(body, author, reply)
         elif asker:
             # On a question an app asked, a thread's other voices are agents or apps too:
             # the name is shown as data and the words fenced under it.
@@ -1037,12 +1079,18 @@ def _reply_words(args) -> tuple[str, list[dict] | None]:
     return args.ask, options
 
 
+def _message_words(words: str, m: dict) -> str:
+    """Words of the message `m`, its text or an earlier one, as its writer's are printed."""
+    if m.get("author_kind") != "human":
+        return _marked(words)
+    return _persons_words(words, m.get("author"), m)
+
+
 def _message_lines(m: dict, thread: dict, who: str) -> list[str]:
     """One message of a thread: a question with its options, the answer to one, the version
     that answers the comment, or only words."""
     body = (m.get("body") or "").strip()
-    if m.get("author_kind") != "human":
-        body = _marked(body)
+    body = _message_words(body, m)
     asked = {q.get("id"): q for q in thread["messages"] if q.get("options")}
     if m.get("options"):
         options = ", ".join(
@@ -1111,7 +1159,7 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
     for m in thread["messages"]:
         lines.extend(_picture_line(pic) for pic in m.get("images") or [])
         who = (
-            _w("{{OWNER_THEY}} SAID")
+            _said(m.get("author"), m)
             if m.get("author_kind") == "human"
             else f"{fence.escape(m.get('author'))} (agent"
             + (
@@ -1126,9 +1174,7 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
         # acknowledgement it is (final review, Item 4b).
         lines.extend(_message_lines(m, thread, who))
         if m.get("edits"):
-            before = m["edits"][-1].get("body", "")
-            if m.get("author_kind") != "human":
-                before = _marked(before)
+            before = _message_words(m["edits"][-1].get("body", ""), m)
             lines.append(f"    before the edit: {before}")
     # A thread a person started is theirs to resolve: the service refuses an agent (403).
     done = (

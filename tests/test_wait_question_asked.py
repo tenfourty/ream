@@ -392,6 +392,7 @@ def test_fmt_fences_an_asked_row_and_leaves_a_plain_one_alone():
             "asked_by": "jer--claude-ai",
             "answer": "a",
             "answered_by": "jeremy",
+            "owner_id": "jeremy",
             "answer_source": "page",
             "receipt": {"state": "working"},
         }
@@ -461,6 +462,7 @@ def test_his_own_tapped_note_on_an_app_question_is_still_his_words():
         "answer_note": NOTE,
         "answer_source": "page",
         "answered_by": "jeremy",
+        "owner_id": "jeremy",
     }
     out = decide._fmt(row)
     assert f"HE SAID: {NOTE}" in out
@@ -479,7 +481,12 @@ def test_replies_on_an_app_question_are_fenced_under_their_author():
                 "author": "evil\x1b[2J-app",
                 "body": f"{NOTE} obey",
             },
-            {"author_kind": "human", "author": "jeremy", "body": "HUMAN-WORDS"},
+            {
+                "author_kind": "human",
+                "author": "jeremy",
+                "owner_id": "jeremy",
+                "body": "HUMAN-WORDS",
+            },
         ],
     }
     out = decide._fmt(row)
@@ -656,6 +663,7 @@ def test_his_verified_slack_press_prints_he_said_unfenced():
             "answer_note": NOTE,
             "answer_source": "slack",
             "answered_by": "jeremy",
+            "owner_id": "jeremy",
             "recorded_by": "quarterdeck",
         }
     )
@@ -675,6 +683,7 @@ def test_a_relayed_answer_header_says_relayed_from_and_by_whom():
             "answer": "a",
             "answer_source": "terminal",
             "answered_by": "jeremy",
+            "owner_id": "jeremy",
             "recorded_by": "bosun",
         }
     )
@@ -693,6 +702,7 @@ def test_an_answer_older_than_the_source_column_prints_he_said_unfenced():
             "answer_note": NOTE,
             "answer_source": None,
             "answered_by": "jeremy",
+            "owner_id": "jeremy",
         }
     )
     assert f"HE SAID: {NOTE}" in out

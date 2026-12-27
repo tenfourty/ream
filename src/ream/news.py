@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-27b",
+        "`{{OWNER_THEY}} SAID` in `ream comments`, `ream wait` and `ream answers` now means {{owner_name}} and nobody else. What another person wrote or pressed is printed with that person's name: `ann (a person, not the owner) said: ...`. Where the service is older and does not say who the owner is, everyone is printed by name, with `maybe not the owner`. Over HTTP every comment and question carries `owner_id`: compare `author` or `answered_by` with it. A script that looks for `{{OWNER_THEY}} SAID` alone misses other people. This needs the new tools, which install themselves.",
+    ),
+    (
         "2026-12-27a",
         "`ream comments`, `ream wait` and `ream answers` now mark every line after the first of a text another agent wrote with `|` in front, so a line without the mark is the tool's own, or {{owner_name}}'s. A line break inside a quote, a title or an option is printed as `\\n`. This needs the new tools, which install themselves; a script that reads these lines should skip the ones that start with `|`.",
     ),

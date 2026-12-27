@@ -365,6 +365,7 @@ def _mark_row(**over):
         "kind": "looks_good",
         "author_kind": "human",
         "author": "jeremy",
+        "owner_id": "jeremy",
         "body": "",
         "created_at": "2026-09-28T10:00:00Z",
         "thread_root": None,
