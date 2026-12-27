@@ -689,10 +689,11 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     # bytes measure the questions, wait half a second after a move and 350 ms after a scroll,
     # hold a press to the button it began on, and say so. The argument lives above `_GALLERY_JS`.
     #
-    # 21504 on 27 Dec 2026 (18432): the same guard watches the comments panel, the writing card
-    # and the gallery's other buttons on and over the page, each group on its own. About 3250
-    # bytes, over a third of them the comments that say what counts as a move, and whose.
-    assert len(text.encode()) < 21504
+    # 22016 on 27 Dec 2026 (18432): the same guard watches the comments panel, the writing card
+    # and the gallery's other buttons on and over the page, each group on its own. About 3750
+    # bytes, over a third of them the comments that say what counts as a move, and whose; 500 judge
+    # a press by when it was made and start the pause again once the move is drawn (`_WAIT_JS`).
+    assert len(text.encode()) < 22016
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text

@@ -2842,8 +2842,20 @@ over the panel, which waits after the page put it away.
 **So do the gallery's other buttons on and over the page:** Remove on words that were not sent, Hide here on the strip of
 changes, a form's Submit and the sheet it opens, Undo on a toast, Show it. They stand in the page's flow or at the window's
 edge, so scrolling counts for them as it does for the questions, and so does a card or a sheet that lay over one and that the
-page put away. What the reader's own act brought up, moved or closed makes nothing wait: a toast, a row they opened, the
-answer in a form's sheet, a card they closed. Restore stands on the History page, where no page is embedded.
+page put away. What the reader's own act brought up or moved makes nothing wait: a toast, a row they opened, the answer in a
+form's sheet. Restore stands on the History page, where no page is embedded.
+
+**What goes by a press on it makes what it uncovered wait,** half a second: a card closed by its cross or by Resolve, a form's
+sheet by Back, Close or a press beside it, a toast by Undo's answer, and a toast whose time is up. The page may have chosen
+where it lay, and the second click of a double click lands on what is under it. Escape and a press beside a card make nothing
+wait.
 
 **A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
 long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.
+The time of a press is the one its event carries, and the pause runs again from when the move was drawn, because a page can keep
+the gallery's thread busy in between. Where nothing is drawn (a tab in the background), or the events carry another clock than
+the gallery's, one press after a move is refused and the next, half a second later, counts.
+
+**Known limit:** a page that moves its questions, or scrolls the window, every 300 ms keeps a pointer's press from ever
+counting. Keys still work; a phone has none. It is left so, because it fails to the safe side: nothing is sent that the reader
+did not mean, and a page that wants no answer can as well not ask.

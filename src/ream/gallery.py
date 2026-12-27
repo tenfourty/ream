@@ -1478,6 +1478,31 @@ def _css() -> str:
 # (`_MENUS_JS`), so a page cannot have a menu that does not.
 _MENUS_TAG = '<script src="/menus.js" defer></script>'
 
+# HOW LONG A MOVE HOLDS A POINTER'S PRESS BACK, for /gallery.js and /comments.js alike (`g` is one
+# thing that waits: `until`, and `own`, see below). A page can move a button and then keep this
+# window's one thread busy with a huge message. Two things follow. A press waits in the queue
+# meanwhile, so it is judged by when it was made (`timeStamp`), not by when it is heard. And the
+# reader sees the move only once it is drawn, so the pause runs again from there: the second
+# animation frame after it (`asked` until then).
+#
+# Neither may leave a button waiting for good. A tab in the background gets no frames, and on some
+# machines events carry another clock (an older browser's epoch times, a clock that ran on in
+# sleep). So where our clock says the wait is over, but the move is not drawn or the press's own
+# time is too early or cannot be read, that press is refused and the pause runs once more by our
+# clock alone (`own`): one press too many, never a button that cannot be pressed. No timer.
+_WAIT_JS = """function now(){return performance.now()}
+function wait(g,ms){
+  function start(){g.until=Math.max(g.until,now()+g.ms);g.own=false}
+  g.ms=Math.max(g.ms||0,ms);start();
+  if(g.asked||typeof requestAnimationFrame!=="function")return;g.asked=true;
+  requestAnimationFrame(function(){requestAnimationFrame(function(){
+    g.asked=false;start();g.ms=0})})}
+function early(g,e){var t=now(),at=e.timeStamp;
+  if(t<g.until)return true;
+  if(g.own||!g.asked&&at>=g.until&&at<=t+100)return false;
+  g.own=true;g.until=t+500;return true}
+"""
+
 # Served from 'self' at /gallery.js (script-src 'self' above; no inline script, no
 # CDN, no framework, no dependency). One file, single-digit KB, so the CSP change
 # stays a one-liner and there is nothing to bundle.
@@ -1629,6 +1654,7 @@ _MENUS_TAG = '<script src="/menus.js" defer></script>'
 # controls measure the same, the set is identical, nothing is sent.
 _GALLERY_JS = """(function(){
 "use strict";
+/*WAIT*/
 // Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
 function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 var iframe=document.getElementById("artifact-frame");
@@ -1701,7 +1727,7 @@ function over(a,b){if(!a||!b||!a.getBoundingClientRect||!b.getBoundingClientRect
 function rest(){var a=Array.prototype.slice.call(document.querySelectorAll(REST)),c=document.querySelector(".wcard");
   if(a.some(function(n){return over(c,n)}))a.push(c);return a}
 var watch=[{of:questions,least:1},{of:panel,least:STILL},{of:rest,least:1}];
-watch.forEach(function(g){g.stands=spots(g);g.until=0});
+watch.forEach(function(g){g.stands=spots(g);g.until=0;g.own=true});
 function spots(g){
   var all=new Map();
   g.of().forEach(function(el){if(!el)return;
@@ -1717,7 +1743,6 @@ function look(pause){watch.forEach(function(g){
   if(!moved)return;
   g.stands=now;if(pause>=g.least)wait(g,pause);
 })}
-function wait(g,ms){g.until=Math.max(g.until,Date.now()+ms)}
 function watched(act){look(SCROLLED);try{act()}finally{look(STILL)}}
 ["pointerdown","click","input","change","keydown"].forEach(function(n){
   document.addEventListener(n,function(){look(SCROLLED)},true);
@@ -1731,16 +1756,16 @@ window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passiv
 // is the page's.
 window.addEventListener("message",function(){look(SCROLLED)});
 document.addEventListener("ream-look",function(e){look(e.detail==null?STILL:e.detail)});
-// A comment's card (/comments.js) or a form's sheet (/forms.js) is about to go: the questions wait,
-// and so does each other group it lay over.
+// A comment's card, a toast (/comments.js) or a form's sheet (/forms.js) is about to go: the
+// questions wait, and so does each other group it lay over.
 document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
-  [".hovercard",".fscrim"].forEach(function(q){var c=document.querySelector(q);
-    if(c)watch.slice(1).forEach(function(g){if(g.of().some(function(n){return over(c,n)}))wait(g,STILL)})})});
+  [".hovercard",".fscrim",".ctoast"].forEach(function(q){var c=document.querySelector(q);
+    if(c)watch.slice(1).forEach(function(g){if(g.of().some(function(n){return !c.contains(n)&&over(c,n)}))wait(g,STILL)})})});
 // The button a press is on: a label and its field are one.
 function pressed(t){var l=t&&t.closest?t.closest("label"):null;
   return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
-document.addEventListener("pointerdown",function(e){var t=Date.now();
-  press={early:watch.map(function(g){return t<g.until}),on:pressed(e.target)}},true);
+document.addEventListener("pointerdown",function(e){
+  press={early:watch.map(function(g){return early(g,e)}),on:pressed(e.target)}},true);
 // Judged by where it began: a press that began on this button, when it had stood long enough,
 // was meant for it.
 document.addEventListener("click",function(e){
@@ -1748,7 +1773,7 @@ document.addEventListener("click",function(e){
     i=el||p&&p.closest(".wcard")?0:p&&p.closest(REST)?2:1;
   if(!e.detail||!t||t.tagName==="TEXTAREA")return;
   if(!el&&(!p||i===1&&!p.closest("#comments")||p.closest(FREE)))return;
-  if(press?!press.early[i]&&(!p||press.on===p):Date.now()>=watch[i].until){
+  if(press?!press.early[i]&&(!p||press.on===p):!early(watch[i],e)){
     p=el&&el.querySelector(".lostpress");if(p)p.remove();return}
   e.preventDefault();e.stopImmediatePropagation();
   if(el)again(el,"This question had just moved. Please press again.");
@@ -1981,7 +2006,7 @@ function hello(){
 hello();
 try{iframe.addEventListener("load",hello)}catch(e){}
 })();
-"""
+""".replace("/*WAIT*/\n", _WAIT_JS)
 
 # The menus' script, served from 'self' at /menus.js and loaded by EVERY gallery page
 # (`_shell` adds it, so a new page gets it without anyone remembering to). It used to
@@ -3500,6 +3525,7 @@ def _share_page(
 # page cannot make the line say anything but a true count of Jeremy's marks.
 _COMMENTS_JS = """(function(){
 "use strict";
+/*WAIT*/
 // Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
 function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 var f=document.getElementById("artifact-frame");if(!f)return;
@@ -3805,9 +3831,11 @@ if(document.addEventListener){
     if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length&&!pick(t.form.parentNode)))return;
     if(t.form.requestSubmit)t.form.requestSubmit(b||undefined);else t.form.submit()})}
 // A card that goes uncovers what was under it, so the questions take no press just after
-// (`ream-moved`, in /gallery.js); not when the reader's own press beside it put it away (`own`).
+// (`ream-moved`, in /gallery.js). The page chose the card's place, so a press on its own cross or
+// Resolve counts too: a second one would land below. Not Escape or a press beside it (`own`).
+function uncovers(){try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}}
 function hide(own){clearTimeout(hg);hg=0;stay=false;if(hc){
-  if(own!==true)try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}
+  if(own!==true)uncovers();
   var li=thread(hid),fm=hc.querySelector("form.creply");if(fm&&!fm.dataset.busy)take(fm);drop(hc);hc=null;hid=null;if(li)begun(li);tellCard();lift(null)}pr=false;rs=false}
 // The frame is told what the cards are open on, so it can draw that part's line thicker.
 var told="";
@@ -3872,17 +3900,17 @@ function going(){return !!nav&&!nav.late}
 // Also after a press on the page's own line: only the page tells of that one. Of a card the
 // reader stepped to (`go`), Back and Forward count at once: they settle nothing. As for the
 // questions, a press counts by where and when it began, and a key's press always.
-var CTL="button,a,summary,input,select,textarea",deaf=0,stepped=false,down=null;
+var CTL="button,a,summary,input,select,textarea",deaf={until:0,own:true},stepped=false,down=null;
 function hit(t){var l=t&&t.closest?t.closest("label"):null;return l?l.control||l:t&&t.closest?t.closest(CTL):null}
 function stood(c){try{return JSON.stringify([c.textContent].concat([c].concat(Array.prototype.slice.call(
   c.querySelectorAll("label,"+CTL))).map(function(n){var r=n.getBoundingClientRect();return[r.left,r.top,r.width,r.height]})))}catch(x){return ""}}
-function opened(was){if(was&&was===stood(hc))return;deaf=Date.now()+500;stepped=false}
+function opened(was){if(was&&was===stood(hc))return;wait(deaf,500);stepped=false}
 if(document.addEventListener){
-  document.addEventListener("pointerdown",function(e){down={early:Date.now()<deaf,on:hit(e.target)}},true);
+  document.addEventListener("pointerdown",function(e){down={early:early(deaf,e),on:hit(e.target)}},true);
   document.addEventListener("click",function(e){var t=e.target,b;
     if(!e.detail||!hc||!hc.contains||!hc.contains(t)||t.tagName==="TEXTAREA")return;
     b=hit(t);if(stepped&&b&&b.parentNode&&b.parentNode.className==="hcnav")return;
-    if(down?!down.early&&(!b||down.on===b):Date.now()>=deaf)return;
+    if(down?!down.early&&(!b||down.on===b):!early(deaf,e))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(b)hint("This comment had just come up. Please press again.")},true)}
 function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stood(hc):"";hide();hr=r;
@@ -3903,7 +3931,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stoo
     arrow("\\u203a","Next comment",ix+1);hd.appendChild(nv)}
   var xb=document.createElement("button");xb.type="button";xb.className="hcx";xb.textContent="\\u00d7";
   xb.setAttribute("aria-label","Close");hd.appendChild(xb);
-  xb.addEventListener("click",function(){hide(true);var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})});
+  xb.addEventListener("click",function(){hide();var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})});
   var bu=li.querySelector(".bubbles");if(bu)c.appendChild(bu.cloneNode(true));
   var cw=li.querySelector(".cbody > .cwas");if(cw)c.appendChild(cw.cloneNode(true));
   var rf=li.querySelector("form.creply");if(rf)c.appendChild(rf.cloneNode(true));
@@ -3948,7 +3976,7 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
     if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
     if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
     undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
-    if(card&&hid===id){hide(true);if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
+    if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
     else if(!card)foc=to;
     refreshPanel(null)})
   .catch(function(){if(b)b.disabled=false;want=null;plain(af)})}
@@ -4266,7 +4294,7 @@ if(document.addEventListener){
 // it) is posted with fetch, then the panel is refreshed like a settle; a toast offers Undo
 // for a few seconds (the server allows ten minutes). Any failure falls back to a plain submit.
 var tt=null,tm=0;
-function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode)ownAct(function(){tt.parentNode.removeChild(tt)});tt=null}
+function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode){uncovers();ownAct(function(){tt.parentNode.removeChild(tt)})}tt=null}
 function fresh(){var ev={detail:{handled:false}};
   try{ev=new CustomEvent("ream-refresh",{detail:{handled:false}});document.dispatchEvent(ev)}catch(x){}
   return !!(ev.detail&&ev.detail.handled)}
@@ -4457,7 +4485,7 @@ function typedKey(d){var k=d.key,w=last;
   if(!w||!w.sel||bar.hidden||wi.readOnly||typeof k!=="string"||k.length!==1||k<"!"||(w.k=(w.k||0)+1)>4)return;
   if(w.at?Date.now()-w.at>400:wi.value||!fromPage())return;
   // It turns Send on, and the page chose when.
-  if(!w.at){w.at=Date.now();try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}}
+  if(!w.at){w.at=Date.now();uncovers()}
   wi.value+=k;wi.placeholder="Comment";wsync();wi.focus({preventScroll:true})}
 // CTRL+SHIFT+M (Cmd+Shift+M on a Mac) is the one keyboard shortcut: with words
 // selected it puts the keyboard in the card (and opens it where selecting words offers none).
@@ -4606,7 +4634,7 @@ b.addEventListener("click",function(){
   try{if(document.fullscreenElement)document.exitFullscreen();else s.requestFullscreen()}catch(e){}});
 document.addEventListener("fullscreenchange",paint);paint();
 })();
-"""
+""".replace("/*WAIT*/\n", _WAIT_JS)
 
 
 # LIVE COMMENTS (9 Nov 2026). The page's agent adds, answers and settles comments

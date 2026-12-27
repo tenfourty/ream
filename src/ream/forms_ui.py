@@ -377,12 +377,15 @@ function sheet(f){
   no.type="button";go.type="button";btns.appendChild(no);btns.appendChild(go);
   [h,dl,err,btns].forEach(function(n){box.appendChild(n)});scrim.appendChild(box);
   function close(){scrim.remove();document.removeEventListener("keydown",esc,true);
-    if(f.closeSheet===close)f.closeSheet=null}
-  f.closeSheet=close;
+    if(f.closeSheet===shut)f.closeSheet=null}
+  // It uncovers what lay under it, at a moment or in a place the page may have chosen, so
+  // /gallery.js holds a pointer's next press back; Escape makes nothing wait.
+  function shut(){try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}close()}
+  f.closeSheet=shut;
   function esc(e){if(e.key==="Escape"){e.preventDefault();close()}}
   document.addEventListener("keydown",esc,true);
-  no.addEventListener("click",close);
-  scrim.addEventListener("click",function(e){if(e.target===scrim)close()});
+  no.addEventListener("click",shut);
+  scrim.addEventListener("click",function(e){if(e.target===scrim)shut()});
   go.addEventListener("click",function(){go.disabled=true;err.hidden=true;
     fetch("/a/"+encodeURIComponent(data.artifact_id)+"/forms/"+encodeURIComponent(f.form),{
       method:"POST",credentials:"same-origin",headers:asViewer({"Content-Type":"application/json","Accept":"application/json"}),
@@ -394,7 +397,7 @@ function sheet(f){
         h.textContent="\u2713 Sent \u2014 "+f.title;
         var okp=el("p","fok","Your answers were sent"+(x.j.answered_at?" at "+when(x.j.answered_at):"")+". Use Change answers on the page to edit them.");
         box.insertBefore(okp,dl);no.remove();go.remove();
-        var done=el("button","fgo","Close");done.type="button";done.addEventListener("click",function(){close();sync(f,true)});
+        var done=el("button","fgo","Close");done.type="button";done.addEventListener("click",function(){shut();sync(f,true)});
         btns.appendChild(done);done.focus();return}
       var lab="";f.fields.forEach(function(s){if(s.name===x.j.field)lab=s.label||s.name});
       err.textContent=(lab?lab+": ":"")+(x.j.detail||("It was not sent ("+x.r.status+")"));
@@ -449,10 +452,7 @@ function handle(d,again){
   f.values=clean(f,d.values);save(f);
   // The sheet is open on an earlier set of values: close it rather than let it say one
   // thing and send another; he reopens it to review the new ones.
-  // It uncovers what lay under it, at a moment the page chose.
-  if(f.closeSheet&&JSON.stringify(body(f))!==before){
-    try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}
-    f.closeSheet()}
+  if(f.closeSheet&&JSON.stringify(body(f))!==before)f.closeSheet();
   refresh(f);sync(f,false)}
 })();
 """

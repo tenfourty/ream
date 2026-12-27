@@ -16,6 +16,9 @@ const src = fs.readFileSync(process.argv[2], "utf8");
 // same fake document, after the frame script.
 const menusSrc = fs.readFileSync(process.argv[3], "utf8");
 
+// One clock for the scripts, held still by the tests that set Date.now, and a frame drawn at once.
+Object.defineProperty(performance, "now", { value: () => Date.now(), configurable: true });
+globalThis.requestAnimationFrame = (fn) => { fn(); };
 let fails = 0, passes = 0;
 // Swapped per-case by the clipboard tests below. node's own global `navigator`
 // has no `clipboard`, so passing it explicitly is what lets both arms be
@@ -200,8 +203,8 @@ function laidOut() {
     m.data.slots = [{ id: "dec1", top: 40, left: 10, width: 300, ...slot }]; g.send(m); };
   // Whether the press got through; `held` ms between down and up, `up` where it is let go.
   t.press = (on, { key = false, held = 0, up = on } = {}) => { let through = true;
-    if (!key) g.fire("pointerdown", { target: on }); t.now += held;
-    g.fire("click", { target: up, detail: key ? 0 : 1, preventDefault() { through = false; }, stopImmediatePropagation() {} });
+    if (!key) g.fire("pointerdown", { target: on, timeStamp: t.now }); t.now += held;
+    g.fire("click", { target: up, detail: key ? 0 : 1, timeStamp: t.now, preventDefault() { through = false; }, stopImmediatePropagation() {} });
     return through; };
   return t;
 }
@@ -252,7 +255,7 @@ function laidOut() {
   const t = laidOut(); t.put({}); t.now += 600;
   ok(!t.press(t.first, { up: t.send }), "a press that ends on another button than it began on");
   t.now += 600;
-  t.g.fire("pointerdown", { target: t.first }); t.put({ top: 300 });
+  t.g.fire("pointerdown", { target: t.first, timeStamp: t.now }); t.put({ top: 300 });
   let through = true; t.g.fire("click", { target: t.first, detail: 1, preventDefault() { through = false; }, stopImmediatePropagation() {} });
   ok(through, "one that began on this button, while it stood, counts");
   t.done();
