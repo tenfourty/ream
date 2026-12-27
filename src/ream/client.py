@@ -203,7 +203,10 @@ class HTTPFailure(Exception):
     def __init__(self, status: int, detail, body: dict | None = None) -> None:
         super().__init__(f"HTTP {status}")
         self.status = status
-        self.detail = detail
+        # A refusal can name what somebody else wrote: no control but its line breaks.
+        self.detail = (
+            fence.BODY_CONTROL.sub("", detail) if isinstance(detail, str) else detail
+        )
         # The whole JSON body when it was an object, for the few callers that
         # branch on a structured refusal (a 409 naming who holds a review
         # round). Never printed by __str__.
@@ -1318,18 +1321,16 @@ def _versions(artifact_id: str, key: str) -> list[dict]:
     return _request("GET", f"{_api_base()}/pages/{artifact_id}/versions", key, None)
 
 
-# C0/C1 controls (ESC included), DEL, and the bidi overrides that reorder what
-# a terminal shows. Stripped from server-sourced text before it is printed.
-_UNPRINTABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+def _raw_json(found: object) -> str:
+    """`found` as JSON with its letters as they are, and what a terminal must not be handed
+    as `\\uXXXX`: the same value to a program that reads it."""
+    return fence.BODY_CONTROL.sub(
+        lambda c: f"\\u{ord(c[0]):04x}", json.dumps(found, ensure_ascii=False)
+    )
 
 
-def _printable(value) -> str:
-    return _UNPRINTABLE.sub("", str(value if value is not None else ""))
-
-
-def _cell(value: object) -> str:
-    """`value` in a table of ours: one line, and no tab that would begin another column."""
-    return fence.escape(value).replace("\t", "\\t")
+# Text the server sent, on a line of ours: no line break, tab or escape of its own.
+_printable = fence.cell
 
 
 def _changes_line(found: dict) -> str:
@@ -1951,7 +1952,7 @@ def _print_warnings(result: dict) -> None:
             continue
         print(
             f"warning: {shape} at line {line}"
-            + (f" -- {hint}" if isinstance(hint, str) else ""),
+            + (f" -- {_printable(hint)}" if isinstance(hint, str) else ""),
             file=sys.stderr,
         )
 
@@ -1983,7 +1984,7 @@ def _print_published(result: dict) -> None:
     # cheapest thing that catches it.
     if result.get("title") and result.get("bytes"):
         print(
-            f'stored "{result["title"]}", {result["bytes"]} bytes',
+            f'stored "{_printable(result["title"])}", {result["bytes"]} bytes',
             file=sys.stderr,
         )
     # A folder, said in words on stderr: a first use is the one line that shows a typo.
@@ -2914,13 +2915,13 @@ def main(argv: list[str] | None = None) -> int:
                 # label alone (e.g. claude/d7f3a6fc) does not name the machine.
                 if args.all and item.get("agent"):
                     who = f"{who} by {item['agent']}" if who else f"by {item['agent']}"
-                extra = "\t".join(x for x in (when, who, shelf) if x)
+                extra = "\t".join(x for x in (when, _printable(who), shelf) if x)
                 suffix = f"\t{extra}" if extra else ""
                 # The GALLERY address, which is the one a reader can open.
                 # This column used to print the page's own origin, which 303s
                 # -- a table of links none of which went anywhere useful.
                 where = item.get("page_url") or item["url"]
-                print(f"{item['id']}\t{_cell(item['title'])}\t{where}{suffix}")
+                print(f"{item['id']}\t{_printable(item['title'])}\t{where}{suffix}")
             return 0
         if args.touch:
             return _touch(args, key)
@@ -2975,7 +2976,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("nothing in the bin")
             for item in rows:
                 gone = (item.get("deleted_at") or "")[:10]
-                print(f"{item['id']}\t{_cell(item['title'])}\tbinned {gone}")
+                print(f"{item['id']}\t{_printable(item['title'])}\tbinned {gone}")
             return 0
         if args.versions:
             _print_versions(_versions(args.versions, key))
@@ -3613,11 +3614,7 @@ def stats_main(argv: list[str] | None = None) -> int:
             key,
             None,
         )
-        print(
-            json.dumps(found, ensure_ascii=False)
-            if args.json
-            else _stats_text(found, args.days)
-        )
+        print(_raw_json(found) if args.json else _stats_text(found, args.days))
         return 0
     except HTTPFailure as exc:
         detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
@@ -3710,7 +3707,7 @@ def theme_main(argv: list[str] | None = None) -> int:
         key = _resolve_key(args)
         key = maybe_rotate(args, key)
         found = _request("GET", f"{_api_base()}/theme", key, None)
-        print(_theme_css(found) if args.css else json.dumps(found, ensure_ascii=False))
+        print(_theme_css(found) if args.css else _raw_json(found))
         return 0
     except HTTPFailure as exc:
         detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
@@ -3809,11 +3806,7 @@ def watch_main(verb: str, argv: list[str] | None = None) -> int:
                 key,
                 None,
             )
-        print(
-            json.dumps(found, ensure_ascii=False)
-            if args.json
-            else _watch_text(verb, found)
-        )
+        print(_raw_json(found) if args.json else _watch_text(verb, found))
         return 0
     except HTTPFailure as exc:
         detail = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
@@ -3910,7 +3903,7 @@ def readers_main(argv: list[str] | None = None) -> int:
                 print("the server did not answer a list of readers", file=sys.stderr)
                 return 1
         if args.json:
-            print(json.dumps(found, ensure_ascii=False))
+            print(_raw_json(found))
         else:
             names = ", ".join(_printable(n) for n in found["readers"])
             print(f"readers of {_printable(args.page_id)}: {names or 'none'}")
@@ -4012,7 +4005,7 @@ def links_main(argv: list[str] | None = None) -> int:
                 )
                 return 1
             if args.raw:
-                print(json.dumps(found, ensure_ascii=False))
+                print(_raw_json(found))
             else:
                 print(f"withdrawn: {_printable(row.get('id'))}")
             return 0
@@ -4023,7 +4016,7 @@ def links_main(argv: list[str] | None = None) -> int:
             print("the server did not answer a list of links", file=sys.stderr)
             return 1
         if args.raw:
-            print(json.dumps(found, ensure_ascii=False))
+            print(_raw_json(found))
             return 0
         print(
             f"share link: {_printable(share.get('level'))}, "
@@ -4229,7 +4222,7 @@ def _db_changes(args, key: str) -> int:
         print("the server did not answer a list of changes", file=sys.stderr)
         return 1
     if args.raw:
-        print(json.dumps(found, ensure_ascii=False))
+        print(_raw_json(found))
         return 0
     if found.get("reset"):
         print(
@@ -4299,7 +4292,7 @@ def _db_write(args, key: str, ops: list) -> int:
         )
         return 1
     if args.raw:
-        print(json.dumps(found, ensure_ascii=False))
+        print(_raw_json(found))
         return 0
     print(f"wrote {len(found['results'])} op(s), seq {found.get('seq')}")
     for item in found["results"]:
@@ -4345,17 +4338,13 @@ def db_main(argv: list[str] | None = None) -> int:
             if not isinstance(found, dict) or "data" not in found:
                 print("the server did not answer a document", file=sys.stderr)
                 return 1
-            print(
-                json.dumps(found, ensure_ascii=False)
-                if args.raw
-                else _db_doc_text(found)
-            )
+            print(_raw_json(found) if args.raw else _db_doc_text(found))
             return 0
         if not isinstance(found.get("items"), list):
             print("the server did not answer a list of documents", file=sys.stderr)
             return 1
         if args.raw:
-            print(json.dumps(found, ensure_ascii=False))
+            print(_raw_json(found))
             return 0
         for doc in found["items"]:
             print(_db_doc_text(doc))
@@ -4467,7 +4456,7 @@ def data_main(argv: list[str] | None = None) -> int:
                 )
                 return 1
             if args.raw:
-                print(json.dumps(found, ensure_ascii=False))
+                print(_raw_json(found))
                 return 0
             print(
                 f"replaced {fence.escape(args.name)}: {found['rows']} row(s),"
@@ -4494,7 +4483,7 @@ def data_main(argv: list[str] | None = None) -> int:
             print("the server did not answer a data set", file=sys.stderr)
             return 1
         if args.raw:
-            print(json.dumps(found, ensure_ascii=False))
+            print(_raw_json(found))
             return 0
         print(_db_doc_text(found["meta"]))
         for doc in found["items"]:

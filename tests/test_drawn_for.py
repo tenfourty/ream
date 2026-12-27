@@ -116,7 +116,9 @@ def test_every_form_that_writes_says_whom_it_was_drawn_for(mine, page):
             assert to == "/signout" or to.endswith("viewer=jeremy"), (path, form)
             seen += 1
     assert seen > 10
-    live = mine.get(f"/a/{ident}/comments-live?since=&wait=0").json()["panel"]
+    live = mine.get(
+        f"/a/{ident}/comments-live?since=&wait=0", headers={AS: "jeremy"}
+    ).json()["panel"]
     assert f'action="/c/{ident}?viewer=jeremy"' in live
     posted = mine.post(
         f"/c/{ident}",
@@ -138,6 +140,19 @@ def test_the_scripts_say_it_too_and_a_page_never_shows_somebody_elses_panel(mine
     live = f"/a/{page[0]}/live?since=1&wait=0&csig="
     assert mine.get(live, headers={AS: "jeremy"}).status_code == 200
     assert mine.get(live, headers={AS: "ann"}).status_code == 409
+
+
+@pytest.mark.parametrize("path", ["live?since=1&csig=", "comments-live?since="])
+def test_a_fragment_names_a_viewer_only_to_a_page_that_did(mine, page, path):
+    """A page that does not say whom it was drawn for gets a panel that does not either, so
+    what is sent from it is refused as before."""
+    ask, to = f"/a/{page[0]}/{path}&wait=0", f"/c/{page[0]}"
+    named = mine.get(ask, headers={AS: "jeremy"}).json()["panel"]
+    assert f'action="{to}?viewer=jeremy"' in named
+    panel = mine.get(ask).json()["panel"]
+    assert f'action="{to}"' in panel and "viewer=" not in panel
+    got = mine.post(to, data={"body": "x"}, headers=SAME)
+    assert got.status_code == 409 and got.json()["detail"].startswith(OLD)
 
 
 def test_signing_out_is_never_refused(mine):

@@ -409,6 +409,11 @@ def test_an_open_tab_hears_of_it(db, hub, web, provider, paper):
     got = web.get(f"/a/{paper.id}/live", params=ask).json()["asks"]
     assert got["sig"] != sig and len(got["cards"]) == 1
     assert 'data-place="key"' in got["cards"][0]
+    # a card names whom it is for only to a page that said whom it was drawn for
+    said = web.headers.pop("X-Ream-Viewer")
+    unsaid = web.get(f"/a/{paper.id}/live", params=ask).json()["asks"]
+    web.headers["X-Ream-Viewer"] = said
+    assert "viewer=jeremy" in got["cards"][0] and "viewer=" not in unsaid["cards"][0]
     again = web.get(
         f"/a/{paper.id}/live", params={"since": 1, "qsig": got["sig"]}
     ).json()

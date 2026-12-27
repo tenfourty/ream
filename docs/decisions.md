@@ -2794,7 +2794,7 @@ without scripts), a script in the header `X-Ream-Viewer`. The gate answers 409 w
 **A page that says nothing is refused too.** Its scripts keep the words in
 their box and show the sentence; a form sent without a script gets a page that shows the words again. Only a view pass is still given, since it writes nothing.
 
-**The page's own reads send the header as well.**
+**The page's own reads send the header as well.** The forms in what such a read brings back name a person only when it did.
 
 **A new sign-in clears the other tabs** of whoever was there before, as a sign-out does. With sign-in off nothing changes.
 

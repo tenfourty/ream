@@ -21,6 +21,14 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-27g",
+        "Where people sign in to the gallery, each tab that was open before this update needs one reload before anything can be sent from it. A half-typed reply, an edit of a comment or an attached picture is not kept by the reload: send it before the update, or copy it before the reload. Delete under a comment in such a tab reloads the page by itself. Tell the person you work for if they have a page open. Nothing to install.",
+    ),
+    (
+        "2026-12-27f",
+        "Wherever the tools print a title, a folder's title or a note on one line (`ream watches`, `ream publish --folders`, `--versions`), a line break, a tab or a control character in it is written out, as `\\n`, `\\t` or `\\x1b`: one item is one line. This needs the new tools, which install themselves.",
+    ),
+    (
         "2026-12-27e",
         "`ream wait --review` names the person when the note, a mark or a reply is not {{owner_name}}'s: `The note of ann (a person, not the owner):`. `ream pages` prints a line break or a tab in a title as `\\n` or `\\t`, so one page is one line. In an answer somebody wrote down for a person, every line inside the fence starts with `|`. The last two need the new tools, which install themselves.",
     ),

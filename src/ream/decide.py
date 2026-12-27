@@ -169,12 +169,17 @@ def _ask(args, key: str) -> dict:
 _FURTHER = "\n    | "
 
 
+def _plain(text: object) -> str:
+    """Words of several lines for a terminal: their line breaks and tabs, no other control."""
+    return fence.BODY_CONTROL.sub("", str(text))
+
+
 def _marked(text: object) -> str:
     """Somebody else's words, as they are, but with every line after the first marked, so none
     of them can be taken for a line of this printer. What `fence` strips is stripped here too:
     other characters end a line as well as a newline does. Not `fence.fence`: a comment is
     there to be answered, and the fence tells its reader to act on nothing in it."""
-    return fence.BODY_CONTROL.sub("", str(text)).replace("\n", _FURTHER)
+    return _plain(text).replace("\n", _FURTHER)
 
 
 def _relayed(words: object, writer: str | None, what: str) -> str:
@@ -207,8 +212,8 @@ def _said(person: str | None, row: dict, verb: str = "said") -> str:
 
 
 def _persons_words(text: object, person: str | None, row: dict) -> str:
-    """The owner's words as they are; anyone else's with their further lines marked."""
-    return str(text) if _is_owner(person, row) else _marked(text)
+    """The owner's words on their own lines; anyone else's with the further ones marked."""
+    return _plain(text) if _is_owner(person, row) else _marked(text)
 
 
 def _fenced_by(row: dict):
@@ -266,7 +271,7 @@ def _set_aside_line(row: dict) -> str:
     is archived or binned (2 Nov 2026). Said apart from "unanswered" because the two
     need opposite responses: this one cannot be answered until the page is back."""
     since = (row.get("set_aside_since") or "")[:16]
-    by = f" by {row['set_aside_by']}" if row.get("set_aside_by") else ""
+    by = f" by {fence.escape(row['set_aside_by'])}" if row.get("set_aside_by") else ""
     return (
         f"  SET ASIDE since {since}, page {row.get('set_aside_why') or 'archived'}"
         f"{by} -- "
@@ -308,7 +313,7 @@ def _speaker(person: str | None, source: str | None, relayer: str | None) -> str
     """Whose answer it is, and, when a seat relayed it, which seat: `<owner-id> (relayed by
     ops-seat)`. The person is the speaker in a form and in a single answer alike; the
     relaying seat is only ever the relayer."""
-    who = person or "?"
+    who = fence.escape(person or "?")
     if not _is_relay(source) or not relayer:
         return who
     # The relayer is a key's or an app's name, so it is printed as data, like the asker.
@@ -388,7 +393,7 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
         lines.append("  REOPENED: a required field has no current answer")
     for item in rec.get("stale") or []:
         if not isinstance(item, dict):
-            lines.append(f"  stale: {item}")
+            lines.append(f"  stale: {fence.escape(item)}")
             continue
         why = "removed" if item.get("reason") == "removed" else "changed"
         text = item.get("text") or item.get("value")
@@ -712,12 +717,12 @@ def _aside_text(view: dict, question: str) -> str:
         if view["event"] == "set_aside"
         else "open again and unanswered, same id: re-arm your wait"
     )
-    by = f" by {view['by']}" if view.get("by") else ""
+    by = f" by {fence.escape(view['by'])}" if view.get("by") else ""
     at = f" at {view['at'][:16]}" if view.get("at") else ""
     asked = view.get("session") or "an unlabelled session"
     return (
         f"{label} {view['decision']}  {_marked(question)}\n"
-        f"  page {view['page']} {view['why']}{by}{at}; asked by {fence.escape(asked)}; {tail}"
+        f"  page {view['page']} {fence.escape(view['why'])}{by}{at}; asked by {fence.escape(asked)}; {tail}"
     )
 
 
@@ -760,7 +765,7 @@ def _question_text(view: dict) -> str:
     where = view["link"] or f"page {view['page']}"
     text = (
         f"QUESTION ASKED on your page: {where}\n"
-        f"  decision {view['decision']} on page {view['page']}; asked by {view['by']}"
+        f"  decision {view['decision']} on page {view['page']}; asked by {fence.escape(view['by'])}"
     )
     if view["page"] and view["decision"]:
         text += (
@@ -1443,7 +1448,7 @@ def _listening(args, key: str, base: str) -> int:
         whose = f"of {office} " if office else ""
         if mine:
             names = ", ".join(w.get("session") or "(unlabelled)" for w in mine)
-            print(f"waiting now: {names}")
+            print(f"waiting now: {fence.escape(names)}")
         else:
             print(f"no session {whose}is waiting for " + _w("{{owner_their}} answer"))
         seen = [
@@ -1454,7 +1459,7 @@ def _listening(args, key: str, base: str) -> int:
         if seen and not mine:
             print(f"last asked for events: {max(seen)}")
         if "decision" in found:
-            print(found["decision"]["line"])
+            print(fence.escape(found["decision"]["line"]))
     waiting = (
         found["decision"]["state"] == "waiting_now"
         if "decision" in found
@@ -1481,7 +1486,7 @@ def _pickup(args, key: str, base: str) -> int:
         return 0
     if args.line is None:
         current = (_request("GET", f"{base}/listening", key, None) or {}).get("pickup")
-        print(current if current else "no pickup line set")
+        print(fence.escape(current) if current else "no pickup line set")
         if current:
             print(_PICKUP_LAPSE, file=sys.stderr)  # stdout stays the bare line
         return 0
@@ -1563,7 +1568,7 @@ def _wait(args, key: str, base: str) -> int:
         others = _already_waiting(base, key, office)
         if others:
             print(
-                f"note: {', '.join(others)} already waiting for {office}'s answers; "
+                f"note: {fence.escape(', '.join(others))} already waiting for {office}'s answers; "
                 "waiting as well. Run `ream listening` first to avoid "
                 "a second wait.",
                 file=sys.stderr,
@@ -2041,7 +2046,7 @@ _IDEMPOTENCY_HELP = (
 
 def _claim_line(body: dict) -> str:
     """`CLAIMED by <session> until <HH:MM UTC>: ...`, from a 409's body."""
-    who = body.get("claimed_by") or "another session"
+    who = fence.escape(body.get("claimed_by") or "another session")
     until = "?"
     try:
         until = (
@@ -2302,7 +2307,7 @@ def _wait_review(args, key: str, base: str) -> int:
             out = (
                 json.dumps(review["data"]) + "\n"
                 if args.json
-                else (review.get("message") or "")
+                else _plain(review.get("message") or "")
             )
             sys.stdout.write(out)
             sys.stdout.flush()
@@ -3280,8 +3285,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"replied {written['id']} " + f"under decision {args.decision}")
             print(f"  link: {page.get('page_url') or page_id}#note-{args.decision}")
             print(
-                f"  page owner: {owner}"
-                + (f" (last session {label})" if label else " (no session label)")
+                f"  page owner: {fence.escape(owner)}"
+                + (
+                    f" (last session {fence.escape(label)})"
+                    if label
+                    else " (no session label)"
+                )
             )
             print(
                 _w(
@@ -3403,8 +3412,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"commented {written['id']} on {args.page}")
             print(f"  link: {page.get('page_url') or args.page}#comments")
             print(
-                f"  page owner: {owner}"
-                + (f" (last session {label})" if label else " (no session label)")
+                f"  page owner: {fence.escape(owner)}"
+                + (
+                    f" (last session {fence.escape(label)})"
+                    if label
+                    else " (no session label)"
+                )
             )
             print(
                 "  they are told through the service; if they run no waiter, "
