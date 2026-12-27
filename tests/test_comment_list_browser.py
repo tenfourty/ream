@@ -319,7 +319,7 @@ def test_comments_left_unsent_say_so_and_are_sent_from_the_list(
         expect(note).to_contain_text("2 comments of yours are not sent.", timeout=8000)
         expect(note).to_contain_text("The review ended before you sent them.")
         assert holds.held_count(db, ident, "ann") == 2
-        note.get_by_role("button", name="Send them now").click()
+        press(note.get_by_role("button", name="Send them now"))
         pg.wait_for_url("**#comments")
         expect(pg.locator("#comments .htag")).to_have_count(0, timeout=8000)
         assert note.count() == 0 and holds.held_count(db, ident, "ann") == 0
@@ -441,7 +441,7 @@ def test_ones_own_comment_is_changed_in_its_place(browser, served, db):
         expect(box).to_be_focused()
         assert box.evaluate("i => [i.selectionStart, i.selectionEnd]") == [4, 6]
         assert _body(db, ident, root.id) == "Make it Friday", "nothing went by itself"
-        li.locator(".cedform").get_by_role("button", name="Send").click()
+        press(li.locator(".cedform").get_by_role("button", name="Send"))
         word = li.locator(".cedited > summary")
         word.wait_for(timeout=8000)
         assert _body(db, ident, root.id) == "Make it Saturday"
@@ -533,7 +533,7 @@ def test_a_change_given_up_leaves_the_comment_as_it_was(browser, served, db):
         if not pg.locator("#cfind").is_visible():
             pg.locator(".cbtn").click()
         assert box.is_visible() and box.input_value() == "Make it Sat"
-        li.locator(".cedform").get_by_role("button", name="Cancel").click()
+        press(li.locator(".cedform").get_by_role("button", name="Cancel"))
         assert not box.is_visible()
         assert _edit_box(li).input_value() == "Make it Friday"
         assert not errors, errors
@@ -554,7 +554,7 @@ def test_with_scripts_off_a_comment_can_still_be_changed(browser, served, db):
         assert not li.get_by_role("button", name="Cancel").is_visible()
         li.locator(".cedform textarea").fill("Make it Saturday")
         with pg.expect_navigation():
-            li.locator(".cedform").get_by_role("button", name="Send").click()
+            press(li.locator(".cedform").get_by_role("button", name="Send"))
         assert _body(db, ident, root.id) == "Make it Saturday"
     finally:
         ctx.close()

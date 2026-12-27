@@ -808,7 +808,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         assert _resolved(db, ident, first.id) and not _resolved(db, ident, second.id)
         pg.locator("#cpane-resolved > summary").click()
         li.locator(".crow").click()
-        li.locator("form.creopen button").click()
+        press(li.locator("form.creopen button"))
         pg.wait_for_function(
             "id => !!document.querySelector('.cpane-open #thread-' + id)",
             arg=first.id,
@@ -837,7 +837,7 @@ def test_on_a_phone_the_list_does_not_cover_undo(browser, served, db):
     try:
         pg.locator(".cbtn").click()
         pg.locator(f"#thread-{root.id} .crow").click()
-        pg.locator(f"#thread-{root.id} form.cresolve button").click()
+        press(pg.locator(f"#thread-{root.id} form.cresolve button"))
         undo = pg.locator(".ctoast button", has_text="Undo")
         undo.click(timeout=8000)
         pg.wait_for_function("() => !document.querySelector('.ctoast')")

@@ -649,6 +649,49 @@ def test_a_card_the_page_opens_takes_no_press_at_once(browser, served, db):
         ctx.close()
 
 
+def test_a_page_that_sorts_the_panel_cannot_move_a_button_under_a_press(
+    browser, served, db
+):
+    """The page reports another order of its marks ten times a second, as a script in it can,
+    and the list of comments is sorted by it: a press on Resolve does nothing and says so.
+    A row the reader opens takes a press on its Resolve at once."""
+    origin, ident = served
+    ids = [_mark(db, ident, n, f"note {n}").id for n in (3, 5)]
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _marks_painted(pg.frames[-1], 2)
+        _frame_height_settled(pg)
+        pg.locator(".cbtn").click()
+        rows = [pg.locator(f"#comments li.thread[data-mark-id='{i}']") for i in ids]
+        rows[0].locator(".crow").click()
+        resolve = rows[0].get_by_role("button", name="Resolve")
+        box = resolve.bounding_box()
+        # While the focus is in a comment the list stays put: it goes to the search.
+        pg.locator("#cfind").click()
+        pg.frames[-1].evaluate(
+            """ids => {let n = 0; window.on = setInterval(() => parent.postMessage({
+              type: 'artifact-marks-placed', unplaced: [],
+              order: n++ % 2 ? ids : ids.slice().reverse()}, '*'), 100)}""",
+            ids,
+        )
+        pg.wait_for_timeout(300)
+        for _ in range(5):
+            pg.mouse.click(box["x"] + 10, box["y"] + 10)
+            pg.locator("#cfind").focus()
+            pg.wait_for_timeout(130)
+        assert "had just moved" in pg.locator(".cchordhint").inner_text()
+        pg.frames[-1].evaluate("clearInterval(window.on)")
+        pg.wait_for_timeout(700)
+        left = comments.list_for_artifact(db, ident, include_resolved=True)
+        assert all(r.resolved_at is None for r in left)
+        rows[1].locator(".crow").click()
+        rows[1].get_by_role("button", name="Resolve").click(no_wait_after=True)
+        pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=8000)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_tap_beside_the_question_is_not_a_lost_press(browser, served, db):
     """Tapping the page's own words, swiping over the place and a mouse report nothing."""
     origin, _ = served

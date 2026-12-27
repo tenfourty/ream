@@ -6,6 +6,8 @@
 // note to add, and leave an in-progress note alone.
 import fs from "node:fs";
 const src = fs.readFileSync(process.argv[2], "utf8");
+// /gallery.js, which runs before it on a page: its guard watches the panel and the writing card.
+const gallerySrc = process.argv[3] ? fs.readFileSync(process.argv[3], "utf8") : "";
 let fails = 0, passes = 0;
 const ok = (c, m) => { c ? passes++ : (fails++, console.log("FAIL: " + m)); if (c) console.log("ok   " + m); };
 
@@ -61,7 +63,7 @@ function clock() {
              now = end; } };
 }
 const TPLS = new Map();
-function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefined, storage = true, hash = "", noPanel = false, threads = [], page = "abc", seed = null, touch = false, offer = true, commentsDefault = null, frameAttr = null } = {}) {
+function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefined, storage = true, hash = "", noPanel = false, threads = [], page = "abc", seed = null, touch = false, offer = true, commentsDefault = null, frameAttr = null, guard = null } = {}) {
   // What the frame is told of the gallery's own state (is commenting offered, what is a card
   // open on) goes in `states`; everything it is asked or given in `framePosts`.
   const framePosts = [], states = [], STATE = ["artifact-comment-mode", "artifact-comment-card"];
@@ -130,6 +132,10 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const FD = function (f) { this.form = f; this.fields = []; };
   FD.prototype.append = function (k, v) { this.fields.push([k, v]); };
   const clk = clock();
+  if (guard) { byId["artifact-sheet"] = el("div"); doc.documentElement = el("html"); doc.querySelectorAll = () => [];
+    iframe.setAttribute = () => {}; guard({ panel, tlist, unplacedEl, docBody, doc });
+    new Function("document", "window", "location", "URL", "localStorage", "setTimeout", "clearTimeout", gallerySrc)(
+      doc, win, location, URL, localStorage, clk.setTimeout, clk.clearTimeout); }
   new Function("document", "window", "location", "URL", "fetch", "FormData", "setTimeout", "clearTimeout", src)(
     doc, win, location, URL, fetchImpl || undefined, FD, clk.setTimeout, clk.clearTimeout);
   const bar = docBody.children.find((c) => c.className === "wcard");
@@ -152,7 +158,7 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const card = () => docBody.children.filter((c) => c.className === "hovercard");
   const scroll = () => (listeners.scroll || []).concat(capture.scroll || []).forEach((fn) => fn({}));
   return { scrolls, bar, wform, field, iframe, session, form, body, location, send, framePosts, states, unplacedEl, reload, submit, extra, doc,
-           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, sw, setTouch, matchMedia, mqList };
+           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, winOn: listeners, winCapture: capture, sw, setTouch, matchMedia, mqList };
 }
 const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
               anchor: { kind: "range", path: "body>p:nth-of-type(1)", start: 4, end: 12 },
@@ -922,6 +928,78 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
   lis[0].querySelector(".bubbles").appendChild(Object.assign(el("li"), { textContent: "A new word" }));
   again(); ok(!press(), "nor one with other words in it");
   Date.now = real; }
+
+// THE PANEL AND WHAT THE PAGE MOVES IN IT, with /gallery.js running as well. Rows of 40 under one
+// another, 60 more for one that is open, with a summary and a Resolve each; the clock is held still.
+function guarded(ids = ["m1", "m2"]) {
+  const real = Date.now, t = { now: 1e6, scrolled: 0, open: new Set() }; Date.now = () => t.now;
+  t.done = () => { Date.now = real; };
+  const rows = ids.map((id) => threadLi(id, { settle: true })), ctl = (li, tag, cls, dy) => { const n = el(tag); n.tagName = tag.toUpperCase(); n.className = cls;
+    n.closest = (q) => (q === "#comments" ? t.g.panel : q === "label" || q === "[data-decision-id]" ? null
+      : q.split(",").some((x) => x === tag || (cls && x === "." + cls)) ? n : null);
+    n.getBoundingClientRect = () => { let y = t.g_unplaced.hidden ? 0 : 20;
+      for (const r of t.list.children) { if (r === li) break; y += t.open.has(r) ? 100 : 40; }
+      return { left: 0, top: y + dy() - t.scrolled, width: 100, height: 30 }; };
+    return n; };
+  rows.forEach((li) => { li.crow = ctl(li, "summary", "crow", () => 0); li.resolve = ctl(li, "button", "", () => (t.open.has(li) ? 60 : 0)); });
+  t.g = build({ marks: HMARKS, threads: rows, guard: ({ panel, tlist, unplacedEl }) => {
+    t.list = tlist; t.g_unplaced = unplacedEl; panel.getBoundingClientRect = () => ({ left: 600, top: 48, width: 384, height: 600 });
+    const was = panel.querySelectorAll; panel.querySelectorAll = (q) => (q.startsWith("label,button") ? tlist.children.flatMap((li) => [li.crow, li.resolve]) : was(q)); } });
+  const fire = (type, ev) => { for (const fn of t.g.docOn[type] || []) { fn(ev); if (ev.stopped) return; } (t.g.winOn[type] || []).forEach((fn) => fn(ev)); };
+  // Whether a press got through; `up` where it is let go, after `held` ms and `between`.
+  t.press = (b, { key = false, up = b, held = 0, between = () => {} } = {}) => {
+    if (!key) fire("pointerdown", { target: b, button: 0 });
+    t.now += held; between();
+    const ev = { target: up, detail: key ? 0 : 1, preventDefault() { ev.stopped = true; }, stopImmediatePropagation() { ev.stopped = true; } };
+    fire("click", ev); return !ev.stopped; };
+  // The row opens once the click is over, as a browser does it.
+  t.toggle = (li) => { const r = t.press(li.crow); if (r) t.open.has(li) ? t.open.delete(li) : t.open.add(li); return r; };
+  t.order = (...order) => t.g.send({ type: "artifact-marks-placed", unplaced: [], order });
+  t.said = () => { const h = t.g.docBody.children.find((c) => c.className === "cchordhint"); return h ? h.textContent : ""; };
+  t.rows = rows; t.scroll = () => (t.g.winCapture.scroll || []).forEach((fn) => fn({}));
+  return t;
+}
+{ const t = guarded(), [a, b] = t.rows;
+  t.order("m1", "m2"); t.now += 600;
+  ok(t.press(a.resolve), "a panel that stands takes a press");
+  t.order("m1", "m2"); ok(t.press(a.resolve), "a report that moves nothing holds nothing back");
+  t.order("m2", "m1");
+  ok(t.list.children[0] === b && !t.press(b.resolve) && /just moved/.test(t.said()), "sorted again by the page, Resolve takes no press, and the gallery says so");
+  t.now += 499; ok(!t.press(b.resolve), "for half a second");
+  ok(!t.press(b.resolve, { held: 600 }), "nor when the finger is lifted later");
+  ok(t.press(b.resolve, { key: true }), "a key's press counts");
+  t.now += 1; ok(t.press(b.resolve), "then it takes one again");
+  t.done(); }
+{ const t = guarded(), [a, b] = t.rows; t.order("m1", "m2"); t.now += 600;
+  ok(!t.press(a.resolve, { up: b.resolve, held: 600, between: () => t.order("m2", "m1") }), "a press ends on the button it began on");
+  t.done(); }
+{ const t = guarded(), [a] = t.rows; t.order("m1", "m2"); t.now += 600;
+  t.g.send({ type: "artifact-marks-placed", unplaced: ["m1"], order: ["m1", "m2"] });
+  ok(!t.g_unplaced.hidden && !t.press(a.resolve), "the line about marks not placed moves the list too");
+  ok(t.press(a.crow), "opening a row changes nothing, so it never waits");
+  t.done(); }
+{ const t = guarded(), [a, b] = t.rows; t.order("m1", "m2"); t.now += 600;
+  ok(t.toggle(a) && t.press(a.resolve), "a row opened by the reader: Resolve at once is not refused");
+  t.toggle(b); t.g.send({ type: "artifact-mark-leave" });
+  ok(t.press(b.resolve), "nor when the page says something in between");
+  t.toggle(a); t.order("m1", "m2"); ok(t.press(b.resolve), "nor when it reports the order it had");
+  t.scrolled = 30; t.scroll(); ok(t.press(b.resolve), "nor after scrolling the list");
+  t.scrolled = 60; ok(t.press(b.resolve), "announced or not");
+  t.done(); }
+{ const t = guarded(), [a, b] = t.rows; t.order("m1", "m2"); t.now += 600;
+  t.list.children.splice(t.list.children.indexOf(a), 1);
+  (t.g.docOn["ream-marks"] || []).forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
+  ok(!t.press(b.resolve), "a refresh that moved the list holds a press back");
+  t.done(); }
+{ const t = guarded(), [a] = t.rows; t.order("m1", "m2"); t.now += 600;
+  let left = 100; const make = t.g.doc.createElement;
+  t.g.doc.createElement = (x) => { const n = make(x); n.getBoundingClientRect = () => ({ left, top: 100, width: 300, height: 200 }); return n; };
+  t.g.doc.querySelector = ((was) => (q) => (q === ".hovercard" ? t.g.card()[0] || null : was(q)))(t.g.doc.querySelector);
+  t.g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.g.send({ type: "artifact-comment-press" });
+  ok(t.press(a.resolve), "a card beside the panel that goes away uncovers nothing in it");
+  left = 500; t.g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.g.send({ type: "artifact-comment-press" });
+  ok(!t.press(a.resolve), "one that lay over it does");
+  t.done(); }
 
 // A comment pressed in the panel takes the page to its anchor: the frame is told which
 // mark, and its answer scrolls this page there.

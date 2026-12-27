@@ -2830,5 +2830,10 @@ it no exception. A card the reader stepped to with Back or Forward still comes w
 those two count at once: they settle nothing. When a card goes away by itself, the questions wait half a second as well,
 since it may have lain over one.
 
+**The panel of comments waits as well,** for half a second after the page's order of its marks sorted it again, a line or an
+unfinished comment came into it, or a refresh changed it. It is watched on its own: the window's scrolling does not move it,
+and a row the reader opened or a list they scrolled makes nothing wait. Resolve, Send, Delete, an option and whatever else
+changes something wait; opening a row, a link, the search and closing the panel never do.
+
 **A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
 long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.

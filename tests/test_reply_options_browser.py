@@ -152,7 +152,7 @@ def test_a_mark_survives_what_arrives_meanwhile(browser, served, db):
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
         row = _row(pg, root)
-        row.locator("label.opt").nth(1).click()
+        press(row.locator("label.opt").nth(1))
         comments.add(
             db, artifact_id=ident, author_kind="human", author="jeremy", body="Another"
         )
@@ -325,8 +325,8 @@ def test_a_thread_stands_once_when_the_refresh_comes_before_the_answer(
         held = []
         pg.route(f"**/c/{ident}", lambda r: held.append((r, r.fetch(max_redirects=0))))
         row = _row(pg, root)
-        row.locator("label.opt").nth(1).click()
-        row.locator("form.creply > button[type=submit]").click()
+        press(row.locator("label.opt").nth(1))
+        press(row.locator("form.creply > button[type=submit]"))
         row.locator(".bubbles p").filter(has_text="(b) All day").wait_for(timeout=40000)
         (route, answer) = held[0]
         route.fulfill(response=answer)

@@ -1676,43 +1676,64 @@ function again(el,words){
 // way to a button can be held back only when the eye has seen the change about a quarter of a
 // second before, a little more for some; with a screen's and a touch's own delay that makes
 // 350 ms from the last movement. A scroll not yet announced is found by measuring at the press.
-var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea";
-var stands=spots(),until=0,press=null;
-function spots(){
+//
+// THE COMMENTS PANEL IS WATCHED THE SAME WAY, on its own: the page's order of marks sorts it
+// again, and its reports put lines and unfinished comments in it. The window's scrolling does
+// not move it, so it waits only for what the page or a refresh did (`least`): /comments.js says
+// so in the same turn (`ream-look`). Any other change in it is the reader's own (a row opened,
+// the list scrolled) and is taken in without a pause. What changes nothing (FREE) never waits.
+var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
+  FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",press=null;
+function questions(){var a=[];decisionEls.forEach(function(el){a.push(el)});return a}
+function panel(){return [document.getElementById("comments")]}
+var watch=[{of:questions,least:1},{of:panel,least:STILL}];
+watch.forEach(function(g){g.stands=spots(g);g.until=0});
+function spots(g){
   var all=new Map();
-  decisionEls.forEach(function(el){
+  g.of().forEach(function(el){if(!el)return;
     [el].concat(el.querySelectorAll?Array.prototype.slice.call(el.querySelectorAll(PARTS)):[]).forEach(function(n){
       if(typeof n.getBoundingClientRect!=="function")return;
       var r=n.getBoundingClientRect();all.set(n,[r.left,r.top,r.width,r.height])})});
   return all;
 }
-function look(pause){
-  var now=spots(),moved=now.size!==stands.size;
-  now.forEach(function(r,n){var b=stands.get(n);
+function look(pause){watch.forEach(function(g){
+  var now=spots(g),moved=now.size!==g.stands.size;
+  now.forEach(function(r,n){var b=g.stands.get(n);
     if(!b||r.some(function(v,i){return Math.abs(v-b[i])>.5}))moved=true});
   if(!moved)return;
-  stands=now;if(pause)until=Math.max(until,Date.now()+pause);
-}
+  g.stands=now;if(pause>=g.least)wait(g,pause);
+})}
+function wait(g,ms){g.until=Math.max(g.until,Date.now()+ms)}
 function watched(act){look(SCROLLED);try{act()}finally{look(STILL)}}
 ["pointerdown","click","input","change","keydown"].forEach(function(n){
   document.addEventListener(n,function(){look(SCROLLED)},true);
   window.addEventListener(n,function(){look(0)})});
 window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
-// A comment's card that lay over a question went away (/comments.js).
-document.addEventListener("ream-moved",function(){until=Math.max(until,Date.now()+STILL)});
+// Before /comments.js acts on a message, what the reader changed is taken in; after it, the rest
+// is the page's.
+window.addEventListener("message",function(){look(SCROLLED)});
+document.addEventListener("ream-look",function(){look(STILL)});
+// A comment's card that lay over a question went away (/comments.js), or over the panel.
+document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
+  var c=document.querySelector(".hovercard"),p=panel()[0],a,b;if(!c||!p)return;
+  a=c.getBoundingClientRect();b=p.getBoundingClientRect();
+  if(a.left<b.left+b.width&&b.left<a.left+a.width&&a.top<b.top+b.height&&b.top<a.top+a.height)wait(watch[1],STILL)});
 // The button a press is on: a label and its field are one.
 function pressed(t){var l=t&&t.closest?t.closest("label"):null;
   return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
-document.addEventListener("pointerdown",function(e){press={early:Date.now()<until,on:pressed(e.target)}},true);
+document.addEventListener("pointerdown",function(e){var t=Date.now();
+  press={early:watch.map(function(g){return t<g.until}),on:pressed(e.target)}},true);
 // Judged by where it began: a press that began on this button, when it had stood long enough,
 // was meant for it.
 document.addEventListener("click",function(e){
-  var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t);
-  if(!el||!e.detail||t.tagName==="TEXTAREA")return;
-  if(press?!press.early&&(!p||press.on===p):Date.now()>=until){
-    p=el.querySelector(".lostpress");if(p)p.remove();return}
+  var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t),i=el?0:1;
+  if(!e.detail||!t||t.tagName==="TEXTAREA")return;
+  if(!el&&(!p||!p.closest("#comments")||p.closest(FREE)))return;
+  if(press?!press.early[i]&&(!p||press.on===p):Date.now()>=watch[i].until){
+    p=el&&el.querySelector(".lostpress");if(p)p.remove();return}
   e.preventDefault();e.stopImmediatePropagation();
-  again(el,"This question had just moved. Please press again.");
+  if(el)again(el,"This question had just moved. Please press again.");
+  else document.dispatchEvent(new CustomEvent("ream-say",{detail:"This had just moved. Please press again."}));
 },true);
 // The page can send this whenever it likes, so it does one thing, once, and only for a
 // control that is on the screen: the controls go above the page, and the view goes along.
@@ -3482,7 +3503,7 @@ function sendMarks(){if(sent||!marks.length)return;sent=true;
 if(document.addEventListener)document.addEventListener("ream-marks",function(e){
   var m=e&&e.detail;if(!Array.isArray(m))return;
   marks=m.filter(function(x){return x&&typeof x.id==="string"});known=Object.create(null);
-  marks.forEach(function(x){known[x.id]=1});sent=true;list();landed();sortPanel();resync();
+  marks.forEach(function(x){known[x.id]=1});sent=true;list();landed();sortPanel();resync();shifted();
   try{f.contentWindow.postMessage({type:"artifact-marks",marks:marks},o)}catch(x){}});
 function unplacedLine(ids,overflow){var p=document.getElementById("marks-unplaced");if(!p)return;
   var n=0,seen=Object.create(null);
@@ -3504,9 +3525,13 @@ window.addEventListener("message",function(e){try{
   if(!d||typeof d!=="object")return;
   if(d.type==="artifact-state")sendMarks();
   else if(d.type==="artifact-marks-placed"&&Array.isArray(d.unplaced)){
-    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();spots(d.rects);
+    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();shifted();spots(d.rects);
     if(back&&order.indexOf(back)>=0){var bk=back;back=null;go(bk)}}
 }catch(x){}});
+// Something of the page's, or a refresh, may have moved what is pressed here: no pointer's press
+// on it for a moment (/gallery.js measures whether it did).
+function shifted(){try{document.dispatchEvent(new CustomEvent("ream-look"))}catch(x){}}
+document.addEventListener("ream-say",function(e){hint(String(e.detail||""))});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
 // fragment: no navigation, no history entry, nothing laid over the page. The
 // bar's button and the close control are intercepted; Escape closes; the
@@ -4091,7 +4116,7 @@ function place(fm,html){
   // A new thread goes to the end of its list, a known one stays with its page.
   if(!old){file(li);list();return}
   var od=box(old),nd=box(li),g=old.closest?old.closest(".cgroup"):null;
-  old.parentNode.replaceChild(li,old);if(od&&nd)nd.open=od.open;file(li,g);list();sortPanel();
+  old.parentNode.replaceChild(li,old);if(od&&nd)nd.open=od.open;file(li,g);list();sortPanel();shifted();
   // A card open on it is drawn again from the thread as it now is.
   if(hc&&hid===id){var r=hr,st=stay;hide();show(id,r);stay=st;
     var ni=inCard&&hc?hc.querySelector(".creply [name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
@@ -4539,6 +4564,8 @@ window.addEventListener("message",function(e){try{
   else if(d.type==="artifact-comment-press"){if(!mineNow())shutCard();if(d.mark!==true&&!busy())hide()}
   else if(d.type==="artifact-comment-type")typedKey(d);
 }catch(x){}});
+// The last one to hear a message: whatever it did here is done.
+window.addEventListener("message",function(e){if(e.source===f.contentWindow)shifted()});
 })();
 // Full screen: the sheet, not the page, so the bar's own chrome drops away and
 // the framed page has the whole window. Shown only where the API exists.

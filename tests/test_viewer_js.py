@@ -110,8 +110,10 @@ def test_the_comment_on_selection_button_behaves_when_actually_run(tmp_path):
 
     script = tmp_path / "comments.js"
     script.write_text(_COMMENTS_JS)
+    guard = tmp_path / "gallery.js"
+    guard.write_text(_GALLERY_JS)
     result = subprocess.run(  # noqa: S603
-        [shutil.which("node"), str(_COMMENTSJS), str(script)],
+        [shutil.which("node"), str(_COMMENTSJS), str(script), str(guard)],
         capture_output=True,
         text=True,
         timeout=60,
