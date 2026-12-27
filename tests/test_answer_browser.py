@@ -525,9 +525,18 @@ def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
                 polling=10,
             )
             box = option.nth(1).bounding_box()
+            tops = (
+                "f => [...f.querySelectorAll('label.opt,.send')].map(e => e.offsetTop)"
+            )
+            stood = _form(pg, row).evaluate(tops), card.evaluate("e => e.offsetHeight")
             pg.mouse.click(box["x"] + 20, box["y"] + 10)
             assert not option.nth(1).locator("input").is_checked()
             assert "had just moved" in pg.locator(".lostpress").inner_text()
+            # What is said takes no room.
+            assert stood == (
+                _form(pg, row).evaluate(tops),
+                card.evaluate("e => e.offsetHeight"),
+            )
             inside = """e => {const f = document.getElementById("artifact-frame");
               return e.offsetTop >= 0 && e.offsetLeft >= 0
                 && e.offsetTop + e.offsetHeight <= f.clientHeight + 1

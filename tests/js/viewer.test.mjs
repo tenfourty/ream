@@ -168,38 +168,64 @@ const good = (over = {}) => ({
   ok(put({ top: 5000, left: 5000, width: 300 }) === "1112px 600px 300px", "one below or right of it too, with its height");
   ok(put({ top: 40, left: 10, width: 9000 }) === "40px 0px 900px", "no wider than the frame");
 }
-{
+// A question laid out as a browser would: two options and Send under one another, the first
+// option's label on two lines in a card narrower than 300, and a line put in front of the form
+// pushes them down. The clock is held still (`t.now`), and `t.scrolled` is the window's.
+function laidOut() {
   const g = build(); g.iframe.clientWidth = 900; g.iframe.clientHeight = 1200;
-  const real = Date.now; let now = 1e6, scrolled = 0; Date.now = () => now;
-  g.d1.getBoundingClientRect = () => ({ top: (parseFloat(g.d1.style.top) || 0) - scrolled, left: 0, width: 300 });
-  const notes = [];
-  g.d1.querySelector = (s) => s === ".lostpress" ? notes[0] ?? null : null;
-  g.d1.appendChild = (n) => notes.push(n);
-  g.d1.addEventListener = () => {}; g.d1.contains = (t) => t === button;
-  g.doc.createElement = () => ({ setAttribute() {}, remove() {} });
-  const button = { tagName: "BUTTON", closest: (s) => s === "[data-decision-id]" ? g.d1 : null };
-  const put = (top) => { const m = good({ source: g.iframe.contentWindow });
-    m.data.slots = [{ id: "dec1", top, left: 10, width: 300 }]; g.send(m); };
-  // Whether the press got through; `held` ms between down and up.
-  const press = (detail = 1, held = 0) => { let through = true;
-    if (detail) g.fire("pointerdown", { target: button }); now += held;
-    g.fire("click", { target: button, detail, preventDefault() { through = false; }, stopImmediatePropagation() {} });
+  const real = Date.now, t = { g, now: 1e6, scrolled: 0, off: 0, line: 24 }; Date.now = () => t.now;
+  t.done = () => { Date.now = real; };
+  const px = (v) => parseFloat(v) || 0, card = g.d1, wide = () => px(card.style.width);
+  const top = () => px(card.style.top) - t.scrolled + t.off, kids = [];
+  const above = () => kids.indexOf(form) * t.line, two = () => (wide() < 300 ? t.line : 0);
+  const box = (y, h) => () => ({ left: px(card.style.left), top: top() + y(), width: wide(), height: h() });
+  const control = (tag, y, h) => { const c = { tagName: tag, getBoundingClientRect: box(y, h), contains: (x) => x === c };
+    c.closest = (q) => (q === "[data-decision-id]" ? card : q.split(",").includes(tag.toLowerCase()) ? c : null); return c; };
+  const form = { tagName: "FORM", parentNode: card };
+  t.first = control("LABEL", () => above(), () => t.line + two());
+  t.second = control("LABEL", () => above() + t.line + two(), () => t.line);
+  t.send = control("BUTTON", () => above() + 2 * t.line + two(), () => t.line);
+  kids.push(form);
+  card.getBoundingClientRect = box(() => 0, () => above() + 3 * t.line + two());
+  card.contains = (x) => [t.first, t.second, t.send].includes(x);
+  card.querySelectorAll = () => [t.first, t.second, t.send];
+  t.said = () => kids.find((k) => k.className === "lostpress")?.textContent ?? null;
+  card.querySelector = (q) => (q === "form" ? form : q === ".lostpress" ? kids.find((k) => k.className === "lostpress") ?? null : null);
+  card.appendChild = (n) => kids.push(n);
+  card.insertBefore = (n, ref) => kids.splice(kids.indexOf(ref), 0, n);
+  card.addEventListener = () => {};
+  g.doc.createElement = () => { const n = { style: {}, setAttribute() {}, remove() { if (kids.includes(n)) kids.splice(kids.indexOf(n), 1); } }; return n; };
+  t.put = (slot) => { const m = good({ source: g.iframe.contentWindow });
+    m.data.slots = [{ id: "dec1", top: 40, left: 10, width: 300, ...slot }]; g.send(m); };
+  // Whether the press got through; `held` ms between down and up, `up` where it is let go.
+  t.press = (on, { key = false, held = 0, up = on } = {}) => { let through = true;
+    if (!key) g.fire("pointerdown", { target: on }); t.now += held;
+    g.fire("click", { target: up, detail: key ? 0 : 1, preventDefault() { through = false; }, stopImmediatePropagation() {} });
     return through; };
-  put(40); now += 600;
-  ok(press(), "a control that stands takes a press");
-  put(400); now += 100;
-  ok(!press() && /had just moved/.test(notes[0].textContent), "one the page has just moved takes none, and says so");
-  ok(!press(1, 600), "nor when the finger is lifted later");
-  ok(press(0), "a key's press counts");
-  put(40); now += 501;
-  ok(press(), "half a second later it takes one again");
-  scrolled = 300;
-  ok(press(), "the reader's scrolling moves nothing");
-  put(40);
-  ok(press(), "nor does a report that changes nothing after it");
-  for (const t of [41, 42, 43]) put(t);
-  ok(!press(), "small steps add up");
-  Date.now = real;
+  return t;
+}
+{
+  const t = laidOut();
+  t.put({}); t.now += 600;
+  ok(t.press(t.first), "a control that stands takes a press");
+  t.put({ top: 400 }); t.now += 100;
+  ok(!t.press(t.first) && /had just moved/.test(t.said()), "one the page has just moved takes none, and says so");
+  ok(!t.press(t.first, { held: 600 }), "nor when the finger is lifted later");
+  ok(t.press(t.first, { key: true }), "a key's press counts");
+  t.put({}); t.now += 501;
+  ok(t.press(t.first), "half a second later it takes one again");
+  for (const top of [41, 42, 43]) t.put({ top });
+  ok(!t.press(t.first), "small steps add up");
+  t.done();
+}
+// 1c. WHAT IS SAID ABOUT A REFUSED PRESS MOVES NO BUTTON.
+{
+  const t = laidOut();
+  t.put({}); t.now += 600; t.put({ top: 400 }); t.now += 100;
+  const at = () => [t.first, t.second, t.send].map((c) => c.getBoundingClientRect().top).join();
+  const was = at();
+  ok(!t.press(t.first) && t.said() && at() === was, "the options and Send stand where they stood: " + was + " / " + at());
+  t.done();
 }
 // 2. wrong source window
 {

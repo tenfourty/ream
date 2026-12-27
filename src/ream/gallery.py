@@ -758,7 +758,12 @@ details[open] > summary.cgh::after{content:"hide"}
 .ask.off{border-left-color:var(--line);box-shadow:none}
 .ask.off .q{font-weight:500;color:var(--muted)}
 .ask.off .qsent{margin:0}
-.lostpress{margin:0 0 var(--space-5);color:var(--now);font-weight:600}
+/* Laid over the card's upper edge and out of the flow: a line that took room would move the
+   options and Send. */
+.ask:has(> .lostpress){position:relative}
+.lostpress{position:absolute;top:0;left:0;right:0;z-index:2;margin:0;padding:0 1.1rem;
+  border-radius:.7rem;background:var(--card);color:var(--now);font-size:.78rem;line-height:.95rem;
+  font-weight:600;pointer-events:none}
 .sheet .ask{position:absolute;margin:0;z-index:1;
   transform:translateZ(0);isolation:isolate}
 
@@ -1646,12 +1651,14 @@ try{lost=Date.now()-(+localStorage.getItem(LOST)||0)<2592e6}catch(e){}
 function down(el){var h=homes.get(el);
   if(h&&h!==sheet&&el.parentNode===sheet)h.appendChild(el);
   el.style.top=el.style.left=el.style.width=""}
+// The line takes no room (`.lostpress`), so it moves nothing. In a card whose upper edge is
+// out of sight it stands where the card comes into sight, under the gallery's bar.
 function again(el,words){
-  if(el.querySelector(".lostpress"))return;
-  var p=document.createElement("p"),f=el.querySelector("form");
-  p.className="lostpress";p.setAttribute("role","status");p.textContent=words;
-  if(f)f.parentNode.insertBefore(p,f);else el.appendChild(p);
-  el.addEventListener("input",function(){p.remove()});
+  var p=el.querySelector(".lostpress"),r=el.getBoundingClientRect();
+  if(!p){p=document.createElement("p");p.className="lostpress";p.setAttribute("role","status");
+    el.appendChild(p);el.addEventListener("input",function(){p.remove()},{once:true})}
+  p.textContent=words;
+  p.style.top=Math.max(0,Math.min(56-r.top,r.height-24))+"px";
 }
 // NO PRESS ON A CONTROL THAT HAS JUST MOVED. The page says where the controls stand, so it
 // could put one under the pointer as the reader presses. Where each stands on the screen is

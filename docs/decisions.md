@@ -2807,8 +2807,9 @@ first too. A question by a signed-in app keeps its lines as they were written.
 
 **Its place is kept inside the frame,** its height included, so it never covers the gallery's own controls.
 
-**For half a second after it moved, a pointer's press on it does nothing,** and the card says to press again. A key's press counts:
-it goes where the focus is, wherever that stands.
+**For half a second after it moved, a pointer's press on it does nothing,** and the card says to press again. That line lies over the
+card's upper edge and takes no room, so it moves no option and no Send. A key's press counts: it goes where the focus is,
+wherever that stands.
 
 **Scrolling is told apart by when it is measured.** Where each question stands on the screen is read before and after a report
 of the page is applied, in one turn of the script, and the reader's own scrolling never falls inside one. Small steps are
