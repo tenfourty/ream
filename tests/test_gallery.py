@@ -684,7 +684,11 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     # 14336 on 25 Dec 2026 (12288): the chat hub's questions stand on the page. About 1900 bytes
     # put in, change and take out their cards while the page is open, and tell the page which
     # places to make room at.
-    assert len(text.encode()) < 14336
+    #
+    # 18432 on 27 Dec 2026 (14336): no pointer's press counts on what has just moved. About 3700
+    # bytes measure the questions, wait half a second after a move and 350 ms after a scroll,
+    # hold a press to the button it began on, and say so. The argument lives above `_GALLERY_JS`.
+    assert len(text.encode()) < 18432
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text
