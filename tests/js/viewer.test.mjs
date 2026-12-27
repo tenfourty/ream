@@ -222,6 +222,17 @@ function laidOut() {
   ok(!t.press(t.first), "small steps add up");
   t.done();
 }
+// 1b2. THE THIRD REFUSAL IN A ROW SAYS WHAT HELPS: the Inbox only for a question that stands there.
+for (const [name, id, done, inbox] of [["an open question", "q-dec1", false, true], ["a review", "", false, false], ["a settled one", "q-dec1", true, false]]) {
+  const t = laidOut(), card = t.g.d1, has = card.hasAttribute; card.id = id;
+  card.hasAttribute = (k) => (k === "data-done" ? done : has ? has.call(card, k) : false);
+  let top = 40; const no = () => { t.put({ top: (top += 50) }); return t.press(t.first) ? "counted" : t.said(); };
+  t.put({}); t.now += 600;
+  ok([no(), no()].every((s) => s === "This question had just moved. Please press again."), name + ": two refusals say to press again");
+  ok(no() === "This page keeps moving. " + (inbox ? "You can answer in your Inbox, on the start page, or with" : "It works with") + " a keyboard: Tab to the button, then Enter.", name + ": the third says what helps: " + t.said());
+  t.now += 600; ok(t.press(t.first) && t.said() === null && no() === "This question had just moved. Please press again.", name + ": a press that counts starts the count again");
+  t.done();
+}
 // 1c. WHAT IS SAID ABOUT A REFUSED PRESS MOVES NO BUTTON.
 {
   const t = laidOut();

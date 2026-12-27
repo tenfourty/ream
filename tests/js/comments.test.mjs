@@ -1420,6 +1420,21 @@ function others(fetchImpl = null) {
   t.use = (b) => { const r = t.press(b); if (r) { b.on.click({ target: b }); (g.winOn.click || []).forEach((fn) => fn({ target: b })); } return r; };
   return t;
 }
+// Refused three times in a row, with no press that counted in between: say what helps.
+{ const t = guarded(), [a, b] = t.rows; let turn = 0;
+  const moved = () => (++turn % 2 ? t.order("m2", "m1") : t.order("m1", "m2"));
+  // The newest line: this document gives none back, so each is a new one.
+  const said = () => t.g.docBody.children.filter((c) => c.className === "cchordhint").pop().textContent;
+  const no = () => { moved(); const r = t.press(b.resolve); return r ? "counted" : said(); };
+  const yes = (o) => { t.now += 600; return t.press(b.resolve, o); };
+  const plain = "This had just moved. Please press again.", help = "This page keeps moving. It works with a keyboard: Tab to the button, then Enter.";
+  t.order("m1", "m2"); t.now += 600;
+  ok(no() === plain && no() === plain, "two refusals say to press again");
+  ok(no() === help, "the third says what helps, and promises nothing else: " + said());
+  ok(no() === help, "and so does the next");
+  ok(yes() && no() === plain && no() === plain, "after a press that counted it starts again");
+  ok(yes({ key: true }) && no() === plain && no() === plain && no() === help, "after a key's press too");
+  t.done(); }
 // 1 and 3: in the page's flow, so a scroll of the window moves them as well as a move does.
 for (const [name, sel] of [["Remove on words not sent", ".ask.off>button"], ["Hide here", ".chgstrip button"]]) {
   const t = others(); t.g.iframe.style = {};

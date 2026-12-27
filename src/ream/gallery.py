@@ -1652,6 +1652,11 @@ function early(g,e){var t=now(),at=e.timeStamp;
 # what keeps this from oscillating with the watcher on the page's side:
 # the page reserves room, its height changes, it reports again, the
 # controls measure the same, the set is identical, nothing is sent.
+# What the third refused press in a row says (`say`): a key's press always counts, and a question
+# the reader has to answer (it has an id and a form, and is not done) stands in the Inbox too,
+# where no page can move it; that is what helps with only a phone. A review, a settled question
+# and the gallery's other buttons have no second place, so nothing is promised for them. A
+# reload brings the same page back, so nobody is told to try one.
 _GALLERY_JS = """(function(){
 "use strict";
 /*WAIT*/
@@ -1716,7 +1721,7 @@ function again(el,words){
 var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
   FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",
   REST=".ask.off>button,.chgstrip button,#artifact-forms-bar button,.fscrim button,.newer:not(.senttoast) button",
-  press=null,row=null;
+  press=null,row=null,refused=0;
 // The card a comment is written in counts with the questions, since it stands over the page like
 // them, and with the panel where it is a sheet over that.
 function questions(){var a=[document.querySelector(".wcard")];decisionEls.forEach(function(el){a.push(el)});return a}
@@ -1771,13 +1776,17 @@ document.addEventListener("pointerdown",function(e){
 document.addEventListener("click",function(e){
   var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t),
     i=el||p&&p.closest(".wcard")?0:p&&p.closest(REST)?2:1;
-  if(!e.detail||!t||t.tagName==="TEXTAREA")return;
+  if(!t||t.tagName==="TEXTAREA")return;
   if(!el&&(!p||i===1&&!p.closest("#comments")||p.closest(FREE)))return;
-  if(press?!press.early[i]&&(!p||press.on===p):!early(watch[i],e)){
-    p=el&&el.querySelector(".lostpress");if(p)p.remove();return}
+  if(!e.detail||(press?!press.early[i]&&(!p||press.on===p):!early(watch[i],e))){
+    refused=0;p=e.detail&&el&&el.querySelector(".lostpress");if(p)p.remove();return}
   e.preventDefault();e.stopImmediatePropagation();
-  if(el)again(el,"This question had just moved. Please press again.");
-  else document.dispatchEvent(new CustomEvent("ream-say",{detail:"This had just moved. Please press again."}));
+  var say=++refused>2?"This page keeps moving. "+
+    (el&&el.id&&!el.hasAttribute("data-done")&&el.querySelector("form")?
+      "You can answer in your Inbox, on the start page, or with":"It works with")+
+    " a keyboard: Tab to the button, then Enter.":
+    (el?"This question":"This")+" had just moved. Please press again.";
+  if(el)again(el,say);else document.dispatchEvent(new CustomEvent("ream-say",{detail:say}));
 },true);
 // The page can send this whenever it likes, so it does one thing, once, and only for a
 // control that is on the screen: the controls go above the page, and the view goes along.
@@ -3581,7 +3590,7 @@ function shifted(ms){try{document.dispatchEvent(new CustomEvent("ream-look",{det
 function later(){setTimeout(function(){shifted(350)},0)}
 // What the reader's own press brought up, once its answer came: taken in, and nothing waits for it.
 function ownAct(act){shifted(350);try{act()}finally{shifted(0)}}
-document.addEventListener("ream-say",function(e){hint(String(e.detail||""))});
+document.addEventListener("ream-say",function(e){var t=String(e.detail||"");hint(t,t.length>60?7000:0)});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
 // fragment: no navigation, no history entry, nothing laid over the page. The
 // bar's button and the close control are intercepted; Escape closes; the
