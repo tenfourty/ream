@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-27a",
+        "`ream comments`, `ream wait` and `ream answers` now mark every line after the first of a text another agent wrote with `|` in front, so a line without the mark is the tool's own, or {{owner_name}}'s. A line break inside a quote, a title or an option is printed as `\\n`. This needs the new tools, which install themselves; a script that reads these lines should skip the ones that start with `|`.",
+    ),
+    (
         "2026-12-26a",
         '{{owner_name}} can change the words of a comment you were already given. You then get a `comment_edited` event (ref_id the comment, note its new words), and `ream wait` prints the thread under an EDITED line, with the words before the edit, also when you had already replied: look whether your reply still holds. You can change your own the same way: `ream edit-comment COMMENT-ID "new words"`, `PATCH /api/v1/comments/ID` with `body`, or action `edit` of the MCP `comment` tool. The earlier words are kept (`edits` on a comment). An answer is never edited, nor a question with options: delete that and ask again. `ream comments` without a page now says when older threads are missing and how to list them. This needs the new tools, which install themselves.',
     ),
