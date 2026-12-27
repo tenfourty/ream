@@ -2839,5 +2839,11 @@ changes something wait; opening a row, a link, the search and closing the panel 
 at once; it can also put the first letter in, which turns Send on. Both count as a move. On a narrow window the card lies
 over the panel, which waits after the page put it away.
 
+**So do the gallery's other buttons on and over the page:** Remove on words that were not sent, Hide here on the strip of
+changes, a form's Submit and the sheet it opens, Undo on a toast, Show it. They stand in the page's flow or at the window's
+edge, so scrolling counts for them as it does for the questions, and so does a card or a sheet that lay over one and that the
+page put away. What the reader's own act brought up, moved or closed makes nothing wait: a toast, a row they opened, the
+answer in a form's sheet, a card they closed. Restore stands on the History page, where no page is embedded.
+
 **A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
 long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.

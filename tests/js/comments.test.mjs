@@ -8,6 +8,8 @@ import fs from "node:fs";
 const src = fs.readFileSync(process.argv[2], "utf8");
 // /gallery.js, which runs before it on a page: its guard watches the panel and the writing card.
 const gallerySrc = process.argv[3] ? fs.readFileSync(process.argv[3], "utf8") : "";
+// /forms.js, whose bar and sheet the same guard watches.
+const formsSrc = process.argv[4] ? fs.readFileSync(process.argv[4], "utf8") : "";
 let fails = 0, passes = 0;
 const ok = (c, m) => { c ? passes++ : (fails++, console.log("FAIL: " + m)); if (c) console.log("ok   " + m); };
 
@@ -931,7 +933,7 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
 
 // THE PANEL AND WHAT THE PAGE MOVES IN IT, with /gallery.js running as well. Rows of 40 under one
 // another, 60 more for one that is open, with a summary and a Resolve each; the clock is held still.
-function guarded(ids = ["m1", "m2"]) {
+function guarded(ids = ["m1", "m2"], more = {}) {
   const real = Date.now, t = { now: 1e6, scrolled: 0, open: new Set() }; Date.now = () => t.now;
   t.done = () => { Date.now = real; };
   const rows = ids.map((id) => threadLi(id, { settle: true })), ctl = (li, tag, cls, dy) => { const n = el(tag); n.tagName = tag.toUpperCase(); n.className = cls;
@@ -942,7 +944,7 @@ function guarded(ids = ["m1", "m2"]) {
       return { left: 0, top: y + dy() - t.scrolled, width: 100, height: 30 }; };
     return n; };
   rows.forEach((li) => { li.crow = ctl(li, "summary", "crow", () => 0); li.resolve = ctl(li, "button", "", () => (t.open.has(li) ? 60 : 0)); });
-  t.g = build({ marks: HMARKS, threads: rows, guard: ({ panel, tlist, unplacedEl }) => {
+  t.g = build({ ...more, marks: HMARKS, threads: rows, guard: ({ panel, tlist, unplacedEl }) => {
     t.list = tlist; t.g_unplaced = unplacedEl; panel.getBoundingClientRect = () => ({ left: 600, top: 48, width: 384, height: 600 });
     const was = panel.querySelectorAll; panel.querySelectorAll = (q) => (q.startsWith("label,button") ? tlist.children.flatMap((li) => [li.crow, li.resolve]) : was(q)); } });
   const fire = (type, ev) => { for (const fn of t.g.docOn[type] || []) { fn(ev); if (ev.stopped) return; } (t.g.winOn[type] || []).forEach((fn) => fn(ev)); };
@@ -1364,5 +1366,130 @@ const withDelete = (li, cid) => { const f = el("form"); f.className = "cdel"; f.
   ok(reloaded === 1 && !toastOf(g), "a failed delete reloads the page and shows no toast");
   const other = el("form"); other.className = "cresolve";
   ok(!g.submit(other).prevented, "a form that is not a Delete is left alone"); }
+// THE GALLERY'S OTHER BUTTONS on and over the page, its third group. `add` puts a button in the
+// document under the selector it answers to; what the scripts make themselves is laid out too:
+// a toast at the window's foot, a form's rows above one another there, its sheet, a card's.
+function others(fetchImpl = null) {
+  const t = guarded(undefined, { fetchImpl }), g = t.g, mk = g.doc.createElement, put = []; t.now += 600;
+  const isBtn = (sel) => (q) => (q === "label" || q === "[data-decision-id]" ? null : q.split(",").some((x) => x === sel || x === "button"));
+  const none = { left: 0, top: 0, width: 0, height: 0 }, box = (left, top, width, height) => ({ left, top, width, height });
+  const find = (cls) => g.docBody.children.find((c) => String(c.className).split(" ").includes(cls)) || null;
+  const inside = (n) => n.children.flatMap((c) => [c, ...inside(c)]);
+  t.bar = el("div"); t.over = box(0, 300, 400, 400);
+  const place = (n) => { const toast = find("ctoast"), sheet = find("fscrim");
+    if (n.hidden) return none;
+    if (toast && toast.contains(n)) return box(100, 660 - (parseFloat(toast.style.bottom) || 0), 60, 30);
+    if (sheet && n === sheet) return box(0, 0, 1000, 700);
+    if (sheet && sheet.contains(n)) return box(20 + 100 * n.parentNode.children.indexOf(n), 350 + 20 * inside(sheet).filter((c) => c.className === "ferr" && !c.hidden).length, 80, 30);
+    if (t.bar.contains(n)) return box(20, 700 - 40 * (t.bar.children.length - t.bar.children.indexOf(n.parentNode)), 80, 30);
+    return n.className === "hovercard" || n.className === "hovercard hsheet" ? t.over : none; };
+  g.doc.createElement = (tag) => { const n = mk(tag); n.offsetHeight = 200; n.getBoundingClientRect = () => place(n);
+    n.remove = () => n.parentNode && n.parentNode.removeChild(n);
+    if (tag === "button") { n.tagName = "BUTTON"; const was = n.closest;
+      n.closest = (q) => { const s = ownSel(n); return s ? (isBtn(s)(q) ? n : null) : was.call(n, q); }; }
+    return n; };
+  const ownSel = (n) => (find("ctoast")?.contains(n) ? ".newer:not(.senttoast) button" : find("fscrim")?.contains(n) ? ".fscrim button" : t.bar.contains(n) ? "#artifact-forms-bar button" : null);
+  t.add = (sel, rect) => { const b = el("button"); b.tagName = "BUTTON"; b.closest = (q) => (isBtn(sel)(q) ? b : null);
+    b.getBoundingClientRect = rect; put.push([sel, b]); return b; };
+  g.doc.querySelectorAll = (q) => q.split(",").flatMap((sel) => put.filter(([s]) => s === sel).map(([, b]) => b).concat(
+    [find("ctoast"), find("fscrim"), t.bar].flatMap((r) => (r ? inside(r) : [])).filter((n) => n.tag === "button" && ownSel(n) === sel)));
+  g.doc.querySelector = ((was) => (q) => ([".hovercard", ".fscrim", ".ctoast"].includes(q) ? find(q.slice(1)) : was(q)))(g.doc.querySelector);
+  t.scrolls = () => (g.winOn.scroll || []).concat(g.winCapture.scroll || []).forEach((fn) => fn({}));
+  // What is there from the start is taken in when the document is ready.
+  t.ready = () => { (g.docOn.DOMContentLoaded || []).forEach((fn) => fn({})); t.now += 600; g.clk.advance(0); };
+  t.rest = () => { g.clk.advance(0); t.now += 600; };
+  // The real /forms.js, which listens before /gallery.js does, as on a page.
+  t.forms = (list, answer) => { const byId = g.doc.getElementById, on = g.winOn.message;
+    const data = { textContent: JSON.stringify({ artifact_id: "abc", forms: list }) };
+    g.doc.getElementById = (id) => (id === "artifact-forms-bar" ? t.bar : id === "artifact-forms" ? data : byId(id));
+    g.iframe.getAttribute = (k) => (k === "src" ? g.iframe.src : null); g.doc.removeEventListener = () => {};
+    new Function("document", "location", "URL", "fetch", "sessionStorage", "addEventListener", formsSrc)(
+      g.doc, { href: "https://artifacts.example/a/abc" }, URL, answer, { getItem: () => null, setItem() {} }, (n, fn) => on.unshift(fn));
+    t.ready(); };
+  t.go = (i = 0) => t.bar.children[i].children[2];
+  t.sheet = (i) => find("fscrim") && inside(find("fscrim")).filter((n) => n.tag === "button")[i];
+  // The reader's press, and what it does once it got through.
+  t.use = (b) => { const r = t.press(b); if (r) { b.on.click({ target: b }); (g.winOn.click || []).forEach((fn) => fn({ target: b })); } return r; };
+  return t;
+}
+// 1 and 3: in the page's flow, so a scroll of the window moves them as well as a move does.
+for (const [name, sel] of [["Remove on words not sent", ".ask.off>button"], ["Hide here", ".chgstrip button"]]) {
+  const t = others(); t.g.iframe.style = {};
+  const b = t.add(sel, () => ({ left: 10, top: (t.g.iframe.style.height ? 240 : 200) - t.scrolled, width: 80, height: 30 })); t.ready();
+  ok(t.press(b), name + ": one that stands takes a press");
+  t.scrolled = 60; t.scrolls(); t.now += 300;
+  ok(!t.press(b) && /just moved/.test(t.said()), name + " takes none just after the window scrolled, and the gallery says so");
+  ok(t.press(b, { key: true }), name + ": a key's press counts");
+  t.now += 51; ok(t.press(b), name + ": 350 ms after the last movement it takes one");
+  t.scrolled = 120; ok(!t.press(b), name + ": a scroll not announced yet is found at the press");
+  t.now += 600; t.g.send({ type: "artifact-state", height: 900, slots: [] });
+  t.now += 499; ok(!t.press(b), name + " waits half a second after the page moved it");
+  t.now += 1; ok(t.press(b), name + ": and no longer");
+  t.now += 600; const other = t.add(sel, () => ({ left: 10, top: 500, width: 80, height: 30 })); t.ready();
+  ok(!t.press(b, { up: other, held: 100 }), name + ": a press ends on the button it began on");
+  t.done(); }
+{ const t = others(), b = t.add(".ask.off>button", () => ({ left: 10, top: 200 + (t.opened ? 80 : 0), width: 80, height: 30 })); t.ready();
+  const row = { tagName: "DETAILS" }, sum = { closest: (q) => (q === "summary" ? sum : null), parentNode: row };
+  const toggle = () => (t.g.docOn.toggle || []).forEach((fn) => fn({ target: row }));
+  t.g.winOn.click.forEach((fn) => fn({ target: sum })); t.opened = true; toggle();
+  ok(t.press(b), "a row the reader opened above Remove: the next press is not refused");
+  t.opened = false; toggle();
+  ok(!t.press(b), "one that closed without the reader is a move");
+  t.done(); }
+// 4 and 5: a form's bar and its sheet.
+const FORM = (form, over = {}) => ({ form, title: form, version: 1, complete: null, answered: null, fields: [{ name: "why", type: "text", label: "Why", options: [] }], ...over });
+const values = (form, why) => ({ type: "artifact-form", form, values: { why } });
+{ const t = others(); t.forms([FORM("a")], () => Promise.resolve({ ok: true, json: () => ({ forms: [FORM("b")] }) }));
+  t.g.send(values("a", "x")); ok(t.press(t.go()), "typing in the form moves nothing: Submit at once is not refused");
+  t.g.send(values("b", "x")); await tick(); await tick(); t.now += 499;
+  ok(t.bar.children.length === 2 && !t.press(t.go(1)) && !t.press(t.go(0)), "a form the page named late moves the rows, and Submit takes no press");
+  t.now += 1; ok(t.press(t.go(0)), "half a second after it came it does");
+  t.done(); }
+{ const t = others(); t.forms([FORM("a", { answered: { answered_at: "2026-12-01T00:00:00Z" } })]);
+  t.g.send(values("a", "x")); t.now += 600; ok(t.go().hidden, "sent: no button");
+  t.g.send({ type: "artifact-form-edit", form: "a" }); t.now += 499;
+  ok(!t.go().hidden && !t.press(t.go()), "one the page brings up takes no press just then"); t.done(); }
+{ let fail = true; const t = others(); t.forms([FORM("a")], () => (fail ? Promise.reject(new Error("x")) : Promise.resolve({ ok: true, json: () => ({}) })));
+  t.g.send(values("a", "x")); t.now += 600;
+  ok(t.use(t.go()) && t.sheet(1) && t.use(t.sheet(1)), "the sheet the reader opened: Confirm at once is not refused");
+  await tick(); await tick(); await tick();
+  ok(t.press(t.sheet(1)), "nor when the answer put a line above it");
+  t.g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.now += 600;
+  ok(t.g.card().length === 1, "a card of the page's stands over it");
+  t.g.send({ type: "artifact-comment-press" });
+  ok(!t.g.card().length && !t.press(t.sheet(1)), "put away by the page, Confirm under it takes no press");
+  t.now += 600; t.g.send(values("a", "y"));
+  ok(!t.sheet(1) && !t.press(t.go()), "changed values close the sheet: the bar under it takes no press");
+  ok(!t.press(t.rows[0].resolve), "nor does the panel");
+  t.now += 500; ok(t.press(t.go()) && t.press(t.rows[0].resolve), "half a second later both do"); t.done(); }
+// 6: Undo on a toast.
+{ const t = others(() => Promise.resolve({ ok: true, status: 200 })), g = t.g;
+  g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }]; t.ready();
+  const undo = () => toastOf(g).children[1], del = withDelete(t.rows[0], "c9");
+  const remove = t.add(".ask.off>button", () => ({ left: 10, top: 200, width: 80, height: 30 })); t.ready();
+  g.submit(del); await tick(); await tick();
+  ok(toastOf(g) && t.press(undo()) && t.press(remove), "a toast the reader's own act brought up refuses no press, on it or elsewhere");
+  g.clk.advance(15000); ok(!toastOf(g) && t.press(remove), "nor when it has gone");
+  g.submit(del); await tick(); await tick(); t.rest();
+  g.win.innerWidth = 390; g.send({ ...HOV("m1"), type: "artifact-mark-open" });
+  ok(toastOf(g).style.bottom === "210px" && !t.press(undo()), "lifted by a card the page opened, Undo takes no press");
+  t.rest(); ok(t.press(undo()), "until it has stood");
+  t.done(); }
+// 7: "Show it", and what stood over it.
+{ const t = others(), g = t.g, show = t.add(".newer:not(.senttoast) button", () => ({ left: 10, top: 640, width: 80, height: 30 })); t.ready();
+  const card = () => { g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.rest(); };
+  ok(t.press(show), "Show it takes a press"); card();
+  g.send({ type: "artifact-comment-press" });
+  ok(!t.press(show), "a card over it that the page put away: no press");
+  t.rest(); card(); g.key("Escape");
+  ok(!g.card().length && t.press(show), "one the reader closed refuses none");
+  t.over = { left: 500, top: 0, width: 100, height: 100 }; card(); g.send({ type: "artifact-comment-press" });
+  ok(t.press(show), "nor does a card that lay beside it");
+  g.bar.getBoundingClientRect = () => (g.bar.hidden ? { left: 0, top: 0, width: 0, height: 0 } : { left: 0, top: 500, width: 400, height: 200 });
+  g.doc.querySelector = ((was) => (q) => (q === ".wcard" ? g.bar : was(q)))(g.doc.querySelector);
+  g.send(SEL); t.rest(); ok(t.press(show), "with the writing card over it");
+  g.send({ type: "artifact-comment-press" });
+  ok(g.bar.hidden && !t.press(show), "put away by the page: no press either"); t.done(); }
+
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

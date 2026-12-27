@@ -308,6 +308,9 @@ function counts(f){var done=0,missing=false;
   return{done:done,total:f.fields.length,missing:missing}}
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;
   if(text!==undefined)e.textContent=text;return e}
+// Buttons here may have moved: /gallery.js measures, and holds a pointer's press back for `ms`
+// (0: the reader's own act; nothing said: the page's, half a second).
+function moved(ms){try{document.dispatchEvent(new CustomEvent("ream-look",{detail:ms}))}catch(x){}}
 function refresh(f){var c=counts(f);
   // Once sent, the bar says so plainly and Submit becomes "Send again": a quiet
   // "last sent" suffix read as nothing having happened (Jeremy, 2 Nov 2026).
@@ -385,7 +388,7 @@ function sheet(f){
       method:"POST",credentials:"same-origin",headers:asViewer({"Content-Type":"application/json","Accept":"application/json"}),
       body:JSON.stringify({version:f.version,values:sent})})
     .then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{r:r,j:j}})})
-    .then(function(x){
+    .then(function(x){moved(350);
       if(x.r.ok){f.answered={answered_at:x.j.answered_at};f.carried=sent;f.editing=false;refresh(f);sync(f,false);
         // Say it was sent, in the sheet he is looking at, and leave it open until he closes it.
         h.textContent="\u2713 Sent \u2014 "+f.title;
@@ -396,8 +399,9 @@ function sheet(f){
       var lab="";f.fields.forEach(function(s){if(s.name===x.j.field)lab=s.label||s.name});
       err.textContent=(lab?lab+": ":"")+(x.j.detail||("It was not sent ("+x.r.status+")"));
       err.hidden=false;go.disabled=false})
-    .catch(function(){err.textContent="It was not sent: the gallery could not be reached.";
-      err.hidden=false;go.disabled=false})});
+    .catch(function(){moved(350);err.textContent="It was not sent: the gallery could not be reached.";
+      err.hidden=false;go.disabled=false})
+    .then(function(){moved(0)})});
   document.body.appendChild(scrim);go.focus()}
 // A form that turned up after the page loaded: the page's snapshot names a form this bar has
 // no data for, so ask the gallery for the page's current open forms (stored fields, never the
@@ -424,11 +428,11 @@ function fetchForms(then){
   .then(function(r){return r.ok?r.json():null})
   .then(function(j){asking=false;var added=false;
     if(j&&Array.isArray(j.forms))j.forms.forEach(function(f){if(addForm(f))added=true});
-    if(added)then()})
+    if(added){then();moved()}})
   .catch(function(){asking=false})}
 addEventListener("message",function(e){
   if(e.source!==frame.contentWindow||e.origin!==origin)return;
-  handle(e.data,true)});
+  moved(350);handle(e.data,true);moved()});
 function handle(d,again){
   if(!d||typeof d!=="object"||typeof d.form!=="string")return;
   if(d.type==="artifact-form-edit"){var g=by[d.form];
@@ -445,7 +449,10 @@ function handle(d,again){
   f.values=clean(f,d.values);save(f);
   // The sheet is open on an earlier set of values: close it rather than let it say one
   // thing and send another; he reopens it to review the new ones.
-  if(f.closeSheet&&JSON.stringify(body(f))!==before)f.closeSheet();
+  // It uncovers what lay under it, at a moment the page chose.
+  if(f.closeSheet&&JSON.stringify(body(f))!==before){
+    try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}
+    f.closeSheet()}
   refresh(f);sync(f,false)}
 })();
 """

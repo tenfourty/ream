@@ -228,7 +228,8 @@ function build({ hidden = false, search = "", version = "3", comments = true } =
   ok(g.calls.length === 1 && g.calls[0] === "/a/abc/live?since=3&wait=25", "no comments panel: one held read, version only, no csig: " + g.calls[0]);
   await g.answer({ n: 4 });
   ok(!!g.vshow(), "and it still offers a newer version");
-  ok(g.events.length === 0 && g.timers.length === 1, "no panel is touched, and the loop renews");
+  ok(g.events.map((e) => e.type + e.detail).join() === "ream-look350", "its place is taken in as it comes, so no later press finds it as news");
+  ok(g.timers.length === 1, "no panel is touched, and the loop renews");
   g.timers[0].fn();
   ok(g.calls.length === 2 && g.calls[1] === "/a/abc/live?since=4&wait=25", "the renewal carries no csig either: " + g.calls[1]);
 }

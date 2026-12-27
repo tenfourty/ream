@@ -1682,13 +1682,25 @@ function again(el,words){
 // not move it, so it waits only for what the page or a refresh did (`least`): /comments.js says
 // so in the same turn (`ream-look`). Any other change in it is the reader's own (a row opened,
 // the list scrolled) and is taken in without a pause. What changes nothing (FREE) never waits.
+//
+// THE GALLERY'S OTHER BUTTONS ON AND OVER THE PAGE (`REST`) ARE THE THIRD GROUP: Remove on words not
+// sent, Hide here, a form's Submit and its sheet, a toast's Undo, Show it. They stand in the
+// page's flow or at the window's edge, so scrolling counts, and so does a card that lay over one. The
+// script that brings one up for something the reader did says so with a pause of 0.
 var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
-  FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",press=null;
+  FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",
+  REST=".ask.off>button,.chgstrip button,#artifact-forms-bar button,.fscrim button,.newer:not(.senttoast) button",
+  press=null,row=null;
 // The card a comment is written in counts with the questions, since it stands over the page like
 // them, and with the panel where it is a sheet over that.
 function questions(){var a=[document.querySelector(".wcard")];decisionEls.forEach(function(el){a.push(el)});return a}
 function panel(){return [document.getElementById("comments"),document.querySelector(".wcard.wsheet")]}
-var watch=[{of:questions,least:1},{of:panel,least:STILL}];
+function over(a,b){if(!a||!b||!a.getBoundingClientRect||!b.getBoundingClientRect)return false;
+  a=a.getBoundingClientRect();b=b.getBoundingClientRect();
+  return a.left<b.left+b.width&&b.left<a.left+a.width&&a.top<b.top+b.height&&b.top<a.top+a.height}
+function rest(){var a=Array.prototype.slice.call(document.querySelectorAll(REST)),c=document.querySelector(".wcard");
+  if(a.some(function(n){return over(c,n)}))a.push(c);return a}
+var watch=[{of:questions,least:1},{of:panel,least:STILL},{of:rest,least:1}];
 watch.forEach(function(g){g.stands=spots(g);g.until=0});
 function spots(g){
   var all=new Map();
@@ -1710,16 +1722,20 @@ function watched(act){look(SCROLLED);try{act()}finally{look(STILL)}}
 ["pointerdown","click","input","change","keydown"].forEach(function(n){
   document.addEventListener(n,function(){look(SCROLLED)},true);
   window.addEventListener(n,function(){look(0)})});
+// A row the reader opens does so once the click is over.
+window.addEventListener("click",function(e){var t=e&&e.target;row=t&&t.closest?t.closest("summary"):null});
+document.addEventListener("toggle",function(e){if(row&&row.parentNode===e.target)look(0);row=null},true);
+document.addEventListener("DOMContentLoaded",function(){look(SCROLLED)});
 window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
 // Before /comments.js acts on a message, what the reader changed is taken in; after it, the rest
 // is the page's.
 window.addEventListener("message",function(){look(SCROLLED)});
-document.addEventListener("ream-look",function(e){look(e.detail||STILL)});
-// A comment's card that lay over a question went away (/comments.js), or over the panel.
+document.addEventListener("ream-look",function(e){look(e.detail==null?STILL:e.detail)});
+// A comment's card (/comments.js) or a form's sheet (/forms.js) is about to go: the questions wait,
+// and so does each other group it lay over.
 document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
-  var c=document.querySelector(".hovercard"),p=panel()[0],a,b;if(!c||!p)return;
-  a=c.getBoundingClientRect();b=p.getBoundingClientRect();
-  if(a.left<b.left+b.width&&b.left<a.left+a.width&&a.top<b.top+b.height&&b.top<a.top+a.height)wait(watch[1],STILL)});
+  [".hovercard",".fscrim"].forEach(function(q){var c=document.querySelector(q);
+    if(c)watch.slice(1).forEach(function(g){if(g.of().some(function(n){return over(c,n)}))wait(g,STILL)})})});
 // The button a press is on: a label and its field are one.
 function pressed(t){var l=t&&t.closest?t.closest("label"):null;
   return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
@@ -1729,9 +1745,9 @@ document.addEventListener("pointerdown",function(e){var t=Date.now();
 // was meant for it.
 document.addEventListener("click",function(e){
   var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t),
-    i=el||p&&p.closest(".wcard")?0:1;
+    i=el||p&&p.closest(".wcard")?0:p&&p.closest(REST)?2:1;
   if(!e.detail||!t||t.tagName==="TEXTAREA")return;
-  if(!el&&(!p||!p.closest("#comments,.wcard")||p.closest(FREE)))return;
+  if(!el&&(!p||i===1&&!p.closest("#comments")||p.closest(FREE)))return;
   if(press?!press.early[i]&&(!p||press.on===p):Date.now()>=watch[i].until){
     p=el&&el.querySelector(".lostpress");if(p)p.remove();return}
   e.preventDefault();e.stopImmediatePropagation();
@@ -3537,6 +3553,8 @@ function shifted(ms){try{document.dispatchEvent(new CustomEvent("ream-look",{det
 // The writing card changed or went, and not always in a press: an answer came, a picture was
 // read. Looked at once this turn is over, so that nobody's later press finds it as news.
 function later(){setTimeout(function(){shifted(350)},0)}
+// What the reader's own press brought up, once its answer came: taken in, and nothing waits for it.
+function ownAct(act){shifted(350);try{act()}finally{shifted(0)}}
 document.addEventListener("ream-say",function(e){hint(String(e.detail||""))});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
 // fragment: no navigation, no history entry, nothing laid over the page. The
@@ -3660,7 +3678,7 @@ if(P&&B&&B.classList){
   // Escape closes first, and the panel only when nothing else is open.
   window.addEventListener("keydown",function(e){
     if(edEscape(e))return;
-    if(e.key==="Escape"&&hc){hide();if(e.stopPropagation)e.stopPropagation();return}
+    if(e.key==="Escape"&&hc){hide(true);if(e.stopPropagation)e.stopPropagation();return}
     if(e.key==="Escape"&&escHook&&!document.querySelector(".dlg:target,details.menu[open]")&&escHook()){
       if(e.stopPropagation)e.stopPropagation();return}
     if(e.key!=="Escape"||!isOpen()||document.querySelector(".dlg:target,details.menu[open]"))return;
@@ -3769,7 +3787,7 @@ function fin(v){return typeof v==="number"&&isFinite(v)}
 // A SHEET at the bottom of a narrow window: a toast stands above it, and what the sheet is
 // about is brought up out from under it. With no sheet, the toast has its own place back.
 function lift(e,q){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=document.querySelector(".ctoast");
-  if(T&&T.style)T.style.bottom=e?h+10+"px":"";
+  if(T&&T.style){T.style.bottom=e?h+10+"px":"";later()}
   if(!e||!q||own())return;
   var t=f.getBoundingClientRect().top+q.top,b=t+q.height,d=Math.min(b-(H-h-16),t-barH()-16);
   if(d>0&&window.scrollBy)window.scrollBy({top:d,behavior:"auto"})}
@@ -3885,7 +3903,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stoo
     arrow("\\u203a","Next comment",ix+1);hd.appendChild(nv)}
   var xb=document.createElement("button");xb.type="button";xb.className="hcx";xb.textContent="\\u00d7";
   xb.setAttribute("aria-label","Close");hd.appendChild(xb);
-  xb.addEventListener("click",function(){hide();var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})});
+  xb.addEventListener("click",function(){hide(true);var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})});
   var bu=li.querySelector(".bubbles");if(bu)c.appendChild(bu.cloneNode(true));
   var cw=li.querySelector(".cbody > .cwas");if(cw)c.appendChild(cw.cloneNode(true));
   var rf=li.querySelector("form.creply");if(rf)c.appendChild(rf.cloneNode(true));
@@ -3930,7 +3948,7 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
     if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
     if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
     undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
-    if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
+    if(card&&hid===id){hide(true);if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
     else if(!card)foc=to;
     refreshPanel(null)})
   .catch(function(){if(b)b.disabled=false;want=null;plain(af)})}
@@ -4248,7 +4266,7 @@ if(document.addEventListener){
 // it) is posted with fetch, then the panel is refreshed like a settle; a toast offers Undo
 // for a few seconds (the server allows ten minutes). Any failure falls back to a plain submit.
 var tt=null,tm=0;
-function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode)tt.parentNode.removeChild(tt);tt=null}
+function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode)ownAct(function(){tt.parentNode.removeChild(tt)});tt=null}
 function fresh(){var ev={detail:{handled:false}};
   try{ev=new CustomEvent("ream-refresh",{detail:{handled:false}});document.dispatchEvent(ev)}catch(x){}
   return !!(ev.detail&&ev.detail.handled)}
@@ -4262,10 +4280,10 @@ function undoToast(did,url,then){dropToast();
     .then(function(r){if(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)){dropToast();then();return}
       if(!r||r.status!==409||!r.json)throw new Error("status");
       return r.json().then(function(j){if(!j||j.code!=="never_sent"||/send=1$/.test(url))throw new Error("status");
-        url+="?send=1";s.textContent="These words were never sent.";u.textContent="Undo and send";u.disabled=false;
+        url+="?send=1";ownAct(function(){s.textContent="These words were never sent.";u.textContent="Undo and send"});u.disabled=false;
         if(tt===t){clearTimeout(tm);tm=setTimeout(dropToast,15000)}})})
-    .catch(function(){u.disabled=false;s.textContent="Could not undo \\u00b7"})});
-  t.appendChild(u);host().appendChild(t);tt=t;tm=setTimeout(dropToast,15000)}
+    .catch(function(){u.disabled=false;ownAct(function(){s.textContent="Could not undo \\u00b7"})})});
+  t.appendChild(u);ownAct(function(){host().appendChild(t)});tt=t;tm=setTimeout(dropToast,15000)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;if(!fm||!/(^|\\s)cdel(\\s|$)/.test(fm.className||"")||typeof fetch!=="function")return;
   var cid=(fm.getAttribute("action")||"").split("/")[2];if(!cid)return;
@@ -4640,7 +4658,9 @@ var offer=function(){
   no.addEventListener("click",function(){
     if(bar&&bar.parentNode)bar.parentNode.removeChild(bar);bar=null});
   bar.appendChild(t);bar.appendChild(go);bar.appendChild(no);
-  document.body.appendChild(bar)};
+  document.body.appendChild(bar);
+  // It came by itself: /gallery.js takes its place in now, so that no later press finds it as news.
+  document.dispatchEvent(new CustomEvent("ream-look",{detail:350}))};
 var P=document.getElementById("comments"),mk=document.getElementById("artifact-marks");
 var HAS=!!(P&&mk);
 var qsig=sh.getAttribute("data-qsig");
