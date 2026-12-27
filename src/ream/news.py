@@ -30,7 +30,7 @@ NEWS: tuple[tuple[str, str], ...] = (
     ),
     (
         "2026-12-27e",
-        "`ream wait --review` names the person when the note, a mark or a reply is not {{owner_name}}'s: `The note of ann (a person, not the owner):`. `ream pages` prints a line break or a tab in a title as `\\n` or `\\t`, so one page is one line. In an answer somebody wrote down for a person, every line inside the fence starts with `|`. The last two need the new tools, which install themselves.",
+        "`ream wait --review` names the person when the note, a mark or a reply is not {{owner_name}}'s: `The note of ann (a person, not the owner):`. `ream pages` prints a line break or a tab in a title as `\\n` or `\\t`, so one page is one line. In an answer somebody wrote down for a person, every line inside the fence starts with `|`. The last two need the new tools, which install themselves. With `--json`, `answered_by` is the person who gave the verdict and wrote the note, and `author` in each of `items` the one who left that mark.",
     ),
     (
         "2026-12-27d",

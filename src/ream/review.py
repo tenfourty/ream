@@ -223,6 +223,7 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
                 "n": number,
                 "id": root.id,
                 "kind": root.kind,
+                "author": root.author,
                 "quote": _quote(root.quote),
                 "note": body,
                 "state": states.get(root.id, "new"),
@@ -232,6 +233,8 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
 
     data = {
         "verdict": verdict,
+        # Whose verdict and note these are. One that names nobody is the owner's (`_another`).
+        "answered_by": decision.answered_by or settings.owner_id(),
         "round": round_n,
         "version": version,
         "base_version": base_version,

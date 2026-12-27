@@ -239,6 +239,30 @@ def test_marks_of_two_people_say_whose_each_is(db):
     assert message.count(ANN) == 1
 
 
+@pytest.mark.parametrize("by", ["ann", "jeremy", None])
+def test_the_data_say_whose_the_verdict_and_each_mark_is(db, by):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    his = _human(db, page, body="his words")
+    hers = comments.add(
+        db, artifact_id=page.id, author_kind="human", author="ann", body="her words"
+    )
+    holds.send(db, page.id, "ann")
+    holds.send(db, page.id, "jeremy")
+    decisions.answer(db, row.id, letter="c", by=by or "jeremy")
+    if by is None:  # a verdict from before a person was stored with it
+        with db.connect() as conn:
+            conn.execute(
+                "update decision set answered_by = null where id = %s", (row.id,)
+            )
+    _, data = review.render(db, row.id, agent="seat")
+    assert data["answered_by"] == (by or "jeremy")
+    assert {i["id"]: i["author"] for i in data["items"]} == {
+        his.id: "jeremy",
+        hers.id: "ann",
+    }
+
+
 @pytest.mark.parametrize("note", ["", "x"])
 def test_a_verdict_of_another_person_without_marks_names_them(db, note):
     page = _page(db)
