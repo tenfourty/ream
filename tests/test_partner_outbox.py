@@ -1051,6 +1051,104 @@ def test_a_failed_attempt_is_not_tried_again_but_withdrawn(db, page, signed):
     assert _sent(db, signed) == []
 
 
+def _changes_reader(db, outcome):
+    """An attempt during which the question gets another reader and is taken back."""
+    fake = FakePartner()
+
+    def post(url, body, headers, timeout):
+        fake(url, body, headers, timeout)
+        if len(fake.calls) == 1:
+            _anns(db)
+            assert partner.take_back_others(db) == 1
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+        return 200
+
+    post.kinds = lambda: [e["kind"] for e in fake.envelopes()]
+    return post
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        503,
+        400,  # refused for good: parked, it would hold the withdrawal back
+        partner.DeliveryFailed("could not connect"),
+        partner.DeliveryFailed("timed out"),  # it may have arrived
+    ],
+    ids=["503", "400", "not-connected", "timed-out"],
+)
+def test_taken_back_during_a_failed_attempt_only_the_withdrawal_goes_out(
+    db, page, signed, outcome
+):
+    q = _ask(db, page)
+    post = _changes_reader(db, outcome)
+    assert partner.deliver_due(db, signed, post) == (1, 1)
+    clock = Clock()
+    clock.advance(hours=1)
+    assert partner.deliver_due(db, signed, post, clock) == (0, 0)
+    assert post.kinds() == ["asked", "withdrawn"]
+    assert _kinds(db, q.id) == [(2, "withdrawn")]
+
+
+def test_taken_back_during_an_attempt_that_arrives_the_withdrawal_follows(
+    db, page, signed
+):
+    q = _ask(db, page)
+    post = _changes_reader(db, 200)
+    assert partner.deliver_due(db, signed, post) == (2, 0)
+    assert post.kinds() == ["asked", "withdrawn"]
+    assert _kinds(db, q.id) == [(1, "asked"), (2, "withdrawn")]
+
+
+def _cut_off(db, config):
+    """The sender ends in the middle of an attempt: nobody records how it went."""
+    with pytest.raises(KeyboardInterrupt):
+        partner.deliver_due(db, config, _changes_reader(db, KeyboardInterrupt()))
+
+
+def test_an_attempt_nobody_recorded_is_not_made_again_once_taken_back(db, page, signed):
+    q = _ask(db, page)
+    _cut_off(db, signed)
+    assert _sent(db, signed) == []  # its lease still runs
+    clock, fake = Clock(), FakePartner()
+    clock.advance(seconds=partner.LEASE_SECONDS + 1)
+    partner.deliver_due(db, signed, fake, clock)
+    assert [e["kind"] for e in fake.envelopes()] == ["withdrawn"]
+    assert _kinds(db, q.id) == [(2, "withdrawn")]
+
+
+def test_a_plug_in_gets_and_gives_back_only_the_withdrawal(db, page, signed):
+    q = _ask(db, page)
+    _cut_off(db, signed)
+    later = datetime.now(UTC) + timedelta(seconds=partner.LEASE_SECONDS + 1)
+    with db.connect() as conn, conn.transaction():
+        (row,) = partner.hand_over(conn, later).rows
+        assert (row["version"], row["kind"]) == (2, "withdrawn")
+        old = {**row, "event_id": "old", "version": 1, "kind": "asked"}
+        partner.take_back(conn, [{**old, "parked_at": later}, row])
+    assert _kinds(db, q.id) == [(2, "withdrawn")]
+
+
+def test_a_failed_attempt_is_still_retried_when_nothing_was_taken_back(
+    db, page, signed
+):
+    """The owner's question, and the withdrawal of one that was taken back."""
+    q, clock, fake = _ask(db, page), Clock(), FakePartner(503, 200, 503, 200)
+    for want in ((0, 1), (1, 0)):
+        assert partner.deliver_due(db, signed, fake, clock) == want
+        clock.advance(minutes=1)
+    _anns(db)
+    for want in ((0, 1), (1, 0)):
+        assert partner.deliver_due(db, signed, fake, clock) == want
+        clock.advance(minutes=1)
+    sent = [(e["event_id"], e["kind"]) for e in fake.envelopes()]
+    assert [k for _, k in sent] == ["asked", "asked", "withdrawn", "withdrawn"]
+    assert sent[0] == sent[1] and sent[2] == sent[3]
+    assert _kinds(db, q.id) == [(1, "asked"), (2, "withdrawn")]
+
+
 def test_a_question_the_partner_has_is_withdrawn_once_and_stays_open(db, page, signed):
     q = _ask(db, page)
     mine = _ask(db, store.publish(db, "other", "Mine", PAGE), agent="other")

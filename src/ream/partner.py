@@ -303,7 +303,8 @@ def take_back_question(conn: Connection, decision_id: str):
         " where decision_id = %s and delivered_at is null" + conn.for_update(),
         (now, decision_id),
     ).fetchall()
-    # One being attempted this moment stays: the withdrawal follows it.
+    # One being attempted this moment stays: the withdrawal follows it, and it is not tried
+    # again (`_drop_overtaken`).
     conn.execute(
         "delete from partner_outbox where decision_id = %s and delivered_at is null"
         " and (claimed_until is null or claimed_until <= %s)",
@@ -326,6 +327,26 @@ def take_back_question(conn: Connection, decision_id: str):
             ref_id=decision_id,
             data={"body": {"reason": TAKEN_BACK}},
         ),
+    )
+
+
+def _drop_overtaken(
+    conn: Connection, now: datetime, event_id: str | None = None
+) -> bool:
+    """Drop every waiting row (or the one `event_id` names) that its question's withdrawal has
+    overtaken: once a question was taken back (`take_back_question`, whose withdrawal has the
+    counter's number), nothing older about it goes out again. A row being attempted this
+    moment stays until its attempt is over: recorded as failed, or its lease has run out
+    because nobody recorded it. Returns whether any went."""
+    return bool(
+        conn.execute(
+            "delete from partner_outbox where delivered_at is null"  # noqa: S608 -- fixed text
+            " and (claimed_until is null or claimed_until <= %s)"
+            " and version < (select -d.partner_version from decision d"
+            "   where d.id = partner_outbox.decision_id)"
+            + (" and event_id = %s" if event_id is not None else ""),
+            (now, event_id) if event_id is not None else (now,),
+        ).rowcount
     )
 
 
@@ -603,7 +624,8 @@ def _claim(db: Database, now: datetime, limit: int = 1) -> list[dict]:
     claiming together get different rows; the lease (`claimed_until`) then holds
     the row without holding a transaction open across the network. SQLite has
     one process and `begin immediate` already serialises writers. A row about a question
-    somebody else has to answer is not due (`_held_back`; `take_back_others` drops it). Nothing is due
+    somebody else has to answer is not due (`_held_back`; `take_back_others` drops it), and one its
+    withdrawal has overtaken is dropped before the rows are taken (`_drop_overtaken`). Nothing is due
     while a plug-in holds the bridge (step 9e-3), read in the same statement."""
     held_back, others = _held_back()
     due = (
@@ -626,6 +648,7 @@ def _claim(db: Database, now: datetime, limit: int = 1) -> list[dict]:
         return []
     lease = now + timedelta(seconds=LEASE_SECONDS)
     with db.connect() as conn, conn.transaction():
+        _drop_overtaken(conn, now)
         rows = conn.execute(
             "select o.event_id, o.decision_id, o.version, o.kind, o.body,"  # noqa: S608 -- clause from the db layer, no caller input
             " o.created_at, o.attempts from partner_outbox o"
@@ -707,7 +730,7 @@ def deliver_due(
         # Fresh each attempt: the receiver refuses a body whose sent_at is stale.
         error = _attempt(config, row, post, clock())
         finished = clock()
-        with db.connect() as conn:
+        with db.connect() as conn, conn.transaction():
             if error is None:
                 conn.execute(
                     "update partner_outbox set delivered_at = %s,"
@@ -733,11 +756,14 @@ def deliver_due(
                 ),
             )
             failed += 1
+            dropped = _drop_overtaken(conn, finished, row["event_id"])
             _log.warning(
                 "partner event v%s %s %s (attempt %d): %s",
                 row["version"],
                 row["kind"],
-                "PARKED, will not be retried until released"
+                "dropped, its question was taken back"
+                if dropped
+                else "PARKED, will not be retried until released"
                 if parked
                 else "not delivered",
                 attempts,
@@ -1224,11 +1250,12 @@ def hand_over(conn: Connection, now: datetime, limit: int = 200) -> Handover:
     neither (a rollback keeps them here). Whole questions only, oldest first, at most
     `limit` questions; a question with a row under a live lease (a sender elsewhere
     is attempting it now) is skipped whole and comes back in `held`, as is one that somebody
-    other than the owner has to answer (`take_back_others` drops its rows). Parked rows move
-    parked. Delivered rows stay (the listening state still reads them). Postgres locks
+    other than the owner has to answer (`take_back_others` drops its rows). A row its question's
+    withdrawal has overtaken is dropped, not moved. Parked rows move parked. Delivered rows stay (the listening state still reads them). Postgres locks
     the rows it takes, skipping ones another hand-over holds; SQLite's writer lock
     already serialises. Called repeatedly by the plug-in's sender: core's inbound half
     still writes the partner-home answers here until 9e-4."""
+    _drop_overtaken(conn, now)
     held_back, others = _held_back()
     free = (
         " where o.delivered_at is null and not exists (select 1 from partner_outbox p"  # noqa: S608 -- fixed text
@@ -1282,7 +1309,8 @@ def hand_over(conn: Connection, now: datetime, limit: int = 200) -> Handover:
 def take_back(conn: Connection, rows: list[dict]) -> int:
     """The undo of `hand_over`: put rows (the same dicts) back into core's outbox, in
     the caller's transaction. A row whose event id or (question, version) is already
-    here is skipped. Returns how many went in. Leases are not restored."""
+    here is skipped, and one its question's withdrawal has overtaken does not stay. Returns how
+    many went in. Leases are not restored."""
     put = 0
     for row in rows:
         put += conn.execute(
@@ -1294,6 +1322,7 @@ def take_back(conn: Connection, rows: list[dict]) -> int:
                 for c in _OUTBOX_COLS
             ),
         ).rowcount
+    _drop_overtaken(conn, datetime.now(UTC))
     return put
 
 
