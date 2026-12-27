@@ -1318,18 +1318,8 @@ def _versions(artifact_id: str, key: str) -> list[dict]:
     return _request("GET", f"{_api_base()}/pages/{artifact_id}/versions", key, None)
 
 
-# C0/C1 controls (ESC included), DEL, and the bidi overrides that reorder what
-# a terminal shows. Stripped from server-sourced text before it is printed.
-_UNPRINTABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
-
-
-def _printable(value) -> str:
-    return _UNPRINTABLE.sub("", str(value if value is not None else ""))
-
-
-def _cell(value: object) -> str:
-    """`value` in a table of ours: one line, and no tab that would begin another column."""
-    return fence.escape(value).replace("\t", "\\t")
+# Text the server sent, on a line of ours: no line break, tab or escape of its own.
+_printable = fence.cell
 
 
 def _changes_line(found: dict) -> str:
@@ -1983,7 +1973,7 @@ def _print_published(result: dict) -> None:
     # cheapest thing that catches it.
     if result.get("title") and result.get("bytes"):
         print(
-            f'stored "{result["title"]}", {result["bytes"]} bytes',
+            f'stored "{_printable(result["title"])}", {result["bytes"]} bytes',
             file=sys.stderr,
         )
     # A folder, said in words on stderr: a first use is the one line that shows a typo.
@@ -2920,7 +2910,7 @@ def main(argv: list[str] | None = None) -> int:
                 # This column used to print the page's own origin, which 303s
                 # -- a table of links none of which went anywhere useful.
                 where = item.get("page_url") or item["url"]
-                print(f"{item['id']}\t{_cell(item['title'])}\t{where}{suffix}")
+                print(f"{item['id']}\t{_printable(item['title'])}\t{where}{suffix}")
             return 0
         if args.touch:
             return _touch(args, key)
@@ -2975,7 +2965,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("nothing in the bin")
             for item in rows:
                 gone = (item.get("deleted_at") or "")[:10]
-                print(f"{item['id']}\t{_cell(item['title'])}\tbinned {gone}")
+                print(f"{item['id']}\t{_printable(item['title'])}\tbinned {gone}")
             return 0
         if args.versions:
             _print_versions(_versions(args.versions, key))

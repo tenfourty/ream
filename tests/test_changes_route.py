@@ -268,7 +268,7 @@ def test_ream_changes_lists_each_part_and_never_exits_clean_on_an_unknown(
     monkeypatch.setattr(client, "_request", fake)
     assert client._print_changes("abc", "k", None, None) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out == ["changed\trunning\tRunning [31m", "removed\t\tOld"]
+    assert out == ["changed\trunning\tRunning \\x1b[31m", "removed\t\tOld"]
     assert seen[-1].endswith("/changes?from=2")
 
     monkeypatch.setattr(
@@ -425,7 +425,7 @@ def test_ream_publish_versions_prints_the_parts_last_and_labelled(capsys):
         ]
     )
     first, second, third = capsys.readouterr().out.splitlines()
-    assert first.endswith("\tfive jobs\tparts: Running now, Results (+2)[31m")
+    assert first.endswith("\tfive jobs\tparts: Running now, Results (+2)\\x1b[31m")
     assert "\x1b" not in first
     assert second.endswith("\tseat/s\tparts: Results")
     assert "parts:" not in third

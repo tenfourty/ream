@@ -317,13 +317,14 @@ def test_the_sweep_is_reachable_as_a_command(db, monkeypatch, capsys):
     from ream import admin
 
     keys.mint(db, agent="seat")
-    page = store.publish(db, "seat", "Expired", PAGE)
+    page = store.publish(db, "seat", "Expired\u2028page", PAGE)
     store.set_deleted(db, page.id, True, agent="seat")
     _aged(db, page.id, 31)
     monkeypatch.setattr(admin, "_database_url", lambda: db.dsn)
 
     admin.main(["purge-deleted", "--dry-run"])
     rehearsal = capsys.readouterr().out
+    assert "\tExpired\\u2028page\n" in rehearsal
     assert f"would destroy {page.id}" in rehearsal
     assert "1 due" in rehearsal
     assert store.list_deleted(db, "seat") != [], "a dry run removes nothing"
