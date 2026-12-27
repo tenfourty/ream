@@ -74,7 +74,8 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("mcp_tools.py", "_comment_writer"): (PAGE_OWNER, 1),
     ("mcp_tools.py", "_event_writer"): (PAGE_OWNER, 1),
     ("mcp_tools.py", "_question_writer"): (PAGE_OWNER, 1),
-    ("partner_in.py", "_apply_artifacts"): (PAGE_OWNER, 1),
+    # A press on the hub's copy: whether the owner may answer, and then whose answer it is.
+    ("partner_in.py", "_apply_artifacts"): (PAGE_OWNER, 2),
     ("partner_in.py", "answer_here"): (PAGE_OWNER, 3),
     # A remark from a page to the hub: the owner's, like an answer that goes there.
     ("partner_in.py", "remark_here"): (PAGE_OWNER, 1),
@@ -84,6 +85,10 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("gallery.py", "_bubble"): (REQUEST, 1),
     # Whose name a comment is shown under, when somebody else wrote it.
     ("gallery.py", "_render_comments"): (PAGE_OWNER, 1),
+    # Whether the reader is the person asked: rendering without a named reader is the owner's.
+    ("gallery.py", "asks_reader"): (REQUEST, 1),
+    # Whether a verdict is the owner's, or is printed with the person's name.
+    ("review.py", "_another"): (PAGE_OWNER, 1),
     # Attribute reads, not calls.
     ("folders.py", "his"): (
         PAGE_OWNER,
@@ -170,7 +175,11 @@ def test_a_gallery_handler_takes_the_person_from_people_current():
     """The handlers that act for the request's person no longer read settings: the gallery's
     only remaining calls are render helpers with no request to ask."""
     gallery = {k for k in _found() if k[0] == "gallery.py"}
-    assert gallery == {("gallery.py", "_bubble"), ("gallery.py", "_render_comments")}
+    assert gallery == {
+        ("gallery.py", "_bubble"),
+        ("gallery.py", "_render_comments"),
+        ("gallery.py", "asks_reader"),
+    }
 
 
 def _takes(dependant, call) -> bool:
