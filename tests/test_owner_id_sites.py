@@ -89,6 +89,8 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     ("gallery.py", "asks_reader"): (REQUEST, 1),
     # Whether a verdict is the owner's, or is printed with the person's name.
     ("review.py", "_another"): (PAGE_OWNER, 1),
+    # A verdict that names nobody is the owner's.
+    ("review.py", "render"): (PAGE_OWNER, 1),
     # Attribute reads, not calls.
     ("folders.py", "his"): (
         PAGE_OWNER,
