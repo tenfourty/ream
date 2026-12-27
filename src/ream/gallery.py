@@ -1646,6 +1646,49 @@ try{lost=Date.now()-(+localStorage.getItem(LOST)||0)<2592e6}catch(e){}
 function down(el){var h=homes.get(el);
   if(h&&h!==sheet&&el.parentNode===sheet)h.appendChild(el);
   el.style.top=el.style.left=el.style.width=""}
+function again(el,words){
+  if(el.querySelector(".lostpress"))return;
+  var p=document.createElement("p"),f=el.querySelector("form");
+  p.className="lostpress";p.setAttribute("role","status");p.textContent=words;
+  if(f)f.parentNode.insertBefore(p,f);else el.appendChild(p);
+  el.addEventListener("input",function(){p.remove()});
+}
+// NO PRESS ON A CONTROL THAT HAS JUST MOVED. The page says where the controls stand, so it
+// could put one under the pointer as the reader presses. Where each stands on the screen is
+// measured before and after a report is applied, in one turn: the reader's own scrolling never
+// falls inside a turn, so what differs is the page's doing (its slots, or its height, which can
+// scroll the window). Small steps are added up. For half a second a pointer's press on that
+// control does nothing and says so; a key's press goes where the focus is, and counts.
+var moves=new Map(),deaf=null;
+function spots(){
+  var all=new Map();
+  decisionEls.forEach(function(el){
+    if(typeof el.getBoundingClientRect!=="function")return;
+    var r=el.getBoundingClientRect();all.set(el,[r.left,r.top,r.width])});
+  return all;
+}
+function watched(act){
+  var was=spots();
+  try{act()}finally{
+    spots().forEach(function(now,el){
+      var b=was.get(el),m=moves.get(el)||{by:[0,0,0],at:0};
+      moves.set(el,m);
+      if(b)m.by=m.by.map(function(v,i){return v+now[i]-b[i]});
+      if(!b||m.by.some(function(v){return Math.abs(v)>2})){m.by=[0,0,0];m.at=Date.now()}
+    });
+  }
+}
+function moved(e){
+  var el=e.target&&e.target.closest?e.target.closest("[data-decision-id]"):null,m=el&&moves.get(el);
+  return m&&Date.now()-m.at<500?el:null;
+}
+document.addEventListener("pointerdown",function(e){deaf=moved(e)},true);
+document.addEventListener("click",function(e){
+  var el=e.detail?(deaf&&deaf.contains(e.target)?deaf:moved(e)):null;deaf=null;
+  if(!el||e.target.tagName==="TEXTAREA")return;
+  e.preventDefault();e.stopImmediatePropagation();
+  again(el,"This question had just moved. Please press again.");
+},true);
 // The page can send this whenever it likes, so it does one thing, once, and only for a
 // control that is on the screen: the controls go above the page, and the view goes along.
 // Moving the element keeps what is marked and typed in it.
@@ -1658,11 +1701,7 @@ function missed(id){
   if(!el.contains(had))had=null;
   place();
   for(var d=el;d;d=d.parentElement)if(d.tagName==="DETAILS")d.open=true;
-  var p=document.createElement("p"),f=el.querySelector("form");
-  p.className="lostpress";p.setAttribute("role","status");
-  p.textContent="Your press didn\u2019t arrive. Please press again.";
-  if(f)f.parentNode.insertBefore(p,f);else el.appendChild(p);
-  el.addEventListener("input",function(){p.remove()});
+  again(el,"Your press didn\u2019t arrive. Please press again.");
   window.scrollBy(0,el.getBoundingClientRect().top-top);
   if(had)had.focus({preventScroll:true});
 }
@@ -1733,20 +1772,23 @@ window.addEventListener("message",function(event){
     if(data&&data.type==="artifact-expired"){renew();return}
     if(data&&data.type==="artifact-view-renew"){viewPass();return}
     if(data&&data.type==="artifact-db-write"){dbWrite(data);return}
-    if(data&&data.type==="artifact-slot-press"){missed(data.id);return}
+    if(data&&data.type==="artifact-slot-press"){watched(function(){missed(data.id)});return}
     if(!data||typeof data!=="object"||data.type!=="artifact-state")return;
-    renewals=0;
-    if((data.frame==="viewport")!==vp){vp=!vp;
-      try{if(vp)iframe.setAttribute("data-frame","viewport");else iframe.removeAttribute("data-frame")}catch(e){}}
-    if(vp){fits=true;sized=true;fitVp();frameScroll()}
-    else if(isNum(data.height)&&data.height>0){
-      fits=data.height<=100000;
-      if(data.height>=200){iframe.style.height=(fits?data.height:100000)+"px";sized=true}
-      wide=data.wide===true;frameScroll();
-    }
-    if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
+    watched(function(){report(data)});
   }catch(e){}
 });
+function report(data){
+  renewals=0;
+  if((data.frame==="viewport")!==vp){vp=!vp;
+    try{if(vp)iframe.setAttribute("data-frame","viewport");else iframe.removeAttribute("data-frame")}catch(e){}}
+  if(vp){fits=true;sized=true;fitVp();frameScroll()}
+  else if(isNum(data.height)&&data.height>0){
+    fits=data.height<=100000;
+    if(data.height>=200){iframe.style.height=(fits?data.height:100000)+"px";sized=true}
+    wide=data.wide===true;frameScroll();
+  }
+  if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
+}
 function land(){
   if(since<0)return;
   var goal=location.hash&&document.getElementById(location.hash.slice(1)),up=goal,on=document.activeElement,r;
@@ -1772,9 +1814,12 @@ function place(){
         if(narrow&&slot.width<240){down(el);return}
         if(!homes.has(el))homes.set(el,el.parentNode);
         if(el.parentNode!==sheet)sheet.appendChild(el);
-        el.style.top=slot.top+"px";
-        el.style.left=slot.left+"px";
-        el.style.width=slot.width+"px";
+        // Inside the frame, whatever the page says: never over the gallery's own controls.
+        var W=iframe.clientWidth,H=iframe.clientHeight,w=slot.width,x=slot.left;
+        if(isNum(W)){w=Math.max(0,Math.min(w,W));x=Math.max(0,Math.min(x,W-w))}
+        el.style.left=x+"px";
+        el.style.width=w+"px";
+        el.style.top=(isNum(H)&&isNum(el.offsetHeight)?Math.max(0,Math.min(slot.top,H-el.offsetHeight)):slot.top)+"px";
         // Un-lifted by some rule anyway: put it back, report no size.
         if(isStatic(el)){down(el);return}
         var h=el.offsetHeight;if(isNum(h))sizes.push({id:slot.id,height:h});
@@ -1823,7 +1868,7 @@ function place(){
 // what it said is left alone, with what is marked and typed in it; a new one goes where its
 // place is, or above the page; one that is no longer served (changed: its successor is here)
 // goes. Words typed under a question that has just been answered stay, as a remark to send.
-document.addEventListener("ream-asks",function(e){try{
+document.addEventListener("ream-asks",function(e){try{watched(function(){
   var now=new Set();
   (e.detail||[]).forEach(function(html){
     var t=document.createElement("template");t.innerHTML=html;
@@ -1849,7 +1894,7 @@ document.addEventListener("ream-asks",function(e){try{
   });
   document.dispatchEvent(new CustomEvent("ream-asked"));
   place();hello();
-}catch(x){}});
+})}catch(x){}});
 // Where the page is asked to make room for them: an element id or a heading's words, which
 // the page's own shim looks for and reports back as a slot like any other.
 function places(){

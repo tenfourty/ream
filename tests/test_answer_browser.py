@@ -416,6 +416,14 @@ def _phone(browser, origin, ident):
 
 
 LIFTED = "() => !!document.querySelector('.sheet .ask')"
+
+
+def _lifted(pg):
+    """The question stands at its place, and long enough to take a press (`moved`)."""
+    pg.wait_for_function(LIFTED)
+    pg.wait_for_timeout(600)
+
+
 LOST = "Your press didn\u2019t arrive. Please press again."
 
 
@@ -427,7 +435,7 @@ def test_a_press_the_page_got_instead_puts_the_question_above_it(browser, served
     page, row = _placed(db, tall=30)
     ctx, pg, errors = _phone(browser, origin, page.id)
     try:
-        pg.wait_for_function(LIFTED)
+        _lifted(pg)
         form = _form(pg, row)
         form.locator("label.opt").nth(1).tap()
         form.locator("[name=note]").fill("half a rem")
@@ -474,6 +482,7 @@ def test_a_page_cannot_do_more_than_put_the_question_above_it(browser, served, d
     ctx, pg, errors = _phone(browser, origin, page.id)
     try:
         pg.locator(".lostpress").wait_for(timeout=10000)
+        pg.wait_for_timeout(600)  # it has only just moved
         form = _form(pg, row)
         form.locator("label.opt").nth(1).tap()
         assert pg.locator(".lostpress").count() == 0  # gone once an option is marked
@@ -494,13 +503,54 @@ def test_a_page_cannot_do_more_than_put_the_question_above_it(browser, served, d
         ctx.close()
 
 
+def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
+    """The page puts the question elsewhere, also outside itself, while the reader presses:
+    it stays inside the frame, a press just after a move does nothing and says so, and
+    after scrolling, or half a second later, one counts."""
+    origin, _ = served
+    page, row = _placed(db, tall=60)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        card, option = pg.locator(f"#q-{row.id}"), _form(pg, row).locator("label.opt")
+        move = """y => {const s = document.querySelector("[data-artifact-decision]");
+          s.style.cssText = "position:absolute;left:-400px;top:" + y + "px"}"""
+        top = "e => e.offsetTop"
+        for y in (-900, 300):
+            was = card.evaluate(top)
+            pg.frames[-1].evaluate(move, y)
+            pg.wait_for_function(
+                "([id, t]) => document.getElementById(id).offsetTop !== t",
+                arg=[f"q-{row.id}", was],
+                polling=10,
+            )
+            box = option.nth(1).bounding_box()
+            pg.mouse.click(box["x"] + 20, box["y"] + 10)
+            assert not option.nth(1).locator("input").is_checked()
+            assert "had just moved" in pg.locator(".lostpress").inner_text()
+            inside = """e => {const f = document.getElementById("artifact-frame");
+              return e.offsetTop >= 0 && e.offsetLeft >= 0
+                && e.offsetTop + e.offsetHeight <= f.clientHeight + 1
+                && e.offsetLeft + e.offsetWidth <= f.clientWidth + 1}"""
+            assert card.evaluate(inside)
+            pg.wait_for_timeout(600)
+        pg.mouse.wheel(0, 60)
+        pg.wait_for_timeout(100)
+        box = option.nth(1).bounding_box()
+        pg.mouse.click(box["x"] + 20, box["y"] + 10)
+        assert option.nth(1).locator("input").is_checked()
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_tap_beside_the_question_is_not_a_lost_press(browser, served, db):
     """Tapping the page's own words, swiping over the place and a mouse report nothing."""
     origin, _ = served
     page, row = _placed(db)
     ctx, pg, errors = _phone(browser, origin, page.id)
     try:
-        pg.wait_for_function(LIFTED)
+        _lifted(pg)
         pg.wait_for_timeout(300)
         pg.frames[-1].get_by_text("after").tap()
         form = _form(pg, row)
@@ -524,13 +574,13 @@ def test_an_answered_question_stays_at_its_place(browser, served, db):
     for width in (1280, 390):
         ctx, pg, errors = _open_page(browser, origin, page.id, width)
         try:
-            pg.wait_for_function(LIFTED)
+            _lifted(pg)
             if width == 1280:
                 form = _form(pg, row)
                 form.locator("label.opt").nth(1).click()
                 with pg.expect_navigation():
                     form.locator(".send").click()
-                pg.wait_for_function(LIFTED)
+                _lifted(pg)
             card = pg.locator(".sheet .ask.done")
             assert card.locator(".q").inner_text() == row.question
             assert card.locator("input[type=radio]:not([disabled])").count() == 0
@@ -609,7 +659,7 @@ def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, 
         " return r.top >= 40 && r.bottom <= innerHeight }"
     )
     try:
-        pg.wait_for_function(LIFTED)
+        _lifted(pg)
         form = _form(pg, row)
         form.locator("label.opt").nth(1).click()
         # The question hangs over the page's end until the page makes room for it. Only the
@@ -620,7 +670,7 @@ def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, 
         )
         with pg.expect_navigation():
             form.locator(".send").click()
-        pg.wait_for_function(LIFTED)
+        _lifted(pg)
         pg.wait_for_function(seen, timeout=4000)
         pg.wait_for_timeout(600)
         assert pg.evaluate(seen)
@@ -644,7 +694,7 @@ def test_the_box_around_the_page_cannot_be_scrolled(browser, served, db):
     page, _row = _placed(db, tall=120)
     ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
     try:
-        pg.wait_for_function(LIFTED)
+        _lifted(pg)
         moved = pg.evaluate("""() => {
             const box = document.getElementById("artifact-sheet"), low = document.createElement("div");
             low.style.cssText = "position:absolute;height:300px;width:10px;top:" + box.clientHeight + "px";
@@ -666,12 +716,12 @@ def test_the_view_goes_along_after_the_page_got_shorter(browser, served, db):
         " return Math.abs((r.top + r.bottom - innerHeight) / 2) < 150 }"
     )
     try:
-        pg.wait_for_function(LIFTED)
+        _lifted(pg)
         form = _form(pg, row)
         form.locator("label.opt").nth(1).click()
         with pg.expect_navigation():
             form.locator(".send").click()
-        pg.wait_for_function(LIFTED)
+        _lifted(pg)
         pg.wait_for_function(near, timeout=4000)
         pg.frames[-1].evaluate(
             "() => {for (const p of [...document.querySelectorAll('p')].slice(-12)) p.remove()}"

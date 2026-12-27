@@ -2806,3 +2806,16 @@ through, because an old tab is exactly the case. Only a view pass is still given
 A fence says where a writer's words begin and end, but a script that reads line by line takes a line inside it for the tool's.
 So what was written down for a person (an answer's note, a form field) stands in its fence with `    | ` before every line, the
 first too. A question by a signed-in app keeps its lines as they were written.
+
+## A page cannot move a button under a press (27 Dec 2026)
+
+A question stands in the page where the page says, and the page may say anything, at any moment.
+
+**Its place is kept inside the frame,** its height included, so it never covers the gallery's own controls.
+
+**For half a second after it moved, a pointer's press on it does nothing,** and the card says to press again. A key's press counts:
+it goes where the focus is, wherever that stands.
+
+**Scrolling is told apart by when it is measured.** Where each question stands on the screen is read before and after a report
+of the page is applied, in one turn of the script, and the reader's own scrolling never falls inside one. A place in the
+document alone would not do: a page that says it is shorter makes the window scroll. Small steps are added up.

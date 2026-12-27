@@ -156,6 +156,51 @@ const good = (over = {}) => ({
   ok(g.d1.style.top === "40px" && g.d1.style.left === "10px" && g.d1.style.width === "300px", "positions it where the page said");
   ok(g.d2.parentNode === null, "leaves an unmarked decision where it was");
 }
+// 1b. A SLOT STAYS INSIDE THE FRAME, and a control the page has just moved takes no press.
+{
+  const g = build(); g.iframe.clientWidth = 900; g.iframe.clientHeight = 1200;
+  const put = (slot) => {
+    const m = good({ source: g.iframe.contentWindow });
+    m.data.slots = [{ id: "dec1", ...slot }]; g.send(m);
+    return [g.d1.style.top, g.d1.style.left, g.d1.style.width].join(" ");
+  };
+  ok(put({ top: -500, left: -40, width: 300 }) === "0px 0px 300px", "a slot above or left of the frame is brought in");
+  ok(put({ top: 5000, left: 5000, width: 300 }) === "1112px 600px 300px", "one below or right of it too, with its height");
+  ok(put({ top: 40, left: 10, width: 9000 }) === "40px 0px 900px", "no wider than the frame");
+}
+{
+  const g = build(); g.iframe.clientWidth = 900; g.iframe.clientHeight = 1200;
+  const real = Date.now; let now = 1e6, scrolled = 0; Date.now = () => now;
+  g.d1.getBoundingClientRect = () => ({ top: (parseFloat(g.d1.style.top) || 0) - scrolled, left: 0, width: 300 });
+  const notes = [];
+  g.d1.querySelector = (s) => s === ".lostpress" ? notes[0] ?? null : null;
+  g.d1.appendChild = (n) => notes.push(n);
+  g.d1.addEventListener = () => {}; g.d1.contains = (t) => t === button;
+  g.doc.createElement = () => ({ setAttribute() {}, remove() {} });
+  const button = { tagName: "BUTTON", closest: (s) => s === "[data-decision-id]" ? g.d1 : null };
+  const put = (top) => { const m = good({ source: g.iframe.contentWindow });
+    m.data.slots = [{ id: "dec1", top, left: 10, width: 300 }]; g.send(m); };
+  // Whether the press got through; `held` ms between down and up.
+  const press = (detail = 1, held = 0) => { let through = true;
+    if (detail) g.fire("pointerdown", { target: button }); now += held;
+    g.fire("click", { target: button, detail, preventDefault() { through = false; }, stopImmediatePropagation() {} });
+    return through; };
+  put(40); now += 600;
+  ok(press(), "a control that stands takes a press");
+  put(400); now += 100;
+  ok(!press() && /had just moved/.test(notes[0].textContent), "one the page has just moved takes none, and says so");
+  ok(!press(1, 600), "nor when the finger is lifted later");
+  ok(press(0), "a key's press counts");
+  put(40); now += 501;
+  ok(press(), "half a second later it takes one again");
+  scrolled = 300;
+  ok(press(), "the reader's scrolling moves nothing");
+  put(40);
+  ok(press(), "nor does a report that changes nothing after it");
+  for (const t of [41, 42, 43]) put(t);
+  ok(!press(), "small steps add up");
+  Date.now = real;
+}
 // 2. wrong source window
 {
   const g = build();
