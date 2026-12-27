@@ -291,6 +291,7 @@ _REAM: dict[str, Callable[[str, dict], bool]] = {
             "acknowledged_by",
             "recorded_by",
             "page_agent",
+            "question_by",
             # A form's `answers[]` (people slice 3b): the person, and who gave a field.
             "person",
             "by",
@@ -1268,7 +1269,7 @@ def _save_seen(call: Call, seq: int) -> None:
 
 
 def _with_questions(db, rows: list[dict]) -> list[dict]:
-    """Each answer with the `question` it answers. The summary holds the letter and the
+    """Each answer with the `question` it answers and `question_by`, the agent that asked. The summary holds the letter and the
     option alone, and the question has left the open list by then, so a session that did not
     ask it itself could not tell what had been decided."""
     ids = sorted(
@@ -1278,14 +1279,17 @@ def _with_questions(db, rows: list[dict]) -> list[dict]:
         return rows
     marks = ", ".join(["%s"] * len(ids))
     with db.connect() as conn:
-        asked = dict(
-            conn.execute(
-                f"select id, question from decision where id in ({marks})",  # noqa: S608 -- only placeholders are interpolated
+        asked = {
+            found[0]: {"question": found[1], "question_by": found[2]}
+            for found in conn.execute(
+                "select d.id, d.question, coalesce(d.asked_by, a.agent)"  # noqa: S608 -- only placeholders are interpolated
+                " from decision d join artifact a on a.id = d.artifact_id"
+                f" where d.id in ({marks})",
                 tuple(ids),
             ).fetchall()
-        )
+        }
     return [
-        {**r, "question": asked[r["ref_id"]]}
+        {**r, **asked[r["ref_id"]]}
         if r["kind"] == "decision_answered" and r["ref_id"] in asked
         else r
         for r in rows
@@ -1300,6 +1304,8 @@ def _event_writer(obj: dict, key: str):
     that is unknown the text is fenced under a label saying so, never left bare."""
     if "actor" not in obj:
         return None
+    if key == "question":  # the asking agent's words, whoever answered
+        return obj.get("question_by") or _UNKNOWN_WRITER
     if obj["actor"] != settings.owner_id():
         return obj["actor"] or None
     if obj.get("kind") in events.WATCHED_KINDS:

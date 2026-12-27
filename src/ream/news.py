@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-27d",
+        "The answers in `whats_new` and `wait_for_answer` now carry `question_by`, the agent that asked, and the text of the question is fenced under that name. Before, it stood under the name of whoever answered.",
+    ),
+    (
         "2026-12-27c",
         "A question with options under a comment (`ream reply --ask --option`, `options` on `comment`) is now put to the person who wrote that comment: only they choose, and only their next reply ends it. Another person's words in the thread are a remark, and the question stays open.",
     ),
