@@ -173,7 +173,8 @@ def test_the_card_stands_on_the_page_for_the_owner_who_is_signed_in(
     assert 'data-decision-id="qd:q1"' in card
     assert 'data-place="key&#34;&gt;&lt;script&gt;"' in card and "<b>it" not in card
     assert (
-        'action="/pq/q1/answer"' in card and f'name="page" value="{paper.id}"' in card
+        'action="/pq/q1/answer?viewer=jeremy"' in card
+        and f'name="page" value="{paper.id}"' in card
     )
     assert "It is also in " in card and "in the thread about Network" in card
     assert "Answer in either place." in card

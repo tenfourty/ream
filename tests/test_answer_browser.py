@@ -62,7 +62,7 @@ def _answer(db, row):
 
 
 def _form(pg, row):
-    return pg.locator(f'form.choose[action="/d/{row.id}/answer"]')
+    return pg.locator(f'form.choose[action^="/d/{row.id}/answer"]')
 
 
 def _open_settled(pg):
@@ -874,6 +874,41 @@ def test_another_person_does_not_find_them_and_the_same_one_does(signed_in, serv
     pg.goto(f"{origin}/")  # any page of theirs does it
     assert pg.locator("body").get_attribute("data-viewer") == "sam"
     assert _kept(pg) == ""
+    assert not pg.errors, pg.errors
+
+
+def test_another_person_signing_in_clears_the_tabs_of_the_one_before(
+    signed_in, served, db
+):
+    """And a tab that did not hear of it sends nothing: the words stay in their box."""
+    ctx, pg, row = signed_in
+    origin, ident = served
+    deaf = ctx.new_page()
+    deaf.add_init_script(
+        "window.addEventListener('storage',e=>e.stopImmediatePropagation(),true)"
+    )
+    deaf.goto(f"{origin}/a/{ident}")
+    with db.connect() as conn:
+        conn.execute(
+            "insert into person (id, name, created_at) values (%s, %s, %s)",
+            ("sam", "Sam", datetime.now(UTC)),
+        )
+    _sign_in(ctx, db, "sam")
+    other = ctx.new_page()
+    other.goto(f"{origin}/")
+    pg.wait_for_function(
+        "() => !document.querySelector('form.choose [name=note]').value", timeout=5000
+    )
+    assert "half a comment" not in pg.content()
+    said = deaf.evaluate(
+        """async () => {const r = await fetch(document.querySelector("form.choose").action,
+          {method: "POST", body: new URLSearchParams({letter: "a"})});
+          return [r.status, (await r.json()).detail]}"""
+    )
+    assert said[0] == 409 and said[1].startswith("Somebody else is signed in now")
+    with db.connect() as conn:
+        left = conn.execute("select answer from decision where id = %s", (row.id,))
+        assert left.fetchone()[0] is None
     assert not pg.errors, pg.errors
 
 

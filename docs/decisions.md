@@ -2786,3 +2786,17 @@ so somebody who was not asked could take the question away without choosing.
 
 **Not chosen:** the owner alone. An agent that asks back under Ann's comment asks Ann, who then could not answer. An agent that
 wants the owner's word asks its own question.
+
+## A gallery page writes only as the person it was drawn for (27 Dec 2026)
+
+A tab stays open when somebody else signs in in the same browser, and the browser sends the new cookie with the old page's
+words. So every write says whom its page was drawn for: a form in its address (`?viewer=`, put in by the server, so it works
+without scripts), a script in the header `X-Ream-Viewer`. The gate answers 409 with a sentence when that is not who is signed in.
+
+**A page that says nothing is refused too.** It was drawn before this rule and may be anybody's. Its scripts keep the words in
+their box and show the sentence; a form sent without a script gets a page that shows the words again. Not chosen: letting it
+through, because an old tab is exactly the case. Only a view pass is still given, since it writes nothing.
+
+**The page's own reads send the header as well,** so an old tab is never filled with the new person's comments.
+
+**A new sign-in clears the other tabs** of whoever was there before, as a sign-out does. With sign-in off nothing changes.

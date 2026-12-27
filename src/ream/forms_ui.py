@@ -289,6 +289,8 @@ function load(f){try{var s=sessionStorage.getItem(key(f));if(!s)return null;
   return Object.keys(d).length?d:null}catch(e){return null}}
 // Signing out deletes what this tab holds (`_ASKS_JS`), so nothing is written after it.
 var over=false;document.addEventListener("ream-forget",function(){over=true});
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 function save(f){if(over)return;try{sessionStorage.setItem(key(f),JSON.stringify(f.values));sessionStorage.setItem(key(f)+":v",String(f.version))}catch(e){}}
 // What the page's controls are filled with on load: his own stored answers (carried over a
 // republish included), and over them any non-blank value of the tab's draft. Relayed answers
@@ -380,7 +382,7 @@ function sheet(f){
   scrim.addEventListener("click",function(e){if(e.target===scrim)close()});
   go.addEventListener("click",function(){go.disabled=true;err.hidden=true;
     fetch("/a/"+encodeURIComponent(data.artifact_id)+"/forms/"+encodeURIComponent(f.form),{
-      method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","Accept":"application/json"},
+      method:"POST",credentials:"same-origin",headers:asViewer({"Content-Type":"application/json","Accept":"application/json"}),
       body:JSON.stringify({version:f.version,values:sent})})
     .then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{r:r,j:j}})})
     .then(function(x){
@@ -418,7 +420,7 @@ function addForm(f){
 data.forms.forEach(addForm);
 function fetchForms(then){
   if(asking||typeof fetch!=="function")return;asking=true;
-  fetch("/a/"+encodeURIComponent(data.artifact_id)+"/forms.json",{credentials:"same-origin",headers:{"Accept":"application/json"}})
+  fetch("/a/"+encodeURIComponent(data.artifact_id)+"/forms.json",{credentials:"same-origin",headers:asViewer({"Accept":"application/json"})})
   .then(function(r){return r.ok?r.json():null})
   .then(function(j){asking=false;var added=false;
     if(j&&Array.isArray(j.forms))j.forms.forEach(function(f){if(addForm(f))added=true});

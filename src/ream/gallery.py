@@ -1623,6 +1623,8 @@ _MENUS_TAG = '<script src="/menus.js" defer></script>'
 # controls measure the same, the set is identical, nothing is sent.
 _GALLERY_JS = """(function(){
 "use strict";
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 var iframe=document.getElementById("artifact-frame");
 var sheet=document.getElementById("artifact-sheet");
 if(!iframe||!sheet)return;
@@ -1678,7 +1680,7 @@ function isStatic(el){try{return window.getComputedStyle(el).position==="static"
 var renewals=0;
 function renew(){
   if(++renewals>3)return;
-  window.fetch(location.pathname+"/frame"+location.search,{credentials:"same-origin"})
+  window.fetch(location.pathname+"/frame"+location.search,{credentials:"same-origin",headers:asViewer({})})
     .then(function(r){return r.ok?r.json():null})
     .then(function(d){if(d&&typeof d.src==="string"&&new URL(d.src).origin===contentOrigin)iframe.src=d.src})
     .catch(function(){});
@@ -1695,7 +1697,7 @@ function viewPass(){
   passTimes=passTimes.filter(function(t){return now-t<60000});
   if(passTimes.length>=3)return;
   passTimes.push(now);passBusy=true;
-  window.fetch(location.pathname+"/view-pass",{method:"POST",credentials:"same-origin"})
+  window.fetch(location.pathname+"/view-pass",{method:"POST",credentials:"same-origin",headers:asViewer({})})
     .then(function(r){return r.ok?r.json():null})
     .then(function(d){if(d&&typeof d.pass==="string"&&iframe.contentWindow)iframe.contentWindow.postMessage({type:"artifact-view-pass",pass:d.pass},contentOrigin)})
     .catch(function(){})
@@ -1719,7 +1721,7 @@ function dbWrite(data){
   try{body=JSON.stringify({ops:data.ops})}catch(e){return}
   dbBusy++;
   window.fetch(location.pathname+"/db/batch",{method:"POST",credentials:"same-origin",
-    headers:{"Content-Type":"application/json","Idempotency-Key":data.key},body:body})
+    headers:asViewer({"Content-Type":"application/json","Idempotency-Key":data.key}),body:body})
     .then(function(r){return r.json().catch(function(){return null}).then(function(b){back(r.status,b)})})
     .catch(function(){back(0,null)})
     .then(function(){dbBusy--});
@@ -1961,8 +1963,9 @@ try{Object.keys(localStorage).forEach(function(k){
 // UNSENT WORDS ARE ONE PERSON'S. With sign-in on the page says who is signed in, and what this
 // browser holds for anybody else goes: choices carry their person in the key, the comments'
 // unfinished words (/comments.js) and a form's (/forms.js), a tab's own, by who last used it. Signing out
-// deletes all of it, in every open tab.
-var U="ream.comments.unsent:",WHO="ream.viewer",OUT="ream-signed-out",
+// deletes all of it, in every open tab; somebody else signing in clears the tabs drawn for the
+// one before (what that person had begun in this browser went with the new page).
+var U="ream.comments.unsent:",WHO="ream.viewer",OUT="ream-signed-out",IN="ream-signed-in",
   viewer=document.body.getAttribute("data-viewer");
 function wipe(name,start,not){try{var s=window[name];Object.keys(s).forEach(function(k){
   if(k.indexOf(start)===0&&!(not&&k.indexOf(not)===0))s.removeItem(k)})}catch(e){}}
@@ -1970,16 +1973,18 @@ function tab(){[U,"artifact-form:"].forEach(function(k){wipe("sessionStorage",k)
 if(viewer){
   wipe("localStorage",P,P+viewer+":");
   try{if(sessionStorage.getItem(WHO)!==viewer){tab();sessionStorage.setItem(WHO,viewer)}}catch(e){}
+  try{localStorage.setItem(IN,viewer)}catch(e){}
 }
-function forget(){
+function forget(next){
   document.querySelectorAll("form").forEach(function(f){HTMLFormElement.prototype.reset.call(f)});
   document.dispatchEvent(new Event("ream-forget"));
-  wipe("localStorage",P);tab();wipe("sessionStorage",WHO);
+  if(!next)wipe("localStorage",P);tab();wipe("sessionStorage",WHO);
 }
 document.addEventListener("submit",function(e){
   if(e.target.getAttribute("action")!=="/signout")return;forget();
-  try{localStorage.setItem(OUT,String(Date.now()));localStorage.removeItem(OUT)}catch(x){}});
-window.addEventListener("storage",function(e){if(e.key===OUT&&e.newValue)forget()});
+  try{localStorage.setItem(OUT,String(Date.now()));localStorage.removeItem(OUT);localStorage.removeItem(IN)}catch(x){}});
+window.addEventListener("storage",function(e){if(e.key===OUT&&e.newValue)forget();
+  if(viewer&&e.key===IN&&e.newValue&&e.newValue!==viewer)forget(true)});
 // A remark's box is one line high and grows with its words. Enter is a new line in it: only
 // Send sends (or Ctrl+Enter). Measured again when its width changes, as when its question is
 // put in its place on the page.
@@ -3385,6 +3390,8 @@ def _share_page(
 # page cannot make the line say anything but a true count of Jeremy's marks.
 _COMMENTS_JS = """(function(){
 "use strict";
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 var f=document.getElementById("artifact-frame");if(!f)return;
 var o;try{o=new URL(f.src).origin}catch(e){return}
 // The frame scrolls itself: in full screen, or for a page that asked for a frame the
@@ -3793,8 +3800,10 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
   if(typeof fetch!=="function"){plain(af);return}
   var card=!!hc&&hid===id,done=cls==="cresolve",to=done?(card?next(id):below(id)):id;
   if(b)b.disabled=true;
-  fetch(af.action,{method:"POST",redirect:"manual",credentials:"same-origin"})
-  .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
+  fetch(af.action,{method:"POST",headers:asViewer({}),redirect:"manual",credentials:"same-origin"})
+  .then(function(r){
+    if(r&&r.status===409){if(b)b.disabled=false;want=null;return refusal(r,"Not saved.").then(function(m){hint(m,9000)})}
+    if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
     if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
     undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
     if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
@@ -3942,7 +3951,7 @@ async function upload(fm,list){
   var ids=[];
   for(var i=0;i<list.length;i++){var p=list[i];
     if(!p.id){var d=new FormData();d.append("file",await shrink(p),"picture");
-      var r=await fetch(fm.action+"/image",{method:"POST",body:d,headers:{"Accept":"application/json"},credentials:"same-origin"});
+      var r=await fetch("/c/"+fm.action.split("/c/")[1].split("?")[0]+"/image",{method:"POST",body:d,headers:asViewer({"Accept":"application/json"}),credentials:"same-origin"});
       if(r.status!==201)throw new Error(await refusal(r));
       var j=await r.json();if(!j||typeof j.image_id!=="string")throw new Error("The picture was not accepted.");
       p.id=j.image_id}
@@ -4022,7 +4031,7 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   var mine=pics(fm).slice(),saved=false,body=new FormData(fm);setBusy(fm,true);
   function go(ids){
     ids.forEach(function(i){body.append("image",i)});
-    fetch(fm.action,{method:"POST",body:body,headers:{"Accept":"application/json"},credentials:"same-origin"})
+    fetch(fm.action,{method:"POST",body:body,headers:asViewer({"Accept":"application/json"}),credentials:"same-origin"})
     .then(function(r){
       if(r.status===201){saved=true;return r.json()}
       if(r.redirected||r.status===401)return "You are signed out. Sign in in another tab, then send it again.";
@@ -4093,7 +4102,7 @@ if(document.addEventListener){
     var li=x.closest("li.thread,.hovercard"),tid=li?li.getAttribute("data-mark-id"):null,body=new FormData(),done=false;
     body.append("body",w.t);if(w.seen!==null)body.append("seen",w.seen);
     w.sent=true;w.why="";w.era=era;edShow(id);
-    fetch(x.action,{method:"POST",body:body,headers:{Accept:"application/json"},credentials:"same-origin"})
+    fetch(x.action,{method:"POST",body:body,headers:asViewer({Accept:"application/json"}),credentials:"same-origin"})
     .then(function(r){
       if(r.ok&&!r.redirected){done=true;return ""}
       if(r.redirected||r.status===401)return "You are signed out. Sign in in another tab, then send it again.";
@@ -4125,7 +4134,7 @@ function undoToast(did,url,then){dropToast();
   var s=document.createElement("span");s.textContent=did+" \\u00b7";t.appendChild(s);
   var u=document.createElement("button");u.type="button";u.textContent="Undo";
   u.addEventListener("click",function(){u.disabled=true;
-    fetch(url,{method:"POST",headers:{Accept:"application/json"},redirect:"manual",credentials:"same-origin"})
+    fetch(url,{method:"POST",headers:asViewer({Accept:"application/json"}),redirect:"manual",credentials:"same-origin"})
     .then(function(r){if(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)){dropToast();then();return}
       if(!r||r.status!==409||!r.json)throw new Error("status");
       return r.json().then(function(j){if(!j||j.code!=="never_sent"||/send=1$/.test(url))throw new Error("status");
@@ -4139,7 +4148,7 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   e.preventDefault();
   var th=fm,tid=null;while(th&&!(th.getAttribute&&th.getAttribute("data-mark-id")))th=th.parentNode;
   if(th)tid=th.getAttribute("data-mark-id");
-  fetch("/c/"+cid+"/delete",{method:"POST",headers:{Accept:"application/json"},credentials:"same-origin"})
+  fetch("/c/"+cid+"/delete",{method:"POST",headers:asViewer({Accept:"application/json"}),credentials:"same-origin"})
   .then(function(r){if(!r.ok)throw new Error("status");undoToast("Deleted","/c/"+cid+"/restore",function(){refreshPanel(tid)});refreshPanel(tid)})
   .catch(function(){location.reload()})});
 // Resolve and Reopen pressed in the panel stay in place too.
@@ -4478,6 +4487,8 @@ document.addEventListener("fullscreenchange",paint);paint();
 #    answer refreshes the Back/Forward order.
 _LIVE_JS = """(function(){
 "use strict";
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 // THE VERSION WATCH (moved here from gallery.js, which holds no timer; runtime
 // bug .99). A newer version is OFFERED and never applied. It shares the one held read
 // below with the comments: a read that came back with nothing is renewed, a non-200
@@ -4554,7 +4565,7 @@ function ask(w){
   window.fetch(location.pathname+"/live?since="+told+"&wait="+wait+
       (HAS?"&csig="+encodeURIComponent(sig)+scope:"")+
       (qsig!==null?"&qsig="+encodeURIComponent(qsig):""),
-      {credentials:"same-origin",signal:me&&me.signal})
+      {credentials:"same-origin",headers:asViewer({}),signal:me&&me.signal})
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){
       busy=false;fails=0;
@@ -4574,7 +4585,7 @@ function ask(w){
 // that does not wait, applied the same way. `handled` tells it this loop is here to answer.
 document.addEventListener("ream-refresh",function(e){
   if(e&&e.detail)e.detail.handled=true;
-  window.fetch(location.pathname+"/comments-live?since=&wait=0"+scope,{credentials:"same-origin"})
+  window.fetch(location.pathname+"/comments-live?since=&wait=0"+scope,{credentials:"same-origin",headers:asViewer({})})
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){if(d&&typeof d.sig==="string"&&typeof d.panel==="string"){try{apply(d)}catch(x){}sig=d.sig}})
     .catch(function(){})});
@@ -6406,6 +6417,26 @@ def _profile() -> str:
     return _PROFILE.replace("</div></details>", out + "</div></details>")
 
 
+_POST_FORM = re.compile(r'<form\b[^>]*\smethod="post"[^>]*>')
+_POST_TO = re.compile(r'\saction="(?!/signout")[^"]*')
+
+
+def _for_viewer(markup: str) -> str:
+    """Our own `markup`, every form in it that writes carrying whom it was drawn for (`?viewer=`),
+    so that it cannot write as somebody who signed in since (`signin.not_theirs`; the scripts
+    send a header). Unchanged with sign-in off. Anything an agent or a person wrote is escaped
+    in it, so no form of theirs is ever matched."""
+    viewer = people.VIEWER.get()
+    if not viewer:
+        return markup
+
+    def carry(found: re.Match[str]) -> str:
+        return f"{found[0]}{'&amp;' if '?' in found[0] else '?'}viewer={viewer}"
+
+    markup = _POST_FORM.sub(lambda form: _POST_TO.sub(carry, form[0]), markup)
+    return re.sub(r'\sformaction="[^"]*', carry, markup)
+
+
 def _shell(
     title: str,
     body: str,
@@ -6469,7 +6500,7 @@ def _shell(
     # account menu: that request still came in with a session.
     viewer = people.VIEWER.get() if profile else None
     whose = f' data-viewer="{escape(viewer)}"' if viewer else ""
-    return (
+    return _for_viewer(
         '<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(tab)}</title>"
@@ -10023,7 +10054,7 @@ def gallery_router(db: Database) -> APIRouter:
             out["asks"] = {
                 "sig": hubpage.signature(hub),
                 "cards": [
-                    card
+                    _for_viewer(card)
                     for _, card in _hub_cards(
                         hub, artifact_id, datetime.now(UTC), person.id
                     )
@@ -10070,13 +10101,15 @@ def gallery_router(db: Database) -> APIRouter:
         )
         return {
             "sig": sig,
-            "panel": _render_comments(
-                rows,
-                artifact_id,
-                everywhere,
-                db=db,
-                comments_default=comments_default,
-                reader=person.id,
+            "panel": _for_viewer(
+                _render_comments(
+                    rows,
+                    artifact_id,
+                    everywhere,
+                    db=db,
+                    comments_default=comments_default,
+                    reader=person.id,
+                )
             ),
             "open": sum(
                 1 for c in rows if c.thread_root is None and c.resolved_at is None
@@ -12058,8 +12091,10 @@ def gallery_router(db: Database) -> APIRouter:
                     db, artifact_id, include_resolved=True, unsent_of=person.id
                 )
                 payload = {
-                    "html": _render_comments(
-                        rows, artifact_id, only_thread=root, db=db, reader=person.id
+                    "html": _for_viewer(
+                        _render_comments(
+                            rows, artifact_id, only_thread=root, db=db, reader=person.id
+                        )
                     ),
                     "thread_root": root,
                     "marks": comments.marks_for_page(
