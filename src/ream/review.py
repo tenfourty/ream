@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from ream import comments, decisions, settings, store, text, textvars
+from ream import comments, decisions, fence, settings, store, text, textvars
 from ream.db import Database
 
 # Bidi controls, zero-width characters and the BOM: a note that renders one
@@ -39,7 +39,10 @@ _LABEL = {
 
 
 def sanitize(s: str) -> str:
-    return _INVISIBLE.sub("", s or "")
+    """Words for a terminal: every line break a newline, a tab as it is, and no other control
+    character (an escape sequence could rewrite the lines above it)."""
+    lines = "\n".join((s or "").splitlines())
+    return _INVISIBLE.sub("", fence.BODY_CONTROL.sub("", lines))
 
 
 def _quote(s: str) -> str:
@@ -210,7 +213,7 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
             if r.author_kind != "human" and comments.is_foreign(
                 r.author, r.session, agent, decision.session
             ):
-                via = comments.office_of(r.session)
+                via = _quote(comments.office_of(r.session))
                 author = f"(agent {author}" + (f", via session {via})" if via else ")")
             other = _another(r.author) if r.author_kind == "human" else ""
             lines.append(f"   - {other or author}: {said}")
