@@ -517,23 +517,40 @@ def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
     try:
         _lifted(pg)
         card, option = pg.locator(f"#q-{row.id}"), _form(pg, row).locator("label.opt")
+        # The page's size stays the same, so it has to say itself that the slot is elsewhere.
         move = """y => {const s = document.querySelector("[data-artifact-decision]");
-          s.style.cssText = "position:absolute;left:-400px;top:" + y + "px"}"""
-        top = "e => e.offsetTop"
-        for y in (-900, 300):
-            was = card.evaluate(top)
+          s.style.cssText = "position:absolute;left:-400px;top:" + y + "px";
+          dispatchEvent(new Event("resize"))}"""
+        there = """([id, top]) => new Promise((done, no) => {const card = document.getElementById(id);
+          let left = 1000;
+          (function look() {
+            const r = card.querySelectorAll("label.opt")[1].getBoundingClientRect();
+            if (card.offsetTop === top) done({x: r.x, y: r.y});
+            else if (left--) setTimeout(look, 5); else no(Error("at " + card.offsetTop))})()})"""
+
+        def moved(y):
             pg.frames[-1].evaluate(move, y)
-            pg.wait_for_function(
-                "([id, t]) => document.getElementById(id).offsetTop !== t",
-                arg=[f"q-{row.id}", was],
-                polling=10,
-            )
-            box = option.nth(1).bounding_box()
-            tops = (
-                "f => [...f.querySelectorAll('label.opt,.send')].map(e => e.offsetTop)"
-            )
-            stood = _form(pg, row).evaluate(tops), card.evaluate("e => e.offsetHeight")
-            pg.mouse.click(box["x"] + 20, box["y"] + 10)
+            return pg.evaluate(there, [f"q-{row.id}", max(y, 0)])
+
+        pg.evaluate("""() => {window.seen = {};
+          addEventListener("message", () => {seen.said = performance.now()}, true);
+          addEventListener("pointerdown", e => {seen.down = e.timeStamp}, true)}""")
+        tops = "f => [...f.querySelectorAll('label.opt,.send')].map(e => e.offsetTop)"
+        for y in (-900, 300):
+            for _ in range(6):  # until the press came soon enough, on a slow machine
+                option.nth(1).locator("input").evaluate("e => {e.checked = false}")
+                moved(900)
+                stood = (
+                    _form(pg, row).evaluate(tops),
+                    card.evaluate("e => e.offsetHeight"),
+                )
+                pg.wait_for_timeout(600)
+                box = moved(y)
+                pg.mouse.click(box["x"] + 20, box["y"] + 10)
+                if pg.evaluate("seen.down - seen.said") < 400:
+                    break
+            else:
+                pytest.fail("no press came within 400 ms of the move")
             assert not option.nth(1).locator("input").is_checked()
             assert "had just moved" in pg.locator(".lostpress").inner_text()
             # What is said takes no room.
@@ -632,7 +649,11 @@ def test_a_card_the_page_opens_takes_no_press_at_once(browser, served, db):
         card = pg.locator(".hovercard")
         card.wait_for()
         resolve = card.get_by_role("button", name="Resolve")
-        box = resolve.bounding_box()
+        # In one step: the card is drawn anew ten times a second, so one that was looked up
+        # first and measured after it is often gone.
+        box = pg.evaluate("""() => {const r = [...document.querySelectorAll(".hovercard button")]
+          .find(b => b.textContent === "Resolve").getBoundingClientRect();
+          return {x: r.x, y: r.y}}""")
         for _ in range(5):
             pg.mouse.click(box["x"] + 10, box["y"] + 10)
             pg.wait_for_timeout(130)

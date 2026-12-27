@@ -316,7 +316,7 @@ def test_a_remark_is_kept_when_it_could_not_be_saved(tab, hub, paper, db):
     for words in ("Which port?", "And until when?"):
         note.fill(words)
         pg.context.route(
-            "**/pq/*/answer",
+            "**/pq/*/answer?viewer=*",
             lambda route: route.fulfill(
                 status=503, content_type="text/html", body="Not saved"
             ),
