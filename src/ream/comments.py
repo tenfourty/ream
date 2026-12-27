@@ -69,6 +69,13 @@ MAX_COMMENT_BYTES = 8_000
 # still refusing someone pasting the whole page back in as its own "quote".
 MAX_QUOTE_BYTES = 2_000
 
+# What a comment's event carries of it. The passage is a pointer, not the text of the page. The
+# words go out twice (`summary` and `note`), each at most this many bytes as JSON writes them: more
+# than any ordinary comment of MAX_COMMENT_BYTES takes (a quote mark or a line break is two bytes,
+# a control character six), and with the rest of the event well under `webhook.MAX_BODY_BYTES`.
+EVENT_QUOTE_CHARS = 500
+EVENT_WORDS_BYTES = 20 * 1024
+
 # A comment can be a remark, or one of two marks that carry no note of their own:
 # "remove this" and "looks good" (page review step 1, homelab-ij8.108). A reply is
 # always 'comment' -- see `add()` -- so a thread's own back-and-forth is never
@@ -783,6 +790,52 @@ def _event_note(kind: str, body: str) -> str:
     return _mark_note(kind, body) if LABEL.get(kind) else body
 
 
+def _json_bytes(words: str) -> int:
+    return len(json.dumps(words, ensure_ascii=False).encode()) - 2
+
+
+def _cut_words(words: str) -> str:
+    """`words`, or as much of their start as `EVENT_WORDS_BYTES` holds and an ellipsis."""
+    if _json_bytes(words) <= EVENT_WORDS_BYTES:
+        return words
+    room = EVENT_WORDS_BYTES - _json_bytes("…")
+    for at, char in enumerate(words):
+        room -= _json_bytes(char)
+        if room < 0:
+            return words[:at] + "…"
+    return words
+
+
+def _event_words(
+    summary: str,
+    note: str,
+    *,
+    author_kind: str,
+    anchor: dict | None,
+    quote: str,
+    thread_root: str | None,
+    person_id: str | None,
+    data: dict,
+) -> dict:
+    """`summary`, `note` and `data` of the event that gives a comment to an agent
+    (`comment_added`, `comment_edited`, `comment_restored`): `data` and what the comment is.
+
+    `author_id` is `person_id`: who was signed in to Ream for the request that wrote, changed or
+    restored it (`people.verified_id`), as `answered_by.id` in an answer's event. Without one it
+    is left out, never put together from the author's name."""
+    said = {"summary": _cut_words(summary), "note": _cut_words(note)}
+    data = {**data, "author_kind": author_kind}
+    if author_kind == "human" and person_id is not None:
+        data["author_id"] = person_id
+    whole_page = (anchor or {}).get("kind", "page") == "page"
+    data["quote"] = "" if whole_page else (quote or "")[:EVENT_QUOTE_CHARS]
+    if thread_root is not None:
+        data["thread_root"] = thread_root
+    if said != {"summary": summary, "note": note}:
+        data["note_cut"] = True
+    return {**said, "data": data}
+
+
 def open_question(
     conn, root_id: str, *, unsent_of: str | None
 ) -> tuple[str, list] | None:
@@ -853,6 +906,7 @@ def add(
     options: object = None,
     answer: tuple[str, str] | None = None,
     changed: dict | None = None,
+    person_id: str | None = None,
 ) -> CommentRow:
     """Write a comment. `agent`, when given, is the identity the artifact must be
     owned by -- an agent answering comments on its OWN pages, via the keyed API.
@@ -906,7 +960,10 @@ def add(
     question goes through `decisions.ask` or the chat hub. A person's next reply in the thread
     ends it. `answer` is (that question's id, the letter) when the reply names an option;
     `QuestionGone` when it no longer waits. `changed` is {"version": N} on the reply an update
-    writes for the comment it answers (`version_answers`)."""
+    writes for the comment it answers (`version_answers`).
+
+    `person_id` is who was signed in for this request (`people.verified_id`), or None: the
+    event's `author_id`."""
     if options is not None:
         if not is_a_reply(thread_root, author_kind):
             raise AskRefused(ASK_ONLY_REPLY)
@@ -1180,6 +1237,13 @@ def add(
             # "something happened on your page that you did not do", and a
             # seat woken by its own reply is a watcher crying wolf.
             owner_emission = None
+            about = {
+                "author_kind": author_kind,
+                "anchor": effective_anchor,
+                "quote": effective_quote,
+                "thread_root": thread_root,
+                "person_id": person_id,
+            }
             # A signed-in app's words are untrusted text: its events say so (`data`
             # `app_words`), and a webhook sends them without the body (`webhook.wire_event`).
             app_marker = _app_marker(conn, author_kind, author)
@@ -1201,22 +1265,25 @@ def add(
                         artifact_id=artifact_id,
                         agent=owning_agent,
                         actor=author,
-                        summary=said,
                         # The comment itself, so the agent can read the thread, the
                         # quote and where on the page it was anchored.
                         ref_id=comment_id,
                         # His words in full. The summary is one line in a list; the
                         # comment is the thing he actually said. A mark's quote is
-                        # the page's text, so it stays in the summary only.
-                        note=_event_note(kind, body),
+                        # the page's text, so it stays out of the note.
                         session=page_session,
-                        # The journal carries his words; the nudge never did.
-                        data={
-                            "title": title,
-                            "nudge_note": "",
-                            **chosen,
-                            **app_marker,
-                        },
+                        **_event_words(
+                            said,
+                            _event_note(kind, body),
+                            **about,
+                            # The journal carries his words; the nudge never did.
+                            data={
+                                "title": title,
+                                "nudge_note": "",
+                                **chosen,
+                                **app_marker,
+                            },
+                        ),
                     ),
                 )
             # Under his note, every AGENT already in the thread hears his
@@ -1237,11 +1304,18 @@ def add(
                                 artifact_id=artifact_id,
                                 agent=replier,
                                 actor=author,
-                                summary=said,
                                 ref_id=comment_id,
-                                note=_event_note(kind, body),
                                 session=replier_session,
-                                data={"title": title, "nudge_note": "", **app_marker},
+                                **_event_words(
+                                    said,
+                                    _event_note(kind, body),
+                                    **about,
+                                    data={
+                                        "title": title,
+                                        "nudge_note": "",
+                                        **app_marker,
+                                    },
+                                ),
                             ),
                         )
                     )
@@ -2470,6 +2544,7 @@ def edit(
     author_kind: str,
     author: str,
     seen: str | None = None,
+    person_id: str | None = None,
 ) -> CommentRow:
     """Change the words of a comment its author wrote; anything else is `store.NotFound`, as for
     `delete`. An answer to a question, and a question with options, stay as they are
@@ -2482,7 +2557,8 @@ def edit(
     writer sees it, and `holds.release` sends it.
 
     `seen` is the text the writer started from (`_edit_mark`), when the caller knows it: a
-    comment that was changed in another window since is refused rather than overwritten."""
+    comment that was changed in another window since is refused rather than overwritten.
+    `person_id` is who was signed in for this request (`people.verified_id`), or None."""
     if not body.strip():
         raise EditRefused(
             "empty", "a comment needs some words: delete it to take it back"
@@ -2559,7 +2635,7 @@ def edit(
                     (jsonb({"body": body, "at": now.isoformat()}), comment_id),
                 )
             else:
-                emissions = _send_edit(conn, row, body, now)
+                emissions = _send_edit(conn, row, body, now, person_id)
         row = conn.execute(
             f"select {_COLUMNS} from comment where comment.id = %s",  # noqa: S608 -- fixed constant, not caller input
             (comment_id,),
@@ -2569,10 +2645,13 @@ def edit(
     return _row_to_comment(row, author if author_kind == "human" else None)
 
 
-def _send_edit(conn, found, body: str, now: datetime) -> list[events.Emission]:
+def _send_edit(
+    conn, found, body: str, now: datetime, person_id: str | None
+) -> list[events.Emission]:
     """Write the new text of a comment others were given, keep the one before it, and tell who
     was told of the comment. `found` is `_own_row`'s; in the caller's transaction, which fires
-    what is returned once it has committed."""
+    what is returned once it has committed. `person_id` is who edits, when they are signed in for
+    this request: the event's `author_id` names who wrote the new words."""
     width = len(_COLUMNS.split(","))
     row = found[:width]
     owning_agent, title, page_session = found[width : width + 3]
@@ -2604,11 +2683,18 @@ def _send_edit(conn, found, body: str, now: datetime) -> list[events.Emission]:
                 artifact_id=page,
                 agent=agent,
                 actor=author,
-                summary=said,
                 ref_id=cid,
-                note=note,
                 session=session,
-                data={"title": title, "nudge_note": "", **marker},
+                **_event_words(
+                    said,
+                    note,
+                    author_kind=row[6],
+                    anchor=row[4],
+                    quote=row[5],
+                    thread_root=row[3],
+                    person_id=person_id,
+                    data={"title": title, "nudge_note": "", **marker},
+                ),
             ),
         )
         for agent, session in told
@@ -2626,8 +2712,12 @@ def _send_edit(conn, found, body: str, now: datetime) -> list[events.Emission]:
     )
 
 
-def send_edits(conn, artifact_id: str, person: str) -> list[events.Emission]:
-    """Send `person`'s new texts that waited on this page, for `holds.release`."""
+def send_edits(
+    conn, artifact_id: str, person: str, *, person_id: str | None = None
+) -> list[events.Emission]:
+    """Send `person`'s new texts that waited on this page, for `holds.release`. `person_id` is who
+    is signed in for this request: the events name them only when the words are their own."""
+    editor = person_id if person_id == person else None
     emissions: list[events.Emission] = []
     for (comment_id,) in conn.execute(
         "select id from comment where artifact_id = %s and edit_held is not null"  # noqa: S608 -- fixed clause
@@ -2638,7 +2728,11 @@ def send_edits(conn, artifact_id: str, person: str) -> list[events.Emission]:
         found = _own_row(conn, comment_id, "human", person)
         if found is not None:
             emissions += _send_edit(
-                conn, found, found[24]["body"], datetime.fromisoformat(found[24]["at"])
+                conn,
+                found,
+                found[24]["body"],
+                datetime.fromisoformat(found[24]["at"]),
+                editor,
             )
     return emissions
 
@@ -2694,6 +2788,7 @@ def _set_deleted(
     author: str,
     deleting: bool,
     send: bool = False,
+    person_id: str | None = None,
 ) -> CommentRow:
     """Delete (or restore) a comment its author wrote. `author_kind` and `author` are both
     matched: the owner's comments are human and carry `settings.owner_id()`, an agent's are
@@ -2705,7 +2800,8 @@ def _set_deleted(
     (or missing, or withdrawn) is `store.NotFound`, the same answer for all three.
 
     The page's owning agent hears of it (`comment_deleted`, `comment_restored`) unless it is
-    the actor, and unless the thread is still held back from it."""
+    the actor, and unless the thread is still held back from it. A restored one comes with its
+    words again, as a new comment does; `person_id` is who was signed in for this request."""
     emission = None
     with db.connect() as conn:
         found = _own_row(conn, comment_id, author_kind, author)
@@ -2760,6 +2856,27 @@ def _set_deleted(
                     (comment_id,),
                 )
             if author != owning_agent and not held:
+                carried = {
+                    "summary": _deleted_summary(
+                        "deleted" if deleting else "restored", row[5]
+                    ),
+                    "data": {"title": title},
+                }
+                if not deleting:
+                    carried = _event_words(
+                        carried["summary"],
+                        _event_note(row[12], row[8]),
+                        author_kind=author_kind,
+                        anchor=row[4],
+                        quote=row[5],
+                        thread_root=row[3],
+                        person_id=person_id,
+                        data={
+                            "title": title,
+                            "nudge_note": "",
+                            **_app_marker(conn, author_kind, author),
+                        },
+                    )
                 emission = events.emit(
                     conn,
                     events.Event(
@@ -2767,12 +2884,9 @@ def _set_deleted(
                         artifact_id=row[1],
                         agent=owning_agent,
                         actor=author,
-                        summary=_deleted_summary(
-                            "deleted" if deleting else "restored", row[5]
-                        ),
                         ref_id=comment_id,
                         session=page_session,
-                        data={"title": title},
+                        **carried,
                     ),
                 )
         row = conn.execute(
@@ -2800,6 +2914,7 @@ def restore(
     author_kind: str,
     author: str,
     send: bool = False,
+    person_id: str | None = None,
 ) -> CommentRow:
     """Take back a deletion within `RESTORE_WINDOW`. See `_set_deleted`. Where that would send
     words nobody but their writer has read, `NeverSent` is raised unless `send` says so."""
@@ -2810,6 +2925,7 @@ def restore(
         author=author,
         deleting=False,
         send=send,
+        person_id=person_id,
     )
 
 

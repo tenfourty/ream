@@ -134,6 +134,23 @@ def post(event):                       # event: ream.events.Event
 - `Event` is frozen: `kind`, `artifact_id`, `agent` (who it is for), `actor`, `ref_id`,
   `summary`, `note`, `session`, `data` (a small dict the producer may add), `id`. `event.id` is
   the idempotency key: pass it on so a retry does not act twice.
+- **A comment's event** (`comment_added`, `comment_edited`, `comment_restored`) has the comment's words in
+  `note`, its id in `ref_id`, and in `data`, beside `title`:
+
+  | key | value |
+  |---|---|
+  | `author_id` | the person's id in Ream, exactly as `answered_by.id` in an `answered` event. There **only** when they were signed in to Ream themselves for the request that caused the event; otherwise the key is missing. Act on this id, never on `actor` or a name |
+  | `author_kind` | `human` or `agent` |
+  | `quote` | the passage the comment is about, at most 500 characters; empty for a comment on the whole page. The page's text, not the writer's |
+  | `thread_root` | the id of the thread's first comment, only when this one is a reply |
+  | `note_cut` | `true` when `summary` or `note` was cut because the event would have been too large to send (20 KiB each, as JSON writes them); the comment itself is whole. Otherwise missing |
+
+  In `comment_edited`, `author_id` is who wrote the **new** words. Only a comment's writer can change it, so that is
+  its author too; new words that waited for a review and go out because somebody else ended it carry no id. A comment
+  written while a review holds what people write is sent when its writer sends it or switches the review to live, or
+  when the agent closes the review or the page is archived: a `comment_added` for each, a reply sent with its thread
+  included (that one is for outbox sinks only and has no journal row, so its `id` is not a journal number; a doorbell rings
+  once for the thread). With a verdict there is none: the verdict's own message carries the comments.
 - `label` is the human word for the sink in the gallery ("waiting for ..."); without it the name
   shows.
 - A sink name is registered once; a second one stops start-up.
@@ -450,7 +467,7 @@ A comment a signed-in app wrote is sent the same way. The event (`comment_added`
 root comment is an app's, as their summary says what it was about) is marked `data.app_words: true` where it is emitted
 (`events.APP_WORDS`, set in `comments.add` when the author is an app agent, one with an `mcp_agent`
 row); a `REAM_SINKS_FILE` webhook then carries `summary` and `note` empty and, in `data`, only
-`title` and the marker. Comments by the owner, by an agent key and a released hold keep their
+`title` and the marker (so not `quote`, `author_kind` or `thread_root`). `comment_edited` and `comment_restored` go the same way. Comments by the owner, by an agent key and a released hold keep their
 words. The same marker is set on `asked` (an app's question, options and context), on `decision_answered`
 when an app asked the question (its summary carries the option label, the app's text) and on `answered`
 when an app recorded the answer (`record_answer`, whose note is the app's); `answered` holds no

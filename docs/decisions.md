@@ -2724,3 +2724,28 @@ such tool prints whoever wrote last.
 
 **Not chosen:** changing the text silently (the agent works from words that are gone); a second comment instead of an edit
 (the thread then holds two texts, and which one counts is a guess); writing over the earlier text without keeping it.
+
+## A comment's event says who wrote it only when they were signed in to Ream (26 Dec 2026)
+
+**Chosen:** `comment_added`, `comment_edited` and `comment_restored` carry `author_id` under the rule of `answered_by.id`: the
+person's id when they were signed in to Ream for that very request, and no key otherwise. With it come `author_kind`, the
+passage (`quote`) and the thread (`thread_root`), so whoever gets the event can act on the comment without fetching it.
+`comment_restored` has the comment's words again: whoever was told that it was deleted needs what came back.
+
+**In an edit, the id is of who wrote the new words,** not of who wrote the comment first: the receiver acts on the new
+words. Today that is one person, since only the writer can change a comment. An edit that waited for a review and is sent by
+somebody else's act (the agent closes the review, the page is archived) has no id: its writer was not there.
+
+**Words are cut in the event, not refused:** a comment of control characters grew past what a webhook sends, and its event was
+parked. `note_cut` says so; an ordinary comment of the longest size is never cut.
+
+## A comment held during a review reaches the sinks when it is sent (27 Dec 2026)
+
+**Chosen:** a held comment that is sent (its writer's Send, the switch to live, the review closed, the page archived) gives the
+same `comment_added` as one written with no review open, to webhooks and to the doorbell too. Until now it was a journal row
+only, so an office that is told by a webhook never heard of it.
+
+**A reply sent together with its thread** goes to the outbox sinks as its own event and stays out of the journal, which has
+one row for a thread: a reader of the journal reads the thread, a webhook's receiver has only what it is sent.
+
+**Unchanged:** a verdict sends none, since its own message carries every comment.

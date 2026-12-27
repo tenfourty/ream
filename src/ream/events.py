@@ -339,17 +339,20 @@ class Emission:
         sinks.deliver_late(list(self.late), self.event)
 
 
-def emit(conn, event: Event) -> Emission:
+def emit(conn, event: Event, *, journal: bool = True) -> Emission:
     """The one place an action says "this happened", in the action's own
     transaction on `conn`: the journal row for a journal kind, then for each
     registered sink that wants the kind either an outbox row (or the sink's own
     staging) in the same transaction, or a place on the after-commit list that
     `Emission.fire()` runs. If any step here raises, the caller's transaction
-    rolls back with it."""
+    rolls back with it.
+
+    `journal=False` gives a journal kind to the sinks alone, with a fresh id: for a reply that is
+    sent together with its thread, which the journal tells of in one row (`holds.release`)."""
     from ream import partner, sinks
 
     seq = None
-    if event.kind in KINDS:
+    if event.kind in KINDS and journal:
         seq = append(
             conn,
             artifact_id=event.artifact_id,
@@ -362,7 +365,7 @@ def emit(conn, event: Event) -> Emission:
             session=event.session,
         )
         event = replace(event, id=str(seq))
-    elif event.kind in BRIDGE_KINDS:
+    elif event.kind in KINDS + BRIDGE_KINDS:
         event = replace(event, id=event.id or ids.new_id())
     else:
         raise ValueError(f"unknown event kind {event.kind!r}")
