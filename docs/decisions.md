@@ -2856,6 +2856,14 @@ The time of a press is the one its event carries, and the pause runs again from 
 the gallery's thread busy in between. Where nothing is drawn (a tab in the background), or the events carry another clock than
 the gallery's, one press after a move is refused and the next, half a second later, counts.
 
+**Undo counts at once.** After Resolve the card goes first and the toast comes up after it, so it is not something the card
+uncovered: only the reader's own Resolve brings it up. Beside a card that stays (Delete, on a phone) it comes up above the
+sheet and keeps its place when the sheet is drawn anew and lower. If something moves it later, it waits like the rest.
+
+**A message that changed nothing is not measured.** Measuring every button for each message kept the gallery too busy to draw
+or to hear a press when a page sent hundreds a second. No change in the document, no scrolling and no other focus since the
+last look means that the message moved nothing; what the reader does is always measured.
+
 **Known limit:** a page that moves its questions, or scrolls the window, every 300 ms keeps a pointer's press from ever
 counting. Keys still work; a phone has none. It is left so, because it fails to the safe side: nothing is sent that the reader
 did not mean, and a page that wants no answer can as well not ask.

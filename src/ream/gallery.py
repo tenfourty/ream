@@ -1657,6 +1657,25 @@ function early(g,e){var t=now(),at=e.timeStamp;
 # where no page can move it; that is what helps with only a phone. A review, a settled question
 # and the gallery's other buttons have no second place, so nothing is promised for them. A
 # reload brings the same page back, so nobody is told to try one.
+#
+# The groups that are watched (`watch`), beside the questions:
+# The comments panel: the page's order of marks sorts it again, and its reports put lines and
+# unfinished comments in it. The window's scrolling does not move it, so it waits only for what
+# the page or a refresh did (`least`): /comments.js says so in the same turn (`ream-look`). Any
+# other change in it is the reader's own (a row opened, the list scrolled) and is taken in
+# without a pause.
+# The gallery's other buttons on and over the page (`REST`): Remove on words not sent, Hide here,
+# a form's Submit and its sheet, a toast's Undo, Show it. They stand in the page's flow or at the
+# window's edge, so scrolling counts, and so does a card that lay over one. The script that brings
+# one up for something the reader did says so with a pause of 0.
+#
+# A message that changed nothing is not measured (`same`). A page can send a thousand a second,
+# and measuring every button several times for each kept this window too busy to draw or to hear a
+# press, on a page with 200 comments for any message. A message can move something here only by
+# changing the document (a MutationObserver's records, read in the same turn), by scrolling the
+# window or the panel, or by moving the focus; if none of that happened there is no move of the
+# page's to find. A press and everything else the reader does is always measured, so a change
+# that came without any of these (a picture that finished loading) is found there at the latest.
 _GALLERY_JS = """(function(){
 "use strict";
 /*WAIT*/
@@ -1708,16 +1727,8 @@ function again(el,words){
 // second before, a little more for some; with a screen's and a touch's own delay that makes
 // 350 ms from the last movement. A scroll not yet announced is found by measuring at the press.
 //
-// THE COMMENTS PANEL IS WATCHED THE SAME WAY, on its own: the page's order of marks sorts it
-// again, and its reports put lines and unfinished comments in it. The window's scrolling does
-// not move it, so it waits only for what the page or a refresh did (`least`): /comments.js says
-// so in the same turn (`ream-look`). Any other change in it is the reader's own (a row opened,
-// the list scrolled) and is taken in without a pause. What changes nothing (FREE) never waits.
-//
-// THE GALLERY'S OTHER BUTTONS ON AND OVER THE PAGE (`REST`) ARE THE THIRD GROUP: Remove on words not
-// sent, Hide here, a form's Submit and its sheet, a toast's Undo, Show it. They stand in the
-// page's flow or at the window's edge, so scrolling counts, and so does a card that lay over one. The
-// script that brings one up for something the reader did says so with a pause of 0.
+// THE COMMENTS PANEL, and THE OTHER BUTTONS ON AND OVER THE PAGE (`REST`), are watched the same
+// way, each on its own: see above this script. What changes nothing (FREE) never waits.
 var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
   FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",
   REST=".ask.off>button,.chgstrip button,#artifact-forms-bar button,.fscrim button,.newer:not(.senttoast) button",
@@ -1741,14 +1752,21 @@ function spots(g){
       var r=n.getBoundingClientRect();all.set(n,[r.left,r.top,r.width,r.height])})});
   return all;
 }
-function look(pause){watch.forEach(function(g){
+var news=true,last,seen=typeof MutationObserver==="function"?new MutationObserver(function(){news=true}):null;
+if(seen)seen.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
+function same(){var c=document.getElementById("comments"),
+  k=[window.scrollX,window.scrollY,window.innerWidth,window.innerHeight,c&&c.scrollTop,document.activeElement],
+  s=seen&&!seen.takeRecords().length&&!news&&k.every(function(v,i){return v===last[i]});
+  news=false;last=k;return s}
+// `page`: after or before a message of the page's (`same`, above this script).
+function look(pause,page){if(same()&&page)return;watch.forEach(function(g){
   var now=spots(g),moved=now.size!==g.stands.size;
   now.forEach(function(r,n){var b=g.stands.get(n);
     if(!b||r.some(function(v,i){return Math.abs(v-b[i])>.5}))moved=true});
   if(!moved)return;
   g.stands=now;if(pause>=g.least)wait(g,pause);
 })}
-function watched(act){look(SCROLLED);try{act()}finally{look(STILL)}}
+function watched(act){look(SCROLLED,1);try{act()}finally{look(STILL,1)}}
 ["pointerdown","click","input","change","keydown"].forEach(function(n){
   document.addEventListener(n,function(){look(SCROLLED)},true);
   window.addEventListener(n,function(){look(0)})});
@@ -1759,8 +1777,8 @@ document.addEventListener("DOMContentLoaded",function(){look(SCROLLED)});
 window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
 // Before /comments.js acts on a message, what the reader changed is taken in; after it, the rest
 // is the page's.
-window.addEventListener("message",function(){look(SCROLLED)});
-document.addEventListener("ream-look",function(e){look(e.detail==null?STILL:e.detail)});
+window.addEventListener("message",function(){look(SCROLLED,1)});
+document.addEventListener("ream-look",function(e){var p=e.detail==null;look(p?STILL:e.detail,p)});
 // A comment's card, a toast (/comments.js) or a form's sheet (/forms.js) is about to go: the
 // questions wait, and so does each other group it lay over.
 document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
@@ -3821,8 +3839,10 @@ function thread(id){if(!P||!P.querySelectorAll)return null;var ls=P.querySelecto
 function fin(v){return typeof v==="number"&&isFinite(v)}
 // A SHEET at the bottom of a narrow window: a toast stands above it, and what the sheet is
 // about is brought up out from under it. With no sheet, the toast has its own place back.
-function lift(e,q){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=document.querySelector(".ctoast");
-  if(T&&T.style){T.style.bottom=e?h+10+"px":"";later()}
+// Drawn anew and lower than before (`low`, where the toast stood), it leaves the toast in its
+// place: Undo does not go from under a finger on its way.
+function lift(e,q,low){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=document.querySelector(".ctoast");
+  if(T&&T.style){T.style.bottom=e?Math.max(h+10,low||0)+"px":"";later()}
   if(!e||!q||own())return;
   var t=f.getBoundingClientRect().top+q.top,b=t+q.height,d=Math.min(b-(H-h-16),t-barH()-16);
   if(d>0&&window.scrollBy)window.scrollBy({top:d,behavior:"auto"})}
@@ -3922,7 +3942,7 @@ if(document.addEventListener){
     if(down?!down.early&&(!b||down.on===b):!early(deaf,e))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(b)hint("This comment had just come up. Please press again.")},true)}
-function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stood(hc):"";hide();hr=r;
+function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stood(hc):"",low=was&&tt?parseFloat(tt.style.bottom):0;hide();hr=r;
   var c=document.createElement("div");c.className="hovercard";c.setAttribute("role","dialog");
   c.setAttribute("aria-label","Comment");c.setAttribute("data-mark-id",id);
   var k=li.querySelector(".ckind"),lab=document.createElement("span");
@@ -3960,7 +3980,7 @@ function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stoo
     W=window.innerWidth||0,H=window.innerHeight||0,cw=c.offsetWidth||0,ch=c.offsetHeight||0,
     l=Math.max(0,Math.min(r.left,FW)),t=Math.max(0,Math.min(r.top,FH)),
     h=Math.max(0,Math.min(r.height,200,FH-t)),x=fr.left+l,y=fr.top+t+h+6;
-  if(W<640){c.classList.add("hsheet");lift(c,r);opened(was);return}
+  if(W<640){c.classList.add("hsheet");lift(c,r,low);opened(was);return}
   if(y+ch>H-8)y=fr.top+t-ch-6;
   // Opened from the line at a part's edge: beside it, where there is room.
   if(fin(r.edge)&&r.edge>0&&fr.left+r.edge+cw+16<=Math.min(W,fr.left+FW)){x=fr.left+r.edge+6;y=fr.top+t-8}
@@ -3984,8 +4004,10 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
     if(r&&r.status===409){if(b)b.disabled=false;want=null;return refusal(r,"Not saved.").then(function(m){hint(m,9000)})}
     if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
     if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
+    // The card goes first: the toast comes up where nothing covers it, so Undo counts at once.
+    var gone=card&&hid===id;if(gone){dropToast();hide()}
     undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
-    if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
+    if(gone){if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
     else if(!card)foc=to;
     refreshPanel(null)})
   .catch(function(){if(b)b.disabled=false;want=null;plain(af)})}
@@ -4320,6 +4342,8 @@ function undoToast(did,url,then){dropToast();
         url+="?send=1";ownAct(function(){s.textContent="These words were never sent.";u.textContent="Undo and send"});u.disabled=false;
         if(tt===t){clearTimeout(tm);tm=setTimeout(dropToast,15000)}})})
     .catch(function(){u.disabled=false;ownAct(function(){s.textContent="Could not undo \\u00b7"})})});
+  // Above a sheet at once, not only when that is drawn anew.
+  if(hc&&hc.classList.contains("hsheet"))t.style.bottom=hc.offsetHeight+10+"px";
   t.appendChild(u);ownAct(function(){host().appendChild(t)});tt=t;tm=setTimeout(dropToast,15000)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;if(!fm||!/(^|\\s)cdel(\\s|$)/.test(fm.className||"")||typeof fetch!=="function")return;

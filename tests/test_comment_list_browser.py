@@ -365,7 +365,9 @@ def test_undo_asks_before_it_sends_words_that_were_never_sent(browser, served, d
 @pytest.mark.parametrize("act", ("Delete", "Resolve"))
 def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
     """The notice stands above the card at the bottom. The tap on Undo closed the card first, so
-    the notice moved down and the tap reached whatever came under the finger."""
+    the notice moved down and the tap reached whatever came under the finger. The notice comes
+    up in its place and stays there while the list is fetched anew, so the first tap counts,
+    however soon."""
     origin, ident = served
     root = _mark(db, ident, 3, "Shorter, please")
     comments.add(
@@ -386,12 +388,19 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
         pg.locator(".cbtn").tap()
         pg.locator(f"#comments li.thread[data-mark-id='{root.id}'] .crow").tap()
         card = pg.locator(".hovercard")
+        # Where Undo is, from when it is there and as often as the window is drawn.
+        pg.evaluate("""() => {window.stood = []; (function look() {
+          const u = document.querySelector(".ctoast button");
+          if (u) {const y = Math.round(u.getBoundingClientRect().top);
+            if (y !== stood[stood.length - 1]) stood.push(y)}
+          requestAnimationFrame(look)})()}""")
         press(card.get_by_role("button", name=act).first, touch=True)
         toast = pg.locator(".ctoast")
         expect(toast).to_contain_text("Undo")
         expect(card).to_have_count(1 if act == "Delete" else 0)
         toast.get_by_role("button", name="Undo").tap()
         expect(toast).to_have_count(0)
+        assert len(pg.evaluate("stood")) == 1, pg.evaluate("stood")
         row = comments.list_for_artifact(db, ident, include_resolved=True)[0]
         assert (row.deleted_at, row.resolved_at) == (None, None)
     finally:

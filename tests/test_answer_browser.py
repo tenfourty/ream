@@ -507,6 +507,41 @@ def test_a_page_cannot_do_more_than_put_the_question_above_it(browser, served, d
         ctx.close()
 
 
+def test_messages_that_change_nothing_are_not_measured(browser, served, db):
+    """A page can send a thousand messages a second. Measuring every button for each kept the
+    gallery too busy to draw, or to hear a press."""
+    origin, _ = served
+    page, row = _placed(db)
+    store.patch(
+        db,
+        "seat",
+        page.id,
+        "<!doctype html><title>Plan</title>"
+        f'<div data-artifact-decision="{row.id}"></div><script>setInterval(function(){{'
+        "[{},7,null,{type:'artifact-slot-press',id:'nope'},{type:'artifact-form',form:'x'}]"
+        ".forEach(function(m){parent.postMessage(m,'*')})},5)</script>",
+        store.get_owned(db, "seat", page.id).revision,
+    )
+    for n in range(20):
+        _mark(db, page.id, 3, f"note {n}")
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        heard, measured = pg.evaluate("""() => new Promise(done => {
+          let heard = 0, measured = 0;
+          const real = Element.prototype.getBoundingClientRect;
+          Element.prototype.getBoundingClientRect = function () {
+            measured++; return real.call(this)};
+          const on = () => {if (++heard < 300) return;
+            removeEventListener("message", on);
+            Element.prototype.getBoundingClientRect = real; done([heard, measured])};
+          addEventListener("message", on)})""")
+        assert measured < heard, (heard, measured)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
     """The page puts the question elsewhere, also outside itself, while the reader presses:
     it stays inside the frame, a press just after a move does nothing and says so, and
@@ -1145,7 +1180,8 @@ def test_signing_out_forgets_a_picture_and_what_was_on_its_way(
     card = pg.locator(".wcard")
     _with_picture(card, "half a comment" if sending else "")
     if sending:
-        card.get_by_role("button", name="Send").click()
+        # The picture was read and made the card larger: Send has only now got its place.
+        press(card.get_by_role("button", name="Send"))
         _until(pg, lambda: go.held)
     other = ctx.new_page()
     other.goto(f"{origin}/")

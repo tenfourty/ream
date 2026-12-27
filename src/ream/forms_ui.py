@@ -435,7 +435,9 @@ function fetchForms(then){
   .catch(function(){asking=false})}
 addEventListener("message",function(e){
   if(e.source!==frame.contentWindow||e.origin!==origin)return;
-  moved(350);handle(e.data,true);moved()});
+  // Of any other message nothing here moves: it is not measured.
+  var d=e.data;if(!d||typeof d.form!=="string"||!by[d.form]){handle(d,true);return}
+  moved(350);handle(d,true);moved()});
 function handle(d,again){
   if(!d||typeof d!=="object"||typeof d.form!=="string")return;
   if(d.type==="artifact-form-edit"){var g=by[d.form];
