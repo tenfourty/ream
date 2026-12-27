@@ -2781,35 +2781,29 @@ tell them apart either.
 addressed to a person holds: that person chooses and nobody else, also not the owner where another person wrote the comment. The
 server refuses anyone else's choice with 403. They see the options, without a button that works.
 
-**Anybody else's words in the thread are a remark** and leave the question open. Before, the next reply of any person ended it,
-so somebody who was not asked could take the question away without choosing.
+**Anybody else's words in the thread are a remark** and leave the question open.
 
 **Not chosen:** the owner alone. An agent that asks back under Ann's comment asks Ann, who then could not answer. An agent that
 wants the owner's word asks its own question.
 
 ## A gallery page writes only as the person it was drawn for (27 Dec 2026)
 
-A tab stays open when somebody else signs in in the same browser, and the browser sends the new cookie with the old page's
-words. So every write says whom its page was drawn for: a form in its address (`?viewer=`, put in by the server, so it works
+One browser can be used by more than one person. So every write says whom its page was drawn for: a form in its address (`?viewer=`, put in by the server, so it works
 without scripts), a script in the header `X-Ream-Viewer`. The gate answers 409 with a sentence when that is not who is signed in.
 
-**A page that says nothing is refused too.** It was drawn before this rule and may be anybody's. Its scripts keep the words in
-their box and show the sentence; a form sent without a script gets a page that shows the words again. Not chosen: letting it
-through, because an old tab is exactly the case. Only a view pass is still given, since it writes nothing.
+**A page that says nothing is refused too.** Its scripts keep the words in
+their box and show the sentence; a form sent without a script gets a page that shows the words again. Only a view pass is still given, since it writes nothing.
 
-**The page's own reads send the header as well,** so an old tab is never filled with the new person's comments.
+**The page's own reads send the header as well.**
 
 **A new sign-in clears the other tabs** of whoever was there before, as a sign-out does. With sign-in off nothing changes.
 
 ## Every line inside the fence of a relayed answer is marked (27 Dec 2026)
 
-A fence says where a writer's words begin and end, but a script that reads line by line takes a line inside it for the tool's.
-So what was written down for a person (an answer's note, a form field) stands in its fence with `    | ` before every line, the
+A fence says where a writer's words begin and end; a script may read line by line. So what was written down for a person (an answer's note, a form field) stands in its fence with `    | ` before every line, the
 first too. A question by a signed-in app keeps its lines as they were written.
 
 ## A page cannot move a button under a press (27 Dec 2026)
-
-A question stands in the page where the page says, and the page may say anything, at any moment.
 
 **Its place is kept inside the frame,** its height included, so it never covers the gallery's own controls.
 
@@ -2817,5 +2811,5 @@ A question stands in the page where the page says, and the page may say anything
 it goes where the focus is, wherever that stands.
 
 **Scrolling is told apart by when it is measured.** Where each question stands on the screen is read before and after a report
-of the page is applied, in one turn of the script, and the reader's own scrolling never falls inside one. A place in the
-document alone would not do: a page that says it is shorter makes the window scroll. Small steps are added up.
+of the page is applied, in one turn of the script, and the reader's own scrolling never falls inside one. Small steps are
+added up.

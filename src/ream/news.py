@@ -26,7 +26,7 @@ NEWS: tuple[tuple[str, str], ...] = (
     ),
     (
         "2026-12-27d",
-        "The answers in `whats_new` and `wait_for_answer` now carry `question_by`, the agent that asked, and the text of the question is fenced under that name. Before, it stood under the name of whoever answered.",
+        "The answers in `whats_new` and `wait_for_answer` now carry `question_by`, the agent that asked, and the text of the question is fenced under that name.",
     ),
     (
         "2026-12-27c",

@@ -277,6 +277,36 @@ def test_only_the_person_who_wrote_the_comment_chooses(db, web, ann, head, page,
     assert [r.author for r in _rows(db, page).values() if r.answer == "b"] == ["jeremy"]
 
 
+def test_the_rule_is_in_the_code_every_way_in_shares(db, web, head, page, root):
+    """`comments.add` is the only place that stores a choice, and refuses it whoever calls. No
+    way in but the gallery can name a person: over the API, also with the body naming the
+    owner, the comment is the agent's and holds no choice."""
+    q = _ask(web, head, page, root).json()["id"]
+    with pytest.raises(comments.NotAsked):
+        comments.add(
+            db,
+            artifact_id=page.id,
+            author_kind="human",
+            author="ann",
+            body="",
+            thread_root=root.id,
+            answer=(q, "a"),
+        )
+    owner = {"author_kind": "human", "author": "jeremy", "person": "jeremy"}
+    sent = {"body": "x", "thread_root": root.id, "answer_to": q, "letter": "a"}
+    got = web.post(
+        f"/api/v1/pages/{page.id}/comments",
+        json=sent | owner | {"answer": "a"},
+        headers=head,
+    )
+    assert got.status_code in (201, 422), got.text
+    # And the gallery's own route takes no agent's key for a person once sign-in is on
+    # (tests/test_gate_covers_every_route.py).
+    rows = _rows(db, page).values()
+    assert not [r for r in rows if r.answer or r.answer_to]
+    assert [r.author for r in rows if r.author_kind == "human"] == ["jeremy"]
+
+
 def test_a_question_under_another_persons_comment_is_theirs(db, web, ann, head, page):
     root = comments.add(
         db, artifact_id=page.id, author_kind="human", author="ann", body="Which?"
