@@ -367,13 +367,13 @@ def test_a_deletion_of_words_still_unsent_is_taken_back_without_a_question(
 
 @pytest.mark.parametrize("answers", (True, False))
 def test_a_delete_that_read_before_the_send_knows_it_was_sent(
-    db, asked, monkeypatch, answers
+    db, anns, monkeypatch, answers
 ):
     """The delete reads the comment as unsent, the send comes in between, the delete goes on."""
     mine = (
-        _choose(db, asked, "ann", "a")
+        _choose(db, anns, "ann", "a")
         if answers
-        else _write(db, asked, "ann", "And on Sundays?", thread_root=asked.root.id)
+        else _write(db, anns, "ann", "And on Sundays?", thread_root=anns.root.id)
     )
     assert mine.held
     real = comments._own_row
@@ -381,14 +381,14 @@ def test_a_delete_that_read_before_the_send_knows_it_was_sent(
     def late(conn, *args):
         row = real(conn, *args)
         monkeypatch.setattr(comments, "_own_row", real)
-        holds.send(db, asked.id, "ann")
+        holds.send(db, anns.id, "ann")
         return row
 
     monkeypatch.setattr(comments, "_own_row", late)
     if answers:
         with pytest.raises(comments.AnswerFinal):
             _delete(db, "ann", mine)
-        assert _said(db, asked) == [("ann", "a", "")]
+        assert _said(db, anns) == [("ann", "a", "")]
         return
     _delete(db, "ann", mine)
     with db.connect() as conn:
@@ -408,11 +408,22 @@ OPTIONS = [
 
 @pytest.fixture()
 def asked(db):
-    """A sent thread with the agent's question in it, on a page whose review holds comments."""
+    """A sent thread of the owner's with the agent's question in it, on a page whose review
+    holds comments."""
+    return _asked(db, "jeremy")
+
+
+@pytest.fixture()
+def anns(db):
+    """The same in a thread of Ann's: the question is put to her."""
+    return _asked(db, "ann")
+
+
+def _asked(db, writer):
     page = SimpleNamespace(
         id=store.publish(db, "seat", "Plan", PAGE, agents_can_read=True).id
     )
-    page.root = _write(db, page, "jeremy", "Is that enough?")
+    page.root = _write(db, page, writer, "Is that enough?")
     page.question = _agent(db, page, "Which one?", options=OPTIONS)
     page.review = decisions.ask_review(
         db, agent="seat", artifact_id=page.id, mode="held"
@@ -434,6 +445,16 @@ def _agent(db, page, body, **kw):
 
 
 def _choose(db, page, who, letter, body=""):
+    """An option chosen. By anybody but the writer of the comment: one that was stored, not
+    sent, when anybody could choose (tests/test_reply_options.py has what is refused now)."""
+    if who != page.root.author:
+        row = _write(db, page, who, body, thread_root=page.root.id)
+        with db.connect() as conn:
+            conn.execute(
+                "update comment set answer = %s, answer_to = %s where id = %s",
+                (letter, page.question.id, row.id),
+            )
+        return row
     return _write(
         db,
         page,
@@ -452,31 +473,22 @@ def _said(db, page):
 
 
 @pytest.mark.parametrize("first", READERS)
-def test_an_unsent_answer_ends_the_question_for_its_writer_only(
-    db, asked, monkeypatch, first
-):
+def test_an_unsent_answer_ends_the_question_for_its_writer_only(db, monkeypatch, first):
+    asked = _asked(db, first)
     other = "ann" if first == "jeremy" else "jeremy"
     assert _choose(db, asked, first, "a").held
     with pytest.raises(comments.QuestionGone):
         _choose(db, asked, first, "b")
-    client = _client(db, other, monkeypatch)
-    assert 'name="answer_to"' in _body(client, asked)
-    got = client.post(
-        f"/c/{asked.id}",
-        data={
-            "thread_root": asked.root.id,
-            "answer_to": asked.question.id,
-            "letter": "b",
-        },
-        headers=SAME,
-        follow_redirects=False,
-    )
-    assert got.status_code == 303, got.text
-    assert 'name="answer_to"' not in _body(client, asked)
+    assert 'name="answer_to"' not in _body(_client(db, first, monkeypatch), asked)
+    # Nobody else is told: for them the question still waits.
+    assert "Waits for " in _body(_client(db, other, monkeypatch), asked)
+    holds.send(db, asked.id, first)
+    assert "Waits for " not in _body(_client(db, other, monkeypatch), asked)
 
 
 @pytest.mark.parametrize("first", READERS)
-def test_the_first_answer_sent_counts_and_the_other_goes_as_a_remark(db, asked, first):
+def test_the_first_answer_sent_counts_and_the_other_goes_as_a_remark(db, first):
+    asked = _asked(db, first)
     other = "ann" if first == "jeremy" else "jeremy"
     # Written first, sent second: what counts is the sending.
     _choose(db, asked, other, "b", "and on Sundays")
@@ -586,22 +598,22 @@ def test_the_writer_reads_who_was_first(db, asked, monkeypatch):
 
 
 def test_an_answer_whose_question_was_taken_back_goes_as_a_remark(
-    db, asked, monkeypatch
+    db, anns, monkeypatch
 ):
-    _choose(db, asked, "ann", "b")
+    _choose(db, anns, "ann", "b")
     # The agent is told nothing of the unsent answer: its question is still its own to take back.
-    comments.delete(db, asked.question.id, author_kind="agent", author="seat")
-    body = _body(_client(db, "ann", monkeypatch), asked)
+    comments.delete(db, anns.question.id, author_kind="agent", author="seat")
+    body = _body(_client(db, "ann", monkeypatch), anns)
     assert "The agent took this question back, so yours goes as a remark." in body
-    holds.send(db, asked.id, "ann")
-    assert _said(db, asked) == [("ann", None, "(b)")]
+    holds.send(db, anns.id, "ann")
+    assert _said(db, anns) == [("ann", None, "(b)")]
 
 
-def test_an_unsent_answer_can_be_deleted_and_a_sent_one_cannot(db, asked):
-    unsent = _choose(db, asked, "ann", "b")
+def test_an_unsent_answer_can_be_deleted_and_a_sent_one_cannot(db, anns):
+    unsent = _choose(db, anns, "ann", "b")
     comments.delete(db, unsent.id, author_kind="human", author="ann")
-    again = _choose(db, asked, "ann", "a")
-    holds.send(db, asked.id, "ann")
+    again = _choose(db, anns, "ann", "a")
+    holds.send(db, anns.id, "ann")
     with pytest.raises(comments.AnswerFinal):
         comments.delete(db, again.id, author_kind="human", author="ann")
 

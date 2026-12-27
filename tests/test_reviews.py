@@ -205,6 +205,48 @@ def test_changes_with_no_marks_point_at_his_note_not_at_zero_items(db):
     assert "Do not republish it unchanged." in message
 
 
+ANN = "ann (a person, not the owner)"
+
+
+def test_another_persons_verdict_note_and_marks_carry_their_name(db):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    mark = {"artifact_id": page.id, "author_kind": "human"}
+    root = comments.add(db, author="ann", body="Shorter", **mark)
+    comments.add(db, author="ann", body="Please", thread_root=root.id, **mark)
+    decisions.answer(db, row.id, letter="c", note="see mine", by="ann")
+    message, _ = review.render(db, row.id, agent="seat")
+    assert f"The note of {ANN}:\n   > see mine" in message
+    assert f"{ANN} left 1 mark:" in message and f"- {ANN}: Please" in message
+    assert "His " not in message and "He " not in message
+
+
+def test_marks_of_two_people_say_whose_each_is(db):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    _human(db, page, body="his words")
+    theirs = comments.add(
+        db, artifact_id=page.id, author_kind="human", author="ann", body="her words"
+    )
+    holds.send(db, page.id, "ann")
+    _answer(db, row, "c", note="see below")
+    message, _ = review.render(db, row.id, agent="seat")
+    assert "His note:\n   > see below" in message
+    assert "his own where nobody is named: 2 marks:" in message
+    assert f"(mark {theirs.id}) by {ANN}\n   > her words" in message
+    assert message.count(ANN) == 1
+
+
+@pytest.mark.parametrize("note", ["", "x"])
+def test_a_verdict_of_another_person_without_marks_names_them(db, note):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    decisions.answer(db, row.id, letter="c", note=note, by="ann")
+    message, _ = review.render(db, row.id, agent="seat")
+    asks = f"as the note of {ANN} asks" if note else f"{ANN} did not say what to change"
+    assert asks in message and f"{ANN} left no marks." in message
+
+
 def test_changes_with_no_marks_and_no_note_say_to_ask_him(db):
     page = _page(db)
     row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
