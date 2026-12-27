@@ -282,6 +282,15 @@ function laidOut() {
   ok(!t.press(t.first), "a scroll does not cut short the pause after a move");
   t.done();
 }
+// 1f. A comment's card that lay over a question went away: what it uncovers takes no press yet.
+{
+  const t = laidOut(); t.put({}); t.now += 600;
+  t.g.fire("ream-moved", {}); t.now += 400;
+  ok(!t.press(t.first), "a press where the card was does nothing");
+  t.now += 101;
+  ok(t.press(t.first), "half a second after it went it counts");
+  t.done();
+}
 // 2. wrong source window
 {
   const g = build();

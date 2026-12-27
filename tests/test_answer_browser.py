@@ -12,6 +12,9 @@ from datetime import UTC, datetime
 import pytest
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
+    _frame_height_settled,
+    _mark,
+    _marks_painted,
     _open_page,
     browser,
     press,
@@ -605,6 +608,42 @@ def test_a_page_that_scrolls_the_window_cannot_move_a_button_under_a_press(
             assert field.is_checked(), way
             assert pg.locator(".lostpress").count() == 0
         assert _answer(db, row)[0] is None
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_card_the_page_opens_takes_no_press_at_once(browser, served, db):
+    """The page says that a line was pressed, over and over and for one comment after the
+    other, as a script in it can: a press on what its card offers does nothing and says so.
+    Once it leaves the card alone for half a second a press counts, and a key's always does."""
+    origin, ident = served
+    ids = [_mark(db, ident, n, f"note {n}").id for n in (3, 5)]
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _marks_painted(pg.frames[-1], 2)
+        _frame_height_settled(pg)
+        pg.frames[-1].evaluate(
+            """ids => {let n = 0; window.on = setInterval(() => parent.postMessage({
+              type: 'artifact-mark-open', id: ids[n++ % 2],
+              rect: {top: 60, left: 60, width: 200, height: 20}}, '*'), 100)}""",
+            ids,
+        )
+        card = pg.locator(".hovercard")
+        card.wait_for()
+        resolve = card.get_by_role("button", name="Resolve")
+        box = resolve.bounding_box()
+        for _ in range(5):
+            pg.mouse.click(box["x"] + 10, box["y"] + 10)
+            pg.wait_for_timeout(130)
+        assert "had just come up" in pg.locator(".cchordhint").inner_text()
+        assert card.count() == 1
+        pg.frames[-1].evaluate("clearInterval(window.on)")
+        pg.wait_for_timeout(700)
+        rows = comments.list_for_artifact(db, ident, include_resolved=True)
+        assert all(r.resolved_at is None for r in rows)
+        press(resolve)
+        pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=8000)
         assert not errors, errors
     finally:
         ctx.close()

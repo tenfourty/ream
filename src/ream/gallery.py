@@ -894,7 +894,7 @@ details[open] > summary.cgh::after{content:"hide"}
    `hidden` property, never applies a stylesheet, so it cannot catch this --
    caught in review instead (page review step 1, homelab-ij8.108). */
 .wcard[hidden]{display:none}
-.cchordhint{position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);z-index:70;
+.cchordhint{pointer-events:none;position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);z-index:70;
   padding:var(--space-5) .8rem;border-radius:.5rem;background:var(--ink);color:var(--paper);font-size:var(--text-sm)}
 .cchordhint[hidden]{display:none}
 /* The outline over the frame of the spot a thread is about: drawn here, over the
@@ -1697,6 +1697,8 @@ function watched(act){look(SCROLLED);try{act()}finally{look(STILL)}}
   document.addEventListener(n,function(){look(SCROLLED)},true);
   window.addEventListener(n,function(){look(0)})});
 window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
+// A comment's card that lay over a question went away (/comments.js).
+document.addEventListener("ream-moved",function(){until=Math.max(until,Date.now()+STILL)});
 // The button a press is on: a label and its field are one.
 function pressed(t){var l=t&&t.closest?t.closest("label"):null;
   return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
@@ -3752,7 +3754,11 @@ if(document.addEventListener){
     e.preventDefault();var b=t.form.querySelector("button[type=submit]");
     if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length&&!pick(t.form.parentNode)))return;
     if(t.form.requestSubmit)t.form.requestSubmit(b||undefined);else t.form.submit()})}
-function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){var li=thread(hid),fm=hc.querySelector("form.creply");if(fm&&!fm.dataset.busy)take(fm);drop(hc);hc=null;hid=null;if(li)begun(li);tellCard();lift(null)}pr=false;rs=false}
+// A card that goes uncovers what was under it, so the questions take no press just after
+// (`ream-moved`, in /gallery.js); not when the reader's own press beside it put it away (`own`).
+function hide(own){clearTimeout(hg);hg=0;stay=false;if(hc){
+  if(own!==true)try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}
+  var li=thread(hid),fm=hc.querySelector("form.creply");if(fm&&!fm.dataset.busy)take(fm);drop(hc);hc=null;hid=null;if(li)begun(li);tellCard();lift(null)}pr=false;rs=false}
 // The frame is told what the cards are open on, so it can draw that part's line thicker.
 var told="";
 function tellCard(){var w=bar&&!bar.hidden&&last?{quote:last.quote,anchor:last.anchor}:null,
@@ -3810,7 +3816,26 @@ function go(id){hide();clearTimeout(ht);ht=0;pend=null;var mine=nav={id:id,ph:0}
   // else was pressed or shown meanwhile.
   setTimeout(function(){if(nav===mine&&mine.ph===0)mine.late=true},1500)}
 function going(){return !!nav&&!nav.late}
-function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
+// NO POINTER'S PRESS ON A CARD THAT HAS JUST OPENED. The page says when a card opens, where and
+// on which comment, so for half a second after it opened, went to another comment or was drawn
+// anew with other words or in another place, a pointer's press in it does nothing and says so.
+// Also after a press on the page's own line: only the page tells of that one. Of a card the
+// reader stepped to (`go`), Back and Forward count at once: they settle nothing. As for the
+// questions, a press counts by where and when it began, and a key's press always.
+var CTL="button,a,summary,input,select,textarea",deaf=0,stepped=false,down=null;
+function hit(t){var l=t&&t.closest?t.closest("label"):null;return l?l.control||l:t&&t.closest?t.closest(CTL):null}
+function stood(c){try{return JSON.stringify([c.textContent].concat([c].concat(Array.prototype.slice.call(
+  c.querySelectorAll("label,"+CTL))).map(function(n){var r=n.getBoundingClientRect();return[r.left,r.top,r.width,r.height]})))}catch(x){return ""}}
+function opened(was){if(was&&was===stood(hc))return;deaf=Date.now()+500;stepped=false}
+if(document.addEventListener){
+  document.addEventListener("pointerdown",function(e){down={early:Date.now()<deaf,on:hit(e.target)}},true);
+  document.addEventListener("click",function(e){var t=e.target,b;
+    if(!e.detail||!hc||!hc.contains||!hc.contains(t)||t.tagName==="TEXTAREA")return;
+    b=hit(t);if(stepped&&b&&b.parentNode&&b.parentNode.className==="hcnav")return;
+    if(down?!down.early&&(!b||down.on===b):Date.now()>=deaf)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(b)hint("This comment had just come up. Please press again.")},true)}
+function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stood(hc):"";hide();hr=r;
   var c=document.createElement("div");c.className="hovercard";c.setAttribute("role","dialog");
   c.setAttribute("aria-label","Comment");c.setAttribute("data-mark-id",id);
   var k=li.querySelector(".ckind"),lab=document.createElement("span");
@@ -3848,12 +3873,12 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
     W=window.innerWidth||0,H=window.innerHeight||0,cw=c.offsetWidth||0,ch=c.offsetHeight||0,
     l=Math.max(0,Math.min(r.left,FW)),t=Math.max(0,Math.min(r.top,FH)),
     h=Math.max(0,Math.min(r.height,200,FH-t)),x=fr.left+l,y=fr.top+t+h+6;
-  if(W<640){c.classList.add("hsheet");lift(c,r);return}
+  if(W<640){c.classList.add("hsheet");lift(c,r);opened(was);return}
   if(y+ch>H-8)y=fr.top+t-ch-6;
   // Opened from the line at a part's edge: beside it, where there is room.
   if(fin(r.edge)&&r.edge>0&&fr.left+r.edge+cw+16<=Math.min(W,fr.left+FW)){x=fr.left+r.edge+6;y=fr.top+t-8}
   // Never past the frame's right edge: the docked panel is on the other side.
-  c.style.left=Math.max(8,Math.min(x,Math.min(W,fr.left+FW)-cw-8))+"px";c.style.top=Math.max(8,Math.min(y,H-ch-8))+"px"}
+  c.style.left=Math.max(8,Math.min(x,Math.min(W,fr.left+FW)-cw-8))+"px";c.style.top=Math.max(8,Math.min(y,H-ch-8))+"px";opened(was)}
 // RESOLVING AND REOPENING, from the card and from the panel: the panel's own form for that
 // thread, posted with fetch (its answer is a redirect, not read). The panel is then
 // refreshed (`ream-refresh`, answered by /live.js). After Resolve a toast offers Undo and the
@@ -3908,7 +3933,7 @@ window.addEventListener("scroll",function(){if(going()){if(nav.ph===1)navSettle(
 if(document.addEventListener){
   document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}
     // Not for a press on the notice: it stands above a sheet and would move away under the finger.
-    if(hc&&!(hc.contains&&hc.contains(e.target))&&!(tt&&tt.contains&&tt.contains(e.target)))hide();
+    if(hc&&!(hc.contains&&hc.contains(e.target))&&!(tt&&tt.contains&&tt.contains(e.target)))hide(true);
     else if(hc&&e.button===0)pr=true});
   var unpress=function(){if(!pr)return;pr=false;
     if(rs){rs=false;setTimeout(function(){if(!pr&&want===null)resync()},0)}};
@@ -4259,6 +4284,8 @@ function wsync(){if(wb&&!(wf.dataset&&wf.dataset.busy))wb.disabled=!wi.value.tri
 wi.addEventListener("input",function(){if(last)last.hand=1;wsync()});
 function hint(t,ms){var h=document.querySelector(".cchordhint");
   if(!h){h=document.createElement("div");h.className="cchordhint";h.setAttribute("role","status")}
+  // Above a sheet at the bottom of the window, not over its buttons.
+  h.style.bottom=hc&&hc.classList.contains("hsheet")?hc.offsetHeight+10+"px":"";
   host().appendChild(h);h.textContent=t;h.hidden=false;clearTimeout(hint.t);hint.t=setTimeout(function(){h.hidden=true},ms||3000)}
 function onWay(){if(!wf.dataset||!wf.dataset.busy)return false;
   if(bar.hidden)hint("Your last comment is still being sent.");return true}
@@ -4458,7 +4485,7 @@ window.addEventListener("message",function(e){try{
   // page only brings the frame up under the bar.
   if(vpf()){if(nav&&nav.id===d.id)nav=null}
   else{if(nav&&nav.id===d.id&&nav.ph===2){var n2=nav;nav=null;
-    if(fin(q.left)&&fin(q.width)&&fin(q.height))show(n2.id,{top:q.top,left:q.left,width:q.width,height:q.height},true);return}
+    if(fin(q.left)&&fin(q.width)&&fin(q.height))show(n2.id,{top:q.top,left:q.left,width:q.width,height:q.height},true);stepped=true;return}
   if(nav&&nav.id===d.id&&nav.ph===0){nav.ph=1;nav.late=false;navSettle()}}
   var fr=f.getBoundingClientRect(),y=window.scrollY+fr.top+(vpf()?-barH():q.top-(window.innerHeight||0)/3);
   if(window.scrollTo)window.scrollTo({top:Math.max(0,y),behavior:"smooth"})}catch(x){}});

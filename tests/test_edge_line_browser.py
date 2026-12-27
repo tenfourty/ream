@@ -12,6 +12,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _open_page,
     _point,
     browser,
+    press,
     pytestmark,
     served,
 )
@@ -329,7 +330,7 @@ def test_on_a_phone_a_comment_opens_as_a_sheet_that_does_not_cover_its_part(
         assert abs(sheet["y"] + sheet["height"] - 800) < 1
         assert f["y"] + b["y"] + b["h"] <= sheet["y"], "the chart is above the sheet"
         # Resolved from the sheet: Undo is in reach.
-        card.get_by_role("button", name="Resolve").tap()
+        press(card.get_by_role("button", name="Resolve"), touch=True)
         toast = pg.locator(".ctoast")
         toast.wait_for(state="visible")
         assert pg.locator(".hovercard").count() == 0

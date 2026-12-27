@@ -636,7 +636,7 @@ def test_the_card_deletes_his_own_comment_and_undo_brings_it_back(browser, serve
         _frame_height_settled(pg)
         _marks_painted(pg.frames[1], 1)
         card = _rest_on(pg, 3)
-        card.locator("form.cdel button").click()
+        press(card.locator("form.cdel button"))
         pg.locator(".ctoast").wait_for(state="visible", timeout=5000)
         assert "Deleted" in pg.locator(".ctoast").inner_text()
         pg.wait_for_function(
@@ -671,7 +671,7 @@ def _resolve_from_card(pg, db, ident, root_id, timeout=8000):
     runcove-5t3oj.178: one click, never a second. A press lost because the card was
     redrawn between mouse-down and mouse-up is a fault a person would meet too, so it
     must fail, and the failure says from the store whether the click was lost."""
-    pg.locator(".hovercard").get_by_role("button", name="Resolve").click()
+    press(pg.locator(".hovercard").get_by_role("button", name="Resolve"))
     try:
         pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=timeout)
     except sync_api.TimeoutError:
@@ -702,6 +702,7 @@ def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
         )
         _rest_on(pg, 3)
         btn = pg.locator(".hovercard").get_by_role("button", name="Resolve")
+        pg.wait_for_timeout(600)  # it has only just come up
         box = btn.bounding_box()
         pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         pg.mouse.down()

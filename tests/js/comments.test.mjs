@@ -865,6 +865,63 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
   g.send(HOV("m2")); g.clk.advance(500);
   ok(g.card().length === 0 && !g.bar.hidden, "passing over a mark shows nothing while a comment is being written");
   g.send(PIN); ok(card().write.anchor.id === "plans", "a part picked by its line"); }
+// A CARD THAT HAS JUST COME UP takes no pointer's press for half a second, and says so. The
+// page says when a card comes up, so its word that a line was pressed changes nothing.
+{ const real = Date.now; let now = 1e6; Date.now = () => now;
+  const two = () => [threadLi("m1", { settle: true }), threadLi("m2", { note: "Say more", settle: true })];
+  const g = build({ marks: HMARKS, threads: two() }), OPEN = (id) => ({ ...HOV(id), type: "artifact-mark-open" });
+  const said = () => { const h = g.extra[".cchordhint"] || g.docBody.children.find((c) => c.className === "cchordhint"); return h && !h.hidden ? h.textContent : ""; };
+  // Whether a press on `b` got through; `up` where it is let go, `key` for one from the keyboard.
+  const press = (b, { key = false, up = () => b } = {}) => { let through = true;
+    if (!key) (g.docOn.pointerdown || []).forEach((fn) => fn({ target: b, button: 0 }));
+    const ev = { target: up(), detail: key ? 0 : 1, preventDefault() { through = false; }, stopImmediatePropagation() {} };
+    for (const fn of g.docOn.click || []) { fn(ev); if (!through) break; }
+    (g.docOn.pointerup || []).forEach((fn) => fn({}));
+    return through; };
+  const resolve = () => btnOf(g.card()[0], "Resolve");
+  g.send(OPEN("m1")); now += 300;
+  ok(!press(resolve()) && /just come up/.test(said()), "a press on Resolve just after it opened does nothing, and says so");
+  ok(press(resolve(), { key: true }), "a key's press counts");
+  ok(!press(btnOf(g.card()[0], "\u203a")), "nor does one on Next, when it was not the reader who stepped here");
+  now += 201;
+  ok(press(resolve()), "half a second after it opened it counts");
+  g.send(OPEN("m2")); now += 100;
+  ok(g.card()[0].getAttribute("data-mark-id") === "m2" && !press(resolve()), "another comment's card in its place starts again");
+  now += 501;
+  ok(!press(resolve(), { up: () => { g.send(OPEN("m1")); now += 501; return resolve(); } }), "a press that began on the card before is not for this one");
+  g.dispatched.length = 0; g.send({ type: "artifact-comment-press" });
+  ok(g.card().length === 0 && g.dispatched.some((e) => e.type === "ream-moved"), "the questions hear of a card that went away");
+  g.send(OPEN("m1")); g.dispatched.length = 0; g.press(g.panel);
+  ok(g.card().length === 0 && !g.dispatched.length, "but not when the reader's press beside it put it away");
+  // Stepped to with Next: the arrows count at once, what settles something does not.
+  g.send(OPEN("m1")); now += 600; btnOf(g.card()[0], "\u203a").on.click();
+  const at = { type: "artifact-mark-at", id: "m2", rect: { top: 300, left: 10, width: 60, height: 18 } };
+  g.send(at); g.clk.advance(200); g.send(at); now += 50;
+  ok(g.card()[0]?.getAttribute("data-mark-id") === "m2", "Next brought the second comment's card");
+  ok(!press(resolve()), "but Resolve on that card waits");
+  ok(press(btnOf(g.card()[0], "\u2039")), "Back and Forward count at once on a card the reader stepped to");
+  Date.now = real; }
+// Drawn anew by a refresh: the same words in the same place are no change, others are.
+{ const real = Date.now; let now = 1e6; Date.now = () => now;
+  const lis = [threadLi("m2", { note: "Say more", settle: true })], g = build({ marks: HMARKS, threads: lis });
+  const make = g.doc.createElement; let x = 0;
+  g.doc.createElement = (t) => { const n = make(t); const left = x; n.getBoundingClientRect = () => ({ left, top: 0, width: 10, height: 10 });
+    // As in a browser, a box's text is that of everything in it.
+    if (t === "div") Object.defineProperty(n, "textContent", { get: () => n.children.map(text).join(""), set() {} });
+    return n; };
+  lis[0].querySelectorAll("form.creply").forEach((f) => f.parentNode.removeChild(f));
+  const again = () => (g.docOn["ream-marks"] || []).forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
+  const press = () => { let through = true; const b = btnOf(g.card()[0], "Resolve");
+    (g.docOn.pointerdown || []).forEach((fn) => fn({ target: b, button: 0 }));
+    for (const fn of g.docOn.click || []) { fn({ target: b, detail: 1, preventDefault() { through = false; }, stopImmediatePropagation() {} }); if (!through) break; }
+    (g.docOn.pointerup || []).forEach((fn) => fn({})); return through; };
+  g.send({ ...HOV("m2"), type: "artifact-mark-open" }); now += 600;
+  again(); ok(press(), "a card drawn anew as it was takes a press at once");
+  x = 5; again(); ok(!press(), "one drawn elsewhere does not");
+  now += 600; ok(press(), "until it has stood for half a second");
+  lis[0].querySelector(".bubbles").appendChild(Object.assign(el("li"), { textContent: "A new word" }));
+  again(); ok(!press(), "nor one with other words in it");
+  Date.now = real; }
 
 // A comment pressed in the panel takes the page to its anchor: the frame is told which
 // mark, and its answer scrolls this page there.
@@ -1032,7 +1089,7 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
   btnOf(c, "Resolve").on.click({}); await tick(); await tick();
   ok(fetches.length === 1 && fetches[0][0] === "/c/m2/resolve" && fetches[0][1].method === "POST" && fetches[0][1].redirect === "manual",
      "Resolve posts the panel's own resolve action, without following its redirect");
-  ok(g.dispatched.length === 1 && g.dispatched[0].type === "ream-refresh", "then the panel is asked to refresh");
+  ok(g.dispatched.filter((e) => e.type === "ream-refresh").length === 1, "then the panel is asked to refresh");
   ok(g.tlist.children.find((l) => l.getAttribute("data-mark-id") === "m2").querySelector("form.cresolve").submitted === 0, "no plain form submit on success");
   ok(g.card().length === 0 && g.framePosts.some(([m]) => m.type === "artifact-mark-show" && m.id === "h1"),
      "the card goes, and the page is asked for the next open comment");

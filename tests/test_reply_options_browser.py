@@ -13,6 +13,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _open_page,
     _rest_on,
     browser,
+    press,
     served,
 )
 from test_write_card_browser import _slow_picture, _until, _with_picture
@@ -97,7 +98,7 @@ def test_marking_sends_nothing_and_send_answers_in_place(browser, served, db):
         assert note.inner_text() == "(b) and your remark are not sent yet."
         assert _said(db, ident) == []
         address = pg.url
-        send.click()
+        press(send)
         row.locator(".bubbles p").filter(
             has_text="(b) All day. Not on Friday"
         ).wait_for(timeout=10000)
@@ -171,13 +172,13 @@ def test_the_card_at_the_words_answers_too(browser, served, db):
     try:
         _rest_on(pg, 2)
         card = pg.locator(".hovercard")
-        card.locator("label.opt").first.click()
+        press(card.locator("label.opt").first)
         assert card.locator(".unsent").inner_text() == "(a) is not sent yet."
         # The mark holds the card: the pointer leaves, the card stays.
         pg.mouse.move(5, 300)
         pg.wait_for_timeout(800)
         assert card.is_visible()
-        card.locator("form.creply > button[type=submit]").click()
+        press(card.locator("form.creply > button[type=submit]"))
         card.locator(".bubbles p").filter(has_text="(a) Nights only").wait_for(
             timeout=10000
         )
@@ -198,19 +199,19 @@ def test_the_card_has_a_cross_and_keeps_what_was_half_done(browser, served, db):
         send = card.locator("form.creply > button[type=submit]")
         green = "e => getComputedStyle(e).backgroundColor"
         before = send.evaluate(green)
-        card.locator("label.opt").nth(1).click()
+        press(card.locator("label.opt").nth(1))
         card.locator(".creply [name=body]").fill("Not on Friday")
         assert send.evaluate(green) != before, (
             "Send shows that there is something to send"
         )
-        card.get_by_role("button", name="Close").click()
+        press(card.get_by_role("button", name="Close"))
         assert not card.count()
         assert "Not sent yet" in pg.locator(f"#thread-{root.id} .clast").text_content()
         pg.locator(".cbtn").click()
         pg.locator(f"#thread-{root.id} .crow").click()
         assert card.locator("input:checked").get_attribute("value") == "b"
         assert card.locator(".creply [name=body]").input_value() == "Not on Friday"
-        send.click()
+        press(send)
         card.locator(".bubbles p").filter(
             has_text="(b) All day. Not on Friday"
         ).wait_for(timeout=10000)
@@ -244,8 +245,8 @@ def test_a_pressed_row_opens_its_card(browser, served, db, late):
         row = pg.locator(f"#thread-{root.id} .crow")
         row.click()
         card = pg.locator(".hovercard")
-        card.locator("label.opt").nth(1).click()
-        card.get_by_role("button", name="Close").click()
+        press(card.locator("label.opt").nth(1))
+        press(card.get_by_role("button", name="Close"))
         pg.locator(".cbtn").click()
         row.hover()
         if late == "the page answers":
@@ -346,12 +347,12 @@ def test_on_a_phone_it_all_fits(browser, served, db):
         pg.locator(f"#thread-{root.id} .crow").click()
         # Words on the page are read in the sheet at the foot, and answered there.
         sheet = pg.locator(".hovercard")
-        sheet.locator("label.opt").nth(1).click()
+        press(sheet.locator("label.opt").nth(1))
         assert sheet.locator(".unsent").inner_text() == "(b) is not sent yet."
         assert pg.evaluate(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         )
-        sheet.locator("form.creply > button[type=submit]").click()
+        press(sheet.locator("form.creply > button[type=submit]"))
         sheet.locator(".bubbles p").filter(has_text="(b) All day").wait_for(
             timeout=10000
         )
@@ -377,9 +378,9 @@ def test_a_mark_goes_to_the_panel_with_the_reply_when_its_picture_fails(
         _marks_painted(pg.frames[1], 1)
         _rest_on(pg, 30)
         card = pg.locator(".hovercard")
-        card.locator("label.opt").nth(1).click()
+        press(card.locator("label.opt").nth(1))
         _with_picture(card, "Not on Friday")
-        card.locator("form.creply > button[type=submit]").click()
+        press(card.locator("form.creply > button[type=submit]"))
         _until(pg, lambda: go.held)
         pg.keyboard.press("Escape")
         assert card.count() == 0
@@ -412,9 +413,9 @@ def test_a_failed_reply_with_nowhere_to_go_is_kept_as_unfinished(browser, served
         _marks_painted(pg.frames[1], 1)
         _rest_on(pg, 30)
         card = pg.locator(".hovercard")
-        card.locator("label.opt").nth(1).click()
+        press(card.locator("label.opt").nth(1))
         _with_picture(card, "Not on Friday")
-        card.locator("form.creply > button[type=submit]").click()
+        press(card.locator("form.creply > button[type=submit]"))
         _until(pg, lambda: go.held)
         pg.keyboard.press("Escape")
         assert card.count() == 0

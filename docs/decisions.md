@@ -2823,5 +2823,12 @@ the shortest pause we call safe, by reasoning and not by a measurement of our ow
 some a little more, to hold back a hand already on its way, and a screen and a touch add their own delay. Whoever scrolls,
 looks and then presses rarely gets there sooner. After a move by the page it stays half a second, which costs the reader nothing.
 
+**A comment's card takes no pointer's press for half a second after it came up,** went to another comment, or was drawn anew with
+other words or in another place; the gallery says so at the foot of the window. The page tells when a card opens, where and
+on which comment. It also tells of a press on its own line, so the gallery cannot know that press for the reader's and gives
+it no exception. A card the reader stepped to with Back or Forward still comes when and where the page answers, so there only
+those two count at once: they settle nothing. When a card goes away by itself, the questions wait half a second as well,
+since it may have lain over one.
+
 **A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
 long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.

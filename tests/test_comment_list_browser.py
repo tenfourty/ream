@@ -19,6 +19,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _open_page,
     _rest_on,
     browser,
+    press,
     served,
 )
 
@@ -171,10 +172,10 @@ def test_a_question_has_a_row_that_leads_to_its_card(browser, served, db):
         pg.wait_for_function(
             "() => document.activeElement && document.activeElement.type === 'radio'"
         )
-        card.locator("label.opt").nth(1).click()
+        press(card.locator("label.opt").nth(1))
         ask.get_by_text("(b) is not sent yet.").wait_for(timeout=5000)
         with pg.expect_navigation():
-            card.get_by_role("button", name="Send").click()
+            press(card.get_by_role("button", name="Send"))
         assert pg.locator(".cbtn .cn").count() == 0
         pg.locator("#cpane-resolved > summary").click()
         assert "Your answer: (b) Split in two" in ask.inner_text()
@@ -385,7 +386,7 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
         pg.locator(".cbtn").tap()
         pg.locator(f"#comments li.thread[data-mark-id='{root.id}'] .crow").tap()
         card = pg.locator(".hovercard")
-        card.get_by_role("button", name=act).first.tap()
+        press(card.get_by_role("button", name=act).first, touch=True)
         toast = pg.locator(".ctoast")
         expect(toast).to_contain_text("Undo")
         expect(card).to_have_count(1 if act == "Delete" else 0)
@@ -401,7 +402,7 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
 
 
 def _edit_box(where):
-    where.locator(".cedit > summary").first.click()
+    press(where.locator(".cedit > summary").first)
     box = where.locator(".cedform textarea").first
     expect(box).to_be_focused()
     return box
@@ -475,7 +476,7 @@ def test_on_a_phone_a_comment_is_changed_in_its_card(browser, served, db):
         card = pg.locator(".hovercard")
         card.wait_for(state="visible", timeout=8000)
         _edit_box(card).fill("Make it Saturday")
-        card.locator(".cedform").get_by_role("button", name="Send").click()
+        press(card.locator(".cedform").get_by_role("button", name="Send"))
         card.locator(".cedited").wait_for(timeout=8000)
         assert _body(db, ident, root.id) == "Make it Saturday"
         assert "Make it Saturday" in card.locator(".cwords").inner_text()
@@ -608,7 +609,7 @@ def test_the_card_over_ones_own_comment_closes_when_the_pointer_goes(
         pg.mouse.move(5, 5)
         pg.wait_for_timeout(600)
         assert box.is_visible()
-        card.locator(".cedform").get_by_role("button", name="Cancel").click()
+        press(card.locator(".cedform").get_by_role("button", name="Cancel"))
         pg.mouse.move(5, 5)
         card.wait_for(state="detached", timeout=3000)
         assert not errors, errors
