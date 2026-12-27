@@ -300,8 +300,6 @@ def test_the_rule_is_in_the_code_every_way_in_shares(db, web, head, page, root):
         headers=head,
     )
     assert got.status_code in (201, 422), got.text
-    # And the gallery's own route takes no agent's key for a person once sign-in is on
-    # (tests/test_gate_covers_every_route.py).
     rows = _rows(db, page).values()
     assert not [r for r in rows if r.answer or r.answer_to]
     assert [r.author for r in rows if r.author_kind == "human"] == ["jeremy"]
