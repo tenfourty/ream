@@ -1668,7 +1668,14 @@ function again(el,words){
 // move of all, because a card that leaves uncovers what is under it. For a moment after it a
 // pointer's press on a question does nothing and says so; a key's press goes where the focus
 // is, and counts. What the reader's own press or typing changes is no move (`look(0)`).
-var STILL=500,PARTS="label,button,a,summary,input,select,textarea";
+//
+// THE WINDOW'S SCROLLING IS A MOVE TOO, whoever did it: a script in the frame can scroll its own
+// element into view, and the browser takes this window along and does not say who asked. A
+// reader scrolls all day, so the pause after it is as short as is safe: a hand already on its
+// way to a button can be held back only when the eye has seen the change about a quarter of a
+// second before, a little more for some; with a screen's and a touch's own delay that makes
+// 350 ms from the last movement. A scroll not yet announced is found by measuring at the press.
+var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea";
 var stands=spots(),until=0,press=null;
 function spots(){
   var all=new Map();
@@ -1685,10 +1692,11 @@ function look(pause){
   if(!moved)return;
   stands=now;if(pause)until=Math.max(until,Date.now()+pause);
 }
-function watched(act){look(STILL);try{act()}finally{look(STILL)}}
+function watched(act){look(SCROLLED);try{act()}finally{look(STILL)}}
 ["pointerdown","click","input","change","keydown"].forEach(function(n){
-  document.addEventListener(n,function(){look(STILL)},true);
+  document.addEventListener(n,function(){look(SCROLLED)},true);
   window.addEventListener(n,function(){look(0)})});
+window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
 // The button a press is on: a label and its field are one.
 function pressed(t){var l=t&&t.closest?t.closest("label"):null;
   return l?l.control||l:t&&t.closest?t.closest(PARTS):null}

@@ -2816,5 +2816,12 @@ measured before and after a report of the page is applied: one pixel off a card'
 everything under it a line lower. Half a pixel is allowed, for rounding, and is counted from where the thing stood last, so
 small steps add up. A move of one question holds for all of them, since a card that leaves uncovers what is under it.
 
+**Scrolling counts too, whoever did it.** A script in the frame can scroll its own element into view or give it the focus; the
+browser then scrolls the gallery's window as well, and nothing tells that from the reader's own scrolling, which over the
+frame the gallery never sees. So after any scrolling a pointer's press waits, but only 350 ms from the last movement. That is
+the shortest pause we call safe, by reasoning and not by a measurement of our own: people need about a quarter of a second,
+some a little more, to hold back a hand already on its way, and a screen and a touch add their own delay. Whoever scrolls,
+looks and then presses rarely gets there sooner. After a move by the page it stays half a second, which costs the reader nothing.
+
 **A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
 long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.

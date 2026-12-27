@@ -140,6 +140,15 @@ def _open_page(browser, origin, ident, width, height=800, js=True, hash_=""):
     return ctx, pg, errors
 
 
+def press(target, touch=False):
+    """A person's press on a button of a question or of a comment's card: they scroll to it
+    and look. What has just moved, scrolled or opened takes no pointer's press, and a test
+    is quicker than any person."""
+    target.scroll_into_view_if_needed()
+    target.page.wait_for_timeout(600)
+    target.tap() if touch else target.click()
+
+
 def _frame_height_settled(pg):
     """Wait until the gallery has sized the frame to what the page reports."""
     pg.wait_for_function(

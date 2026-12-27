@@ -263,6 +263,25 @@ function laidOut() {
   ok(t.press(t.send), "an option marked, a line more, and Send at once");
   t.done();
 }
+// 1e. THE WINDOW'S SCROLLING COUNTS AS A MOVE, whoever did it, with a shorter pause.
+{
+  const t = laidOut(); t.put({}); t.now += 600;
+  const scroll = (by) => { t.scrolled += by; t.g.winFire("scroll", {}); };
+  scroll(48); t.now += 300;
+  ok(!t.press(t.first) && t.said(), "a press three tenths of a second after a scroll takes none, and says so");
+  ok(t.press(t.first, { key: true }), "a key's press counts");
+  t.now += 51;
+  ok(t.press(t.first), "a moment later it does");
+  t.now += 600; t.scrolled += 48;
+  ok(!t.press(t.first), "a scroll the browser has not announced yet is found at the press");
+  t.now += 600; t.scrolled += 48; t.put({}); t.now += 100;
+  ok(!t.press(t.first), "or when the page reports");
+  t.now += 600; scroll(0); scroll(0.3);
+  ok(t.press(t.first), "a scroll that moved nothing is none");
+  t.put({ top: 300 }); t.now += 100; scroll(1); t.now += 360;
+  ok(!t.press(t.first), "a scroll does not cut short the pause after a move");
+  t.done();
+}
 // 2. wrong source window
 {
   const g = build();

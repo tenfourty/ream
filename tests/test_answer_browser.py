@@ -14,6 +14,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
     _open_page,
     browser,
+    press,
     served,
 )
 from test_reply_options_browser import _asked, _row
@@ -82,15 +83,15 @@ def test_a_press_marks_and_send_sends_both(browser, served, db):
         form = _form(pg, row)
         _said(pg, row, IDLE)
         assert form.locator(".send").is_disabled()
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         assert form.locator(".send").is_enabled()
         _said(pg, row, "(b) is not sent yet.")
-        form.locator("label.opt").nth(2).click()
+        press(form.locator("label.opt").nth(2))
         form.locator("[name=note]").fill("keep a printed copy too")
         _said(pg, row, "(c) and your remark are not sent yet.")
         assert _answer(db, row) == (None, "")
         with pg.expect_navigation():
-            form.get_by_role("button", name="Send").click()
+            press(form.get_by_role("button", name="Send"))
         assert _answer(db, row) == ("c", "keep a printed copy too")
         # Sent, said once, with the way to a remark; the options are there, off.
         toast = pg.locator(".senttoast")
@@ -118,7 +119,7 @@ def test_the_unsent_choice_is_there_after_leaving_and_in_the_inbox(browser, serv
     ctx, pg, errors = _open_page(browser, origin, ident, 390)
     try:
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         form.locator("[name=note]").fill("half a thou")
         pg.goto(f"{origin}/")
         other = ctx.new_page()  # a link from a chat opens a new tab
@@ -157,7 +158,7 @@ def test_only_a_mark_that_was_there_is_said_to_be_gone(browser, served, db, mark
     try:
         form = _form(pg, row)
         if marked:
-            form.locator("label.opt").nth(1).click()
+            press(form.locator("label.opt").nth(1))
         form.locator("[name=note]").fill("half a thou")
         decisions.answer(db, row.id, letter="a", by="jeremy")
         pg.goto(f"{origin}/a/{ident}")
@@ -179,7 +180,7 @@ def test_a_kept_mark_does_not_move_to_another_option(browser, served, db):
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         form.locator("[name=note]").fill("half a thou")
         other = [{**o, "label": "Something else"} for o in row.options]
         with db.connect() as conn:
@@ -202,7 +203,7 @@ def test_words_for_a_withdrawn_question_stay_until_he_removes_them(browser, serv
     row = _ask(db, ident)
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
-        _form(pg, row).locator("label.opt").nth(1).click()
+        press(_form(pg, row).locator("label.opt").nth(1))
         _form(pg, row).locator("[name=note]").fill("half a thou")
         decisions.close(db, "seat", row.id)
         pg.reload()
@@ -262,7 +263,7 @@ def test_a_remark_alone_is_sent_and_the_question_stays(browser, served, db):
             form.locator("[name=note]").fill("what does b cost?")
             _said(pg, row, "Your remark is not sent yet. You can mark an option too.")
             with pg.expect_navigation():
-                form.get_by_role("button", name="Send").click()
+                press(form.get_by_role("button", name="Send"))
             _said(pg, row, IDLE)  # sent: the box is empty again, the question open
             assert _form(pg, row).locator("[name=note]").input_value() == ""
             pg.locator("p", has_text="Your remark is with the agent.").wait_for(
@@ -303,7 +304,7 @@ def test_the_remark_grows_with_its_words_and_enter_is_a_new_line(browser, served
             " return e.scrollHeight <= e.clientHeight && e.clientHeight > 45}",
             arg=f'form[data-draft$="{row.id}"] [name=note]',
         )
-        form.locator("label.opt").first.click()
+        press(form.locator("label.opt").first)
         box.focus()
         with pg.expect_navigation():
             box.press("Control+Enter")
@@ -334,13 +335,13 @@ def test_with_scripts_off_the_form_sends_the_same(browser, served, db):
         form = _form(pg, row)
         form.locator("[name=note]").fill("no option marked")
         with pg.expect_navigation():
-            form.get_by_role("button", name="Send").click()
+            press(form.get_by_role("button", name="Send"))
         assert _answer(db, row) == (None, "")
         assert len(comments.note_threads(db, ident)[row.id]) == 1
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         form.locator("[name=note]").fill("this one")
         with pg.expect_navigation():
-            form.get_by_role("button", name="Send").click()
+            press(form.get_by_role("button", name="Send"))
         assert _answer(db, row) == ("b", "this one")
     finally:
         ctx.close()
@@ -437,7 +438,7 @@ def test_a_press_the_page_got_instead_puts_the_question_above_it(browser, served
     try:
         _lifted(pg)
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).tap()
+        press(form.locator("label.opt").nth(1), touch=True)
         form.locator("[name=note]").fill("half a rem")
         pg.add_style_tag(content=".sheet .ask,.sheet .ask *{pointer-events:none}")
         send = form.locator(".send").bounding_box()
@@ -451,7 +452,7 @@ def test_a_press_the_page_got_instead_puts_the_question_above_it(browser, served
         assert 48 <= card["y"] and card["y"] + card["height"] <= 800, card
         assert _answer(db, row)[0] is None
         with pg.expect_navigation():
-            form.locator(".send").tap()
+            press(form.locator(".send"), touch=True)
         assert _answer(db, row) == ("b", "half a rem")
         assert not errors, errors
         _ask(db, page.id, "another")
@@ -484,7 +485,7 @@ def test_a_page_cannot_do_more_than_put_the_question_above_it(browser, served, d
         pg.locator(".lostpress").wait_for(timeout=10000)
         pg.wait_for_timeout(600)  # it has only just moved
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).tap()
+        press(form.locator("label.opt").nth(1), touch=True)
         assert pg.locator(".lostpress").count() == 0  # gone once an option is marked
         form.locator("[name=note]").tap()
         pg.keyboard.type("slowly typed", delay=30)
@@ -496,7 +497,7 @@ def test_a_page_cannot_do_more_than_put_the_question_above_it(browser, served, d
         assert pg.locator(f"#q-{row.id}").count() == 1
         assert _answer(db, row)[0] is None
         with pg.expect_navigation():
-            form.locator(".send").tap()
+            press(form.locator(".send"), touch=True)
         assert _answer(db, row) == ("b", "slowly typed")
         assert not errors, errors
     finally:
@@ -544,10 +545,66 @@ def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
             assert card.evaluate(inside)
             pg.wait_for_timeout(600)
         pg.mouse.wheel(0, 60)
-        pg.wait_for_timeout(100)
+        pg.wait_for_timeout(500)
         box = option.nth(1).bounding_box()
         pg.mouse.click(box["x"] + 20, box["y"] + 10)
         assert option.nth(1).locator("input").is_checked()
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_page_that_scrolls_the_window_cannot_move_a_button_under_a_press(
+    browser, served, db
+):
+    """A script in the frame brings its own element into view, or gives it the focus, and
+    the window scrolls along: a press just after it does nothing and says so, one a
+    moment later counts."""
+    origin, _ = served
+    page, row = _placed(db)
+    at = "position:absolute;left:20px;width:600px;top:"
+    store.patch(
+        db,
+        "seat",
+        page.id,
+        "<!doctype html><title>Plan</title><style>body{height:3000px}</style>"
+        f'<div data-artifact-decision="{row.id}" style="{at}700px"></div>'
+        f'<input id="far" style="{at}1000px">',
+        store.get_owned(db, "seat", page.id).revision,
+    )
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        pg.evaluate("""() => {window.seen = {};
+          addEventListener("scroll", () => {seen.scroll = performance.now()}, true);
+          addEventListener("pointerdown", () => {seen.down = performance.now()}, true)}""")
+        option = _form(pg, row).locator("label.opt")
+
+        def press(n):
+            box = option.nth(n).bounding_box()
+            pg.mouse.click(box["x"] + 20, box["y"] + 10)
+
+        for n, way in enumerate(("scrollIntoView({block: 'center'})", "focus()")):
+            field = option.nth(n).locator("input")
+            for _ in range(6):  # until the press came soon enough, on a slow machine
+                field.evaluate("e => {e.checked = false}")
+                pg.frames[-1].evaluate("document.activeElement.blur()")
+                pg.evaluate("scrollTo(0, 0)")
+                pg.wait_for_timeout(600)
+                pg.frames[-1].evaluate(f"document.getElementById('far').{way}")
+                pg.wait_for_function("scrollY > 100", polling=10, timeout=3000)
+                press(n)
+                if pg.evaluate("seen.down - seen.scroll") < 300:
+                    break
+            else:
+                pytest.fail("no press came within 300 ms of the scroll")
+            assert not field.is_checked(), way
+            assert "had just moved" in pg.locator(".lostpress").inner_text()
+            pg.wait_for_timeout(400)
+            press(n)
+            assert field.is_checked(), way
+            assert pg.locator(".lostpress").count() == 0
+        assert _answer(db, row)[0] is None
         assert not errors, errors
     finally:
         ctx.close()
@@ -563,7 +620,7 @@ def test_a_tap_beside_the_question_is_not_a_lost_press(browser, served, db):
         pg.wait_for_timeout(300)
         pg.frames[-1].get_by_text("after").tap()
         form = _form(pg, row)
-        form.locator("label.opt").first.tap()
+        press(form.locator("label.opt").first, touch=True)
         assert form.locator("input[value=a]").is_checked()
         pg.add_style_tag(content=".sheet .ask,.sheet .ask *{pointer-events:none}")
         box = pg.locator(f"#q-{row.id}").bounding_box()
@@ -586,9 +643,9 @@ def test_an_answered_question_stays_at_its_place(browser, served, db):
             _lifted(pg)
             if width == 1280:
                 form = _form(pg, row)
-                form.locator("label.opt").nth(1).click()
+                press(form.locator("label.opt").nth(1))
                 with pg.expect_navigation():
-                    form.locator(".send").click()
+                    press(form.locator(".send"))
                 _lifted(pg)
             card = pg.locator(".sheet .ask.done")
             assert card.locator(".q").inner_text() == row.question
@@ -617,10 +674,10 @@ def test_two_answered_questions_each_keep_their_mark(browser, served, db):
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
         form = _form(pg, first)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         form.locator("[name=note]").fill("keep a copy")
         with pg.expect_navigation():
-            form.locator(".send").click()
+            press(form.locator(".send"))
         assert _answer(db, first) == ("b", "keep a copy")
         _open_settled(pg)
         for row, letter in ((first, "b"), (second, "a")):
@@ -649,7 +706,7 @@ def _refuse_posts(ctx, times=1):
 def _send_refused(ctx, pg, box):
     _refuse_posts(ctx)
     with pg.expect_navigation():
-        box.locator("xpath=ancestor::form").get_by_role("button", name="Send").click()
+        press(box.locator("xpath=ancestor::form").get_by_role("button", name="Send"))
     assert "Not saved" in pg.content()
 
 
@@ -670,7 +727,7 @@ def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, 
     try:
         _lifted(pg)
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         # The question hangs over the page's end until the page makes room for it. Only the
         # window may scroll then: the page's own box would snap back and take the view along.
         pg.add_init_script(
@@ -678,7 +735,7 @@ def test_after_send_the_question_is_in_view_on_a_long_page(browser, served, db, 
             " if (e.target.id === 'artifact-sheet') window.inner = true}, true)"
         )
         with pg.expect_navigation():
-            form.locator(".send").click()
+            press(form.locator(".send"))
         _lifted(pg)
         pg.wait_for_function(seen, timeout=4000)
         pg.wait_for_timeout(600)
@@ -727,9 +784,9 @@ def test_the_view_goes_along_after_the_page_got_shorter(browser, served, db):
     try:
         _lifted(pg)
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         with pg.expect_navigation():
-            form.locator(".send").click()
+            press(form.locator(".send"))
         _lifted(pg)
         pg.wait_for_function(near, timeout=4000)
         pg.frames[-1].evaluate(
@@ -1062,9 +1119,9 @@ def test_a_reply_begun_stays_when_the_answer_above_it_is_sent(browser, served, d
         _open_settled(pg)
         reply.fill("a reply not sent yet")
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         with pg.expect_navigation():
-            form.locator(".send").click()
+            press(form.locator(".send"))
         assert _answer(db, row) == ("b", "")
         for _ in range(2):
             assert reply.input_value() == "a reply not sent yet"
@@ -1088,7 +1145,7 @@ def test_a_remark_is_not_taken_for_sent_because_the_card_has_its_word(
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         note = form.locator("[name=note]")
         note.fill("a")
         _send_refused(ctx, pg, note)
@@ -1119,10 +1176,10 @@ def test_words_from_an_old_tab_go_below_a_remark_begun_in_a_new_one(
         _open_settled(new)
         new.locator(box).fill("begun in the new tab")
         form = _form(pg, row)
-        form.locator("label.opt").nth(1).click()
+        press(form.locator("label.opt").nth(1))
         form.locator("[name=note]").fill("words from the old tab")
         with pg.expect_navigation():
-            form.locator(".send").click()
+            press(form.locator(".send"))
         assert "That answer stands" in pg.content()
         pg.goto(f"{origin}/a/{ident}")
         for _ in range(2):
