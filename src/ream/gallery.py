@@ -1684,8 +1684,10 @@ function again(el,words){
 // the list scrolled) and is taken in without a pause. What changes nothing (FREE) never waits.
 var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
   FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",press=null;
-function questions(){var a=[];decisionEls.forEach(function(el){a.push(el)});return a}
-function panel(){return [document.getElementById("comments")]}
+// The card a comment is written in counts with the questions, since it stands over the page like
+// them, and with the panel where it is a sheet over that.
+function questions(){var a=[document.querySelector(".wcard")];decisionEls.forEach(function(el){a.push(el)});return a}
+function panel(){return [document.getElementById("comments"),document.querySelector(".wcard.wsheet")]}
 var watch=[{of:questions,least:1},{of:panel,least:STILL}];
 watch.forEach(function(g){g.stands=spots(g);g.until=0});
 function spots(g){
@@ -1712,7 +1714,7 @@ window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passiv
 // Before /comments.js acts on a message, what the reader changed is taken in; after it, the rest
 // is the page's.
 window.addEventListener("message",function(){look(SCROLLED)});
-document.addEventListener("ream-look",function(){look(STILL)});
+document.addEventListener("ream-look",function(e){look(e.detail||STILL)});
 // A comment's card that lay over a question went away (/comments.js), or over the panel.
 document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
   var c=document.querySelector(".hovercard"),p=panel()[0],a,b;if(!c||!p)return;
@@ -1726,9 +1728,10 @@ document.addEventListener("pointerdown",function(e){var t=Date.now();
 // Judged by where it began: a press that began on this button, when it had stood long enough,
 // was meant for it.
 document.addEventListener("click",function(e){
-  var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t),i=el?0:1;
+  var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t),
+    i=el||p&&p.closest(".wcard")?0:1;
   if(!e.detail||!t||t.tagName==="TEXTAREA")return;
-  if(!el&&(!p||!p.closest("#comments")||p.closest(FREE)))return;
+  if(!el&&(!p||!p.closest("#comments,.wcard")||p.closest(FREE)))return;
   if(press?!press.early[i]&&(!p||press.on===p):Date.now()>=watch[i].until){
     p=el&&el.querySelector(".lostpress");if(p)p.remove();return}
   e.preventDefault();e.stopImmediatePropagation();
@@ -3530,7 +3533,10 @@ window.addEventListener("message",function(e){try{
 }catch(x){}});
 // Something of the page's, or a refresh, may have moved what is pressed here: no pointer's press
 // on it for a moment (/gallery.js measures whether it did).
-function shifted(){try{document.dispatchEvent(new CustomEvent("ream-look"))}catch(x){}}
+function shifted(ms){try{document.dispatchEvent(new CustomEvent("ream-look",{detail:ms}))}catch(x){}}
+// The writing card changed or went, and not always in a press: an answer came, a picture was
+// read. Looked at once this turn is over, so that nobody's later press finds it as news.
+function later(){setTimeout(function(){shifted(350)},0)}
 document.addEventListener("ream-say",function(e){hint(String(e.detail||""))});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
 // fragment: no navigation, no history entry, nothing laid over the page. The
@@ -3987,10 +3993,10 @@ var form=document.querySelector("form.cnew");
 // plain one: the control stays hidden (.cpics-on is set below).
 var MAXN=4,MAXB=5*1024*1024,MAXF=25*1024*1024,MAXS=4000,MAXP=16000000,MAXD=300000000,held=typeof WeakMap==="function"?new WeakMap():null;
 function pics(fm){var id=root(fm);if(id)return reply(id).p;var a=held&&held.get(fm);if(!a){a=[];if(held)held.set(fm,a)}return a}
-function tell(fm,t){var p=fm.querySelector?fm.querySelector(".cpics-say"):null;if(p&&p.textContent!==(t||""))p.textContent=t||""}
+function tell(fm,t){var p=fm.querySelector?fm.querySelector(".cpics-say"):null;if(p&&p.textContent!==(t||"")){p.textContent=t||"";later()}}
 function say(fm,t){var id=root(fm);if(id){reply(id).why=t||"";views(id).forEach(function(x){tell(x,t)})}tell(fm,t)}
 function paint(fm){var id=root(fm);(id&&views(id).length?views(id):[fm]).forEach(function(x){show1(x);if(id)asks(x)});
-  var li=id&&thread(id);if(li)begun(li)}
+  var li=id&&thread(id);if(li)begun(li);later()}
 function show1(fm){var s=fm.querySelector?fm.querySelector(".cpics"):null;if(!s)return;
   while(s.firstChild)s.removeChild(s.firstChild);
   pics(fm).forEach(function(p,i){
@@ -4122,7 +4128,7 @@ function place(fm,html){
     var ni=inCard&&hc?hc.querySelector(".creply [name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
 function cleared(fm){
   var b=fm.querySelector("[name=body]");if(b){b.value="";grow(b)}clearPics(fm);
-  if(fm===wf){last=null;bar.hidden=true;hint("Sent to the agent.")}}
+  if(fm===wf){last=null;bar.hidden=true;later();hint("Sent to the agent.")}}
 // NOT SENT. Nothing is ever posted a second time by itself, and the page is not left: the words,
 // the mark and the pictures stay where they are and the reason stands with them. If their card
 // has been closed, a new comment is under "Unfinished" and a reply is in the list.
@@ -4361,7 +4367,7 @@ document.addEventListener("ream-forget",function(){ds=[];era++;Object.keys(eds).
   last=null;shutCard();drafted()});
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.
-shutCard=function(){if(bar.hidden)return false;bar.hidden=true;tellCard();if(!hc)lift(null);
+shutCard=function(){if(bar.hidden)return false;bar.hidden=true;later();tellCard();if(!hc)lift(null);
   if(wf.dataset&&wf.dataset.busy)return true;
   putBy();return true};
 function card(w,fo){
@@ -4388,7 +4394,7 @@ function put(up){var w=last;if(!w||bar.hidden||!rectOk(w.rect))return;
   else{left=x;top=y+q.height+10;if(top+ch>H-12&&y-ch-10>barH()+4)top=y-ch-10}
   top=Math.max(barH()+8,Math.min(top,H-ch-12));left=Math.max(8,Math.min(left,R-cw-8));
   st.position=fx?"fixed":"";st.top=(top+sy)+"px";st.left=(left+sx)+"px"}
-window.addEventListener("resize",function(){put()});
+window.addEventListener("resize",function(){put();later()});
 // Touch or pointer: how the page is being touched, not how wide the screen is. A
 // finger as the main pointer gets the touch layout at any size; a mouse or
 // trackpad gets the pointer layout, a touchscreen laptop included. Kept current.
@@ -4432,7 +4438,8 @@ window.addEventListener("message",function(e){
 function typedKey(d){var k=d.key,w=last;
   if(!w||!w.sel||bar.hidden||wi.readOnly||typeof k!=="string"||k.length!==1||k<"!"||(w.k=(w.k||0)+1)>4)return;
   if(w.at?Date.now()-w.at>400:wi.value||!fromPage())return;
-  if(!w.at)w.at=Date.now();
+  // It turns Send on, and the page chose when.
+  if(!w.at){w.at=Date.now();try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}}
   wi.value+=k;wi.placeholder="Comment";wsync();wi.focus({preventScroll:true})}
 // CTRL+SHIFT+M (Cmd+Shift+M on a Mac) is the one keyboard shortcut: with words
 // selected it puts the keyboard in the card (and opens it where selecting words offers none).

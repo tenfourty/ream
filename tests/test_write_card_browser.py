@@ -14,6 +14,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _open_page,
     _rest_on,
     browser,
+    press,
     pytestmark,
     served,
 )
@@ -374,7 +375,7 @@ def test_a_picture_refused_after_the_card_closed_loses_nothing(
         _select(frame, "#p1")
         card.wait_for(state="visible")
         _with_picture(card, "my first words")
-        card.get_by_role("button", name="Send").click()
+        press(card.get_by_role("button", name="Send"))
         _until(pg, lambda: go.held)
         # On its way: nothing typed or attached now could be told from what is being sent.
         assert not card.locator("[name=body]").is_editable()
@@ -406,7 +407,7 @@ def test_a_picture_refused_after_the_card_closed_loses_nothing(
         kept.click()
         assert i.input_value() == "my first words"
         assert card.locator(".cpic").count() == 1
-        card.get_by_role("button", name="Send").click()
+        press(card.get_by_role("button", name="Send"))
         _until(pg, lambda: go.held)
         go()
         row = _wait_for(pg, lambda: _mine(db, plan.id), 2)[1]
@@ -436,7 +437,7 @@ def test_an_unfinished_one_pressed_while_a_picture_uploads_stays(
         _select(frame, "#p2")
         card.wait_for(state="visible")
         _with_picture(card, "with a picture")
-        card.get_by_role("button", name="Send").click()
+        press(card.get_by_role("button", name="Send"))
         _until(pg, lambda: go.held)
         pg.click(".cbtn")
         pg.locator(".cdrafts button").click()

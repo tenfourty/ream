@@ -2835,5 +2835,9 @@ unfinished comment came into it, or a refresh changed it. It is watched on its o
 and a row the reader opened or a list they scrolled makes nothing wait. Resolve, Send, Delete, an option and whatever else
 changes something wait; opening a row, a link, the search and closing the panel never do.
 
+**So does the card a comment is written in.** The page can open it again with the words kept from before, and then its Send is on
+at once; it can also put the first letter in, which turns Send on. Both count as a move. On a narrow window the card lies
+over the panel, which waits after the page put it away.
+
 **A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
 long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.

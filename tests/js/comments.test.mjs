@@ -935,7 +935,7 @@ function guarded(ids = ["m1", "m2"]) {
   const real = Date.now, t = { now: 1e6, scrolled: 0, open: new Set() }; Date.now = () => t.now;
   t.done = () => { Date.now = real; };
   const rows = ids.map((id) => threadLi(id, { settle: true })), ctl = (li, tag, cls, dy) => { const n = el(tag); n.tagName = tag.toUpperCase(); n.className = cls;
-    n.closest = (q) => (q === "#comments" ? t.g.panel : q === "label" || q === "[data-decision-id]" ? null
+    n.closest = (q) => (q.split(",").includes("#comments") ? t.g.panel : q === "label" || q === "[data-decision-id]" ? null
       : q.split(",").some((x) => x === tag || (cls && x === "." + cls)) ? n : null);
     n.getBoundingClientRect = () => { let y = t.g_unplaced.hidden ? 0 : 20;
       for (const r of t.list.children) { if (r === li) break; y += t.open.has(r) ? 100 : 40; }
@@ -1000,6 +1000,52 @@ function guarded(ids = ["m1", "m2"]) {
   left = 500; t.g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.g.send({ type: "artifact-comment-press" });
   ok(!t.press(a.resolve), "one that lay over it does");
   t.done(); }
+
+// THE WRITING CARD. Opened again by the page with the words that were kept, its Send is on at
+// once; it waits as the questions do. `height` is the card's own.
+function writing() {
+  const t = guarded(), bar = t.g.bar, send = t.g.wform.querySelector("button"), box = t.g.wform.querySelector("[name=body]");
+  t.height = 90; const at = (dy, h) => () => bar.hidden ? { left: 0, top: 0, width: 0, height: 0 }
+    : { left: parseFloat(bar.style.left) || 0, top: (parseFloat(bar.style.top) || 0) + dy() - t.scrolled, width: 100, height: h() };
+  send.tagName = "BUTTON"; bar.getBoundingClientRect = at(() => 0, () => t.height); send.getBoundingClientRect = at(() => t.height - 30, () => 30);
+  bar.querySelectorAll = () => [send];
+  send.closest = (q) => (/^\.wcard|,\.wcard/.test(q) ? bar : q.split(",").includes("button") ? send : null);
+  t.g.doc.querySelector = ((was) => (q) => (q === ".wcard" ? bar : q === ".wcard.wsheet" ? (bar.classList.contains("wsheet") ? bar : null) : was(q)))(t.g.doc.querySelector);
+  t.write = (v) => { box.value = v; box.on.input({}); (t.g.winOn.input || []).forEach((fn) => fn({})); };
+  t.wait = () => { t.g.clk.advance(0); t.now += 600; };
+  t.g.send(SEL); t.wait();
+  return Object.assign(t, { bar, send, box });
+}
+const REOPEN = { type: "artifact-draft-open", id: 0, rect: { top: 300, left: 10, width: 60, height: 18 }, edge: 700 };
+{ const t = writing(); t.write("half a thought");
+  ok(t.press(t.send), "words the reader typed: Send at once is not refused");
+  t.g.send({ type: "artifact-comment-press" }); t.wait();
+  ok(t.bar.hidden && t.box.value === "", "put by");
+  t.g.send(REOPEN);
+  ok(!t.bar.hidden && t.box.value === "half a thought" && !t.send.disabled, "the page opens it again, with its words and Send on");
+  ok(!t.press(t.send) && /just moved/.test(t.said()), "Send takes no press, and the gallery says so");
+  ok(t.box.value === "half a thought" && !t.bar.hidden, "and nothing typed is lost");
+  ok(t.press(t.send, { key: true }), "a key's press counts");
+  t.now += 499; ok(!t.press(t.send), "it waits half a second");
+  t.now += 1; ok(t.press(t.send), "and no longer");
+  t.g.send({ ...SEL, rect: { ...SEL.rect, top: 200 } }); t.now += 600;
+  t.done(); }
+{ const t = writing(); t.write("words");
+  t.g.send({ ...SEL, rect: { ...SEL.rect, top: 200 } });
+  ok(!t.press(t.send), "moved by the page, it waits again"); t.done(); }
+{ const t = writing(); t.g.doc.activeElement = t.g.iframe;
+  t.g.send({ type: "artifact-comment-type", key: "k" });
+  ok(!t.send.disabled && !t.press(t.send), "a letter the page puts in turns Send on, and it waits"); t.done(); }
+{ const t = writing(); t.write("words"); t.height = 130;
+  t.g.wform.querySelector(".cpics-say") || t.g.wform.appendChild(Object.assign(el("p"), { className: "cpics-say" }));
+  t.g.win.innerWidth = 1100; (t.g.winOn.resize || []).forEach((fn) => fn({})); t.wait();
+  ok(t.press(t.send), "a change of the reader's own is not held against a press long after it");
+  t.g.send({ type: "artifact-comment-press" }); t.wait();
+  ok(t.press(t.rows[0].resolve), "nor is a card that went"); t.done(); }
+{ const t = writing(); t.g.win.innerWidth = 390; t.g.send({ ...SEL, rect: { ...SEL.rect, top: 200 } }); t.wait();
+  ok(t.press(t.rows[0].resolve), "on a phone the list under the card's sheet takes a press");
+  t.g.send({ type: "artifact-comment-press" });
+  ok(!t.press(t.rows[0].resolve), "but not just after the page put that sheet away"); t.done(); }
 
 // A comment pressed in the panel takes the page to its anchor: the frame is told which
 // mark, and its answer scrolls this page there.
