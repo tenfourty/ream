@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-27h",
+        "Where people sign in to the gallery, a question that somebody other than {{owner_name}} has to answer no longer shows in the chat hub: only that person can answer it, on its page. One that was there already is withdrawn there and stays open on its page. `ream listening` then says that it was not sent. Nothing to install.",
+    ),
+    (
         "2026-12-27g",
         "Where people sign in to the gallery, each tab that was open before this update needs one reload before anything can be sent from it. A half-typed reply, an edit of a comment or an attached picture is not kept by the reload: send it before the update, or copy it before the reload. Delete under a comment in such a tab reloads the page by itself. Tell the person you work for if they have a page open. Nothing to install.",
     ),

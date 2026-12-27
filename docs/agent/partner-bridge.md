@@ -48,10 +48,17 @@ thread replies under a question are a later slice.
 |---|---|---|
 | `asked` | an agent asks a question | `asking_office, title, options [{letter,text}], recommended, context, link (page#q-<id>), topic {id,title}, depends_on, replaces, urgency, blocked_on, needed_by, for` |
 | `answered` | he answers on the page (a changed answer is a new event); an agent records an answer given elsewhere | `answer, note, answered_by {id?, name, verified_by}, answered_at, answer_source`, plus `recorded_by` and `said_at` for a relayed answer |
-| `withdrawn` | a question is closed with no answer: an agent closes it, a replace, or the 30-day purge of a binned page | `reason` |
+| `withdrawn` | a question is closed with no answer: an agent closes it, a replace, or the 30-day purge of a binned page; or somebody other than the owner has to answer it (below) | `reason` |
 | `set_aside` | an open question's page is archived or binned (the question is parked, not closed) | `{"reason": str}` |
 | `reopened` | the page is unarchived or restored and is now neither archived nor binned (the parked question is live again, same id) | `{"reason": str}` |
 | `replaced` | a question is replaced by a new one (sent on the OLD question) | `replaced_by, replaced_by_source` |
+
+**Only the owner's questions go out.** The partner's chat is the owner's and a press there counts as the owner's, so while
+people sign in to the gallery a question that somebody else has to answer is not sent: not when it is asked, and none of its
+later events. One the partner has already (from before this rule, or because the page or its agent went to another person) gets
+one `withdrawn`, stays open on its page, and does not come back to the partner. Rows of it that still waited are dropped, so
+the versions the partner sees can skip numbers. `partner._others` is the one rule, for the sender, for `next_version` and for
+`hand_over`; a plug-in's stage that is given no version sends nothing.
 
 `answered_by.verified_by` is `artifacts` for his own tap on the page, `quarterdeck` for a press in Slack it vouched for, and `agent` for a
 relay: artifacts saw only a seat's word, and `recorded_by` names the seat.

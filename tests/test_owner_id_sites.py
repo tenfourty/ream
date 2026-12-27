@@ -80,6 +80,8 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     # A remark from a page to the hub: the owner's, like an answer that goes there.
     ("partner_in.py", "remark_here"): (PAGE_OWNER, 1),
     ("partner.py", "remark_body"): (PAGE_OWNER, 1),
+    # Whether a question is the owner's to answer, and so told to the hub at all.
+    ("partner.py", "_others"): (PAGE_OWNER, 1),
     # An answer or a remark for a plug-in's question: who is it recorded for.
     ("readside.py", "_ask_plugins"): (PAGE_OWNER, 1),
     ("gallery.py", "_bubble"): (REQUEST, 1),

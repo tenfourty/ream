@@ -2060,6 +2060,7 @@ def record_elsewhere(
                     conn, artifact_id, said_by, emit=False, emissions=emissions
                 )
             else:
+                emissions.extend(_take_back(conn, row))
                 emissions.append(
                     events.emit(
                         conn,
@@ -2342,6 +2343,7 @@ def answer(
                     person_id=people.verified_id(person),
                 )
             else:
+                emissions.extend(_take_back(conn, row))
                 # A changed answer is a new version: the partner keeps the latest.
                 emissions.append(
                     events.emit(
@@ -2498,6 +2500,16 @@ def get_owned_with_round(
     )
 
 
+def _take_back(conn, row) -> list[events.Emission]:
+    """Before a first answer to the question `row` (raw, from `_COLUMNS`) is told: if somebody
+    else has to answer it and the partner still has it, it is withdrawn there, since the
+    partner is not told the answer (`partner.take_back_question`)."""
+    if row[6] is not None or not partner.enabled():  # answer
+        return []
+    emission = partner.take_back_question(conn, row[0])
+    return [] if emission is None else [emission]
+
+
 def _close_row(
     conn,
     agent: str,
@@ -2539,7 +2551,11 @@ def _close_row(
         # Closed with no answer: withdrawn, or replaced by the question that
         # took its place. An answered question that is then closed is the
         # agent finishing its work, which the partner has no use for.
-        if replaced_by is not None:
+        if replaced_by is not None and not (
+            # A partner that has the old one is never pointed at one it is not told of.
+            partner.would_enqueue(conn, row[0], "withdrawn")
+            and not all(partner.for_the_owner(conn, q) for q in (row[0], replaced_by))
+        ):
             kind = "replaced"
             body = {
                 "replaced_by": replaced_by,
