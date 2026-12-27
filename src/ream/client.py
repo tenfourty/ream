@@ -1327,6 +1327,11 @@ def _printable(value) -> str:
     return _UNPRINTABLE.sub("", str(value if value is not None else ""))
 
 
+def _cell(value: object) -> str:
+    """`value` in a table of ours: one line, and no tab that would begin another column."""
+    return fence.escape(value).replace("\t", "\\t")
+
+
 def _changes_line(found: dict) -> str:
     """One line for `changed: Running now, Results (+2)`: the first two parts' names and how
     many more. A page Ream could not read says so, never "nothing changed"."""
@@ -2915,7 +2920,7 @@ def main(argv: list[str] | None = None) -> int:
                 # This column used to print the page's own origin, which 303s
                 # -- a table of links none of which went anywhere useful.
                 where = item.get("page_url") or item["url"]
-                print(f"{item['id']}\t{item['title']}\t{where}{suffix}")
+                print(f"{item['id']}\t{_cell(item['title'])}\t{where}{suffix}")
             return 0
         if args.touch:
             return _touch(args, key)
@@ -2970,7 +2975,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("nothing in the bin")
             for item in rows:
                 gone = (item.get("deleted_at") or "")[:10]
-                print(f"{item['id']}\t{item['title']}\tbinned {gone}")
+                print(f"{item['id']}\t{_cell(item['title'])}\tbinned {gone}")
             return 0
         if args.versions:
             _print_versions(_versions(args.versions, key))

@@ -888,6 +888,21 @@ def test_pin_and_unpin_round_trip(live, key_file, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out.strip())["pinned_at"] is None
 
 
+@pytest.mark.parametrize("flag", ["--list", "--deleted"])
+def test_a_title_adds_no_line_and_no_column(monkeypatch, key_file, capsys, flag):
+    path, _ = key_file
+    row = {
+        "id": "p1",
+        "title": "Plan\np2\tOther\x1b[2J\u2028x",
+        "url": "https://p1.example.com/",
+        "deleted_at": "2026-12-27T10:00:00+00:00",
+    }
+    monkeypatch.setattr(client, "_request", lambda *_a, **_k: [row])
+    assert client.main(["--key-file", str(path), flag]) == 0
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.split("\t")[:2] == ["p1", "Plan\\np2\\tOther\\x1b[2J\\u2028x"]
+
+
 def test_the_listing_keeps_its_three_columns_and_adds_state_only_when_there_is_some(
     live, key_file, tmp_path, capsys
 ):
