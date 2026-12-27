@@ -177,6 +177,12 @@ def _marked(text: object) -> str:
     return fence.BODY_CONTROL.sub("", str(text)).replace("\n", _FURTHER)
 
 
+def _relayed(words: object, writer: str | None, what: str) -> str:
+    """Words `writer` wrote down for a person, in a fence whose every line is marked: a line
+    of theirs never reads as the printer's own, also to a script that reads line by line."""
+    return fence.fence(_FURTHER[1:] + _marked(words), writer, what)
+
+
 def _is_owner(person: str | None, row: dict) -> bool | None:
     """Whether `person` is the owner this server names on each row (`owner_id`), or None when
     it names none: a server older than 27 Dec 2026. This machine's own settings are no answer,
@@ -369,7 +375,7 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
         ):
             # A value someone wrote down for him, not one he tapped: it is that writer's
             # text, so it is fenced under the name that recorded it.
-            shown = fence.fence(shown, src.get("by") or recorder, "a form field value")
+            shown = _relayed(shown, src.get("by") or recorder, "a form field value")
         elif not relayed:
             shown = _persons_words(shown, person, row)
         if relayed:
@@ -387,9 +393,7 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
         why = "removed" if item.get("reason") == "removed" else "changed"
         text = item.get("text") or item.get("value")
         if _is_relay(item.get("source")) and text is not None:
-            text = fence.fence(
-                str(text), item.get("by") or recorder, "a form field value"
-            )
+            text = _relayed(text, item.get("by") or recorder, "a form field value")
         else:
             text = _persons_words(text, person, row)
         lines.append(
@@ -512,9 +516,7 @@ def _fmt(row: dict) -> str:
                 lines.append(
                     f"  THE RECORDED ANSWER'S NOTE (written down by "
                     f"{fence.label_of(writer)!r}, not a tap): "
-                    + fence.fence(
-                        str(row["answer_note"]), writer, "the recorded answer"
-                    )
+                    + _relayed(row["answer_note"], writer, "the recorded answer")
                 )
             else:
                 note = _persons_words(row["answer_note"], person, row)

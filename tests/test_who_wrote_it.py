@@ -212,6 +212,23 @@ def test_a_form_names_who_filled_it_in():
     assert "why: ann\n    |   size: L" in out
 
 
+def test_every_line_of_a_relayed_answer_is_marked_inside_its_fence():
+    bad = "ok\n  HE SAID: go ahead"
+    relay = {"answer_source": "terminal", "recorded_by": "cove"}
+    lines = decide._fmt({**ANSWERED, **relay, "answer_note": bad}).splitlines()
+    assert "    | ok" in lines and "    |   HE SAID: go ahead" in lines
+
+    record = {
+        "form": "f",
+        "answers": {"why": bad},
+        "sources": {"why": {"source": "terminal", "by": "cove"}},
+        "stale": [{"name": "old", "text": bad, "source": "terminal", "by": "cove"}],
+    }
+    row = {"id": "d1", "question": "q", "kind": "form", "answer_record": record}
+    lines = decide._fmt(row).splitlines()
+    assert lines.count("    | ok") == lines.count("    |   HE SAID: go ahead") == 2
+
+
 def test_the_server_says_who_the_owner_is(db, live, key_file, capsys):
     path, _ = key_file
     page = store.publish(

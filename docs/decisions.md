@@ -2800,3 +2800,9 @@ through, because an old tab is exactly the case. Only a view pass is still given
 **The page's own reads send the header as well,** so an old tab is never filled with the new person's comments.
 
 **A new sign-in clears the other tabs** of whoever was there before, as a sign-out does. With sign-in off nothing changes.
+
+## Every line inside the fence of a relayed answer is marked (27 Dec 2026)
+
+A fence says where a writer's words begin and end, but a script that reads line by line takes a line inside it for the tool's.
+So what was written down for a person (an answer's note, a form field) stands in its fence with `    | ` before every line, the
+first too. A question by a signed-in app keeps its lines as they were written.

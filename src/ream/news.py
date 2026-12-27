@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-27e",
+        "`ream wait --review` names the person when the note, a mark or a reply is not {{owner_name}}'s: `The note of ann (a person, not the owner):`. `ream pages` prints a line break or a tab in a title as `\\n` or `\\t`, so one page is one line. In an answer somebody wrote down for a person, every line inside the fence starts with `|`. The last two need the new tools, which install themselves.",
+    ),
+    (
         "2026-12-27d",
         "The answers in `whats_new` and `wait_for_answer` now carry `question_by`, the agent that asked, and the text of the question is fenced under that name. Before, it stood under the name of whoever answered.",
     ),
