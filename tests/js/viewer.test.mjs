@@ -111,9 +111,9 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
     createElement: () => ({ addEventListener(t, fn) { this._on = fn; },
                             textContent: "", type: "", className: "" }),
   };
-  const queried = [];
+  const queried = [], winListeners = {};
   const win = { innerWidth, innerHeight,
-                addEventListener: (t, fn) => t === "message" ? listeners.push(fn) : t === "resize" && resizers.push(fn),
+                addEventListener: (t, fn) => t === "message" ? listeners.push(fn) : t === "resize" ? resizers.push(fn) : (winListeners[t] ||= []).push(fn),
                 getComputedStyle: () => ({ position }) };
   // `media === null` means "this browser has no matchMedia", which is the
   // fallback path; otherwise it is the answer the stylesheet's own query gives.
@@ -137,8 +137,9 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   )(doc, win, URL, Map, Set, isFinite, navigatorStub, history, location);
   const send = (e) => listeners.forEach((fn) => fn(e));
   const fire = (t, e) => (docListeners[t] || []).forEach((fn) => fn(e));
+  const winFire = (t, e) => (winListeners[t] || []).forEach((fn) => fn(e));
   const resize = (h) => { win.innerHeight = h; resizers.forEach((fn) => fn({})); };
-  return { fetches, iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, doc };
+  return { fetches, iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, winFire, doc };
 }
 
 const good = (over = {}) => ({
@@ -225,6 +226,41 @@ function laidOut() {
   const at = () => [t.first, t.second, t.send].map((c) => c.getBoundingClientRect().top).join();
   const was = at();
   ok(!t.press(t.first) && t.said() && at() === was, "the options and Send stand where they stood: " + was + " / " + at());
+  t.done();
+}
+// 1d. HEIGHT, WRAPPING AND EACH OPTION'S OWN PLACE COUNT; a rounding does not.
+{
+  const t = laidOut(), fresh = (slot) => { t.put(slot); t.now += 600; };
+  fresh({});
+  ok(t.press(t.second), "it stands");
+  t.put({ width: 299 });
+  ok(!t.press(t.second), "a card one pixel narrower, whose label now takes two lines, takes none");
+  t.now += 501;
+  ok(t.press(t.second), "until it has stood for half a second");
+  fresh({}); t.put({ width: 301 });
+  ok(!t.press(t.second), "one pixel wider either");
+  t.now += 600; t.line = 25; t.put({ width: 301 });
+  ok(!t.press(t.send), "options that grew in a card that stayed where it was");
+  t.now += 600; t.put({ width: 301 });
+  for (let i = 0; i < 40; i++) { t.off = i % 2 ? 0.4 : -0.05; t.put({ width: 301 }); }
+  ok(t.press(t.first), "a page that stands still but for a rounding is not dead");
+  for (let i = 0; i < 4; i++) { t.off += 0.3; t.put({ width: 301 }); }
+  ok(!t.press(t.first), "parts of a pixel in one direction add up");
+  t.done();
+}
+{
+  const t = laidOut(); t.put({}); t.now += 600;
+  ok(!t.press(t.first, { up: t.send }), "a press that ends on another button than it began on");
+  t.now += 600;
+  t.g.fire("pointerdown", { target: t.first }); t.put({ top: 300 });
+  let through = true; t.g.fire("click", { target: t.first, detail: 1, preventDefault() { through = false; }, stopImmediatePropagation() {} });
+  ok(through, "one that began on this button, while it stood, counts");
+  t.done();
+}
+{ // What the reader's own press changes is no move.
+  const t = laidOut(); t.put({}); t.now += 600;
+  t.press(t.first); t.line = 30; t.g.winFire("click", {}); t.now += 20;
+  ok(t.press(t.send), "an option marked, a line more, and Send at once");
   t.done();
 }
 // 2. wrong source window

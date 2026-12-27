@@ -2807,10 +2807,14 @@ first too. A question by a signed-in app keeps its lines as they were written.
 
 **Its place is kept inside the frame,** its height included, so it never covers the gallery's own controls.
 
-**For half a second after it moved, a pointer's press on it does nothing,** and the card says to press again. That line lies over the
+**For half a second after anything in a question moved, a pointer's press on a question does nothing,** and the card says to press again. That line lies over the
 card's upper edge and takes no room, so it moves no option and no Send. A key's press counts: it goes where the focus is,
 wherever that stands.
 
-**Scrolling is told apart by when it is measured.** Where each question stands on the screen is read before and after a report
-of the page is applied, in one turn of the script, and the reader's own scrolling never falls inside one. Small steps are
-added up.
+**A move is anything that changes where a card, an option or a button stands on the screen, or how large it is.** All of them are
+measured before and after a report of the page is applied: one pixel off a card's width can put a label on two lines, and
+everything under it a line lower. Half a pixel is allowed, for rounding, and is counted from where the thing stood last, so
+small steps add up. A move of one question holds for all of them, since a card that leaves uncovers what is under it.
+
+**A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
+long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.

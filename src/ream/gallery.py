@@ -1660,39 +1660,46 @@ function again(el,words){
   p.textContent=words;
   p.style.top=Math.max(0,Math.min(56-r.top,r.height-24))+"px";
 }
-// NO PRESS ON A CONTROL THAT HAS JUST MOVED. The page says where the controls stand, so it
-// could put one under the pointer as the reader presses. Where each stands on the screen is
-// measured before and after a report is applied, in one turn: the reader's own scrolling never
-// falls inside a turn, so what differs is the page's doing (its slots, or its height, which can
-// scroll the window). Small steps are added up. For half a second a pointer's press on that
-// control does nothing and says so; a key's press goes where the focus is, and counts.
-var moves=new Map(),deaf=null;
+// NO POINTER'S PRESS ON WHAT HAS JUST MOVED. The page says where the questions stand and wrote
+// their words, so it could put a button under the pointer as the reader presses. Where every
+// card, option and button stands on the screen, and how large it is, is measured before and
+// after a report is applied, in one turn. More than half a pixel is a move: less is rounding,
+// and it is taken from where the thing stood last, so small steps add up. A move of one is a
+// move of all, because a card that leaves uncovers what is under it. For a moment after it a
+// pointer's press on a question does nothing and says so; a key's press goes where the focus
+// is, and counts. What the reader's own press or typing changes is no move (`look(0)`).
+var STILL=500,PARTS="label,button,a,summary,input,select,textarea";
+var stands=spots(),until=0,press=null;
 function spots(){
   var all=new Map();
   decisionEls.forEach(function(el){
-    if(typeof el.getBoundingClientRect!=="function")return;
-    var r=el.getBoundingClientRect();all.set(el,[r.left,r.top,r.width])});
+    [el].concat(el.querySelectorAll?Array.prototype.slice.call(el.querySelectorAll(PARTS)):[]).forEach(function(n){
+      if(typeof n.getBoundingClientRect!=="function")return;
+      var r=n.getBoundingClientRect();all.set(n,[r.left,r.top,r.width,r.height])})});
   return all;
 }
-function watched(act){
-  var was=spots();
-  try{act()}finally{
-    spots().forEach(function(now,el){
-      var b=was.get(el),m=moves.get(el)||{by:[0,0,0],at:0};
-      moves.set(el,m);
-      if(b)m.by=m.by.map(function(v,i){return v+now[i]-b[i]});
-      if(!b||m.by.some(function(v){return Math.abs(v)>2})){m.by=[0,0,0];m.at=Date.now()}
-    });
-  }
+function look(pause){
+  var now=spots(),moved=now.size!==stands.size;
+  now.forEach(function(r,n){var b=stands.get(n);
+    if(!b||r.some(function(v,i){return Math.abs(v-b[i])>.5}))moved=true});
+  if(!moved)return;
+  stands=now;if(pause)until=Math.max(until,Date.now()+pause);
 }
-function moved(e){
-  var el=e.target&&e.target.closest?e.target.closest("[data-decision-id]"):null,m=el&&moves.get(el);
-  return m&&Date.now()-m.at<500?el:null;
-}
-document.addEventListener("pointerdown",function(e){deaf=moved(e)},true);
+function watched(act){look(STILL);try{act()}finally{look(STILL)}}
+["pointerdown","click","input","change","keydown"].forEach(function(n){
+  document.addEventListener(n,function(){look(STILL)},true);
+  window.addEventListener(n,function(){look(0)})});
+// The button a press is on: a label and its field are one.
+function pressed(t){var l=t&&t.closest?t.closest("label"):null;
+  return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
+document.addEventListener("pointerdown",function(e){press={early:Date.now()<until,on:pressed(e.target)}},true);
+// Judged by where it began: a press that began on this button, when it had stood long enough,
+// was meant for it.
 document.addEventListener("click",function(e){
-  var el=e.detail?(deaf&&deaf.contains(e.target)?deaf:moved(e)):null;deaf=null;
-  if(!el||e.target.tagName==="TEXTAREA")return;
+  var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t);
+  if(!el||!e.detail||t.tagName==="TEXTAREA")return;
+  if(press?!press.early&&(!p||press.on===p):Date.now()>=until){
+    p=el.querySelector(".lostpress");if(p)p.remove();return}
   e.preventDefault();e.stopImmediatePropagation();
   again(el,"This question had just moved. Please press again.");
 },true);
