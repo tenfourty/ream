@@ -2331,7 +2331,14 @@ def answer(
                 _close_round(conn, decision_id, letter, version)
                 # The verdict carries every mark in its message, so releasing the held
                 # ones of whoever gave it writes no events of their own.
-                holds.release(conn, artifact_id, by, emit=False, emissions=emissions)
+                holds.release(
+                    conn,
+                    artifact_id,
+                    by,
+                    emit=False,
+                    emissions=emissions,
+                    person_id=people.verified_id(person),
+                )
             else:
                 # A changed answer is a new version: the partner keeps the latest.
                 emissions.append(

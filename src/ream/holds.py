@@ -117,12 +117,20 @@ def why_unsent(conn, artifact_id: str, person: str) -> str:
     return "theirs"
 
 
-def send(db, artifact_id: str, person: str) -> int:
+def send(db, artifact_id: str, person: str, *, person_id: str | None = None) -> int:
     """`person` sends what they hold on this page, now; returns how many comments went. There is
-    no agent's twin: an agent never learns of an unsent comment, so it has none to send."""
+    no agent's twin: an agent never learns of an unsent comment, so it has none to send.
+    `person_id` as in `release`."""
     emissions: list = []
     with db.connect() as conn, conn.transaction():
-        sent = release(conn, artifact_id, person, emit=True, emissions=emissions)
+        sent = release(
+            conn,
+            artifact_id,
+            person,
+            emit=True,
+            emissions=emissions,
+            person_id=person_id,
+        )
     for emission in emissions:
         emission.fire()
     return len(sent)
@@ -161,7 +169,13 @@ def _settle_answers(conn, artifact_id: str, person: str) -> None:
 
 
 def release(
-    conn, artifact_id: str, person: str, *, emit: bool, emissions: list
+    conn,
+    artifact_id: str,
+    person: str,
+    *,
+    emit: bool,
+    emissions: list,
+    person_id: str | None = None,
 ) -> list[str]:
     """Make `person`'s held comments on the page visible to the agent; returns the ids. None
     that they deleted (`_SAID`), and nobody else's: those stay their writer's, unsent (`why_unsent`).
@@ -173,7 +187,8 @@ def release(
     it): a verdict is not sent to them. Runs in the caller's transaction. The page
     owner's `comment_added` is journalled and never fired (no nudge). The watchers'
     `Emission`s are appended to `emissions`, which the caller must `fire()` once its
-    transaction has committed, as `comments.add` does for a live comment."""
+    transaction has committed, as `comments.add` does for a live comment. `person_id` is who was
+    signed in for this request (`people.verified_id`), None when an agent ends the review."""
     from ream import comments, watches
 
     _settle_answers(conn, artifact_id, person)
@@ -260,7 +275,7 @@ def release(
                 else "",
             )
     # The page's own agent finds an edit in the journal, as it does a held comment.
-    edited = comments.send_edits(conn, artifact_id, person)
+    edited = comments.send_edits(conn, artifact_id, person, person_id=person_id)
     emissions += [e for e in edited if e.event.kind != "comment_edited"]
     sent = [r[0] for r in released if r[10] is None]
     return sent + sorted({e.event.ref_id for e in edited} - set(sent))
@@ -280,12 +295,17 @@ def approved_letter(conn, artifact_id: str, letter: str, person: str) -> str:
 
 
 def set_review_mode(
-    db, decision_id: str, mode: str, person: str | None = None
+    db,
+    decision_id: str,
+    mode: str,
+    person: str | None = None,
+    *,
+    person_id: str | None = None,
 ) -> tuple[str, int]:
     """`person`'s switch on an open review: remember `mode` for them, and on `live` release
     what they hold, with events. Returns (artifact_id, released_count). Takes the
     decision row `for update`, the same lock a verdict takes, so a flip and a
-    verdict serialise."""
+    verdict serialise. `person_id` as in `release`."""
     from ream import decisions, store
 
     emissions: list = []
@@ -314,6 +334,7 @@ def set_review_mode(
                 person or folders.his(),
                 emit=True,
                 emissions=emissions,
+                person_id=person_id,
             )
             if mode == "live" and page_mode(conn, artifact_id) != "held"
             else []

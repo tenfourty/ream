@@ -11720,7 +11720,7 @@ def gallery_router(db: Database) -> APIRouter:
     ):
         try:
             artifact_id, _released = holds.set_review_mode(
-                db, decision_id, mode, person.id
+                db, decision_id, mode, person.id, person_id=people.verified_id(person)
             )
         except ValueError as exc:
             raise HTTPException(422, "mode is held or live") from exc
@@ -11982,6 +11982,7 @@ def gallery_router(db: Database) -> APIRouter:
                 kind=kind,
                 image_ids=image,
                 answer=answer,
+                person_id=people.verified_id(person),
             )
         except comments.QuestionGone as exc:
             raise HTTPException(
@@ -12102,7 +12103,7 @@ def gallery_router(db: Database) -> APIRouter:
     ):
         """The reader sends their own comments still held on this page (`holds.send`)."""
         access.require_page_read(db, person, artifact_id)
-        holds.send(db, artifact_id, person.id)
+        holds.send(db, artifact_id, person.id, person_id=people.verified_id(person))
         return RedirectResponse(f"/a/{artifact_id}#comments", status_code=303)
 
     @router.post("/c/{comment_id}/reopen")
@@ -12161,6 +12162,7 @@ def gallery_router(db: Database) -> APIRouter:
                 author_kind="human",
                 author=person.id,
                 seen=seen,
+                person_id=people.verified_id(person),
             )
         except store.NotFound as exc:
             raise HTTPException(404, "no such comment") from exc
@@ -12201,7 +12203,12 @@ def gallery_router(db: Database) -> APIRouter:
         access.require_row_read(db, person, "comment", comment_id)
         try:
             row = comments.restore(
-                db, comment_id, author_kind="human", author=person.id, send=send
+                db,
+                comment_id,
+                author_kind="human",
+                author=person.id,
+                send=send,
+                person_id=people.verified_id(person),
             )
         except comments.NeverSent:
             # The page asks, and sends `send=1` with the second press.
