@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-27c",
+        "A question with options under a comment (`ream reply --ask --option`, `options` on `comment`) is now put to the person who wrote that comment: only they choose, and only their next reply ends it. Another person's words in the thread are a remark, and the question stays open.",
+    ),
+    (
         "2026-12-27b",
         "`{{OWNER_THEY}} SAID` in `ream comments`, `ream wait` and `ream answers` now means {{owner_name}} and nobody else. What another person wrote or pressed is printed with that person's name: `ann (a person, not the owner) said: ...`. Where the service is older and does not say who the owner is, everyone is printed by name, with `maybe not the owner`. Over HTTP every comment and question carries `owner_id`: compare `author` or `answered_by` with it. A script that looks for `{{OWNER_THEY}} SAID` alone misses other people. This needs the new tools, which install themselves.",
     ),

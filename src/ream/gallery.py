@@ -5960,6 +5960,11 @@ def _render_comments(
             None,
         )
 
+    def asks_reader(root) -> bool:
+        """Whether the reader is the person a question in this thread is put to
+        (`comments.NotAsked`): whoever wrote the comment it stands under."""
+        return root.author == (reader or settings.owner_id())
+
     def element_spot(pin: dict) -> str:
         """What an element pin is on, in the page's terms and escaped: a cell by
         its row and column, an image or chart by its alt text or label, else
@@ -6088,13 +6093,17 @@ def _render_comments(
         waits for the person."""
         return (
             last_said(root).author_kind != "human"
-            or question(root) is not None
+            or (question(root) is not None and asks_reader(root))
             or any(left(r) for r in messages(root))
         )
 
-    def choices(asks) -> str:
+    def choices(asks, theirs: bool) -> str:
         """The options, on top of the thread's own reply box: marking one sends nothing, Send
-        sends it with the remark. A remark alone is a plain reply."""
+        sends it with the remark. A remark alone is a plain reply. Only to be read by anybody
+        the question is not put to, as the server takes no choice of theirs."""
+        if not theirs:
+            shown = "".join(_option(o, None, None, "disabled") for o in asks.options)
+            return f'<div class="opts">{shown}</div>'
         rows_ = "".join(_option(o, None, None) for o in asks.options)
         return (
             f'<input type="hidden" name="answer_to" value="{escape(asks.id)}">'
@@ -6119,12 +6128,15 @@ def _render_comments(
         )
         line = escape(words or ask or "A picture")
         waiting = None if resolved else question(root)
+        theirs = waiting is not None and asks_reader(root)
         state_line = (
             "Resolved"
             if resolved
             else "Not sent yet"
             if any(left(r) for r in messages(root))
             else "Needs your answer"
+            if theirs
+            else f"Waits for {escape(names.get(root.author) or settings.owner_name())}"
             if waiting
             else "The agent answered"
             if yours
@@ -6139,7 +6151,7 @@ def _render_comments(
                 '<button type="submit">Resolve</button></form>'
             )
         )
-        prompt = "Add a remark (optional)" if waiting else "Reply"
+        prompt = "Add a remark (optional)" if theirs else "Reply"
         reply = (
             ""
             if resolved
@@ -6150,11 +6162,11 @@ def _render_comments(
             else (
                 f'<form class="creply" method="post" action="/c/{escape(root.artifact_id)}">'
                 f'<input type="hidden" name="thread_root" value="{escape(root.id)}">'
-                + (choices(waiting) if waiting else "")
+                + (choices(waiting, theirs) if waiting else "")
                 + f'<textarea name="body" rows="1" placeholder="{prompt}"'
                 f' aria-label="{prompt}"></textarea>'
                 f'<button type="submit">Send</button>{_ATTACH}'
-                + ('<p class="unsent" role="status"></p>' if waiting else "")
+                + ('<p class="unsent" role="status"></p>' if theirs else "")
                 + "</form>"
             )
         )
@@ -11989,6 +12001,12 @@ def gallery_router(db: Database) -> APIRouter:
                 409,
                 "this question no longer waits for an answer: somebody answered it or "
                 "wrote under it already, or the agent took it back.",
+            ) from exc
+        except comments.NotAsked as exc:
+            raise HTTPException(
+                403,
+                "this question is put to the person who wrote the comment: only they choose"
+                " an option. You can write a reply without one.",
             ) from exc
         except decisions.InvalidAnswer as exc:
             raise HTTPException(422, "not one of this question's options") from exc

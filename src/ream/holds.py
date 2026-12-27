@@ -138,7 +138,7 @@ def send(db, artifact_id: str, person: str, *, person_id: str | None = None) -> 
 
 def _settle_answers(conn, artifact_id: str, person: str) -> None:
     """Before `person`'s held replies are sent: one that answers a question somebody else ended
-    first, or the agent took back, becomes a remark with the letter in its words. An answer is
+    first, that is put to somebody else, or that the agent took back, becomes a remark with the letter in its words. An answer is
     final, and the first one SENT is the answer. The thread is locked as `comments.add` locks it,
     so two people sending at once take turns."""
     from ream import comments
@@ -150,15 +150,18 @@ def _settle_answers(conn, artifact_id: str, person: str) -> None:
         " order by created_at, id",
         (artifact_id, person),
     ).fetchall()
+    writer: dict[str, str] = {}
     for root in sorted({r[1] for r in mine}):
-        conn.execute(
-            "select 1 from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
+        writer[root] = conn.execute(
+            "select author from comment where id = %s" + conn.for_update(),  # noqa: S608 -- fixed clause
             (root,),
-        ).fetchone()
+        ).fetchone()[0]
     answered: set[str] = set()
     for cid, root, question, letter, body in mine:
         waiting = comments.open_question(conn, root, unsent_of=None)
-        if question not in answered and waiting is not None and waiting[0] == question:
+        first = question not in answered and waiting is not None
+        # Options stand only under a person's comment, so its writer is who was asked.
+        if first and waiting[0] == question and writer[root] == person:
             answered.add(question)
             continue
         said = f"({letter}) {body}".strip() if letter else body

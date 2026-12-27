@@ -2774,3 +2774,15 @@ owner in the tools' own settings is a default on most machines, so to compare wi
 
 **Unchanged:** who may answer. With gallery sign-in off, everyone the proxy lets in is stored as the owner, so the print cannot
 tell them apart either.
+
+## An option inside a comment is chosen by the person who wrote the comment (27 Dec 2026)
+
+**Chosen:** a question with options in a comment thread is put to whoever wrote that comment, and the rule of a question
+addressed to a person holds: that person chooses and nobody else, also not the owner where another person wrote the comment. The
+server refuses anyone else's choice with 403. They see the options, without a button that works.
+
+**Anybody else's words in the thread are a remark** and leave the question open. Before, the next reply of any person ended it,
+so somebody who was not asked could take the question away without choosing.
+
+**Not chosen:** the owner alone. An agent that asks back under Ann's comment asks Ann, who then could not answer. An agent that
+wants the owner's word asks its own question.
