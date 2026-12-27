@@ -410,7 +410,8 @@ def test_flipping_to_live_releases_with_events_and_remembers(db, nudges):
     assert _comment_events(db, [reply.id]) == []
     with db.connect() as conn:
         assert holds.get_mode(conn) == "live"
-    assert nudges == []
+    # As a live comment does, and once for a thread: its reply rings no second time.
+    assert len(nudges) == 2
     assert _mark(db, page).held is False
 
 
@@ -461,7 +462,7 @@ def test_closing_or_archiving_releases_held_marks(db, nudges):
     assert store.set_archived(db, page.id, True, agent="seat")
     assert not any(_held_flags(db, page).values())
     assert len(_comment_events(db, [m.id for m in made])) == 2
-    assert nudges == []
+    assert len([n for n in nudges if n["kind"] == "comment_added"]) == 4
 
 
 @pytest.mark.postgres_only  # waits for a lock through pg_stat_activity

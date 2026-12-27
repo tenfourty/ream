@@ -2738,3 +2738,14 @@ somebody else's act (the agent closes the review, the page is archived) has no i
 
 **Words are cut in the event, not refused:** a comment of control characters grew past what a webhook sends, and its event was
 parked. `note_cut` says so; an ordinary comment of the longest size is never cut.
+
+## A comment held during a review reaches the sinks when it is sent (27 Dec 2026)
+
+**Chosen:** a held comment that is sent (its writer's Send, the switch to live, the review closed, the page archived) gives the
+same `comment_added` as one written with no review open, to webhooks and to the doorbell too. Until now it was a journal row
+only, so an office that is told by a webhook never heard of it.
+
+**A reply sent together with its thread** goes to the outbox sinks as its own event and stays out of the journal, which has
+one row for a thread: a reader of the journal reads the thread, a webhook's receiver has only what it is sent.
+
+**Unchanged:** a verdict sends none, since its own message carries every comment.

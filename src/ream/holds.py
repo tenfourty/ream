@@ -181,14 +181,15 @@ def release(
     that they deleted (`_SAID`), and nobody else's: those stay their writer's, unsent (`why_unsent`).
 
     With `emit`, one `comment_added` event per released ROOT comment, built as
-    `comments.add` builds it. Without it (a verdict, whose message carries the marks)
-    the page's own agent gets none. Either way the agents that WATCH the page get one
+    `comments.add` builds it, and the outbox sinks also get one for each reply sent with its
+    root: they have no journal to read the thread from. Without it (a verdict, whose message
+    carries the marks) the page's own agent gets none. Either way the agents that WATCH the page get one
     `watched_comment_added` per such comment (`watches.fan_out`, as a live comment gets
-    it): a verdict is not sent to them. Runs in the caller's transaction. The page
-    owner's `comment_added` is journalled and never fired (no nudge). The watchers'
-    `Emission`s are appended to `emissions`, which the caller must `fire()` once its
+    it): a verdict is not sent to them. Runs in the caller's transaction. The
+    `Emission`s, the page's agent's and the watchers', are appended to `emissions`, which the caller must `fire()` once its
     transaction has committed, as `comments.add` does for a live comment. `person_id` is who was
-    signed in for this request (`people.verified_id`), None when an agent ends the review."""
+    signed in for this request (`people.verified_id`), None when an agent ends the review: the
+    events name them only when the comments are their own."""
     from ream import comments, watches
 
     _settle_answers(conn, artifact_id, person)
@@ -196,7 +197,7 @@ def release(
         "update comment set held = false where artifact_id = %s and held"  # noqa: S608 -- fixed constant
         f" and author_kind = 'human' and author = %s and {_SAID}"
         " returning id, thread_root, kind, quote, body, author, created_at, resolved_at,"
-        " author_kind, withdrawn_at, deleted_at, answer_to, answer",
+        " author_kind, withdrawn_at, deleted_at, answer_to, answer, anchor",
         (artifact_id, person),
     ).fetchall()
     if released:
@@ -207,6 +208,7 @@ def release(
         # A deleted root tells nobody anything; the replies that took it along speak for
         # themselves.
         released_ids = {r[0] for r in released if r[10] is None}
+        resolved_roots = {r[0] for r in released if r[7] is not None and r[10] is None}
         # A reply under a root GitGuardian withdrew is hidden with it: no event.
         roots = [r[1] for r in released if r[1] is not None]
         withdrawn_roots = {
@@ -231,38 +233,56 @@ def release(
             deleted_at,
             answer_to,
             letter,
+            anchor,
         ) in sorted(released, key=lambda r: (r[6], r[0])):
+            # Nothing a reader can see is left to hear of.
+            if withdrawn_at is not None:
+                continue
             # A root gets an event unless it is resolved (the agent's list
             # hides resolved threads). A reply gets one only when its root was
             # not released with it -- the root's event covers a whole thread,
-            # but a waiter never saw a thread that was already visible.
+            # but a waiter never saw a thread that was already visible. A sink
+            # has only what it is sent, so it is given that reply too.
             if root is None and (resolved_at is not None or deleted_at is not None):
                 continue
-            if root is not None and root in released_ids:
+            if root in withdrawn_roots or root in resolved_roots:
                 continue
-            if root in withdrawn_roots:
+            with_root = root is not None and root in released_ids
+            if with_root and (deleted_at is not None or not emit):
                 continue
             said = comments.answer_summary(
                 conn, answer_to, letter, body
             ) or comments._event_summary(kind, quote, body)
             if emit:
-                events.append(
+                chosen = {"answer_to": answer_to, "answer": letter} if letter else {}
+                emission = events.emit(
                     conn,
-                    artifact_id=artifact_id,
-                    agent=agent,
-                    actor=author,
-                    kind="comment_added",
-                    summary=said,
-                    ref_id=cid,
-                    note=comments._event_note(kind, body),
-                    session=page_session,
+                    events.Event(
+                        kind="comment_added",
+                        artifact_id=artifact_id,
+                        agent=agent,
+                        actor=author,
+                        ref_id=cid,
+                        session=page_session,
+                        **comments._event_words(
+                            said,
+                            comments._event_note(kind, body),
+                            author_kind=author_kind,
+                            anchor=anchor,
+                            quote=quote,
+                            thread_root=root,
+                            person_id=person_id if person_id == author else None,
+                            data={"title": title, "nudge_note": "", **chosen},
+                        ),
+                    ),
+                    journal=not with_root,
                 )
+                if with_root:
+                    continue  # one nudge and one word to the watchers for a thread
+                emissions.append(emission)
             # The page's watchers hear it as they would a live comment (the page's own
-            # agent has the event above, or its verdict), unless it was withdrawn meanwhile:
-            # nothing a reader can see is left to hear of. Written here, in the caller's
+            # agent has the event above, or its verdict). Written here, in the caller's
             # transaction; the caller fires the emissions after its commit.
-            if withdrawn_at is not None:
-                continue
             emissions += watches.fan_out(
                 conn,
                 (page_id, title, agent),

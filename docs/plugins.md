@@ -147,8 +147,10 @@ def post(event):                       # event: ream.events.Event
 
   In `comment_edited`, `author_id` is who wrote the **new** words. Only a comment's writer can change it, so that is
   its author too; new words that waited for a review and go out because somebody else ended it carry no id. A comment
-  written while a review holds what people write reaches the page's agent in the journal when the review ends, and
-  no sink gets a `comment_added` for it.
+  written while a review holds what people write is sent when its writer sends it or switches the review to live, or
+  when the agent closes the review or the page is archived: a `comment_added` for each, a reply sent with its thread
+  included (that one is for outbox sinks only and has no journal row, so its `id` is not a journal number; a doorbell rings
+  once for the thread). With a verdict there is none: the verdict's own message carries the comments.
 - `label` is the human word for the sink in the gallery ("waiting for ..."); without it the name
   shows.
 - A sink name is registered once; a second one stops start-up.

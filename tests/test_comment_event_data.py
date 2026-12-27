@@ -13,7 +13,7 @@ from test_app_comment_sinks import CLAUDE_AI, emitted  # noqa: F401 -- fixture
 from test_gallery_sign_in import ORIGIN, SAME, signed_in, web  # noqa: F401 -- fixtures
 from test_oidc import provider  # noqa: F401 -- fixture
 
-from ream import comments, decisions, events, mcp_apps, store, webhook
+from ream import comments, decisions, events, holds, mcp_apps, sinks, store, webhook
 from ream.app import create_app
 
 PAGE = "<!doctype html><title>Plan</title><p>We paint on Friday.</p>"
@@ -233,6 +233,121 @@ def test_the_id_of_another_person_is_never_put_on_an_edit(db, mine, page, emitte
         comments.send_edits(conn, page, "jeremy", person_id="ann")
     (event,) = _heard(emitted, "comment_edited")
     assert event.actor == "jeremy" and "author_id" not in event.data
+
+
+# -- comments a review held ---------------------------------------------------------------------
+
+
+@pytest.fixture()
+def hook(monkeypatch):
+    """An outbox sink for a comment's events, as a webhook is; what waits for it, oldest first."""
+    sinks.registered()  # core's own sinks first
+    sink = sinks.Sink("hook", KINDS, deliver=lambda event: None)
+    monkeypatch.setitem(sinks._sinks, "hook", sink)
+
+    def waiting(db):
+        with db.connect() as conn:
+            return [
+                events.Event.from_json(r[0])
+                for r in conn.execute(
+                    "select event_json from outbox where sink = 'hook' order by created_at"
+                ).fetchall()
+            ]
+
+    return waiting
+
+
+def _review(db, page):
+    return decisions.ask_review(db, agent="seat", artifact_id=page, mode="held").id
+
+
+def _holds(db, page, who="jeremy", body="Not on Friday", **more):
+    row = comments.add(
+        db, artifact_id=page, author_kind="human", author=who, body=body, **more
+    )
+    assert row.held
+    return row
+
+
+@pytest.mark.parametrize("sends", ["live", "send"])
+def test_a_held_comment_reaches_a_sink_once_its_writer_sends_it(
+    db, mine, page, hook, rings, sends
+):
+    review = _review(db, page)
+    _write(mine, page, **_on_a_passage())
+    assert hook(db) == [] and rings == []
+    if sends == "live":
+        _press(mine, f"/d/{review}/mode", mode="live")
+    else:
+        _press(mine, f"/a/{page}/comments/send")
+    (event,) = hook(db)
+    assert (event.kind, event.agent, event.actor) == ("comment_added", "seat", "jeremy")
+    assert event.note == "Not on Friday"
+    assert event.data == {
+        "title": "Plan",
+        "nudge_note": "",
+        "author_id": "jeremy",
+        "author_kind": "human",
+        "quote": "We paint",
+    }
+    assert len(rings) == 1
+    (row,) = events.list_for_agent(db, "seat")
+    assert event.id == str(row.seq)
+
+
+def test_two_people_holding_each_send_their_own_with_their_own_id(db, page, hook):
+    _review(db, page)
+    his, hers = _holds(db, page), _holds(db, page, "ann", "Nor on Monday")
+    holds.send(db, page, "ann", person_id="ann")
+    assert [(e.ref_id, e.data["author_id"]) for e in hook(db)] == [(hers.id, "ann")]
+    holds.send(
+        db, page, "jeremy", person_id="ann"
+    )  # somebody else's press names nobody
+    last = hook(db)[-1]
+    assert (last.ref_id, last.actor) == (his.id, "jeremy")
+    assert "author_id" not in last.data and len(hook(db)) == 2
+
+
+def test_a_held_reply_reaches_a_sink_with_its_thread(db, page, hook, rings):
+    _review(db, page)
+    root = _holds(db, page, anchor=RANGE, quote="We paint")
+    reply = _holds(db, page, body="It rains", thread_root=root.id)
+    holds.send(db, page, "jeremy")
+    first, second = hook(db)
+    assert (first.ref_id, second.ref_id) == (root.id, reply.id)
+    assert second.note == "It rains" and second.data["quote"] == "We paint"
+    assert second.data["thread_root"] == root.id and "thread_root" not in first.data
+    assert first.id and second.id and first.id != second.id
+    # the journal and the doorbell tell of the thread once
+    assert [e.ref_id for e in events.list_for_agent(db, "seat")] == [root.id]
+    assert len(rings) == 1
+
+
+def test_a_verdict_gives_no_comment_event_beside_its_own(db, page, hook):
+    review = _review(db, page)
+    root = _holds(db, page)
+    _holds(db, page, body="It rains", thread_root=root.id)
+    decisions.answer(db, review, letter="b", by="jeremy")
+    assert hook(db) == []
+    assert [e.kind for e in events.list_for_agent(db, "seat")] == ["decision_answered"]
+
+
+@pytest.mark.parametrize("gone", ["resolved", "deleted", "withdrawn"])
+def test_a_held_thread_that_is_gone_reaches_no_sink(db, page, hook, gone):
+    _review(db, page)
+    root = _holds(db, page)
+    reply = _holds(db, page, body="It rains", thread_root=root.id)
+    if gone == "resolved":
+        comments.resolve(db, root.id, by="jeremy", agent=None)
+    elif gone == "withdrawn":
+        assert comments.withdraw(db, root.id, kind="ggshield_test")
+    else:
+        for row in (reply, root):
+            comments.delete(db, row.id, author_kind="human", author="jeremy")
+    holds.send(db, page, "jeremy")
+    assert hook(db) == []
+    told = [e.kind for e in events.list_for_agent(db, "seat")]
+    assert "comment_added" not in told
 
 
 # -- the size of an event ----------------------------------------------------------------------
