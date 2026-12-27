@@ -78,6 +78,7 @@ from ream import (
     rename,
     renderwire,
     settings,
+    signin,
     sinks,
     stamp,
     store,
@@ -6482,6 +6483,13 @@ def _for_viewer(markup: str) -> str:
     return re.sub(r'\sformaction="[^"]*', carry, markup)
 
 
+def _fragment(request: Request, markup: str) -> str:
+    """`markup` for a page that is open already: `_for_viewer` when the request said whom that
+    page was drawn for (the gate let it through, so it is who is signed in). One that did not
+    say gets forms that do not either, and the gate refuses what they send."""
+    return _for_viewer(markup) if signin.VIEWER_HEADER in request.headers else markup
+
+
 def _shell(
     title: str,
     body: str,
@@ -9973,6 +9981,7 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.get("/a/{artifact_id}/comments-live")
     def comments_live(
+        request: Request,
         artifact_id: str,
         since: str = "",
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
@@ -10014,11 +10023,12 @@ def gallery_router(db: Database) -> APIRouter:
         if since and sig == since:
             return {"same": True, "sig": sig}
         return _comments_payload(
-            artifact_id, row[0], comments_scope, comments_older, sig, person
+            request, artifact_id, row[0], comments_scope, comments_older, sig, person
         )
 
     @router.get("/a/{artifact_id}/live")
     def page_live(
+        request: Request,
         artifact_id: str,
         since: int = -1,
         csig: str | None = None,
@@ -10099,7 +10109,7 @@ def gallery_router(db: Database) -> APIRouter:
             out["asks"] = {
                 "sig": hubpage.signature(hub),
                 "cards": [
-                    _for_viewer(card)
+                    _fragment(request, card)
                     for _, card in _hub_cards(
                         hub, artifact_id, datetime.now(UTC), person.id
                     )
@@ -10120,11 +10130,18 @@ def gallery_router(db: Database) -> APIRouter:
         return {
             **out,
             **_comments_payload(
-                artifact_id, drow[0], comments_scope, comments_older, sig, person
+                request,
+                artifact_id,
+                drow[0],
+                comments_scope,
+                comments_older,
+                sig,
+                person,
             ),
         }
 
     def _comments_payload(
+        request: Request,
         artifact_id: str,
         comments_default,
         comments_scope: str,
@@ -10146,7 +10163,8 @@ def gallery_router(db: Database) -> APIRouter:
         )
         return {
             "sig": sig,
-            "panel": _for_viewer(
+            "panel": _fragment(
+                request,
                 _render_comments(
                     rows,
                     artifact_id,
@@ -10154,7 +10172,7 @@ def gallery_router(db: Database) -> APIRouter:
                     db=db,
                     comments_default=comments_default,
                     reader=person.id,
-                )
+                ),
             ),
             "open": sum(
                 1 for c in rows if c.thread_root is None and c.resolved_at is None
