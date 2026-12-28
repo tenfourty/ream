@@ -502,6 +502,7 @@ def test_a_finger_on_the_card_leaves_it_and_undo_where_they_are(browser, served,
         undo = pg.locator(".ctoast").get_by_role("button", name="Undo")
         expect(undo).to_be_visible()
         expect(card).to_contain_text("Comment deleted")
+        pg.wait_for_timeout(1000)  # the list has been fetched anew and the card redrawn
         stood = undo.bounding_box()["y"]
         pg.evaluate("""() => {window.left = 0; document.querySelector(".hovercard")
           .addEventListener("pointerleave", () => {left++})}""")
@@ -509,15 +510,19 @@ def test_a_finger_on_the_card_leaves_it_and_undo_where_they_are(browser, served,
         finger = ctx.new_cdp_session(pg)
         for kind, y in (
             ("Start", 90),
-            ("Move", 70),
+            ("Move", 80),
+            ("Move", 65),
             ("Move", 50),
-            ("Move", 30),
+            ("Move", 35),
             ("End", None),
         ):
             at = [] if y is None else [{"x": 60, "y": top + y}]
             finger.send(
                 "Input.dispatchTouchEvent", {"type": f"touch{kind}", "touchPoints": at}
             )
+            pg.wait_for_timeout(
+                30
+            )  # as a hand moves, so that the window scrolls with it
         pg.wait_for_function("() => left > 0", timeout=5000)
         pg.wait_for_timeout(600)  # the card used to close a quarter of a second later
         expect(card).to_have_count(1)
