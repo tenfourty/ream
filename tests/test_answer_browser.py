@@ -620,6 +620,116 @@ def test_a_move_beside_messages_nobody_acts_on_is_still_found(browser, served, d
         ctx.close()
 
 
+def test_a_press_finds_a_move_that_no_change_of_the_document_tells_of(
+    browser, served, db
+):
+    """As when a font or a picture has loaded: a button stands elsewhere, and there was no change
+    in the document, no scrolling and no resize. A message nobody acts on does not see it. The
+    press does: it does not count and says so, and one after the pause counts."""
+    origin, _ = served
+    page, row = _placed(db)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        form = _form(pg, row)
+        send = form.locator(".send")
+        press(form.locator("label.opt").nth(1))
+        _said(pg, row, "(b) is not sent yet.")
+        pg.wait_for_timeout(700)
+        was = send.bounding_box()
+        pg.evaluate(
+            """rule => {
+          window.told = []; window.heard = 0;
+          window.watcher = new MutationObserver(l => told.push(...l.map(m => m.type)));
+          watcher.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+          for (const n of ["scroll", "resize"]) addEventListener(n, () => told.push(n), true);
+          addEventListener("message", e => {if (e.data === 7) heard++});
+          window.shift = () => {
+            const sheet = [...document.styleSheets].find(s => !s.disabled && !s.media.length);
+            sheet.insertRule(rule, sheet.cssRules.length)}}""",
+            f"#q-{row.id} .send {{position: relative; top: 9px}}",
+        )
+
+        def idle(n):
+            pg.frames[-1].evaluate("() => parent.postMessage(7, '*')")
+            _until(pg, lambda: pg.evaluate("heard") == n)
+
+        idle(1)  # what the reader's own press left is taken in
+        pg.evaluate("shift()")
+        idle(2)
+        # Had the message seen it, its pause would be over: only the press is left to find it.
+        pg.wait_for_timeout(700)
+        now = send.bounding_box()
+        assert now["y"] - was["y"] == pytest.approx(9, abs=0.6)
+        assert pg.evaluate("[told, watcher.takeRecords().length]") == [[], 0]
+        sent = []
+        pg.on("request", lambda r: sent.append(r.url) if r.method == "POST" else None)
+        at = now["x"] + now["width"] / 2, now["y"] + now["height"] / 2
+        pg.mouse.click(*at)
+        hint = pg.locator(".lostpress")
+        assert "This question had just moved." in hint.inner_text(timeout=2000)
+        pg.wait_for_timeout(700)
+        assert not sent and _answer(db, row) == (None, "")
+        with pg.expect_navigation():
+            pg.mouse.click(*at)
+        assert _answer(db, row) == ("b", "")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_the_keyboard_answers_on_a_page_that_keeps_moving(browser, served, db):
+    """There no pointer's press ever counts. What is said after the third one is true: Tab and
+    Enter mark and send. Tab stops at one option of the question; an arrow goes to the others."""
+    origin, _ = served
+    page, row = _placed(db, tall=60)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        card, form = pg.locator(f"#q-{row.id}"), _form(pg, row)
+        # A few pixels, so that each press meets the option.
+        pg.frames[-1].evaluate("""() => {let n = 0; setInterval(() => {
+          const s = document.querySelector("[data-artifact-decision]");
+          s.style.cssText = "position:absolute;left:0;width:600px;top:" + (++n % 2 ? 300 : 304) + "px";
+          dispatchEvent(new Event("resize"))}, 100)}""")
+        pg.wait_for_timeout(500)
+        hint = pg.locator(".lostpress")
+        for _ in range(3):
+            box = form.locator("label.opt").nth(1).bounding_box()
+            pg.mouse.click(box["x"] + 20, box["y"] + box["height"] / 2)
+            pg.wait_for_timeout(600)
+        assert hint.inner_text() == (
+            "This page keeps moving. You can answer in your Inbox, on the start page, or "
+            "with a keyboard: Tab to the button, then Enter."
+        )
+        assert form.locator("input[name=letter]:checked").count() == 0
+
+        def tab_to(what):
+            for _ in range(60):
+                if form.locator(what + ":focus").count():
+                    return
+                pg.keyboard.press("Tab")
+            pytest.fail(f"Tab did not reach {what}")
+
+        tab_to("input[name=letter]")
+        pg.keyboard.press("Enter")
+        _said(pg, row, "is not sent yet.")
+        for _ in range(3):
+            if form.locator("input[value=b]").is_checked():
+                break
+            pg.keyboard.press("ArrowDown")
+        _said(pg, row, "(b) is not sent yet.")
+        tab_to(".send")
+        tops = {card.evaluate("e => e.offsetTop") for _ in range(40)}
+        assert len(tops) > 1, "the page did not move any more"
+        with pg.expect_navigation():
+            pg.keyboard.press("Enter")
+        assert _answer(db, row) == ("b", "")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
     """The page puts the question elsewhere, also outside itself, while the reader presses:
     it stays inside the frame, a press just after a move does nothing and says so, and

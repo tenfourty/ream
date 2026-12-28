@@ -2869,3 +2869,7 @@ by its own event, by a press, or before the next message that is acted on, and c
 **Known limit:** a page that moves its questions, or scrolls the window, every 300 ms keeps a pointer's press from ever
 counting. Keys still work; a phone has none. It is left so, because it fails to the safe side: nothing is sent that the reader
 did not mean, and a page that wants no answer can as well not ask.
+
+**Known limit:** a flood of `artifact-...` messages with ids nobody knows is still measured twice a message, since scripts here act
+on that kind. It makes the page slow and lets no wrong press through, and a page can make itself unusable anyway by moving its
+questions.
