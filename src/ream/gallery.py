@@ -1543,7 +1543,7 @@ function beat(ms){clearTimeout(ticks);ticks=setTimeout(function(){
   if(here(2)&&ms&&document.activeElement!==iframe)ticks=0;else beat(100)},ms)}
 if(document.activeElement===iframe)beat(0);
 window.addEventListener("blur",function(){ticked=false;beat(0)});
-window.addEventListener("focus",function(){if(focused())here(3)});
+window.addEventListener("focus",function(){if(!ticks)away=true;if(focused())here(3)});
 document.addEventListener("ream-wait",pause);
 ["keydown","keyup"].forEach(function(n){window.addEventListener(n,function(e){var t=e.target,d=n==="keydown";
   if(d){here(1);if(!e.repeat)bad=early(keys,e)}
@@ -1742,6 +1742,11 @@ function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePr
 # second late (`tick`), or not at all between `blur` and `focus` (`ticked`), says that this thread was
 # kept busy meanwhile: that counts as having been away. Never judged inside `blur` itself: there
 # Firefox says false on the way to the frame as well.
+#
+# A `focus` while nothing is asked (`ticks` is 0) had no `blur` before it, so nobody saw the window
+# go: that counts as having been away too. In a trial with real windows Chromium sent no `blur` when
+# the page's first other window opened, though `hasFocus()` was false. From the page's frame to
+# this window it never comes to that: the asking runs as long as the frame has the focus.
 #
 # A late look counts against a press only while the page's frame is the active element. Once a press
 # has given this window the focus of its own, `blur` and `focus` tell of every other window, and a
@@ -2139,8 +2144,8 @@ try{iframe.addEventListener("load",hello)}catch(e){}
 # once the window has the focus again, by the same code (`_BACK_JS`; why and how: above
 # `_GALLERY_JS`, "THE WINDOW COMES BACK"). The Inbox frames no page, so `iframe` is nothing and
 # everything about the frame's focus never applies: every `blur` here is another window's.
-# So is every `focus`, and here it counts without a `blur` before it: in a trial with real windows
-# Chromium sent none when the page's first other window opened, though `document.hasFocus()` was false.
+# So is every `focus`: here each one means that the window comes back, also after a `blur` during
+# which `document.hasFocus()` never said false, which in the gallery is the way to the frame.
 # What waits is an option and Send. The links in a card change nothing and never wait, and nor
 # does putting the cursor in the remark's box.
 _INBOX_JS = (
@@ -2149,7 +2154,7 @@ _INBOX_JS = (
 /*WAIT*/
 /*AGAIN*/
 var iframe,press=null,STILL=500,PARTS="label,button,input,textarea";
-// This window's `focus` always means it comes back, also when no `blur` came before it.
+// This window's `focus` always means it comes back, whatever was seen before it.
 window.addEventListener("focus",function(){away=true});
 /*BACK*/
 function asked(t){return t&&t.closest?t.closest(".ask"):null}
@@ -4103,7 +4108,8 @@ function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stoo
   if(li.querySelector("form.creopen"))btn("Reopen",function(b){act(id,"creopen",b)});
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
-  c.addEventListener("pointerleave",grace);
+  // A finger lifted is not a pointer gone elsewhere: the card stays, and Undo above it.
+  c.addEventListener("pointerleave",function(e){if(e.pointerType!=="touch")grace()});
   host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));edRead(c);edForms(c).forEach(function(x){edShow(edId(x))});
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.

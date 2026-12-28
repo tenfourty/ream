@@ -2876,7 +2876,8 @@ of the gallery's own has the focus, asks the server nothing, and never runs in a
 second late counts as "was away", because a page can keep the thread busy: one press too many, never one that was not meant. It
 counts once: that press gives the gallery the focus of its own, and from then on events tell of every other window. A window
 that opens and closes again between two looks, within 100 ms, is not noticed: the first press would have to come in just that
-time, and a page cannot choose it. **Not chosen:** events alone, which miss a window that opened from the page and closed; a wait after every step from the page to a
+time, and a page cannot choose it. A `focus` without a `blur` before it counts as "was away" too: Chromium sent no `blur` when the
+gallery's first other window opened (28 Dec 2026, a trial with real windows). **Not chosen:** events alone, which miss a window that opened from the page and closed; a wait after every step from the page to a
 button, which every reader would pay for each answer.
 
 **The Inbox waits the same way** (28 Dec 2026), with the same code (`_BACK_JS`), in a script of its own, `/inbox.js`: an option

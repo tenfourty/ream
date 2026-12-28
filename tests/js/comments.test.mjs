@@ -1589,8 +1589,9 @@ for (const [name, make] of CASES) {
     t.leave = () => { has = false; }; t.come = () => { has = true; }; t.look = () => { t.now += 100; g.clk.advance(100); };
     // Into the page's frame: this window hears `blur` and still counts as the one with the focus.
     t.frame = () => { g.doc.activeElement = g.iframe; (g.winOn.blur || []).forEach((fn) => fn({})); };
-    // A press gives this window the focus of its own, after its pointerdown.
-    t.hit = (b) => t.press(b, { between: () => { if (g.doc.activeElement !== b) { g.doc.activeElement = b; (g.winOn.focus || []).forEach((fn) => fn({})); } } });
+    // A press gives this window the focus of its own, after its pointerdown, if the frame had it.
+    // One that has it already hears no `focus` again (so in Chromium, Firefox and WebKit).
+    t.hit = (b) => t.press(b, { between: () => { const f = g.doc.activeElement === g.iframe; g.doc.activeElement = b; if (f) (g.winOn.focus || []).forEach((fn) => fn({})); } });
     return t; };
   let t = make(), b = t.rows[0].resolve; t.now += 5000;
   ok(t.hit(b), "a page nobody used runs no timer, and a press counts however long that was");
@@ -1605,6 +1606,9 @@ for (const [name, make] of CASES) {
   t.now += 900; ok(t.hit(b), "once as well"); t.done();
   t = make(); b = t.rows[0].resolve; t.frame(); t.look(); t.now += 600; t.g.doc.activeElement = null; t.g.winOn.focus.forEach((fn) => fn({}));
   ok(!t.hit(b), "the page handing the focus back after a busy time is no way round it"); t.done();
+  t = make(); b = t.rows[0].resolve; t.now += 5000; t.leave(); t.look(); t.come(); t.g.winOn.focus.forEach((fn) => fn({}));
+  ok(!t.hit(b) && /a little early/.test(t.said()), "the window comes back and no blur was sent when it went: refused");
+  t.now += 500; ok(t.hit(b), "and after the pause it counts"); t.done();
   t = make(); b = t.rows[0].resolve; t.leave(); ok(!t.hit(b), "a press while the window has no focus"); t.now += 500;
   ok(t.hit(b), "is refused once, should the browser never say it has"); t.done(); }
 
