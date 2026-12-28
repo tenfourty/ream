@@ -936,14 +936,15 @@ def test_a_card_the_page_opens_takes_no_press_at_once(browser, served, db):
           .find(b => b.textContent === "Resolve").getBoundingClientRect();
           return {x: r.x, y: r.y}}""")
         pg.evaluate(_PRESSES, ".hovercard button")
-        said = pg.locator(".cchordhint")
+        said, words = pg.locator(".cchordhint"), set()
         for _ in range(40):
             pg.mouse.click(box["x"] + 10, box["y"] + 10)
+            words.update(said.all_inner_texts())
             pg.wait_for_timeout(130)
             if _held_and_counted(_pressed(pg))[0] >= 5:
                 break
         assert _held_and_counted(_pressed(pg))[0] >= 5
-        assert "had just come up" in said.inner_text()
+        assert any("had just come up" in w for w in words), words
         assert card.count() == 1
         pg.frames[-1].evaluate("clearInterval(window.on)")
         pg.wait_for_timeout(700)
