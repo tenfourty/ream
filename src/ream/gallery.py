@@ -4060,7 +4060,8 @@ function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stoo
   if(li.querySelector("form.creopen"))btn("Reopen",function(b){act(id,"creopen",b)});
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
-  c.addEventListener("pointerleave",grace);
+  // A finger lifted is not a pointer gone elsewhere: the card stays, and Undo above it.
+  c.addEventListener("pointerleave",function(e){if(e.pointerType!=="touch")grace()});
   host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));edRead(c);edForms(c).forEach(function(x){edShow(edId(x))});
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
