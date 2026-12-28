@@ -257,7 +257,9 @@ def test_on_a_phone_the_cross_on_a_picture_leaves_the_picture_to_be_seen(
         at, box = x.bounding_box(), pic.bounding_box()
         assert at["width"] <= 26 and at["height"] <= 26, at
         assert at["x"] + at["width"] / 2 > box["x"] + box["width"] * 0.75
-        # Small to look at, and still a finger wide to press.
+        # Small to look at, and still a finger wide to press. A person looks first: what has
+        # just come up takes no press (`press`).
+        pg.wait_for_timeout(600)
         pg.touchscreen.tap(
             at["x"] + at["width"] / 2 - 18, at["y"] + at["height"] / 2 + 18
         )
