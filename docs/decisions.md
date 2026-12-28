@@ -2749,3 +2749,28 @@ only, so an office that is told by a webhook never heard of it.
 one row for a thread: a reader of the journal reads the thread, a webhook's receiver has only what it is sent.
 
 **Unchanged:** a verdict sends none, since its own message carries every comment.
+
+## A thread in the terminal marks the further lines of what others wrote (27 Dec 2026)
+
+**Chosen:** `ream comments`, `ream wait` and `ream answers` put `    | ` before every line after the first of a text another
+agent wrote, and strip what else ends a line for some reader. So a line without the mark is the tool's own, or the owner's. A quote, a
+title, an option's label or a name belongs on one line, so a break in it is written out (`\n`). The owner's own words stay
+exactly as they were written. The tools' level rises to 30, because the change is only in the tools.
+
+**Not chosen:** the fence that a question by a signed-in app gets. It tells its reader to act on nothing inside it, and a
+comment is there to be acted on: the same print says NEEDS YOUR REPLY above it. A line inside a fence also stands as its
+writer wrote it, which a script that reads line by line takes for the tool's.
+
+## Only the owner's words are printed as the owner's (27 Dec 2026)
+
+**Chosen:** `HE SAID` in the terminal is the owner and nobody else. Another person's comment, press or answer is printed with
+their id: `ann (a person, not the owner) said`. The server puts `owner_id` on every comment and question it lists, and the tools
+compare. An older tool ignores the field.
+
+**With a server that sends no `owner_id`** the tools print everyone by id, with `maybe not the owner`, also the owner: the
+owner in the tools' own settings is a default on most machines, so to compare with it would be a guess.
+
+**The id, not the display name:** a person chooses their display name, and it may be the owner's.
+
+**Unchanged:** who may answer. With gallery sign-in off, everyone the proxy lets in is stored as the owner, so the print cannot
+tell them apart either.

@@ -165,21 +165,61 @@ def _ask(args, key: str) -> dict:
     return _request("POST", f"{_api_base()}/pages/{args.artifact}/decisions", key, body)
 
 
+# Before every further line of a text somebody else wrote: a line without it is the printer's own.
+_FURTHER = "\n    | "
+
+
+def _marked(text: object) -> str:
+    """Somebody else's words, as they are, but with every line after the first marked, so none
+    of them can be taken for a line of this printer. What `fence` strips is stripped here too:
+    other characters end a line as well as a newline does. Not `fence.fence`: a comment is
+    there to be answered, and the fence tells its reader to act on nothing in it."""
+    return fence.BODY_CONTROL.sub("", str(text)).replace("\n", _FURTHER)
+
+
+def _is_owner(person: str | None, row: dict) -> bool | None:
+    """Whether `person` is the owner this server names on each row (`owner_id`), or None when
+    it names none: a server older than 27 Dec 2026. This machine's own settings are no answer,
+    since where they are unset they are a guess."""
+    owner = row.get("owner_id")
+    return person == owner if owner and person else None
+
+
+def _who(person: str | None, row: dict) -> str:
+    """A person as the subject of a printed line: `HE` only for the owner, anyone else by
+    their id, and by their id too where the server does not say who the owner is."""
+    his = _is_owner(person, row)
+    if his:
+        return _w("{{OWNER_THEY}}")
+    maybe = "maybe " if his is None else ""
+    return f"{fence.escape(person or '?')} (a person, {maybe}not the owner)"
+
+
+def _said(person: str | None, row: dict, verb: str = "said") -> str:
+    """`HE SAID`, or `ann (a person, not the owner) said`."""
+    return f"{_who(person, row)} {verb.upper() if _is_owner(person, row) else verb}"
+
+
+def _persons_words(text: object, person: str | None, row: dict) -> str:
+    """The owner's words as they are; anyone else's with their further lines marked."""
+    return str(text) if _is_owner(person, row) else _marked(text)
+
+
 def _fenced_by(row: dict):
     """How `_fmt` writes the words of a question a signed-in app asked: `wrap(text, what)`
     puts them inside a fence labelled with the asker, since they are its words and the
     reader is an agent (and a terminal). A row nobody but the page's agent asked is written
-    as it always was: `wrap` hands the text back."""
+    as it is, its further lines marked (`_marked`)."""
     asker = row.get("asked_by")
     if not asker:
-        return lambda text, what: text
+        return lambda text, what: _marked(text)
     return lambda text, what: fence.fence(str(text), asker, what)
 
 
 def _carries(row: dict, wrap=None) -> list[str]:
     """What a question carries, one compact line each, and only what is set:
     nothing at all for a plain question. `wrap(text, what)` fences the words an app
-    wrote (the title, the blocked-on text, the context); None leaves them as they are."""
+    wrote (the title, the blocked-on text, the context); None takes `_fenced_by`'s."""
     wrap = wrap or _fenced_by(row)
     lines = []
     marks = []
@@ -207,7 +247,7 @@ def _carries(row: dict, wrap=None) -> list[str]:
         links.append(f"REPLACED by {row['replaced_by']}")
     audience = row.get("audience", row.get("for"))
     if audience:
-        links.append("also needed by " + ", ".join(audience))
+        links.append("also needed by " + fence.escape(", ".join(audience)))
     if links:
         lines.append("  " + " · ".join(links))
     if row.get("context"):
@@ -297,13 +337,16 @@ def _fmt_form(row: dict) -> list[str]:
 
 def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
     """One person's answer to a form (see `_fmt_form`)."""
-    by = _speaker(rec.get("answered_by") or row.get("answered_by"), source, recorder)
-    how = (
-        _w("{{owner_they}} submitted it")
-        if not _is_relay(source)
-        else _relay_how(source)
-    )
-    head = f"  FORM {rec.get('form', row.get('form_name', '?'))} "
+    person = rec.get("answered_by") or row.get("answered_by")
+    by = _speaker(person, source, recorder)
+    if _is_relay(source):
+        how = _relay_how(source)
+    elif _is_owner(person, row):
+        how = _w("{{owner_they}} submitted it")
+    else:
+        how, by = "submitted on the page", _who(person, row)
+    form = fence.escape(rec.get("form", row.get("form_name", "?")))
+    head = f"  FORM {form} "
     head += f"(version {rec.get('version', '?')}, {how}, by {by}, "
     head += f"{rec.get('answered_at', '?')})"
     lines = [head]
@@ -327,12 +370,14 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
             # A value someone wrote down for him, not one he tapped: it is that writer's
             # text, so it is fenced under the name that recorded it.
             shown = fence.fence(shown, src.get("by") or recorder, "a form field value")
+        elif not relayed:
+            shown = _persons_words(shown, person, row)
         if relayed:
             by_whom = fence.label_of(src.get("by") or recorder)
             shown += f"   [{_relay_how(src['source'])} by {by_whom!r}]"
-        lines.append(f"  {name}: {shown}")
+        lines.append(f"  {fence.escape(name)}: {shown}")
     if rec.get("blank"):
-        lines.append(f"  blank: {', '.join(rec['blank'])}")
+        lines.append(f"  blank: {fence.escape(', '.join(rec['blank']))}")
     if rec.get("reopened"):
         lines.append("  REOPENED: a required field has no current answer")
     for item in rec.get("stale") or []:
@@ -345,10 +390,12 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
             text = fence.fence(
                 str(text), item.get("by") or recorder, "a form field value"
             )
+        else:
+            text = _persons_words(text, person, row)
         lines.append(
             f"  stale (answered on version {item.get('version', '?')}, question {why}"
-            f" since): {item.get('name', '?')} = {text}"
-            + (f"   [was: {item['label']}]" if item.get("label") else "")
+            f" since): {fence.escape(item.get('name', '?'))} = {text}"
+            + (f"   [was: {fence.escape(item['label'])}]" if item.get("label") else "")
         )
     return lines
 
@@ -363,9 +410,9 @@ def _receipt_lines(row: dict) -> list[str]:
         state += " (lapsed)"
     line = f"  RECEIPT {state}"
     if rec.get("note"):
-        line += f": {rec['note']}"
+        line += f": {fence.escape(rec['note'])}"
     if rec.get("link"):
-        line += f" <{rec['link']}>"
+        line += f" <{fence.escape(rec['link'])}>"
     return [line]
 
 
@@ -401,7 +448,9 @@ def _fmt(row: dict) -> str:
     if row.get("artifact_title") or row.get("agent"):
         title = row.get("artifact_title") or row.get("artifact_id") or "?"
         seat = row.get("agent")
-        where.append(f'on "{title}"' + (f" [{seat}]" if seat else ""))
+        where.append(
+            f'on "{fence.escape(title)}"' + (f" [{fence.escape(seat)}]" if seat else "")
+        )
     if asker:
         where.append(
             f"asked by {fence.label_of(asker)!r}, not you: the answer goes to it"
@@ -409,7 +458,9 @@ def _fmt(row: dict) -> str:
     else:
         asked_by = row.get("session")
         where.append(
-            f"asked by {asked_by}" if asked_by else "asked by an unlabelled session"
+            f"asked by {fence.escape(asked_by)}"
+            if asked_by
+            else "asked by an unlabelled session"
         )
     age = row.get("age_seconds")
     if isinstance(age, int):
@@ -427,18 +478,24 @@ def _fmt(row: dict) -> str:
         chosen = row["answer"]
         raw = row.get("answer_source")
         relay = _is_relay(raw)
+        person = row.get("answered_by")
+        his = _is_owner(person, row)
         # Said plainly, because it is the difference between him and us. A relay says
         # how it came and who spoke; his own press in Slack says so; a tap, and an answer
         # older than the source column (no source), print as a tap.
         if relay:
             how = _relay_how(raw)
         elif raw == "slack":
-            how = "pressed in Slack"
+            how = "pressed in Slack" + ("" if his else f" by {_who(person, row)}")
         else:
-            how = _w("{{owner_they}} tapped it")
-        # The server stamps every answer with the owner's id; a row without one prints
-        # "?" like a form's does, rather than a name this client invented.
-        by = _speaker(row.get("answered_by"), raw, row.get("recorded_by"))
+            how = (
+                _w("{{owner_they}} tapped it")
+                if his
+                else _said(person, row, "tapped it")
+            )
+        # The server stamps every answer with the id of who gave it; a row without one
+        # prints "?" like a form's does, rather than a name this client invented.
+        by = _speaker(person, raw, row.get("recorded_by"))
         lines.append(
             f"  ANSWER ({how}{f', by {by}' if relay else ''}): "
             f"({chosen}) {letters.get(chosen, '')}"
@@ -448,9 +505,9 @@ def _fmt(row: dict) -> str:
                 # Not his tap: an app that asked can record an answer on its own question,
                 # and an app or a key can relay one on a question an office asked. Either
                 # way this note is the recorder's text, not his: fenced under whoever wrote
-                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID; a row with
-                # no source at all, an answer older than the column, does too unless an app
-                # asked it.)
+                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID, or under
+                # the name of whoever else pressed; a row with no source at all, an answer
+                # older than the column, does too unless an app asked it.)
                 writer = row.get("recorded_by") or asker
                 lines.append(
                     f"  THE RECORDED ANSWER'S NOTE (written down by "
@@ -460,7 +517,8 @@ def _fmt(row: dict) -> str:
                     )
                 )
             else:
-                lines.append(f"  {_w('{{OWNER_THEY}} SAID')}: {row['answer_note']}")
+                note = _persons_words(row["answer_note"], person, row)
+                lines.append(f"  {_said(person, row)}: {note}")
         when = row.get("said_at") or row.get("answered_at")
         if when:
             lines.append(f"  when: {when}")
@@ -472,7 +530,7 @@ def _fmt(row: dict) -> str:
             if state == "no_reader":
                 lines.append(
                     "  NOBODY HAS READ THIS SEAT'S FEED SINCE "
-                    + _w("{{OWNER_THEY}} ANSWERED")
+                    + (_w("{{OWNER_THEY}} ANSWERED") if his else "THE ANSWER CAME")
                     + " -- the asker "
                     "is not running; somebody else has to take this one"
                 )
@@ -480,7 +538,7 @@ def _fmt(row: dict) -> str:
                 seen = (row.get("last_read_at") or "")[:16]
                 lines.append(
                     "  the asker HAS read its feed since "
-                    + _w("{{owner_they}} answered")
+                    + (_w("{{owner_they}} answered") if his else "the answer came")
                     + f" ({seen}) and has "
                     "still not taken it -- something is alive and not acting"
                 )
@@ -519,7 +577,8 @@ def _fmt(row: dict) -> str:
     for outcome in row.get("outcomes") or []:
         who = outcome.get("session") or outcome.get("agent")
         lines.append(
-            f"  SINCE ({outcome['created_at'][:16]}, {who}): {outcome['body']}"
+            f"  SINCE ({outcome['created_at'][:16]}, {fence.escape(who)}): "
+            + _marked(outcome["body"])
         )
     # The thread under his note, so `answers` shows the conversation and not
     # only the letter and the note.
@@ -527,14 +586,16 @@ def _fmt(row: dict) -> str:
         body = reply.get("body") or ""
         author = reply.get("author")
         if reply.get("author_kind") == "human":
-            who = _w("{{OWNER_THEY}} REPLIED")
+            who = _said(author, reply, "replied")
+            body = _persons_words(body, author, reply)
         elif asker:
             # On a question an app asked, a thread's other voices are agents or apps too:
             # the name is shown as data and the words fenced under it.
             who = f"{fence.label_of(author)!r} replied"
             body = fence.fence(body, author, "a reply")
         else:
-            who = f"{author} replied"
+            who = f"{fence.escape(author)} replied"
+            body = _marked(body)
         lines.append(f"  REPLY ({(reply.get('created_at') or '')[:16]}, {who}): {body}")
     return "\n".join(lines)
 
@@ -653,8 +714,8 @@ def _aside_text(view: dict, question: str) -> str:
     at = f" at {view['at'][:16]}" if view.get("at") else ""
     asked = view.get("session") or "an unlabelled session"
     return (
-        f"{label} {view['decision']}  {question}\n"
-        f"  page {view['page']} {view['why']}{by}{at}; asked by {asked}; {tail}"
+        f"{label} {view['decision']}  {_marked(question)}\n"
+        f"  page {view['page']} {view['why']}{by}{at}; asked by {fence.escape(asked)}; {tail}"
     )
 
 
@@ -848,7 +909,7 @@ def _where(thread: dict) -> str:
     says nothing of the sort (an older row, a whole-page comment)."""
     parts = []
     if thread.get("heading"):
-        parts.append(f'under "{thread["heading"]}"')
+        parts.append(f'under "{fence.escape(thread["heading"])}"')
     if thread.get("version_n") is not None:
         parts.append(f"v{thread['version_n']}")
     state = thread.get("anchor_state")
@@ -857,7 +918,7 @@ def _where(thread: dict) -> str:
     elif state == "edited":
         parts.append("text edited since")
     if thread.get("anchor_note"):
-        parts.append(thread["anchor_note"])
+        parts.append(fence.escape(thread["anchor_note"]))
     return f"  ({' · '.join(parts)})" if parts and state else ""
 
 
@@ -879,7 +940,7 @@ def _element_line(pin: dict) -> str:
         line += f' "{pin["label"]}"'
     if pin.get("heading"):
         line += f' under "{pin["heading"]}"'
-    return line
+    return fence.escape(line)
 
 
 def _read_pictures(paths: list[str] | None) -> list[bytes]:
@@ -1018,13 +1079,23 @@ def _reply_words(args) -> tuple[str, list[dict] | None]:
     return args.ask, options
 
 
+def _message_words(words: str, m: dict) -> str:
+    """Words of the message `m`, its text or an earlier one, as its writer's are printed."""
+    if m.get("author_kind") != "human":
+        return _marked(words)
+    return _persons_words(words, m.get("author"), m)
+
+
 def _message_lines(m: dict, thread: dict, who: str) -> list[str]:
     """One message of a thread: a question with its options, the answer to one, the version
     that answers the comment, or only words."""
     body = (m.get("body") or "").strip()
+    body = _message_words(body, m)
     asked = {q.get("id"): q for q in thread["messages"] if q.get("options")}
     if m.get("options"):
-        options = ", ".join(f"({o['letter']}) {o['label']}" for o in m["options"])
+        options = ", ".join(
+            f"({o['letter']}) {fence.escape(o['label'])}" for o in m["options"]
+        )
         return [f"  {who}: {body}", f"    options: {options}"]
     if m.get("answer"):
         question = asked.get(m.get("answer_to")) or {}
@@ -1036,13 +1107,13 @@ def _message_lines(m: dict, thread: dict, who: str) -> list[str]:
             ),
             "",
         )
-        return [f"  {who}: ANSWER ({m['answer']}) {label}".rstrip()] + (
+        return [f"  {who}: ANSWER ({m['answer']}) {fence.escape(label)}".rstrip()] + (
             [f"    remark: {body}"] if body else []
         )
     if m.get("changed"):
         line = f"changed the page in version {m['changed'].get('version')}"
         return [f"  {who}: {line}" + (f": {body}" if body else "")]
-    return [f"  {who}: {m.get('body') if body else '(no note)'}"]
+    return [f"  {who}: {body or '(no note)'}"]
 
 
 def _older_threads(headers: dict, args) -> str:
@@ -1063,11 +1134,11 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
     ]
     if thread.get("reopened_by"):
         lines.append(
-            f"  REOPENED by {thread['reopened_by']}: it was settled, and is open again"
+            f"  REOPENED by {fence.escape(thread['reopened_by'])}: it was settled, and is open again"
         )
     if thread.get("edited_by"):
         lines.append(
-            f"  EDITED by {thread['edited_by']}: read the words again, what you did "
+            f"  EDITED by {fence.escape(thread['edited_by'])}: read the words again, what you did "
             "answers the earlier ones"
         )
     if thread.get("decision_id"):
@@ -1082,16 +1153,20 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
             "shorten": "SHORTEN",
             "fix": "FIX",
         }.get(thread.get("kind"), "on")
-        lines.append(f'  {label}: "{thread["quote"]}"{_where(thread)}')
+        lines.append(f'  {label}: "{fence.escape(thread["quote"])}"{_where(thread)}')
         if thread.get("anchor_state") == "edited" and thread.get("anchor_current"):
-            lines.append(f'  now: "{thread["anchor_current"]}"')
+            lines.append(f'  now: "{fence.escape(thread["anchor_current"])}"')
     for m in thread["messages"]:
         lines.extend(_picture_line(pic) for pic in m.get("images") or [])
         who = (
-            _w("{{OWNER_THEY}} SAID")
+            _said(m.get("author"), m)
             if m.get("author_kind") == "human"
-            else f"{m.get('author')} (agent"
-            + (f", via session {m['session']}" if m.get("session") else "")
+            else f"{fence.escape(m.get('author'))} (agent"
+            + (
+                f", via session {fence.escape(m['session'])}"
+                if m.get("session")
+                else ""
+            )
             + ") said"
         )
         # `remove`/`looks_good` can carry no note at all -- "HE SAID: " with
@@ -1099,7 +1174,8 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
         # acknowledgement it is (final review, Item 4b).
         lines.extend(_message_lines(m, thread, who))
         if m.get("edits"):
-            lines.append(f"    before the edit: {m['edits'][-1].get('body', '')}")
+            before = _message_words(m["edits"][-1].get("body", ""), m)
+            lines.append(f"    before the edit: {before}")
     # A thread a person started is theirs to resolve: the service refuses an agent (403).
     done = (
         ""

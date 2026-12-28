@@ -284,6 +284,8 @@ def public(row: DecisionRow) -> dict:
     if out.get("answers") is None:
         out.pop("answers", None)
     out["audience"] = out["for"] = out.pop("for_offices")
+    # Who the owner is, so a reader can tell the owner's answer from another person's.
+    out["owner_id"] = settings.owner_id()
     return out
 
 

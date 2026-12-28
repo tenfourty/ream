@@ -58,6 +58,9 @@ SITES: dict[tuple[str, str], tuple[str, int]] = {
     # an app its own person.
     ("agents.py", "owner_app"): (SEED, 1),
     ("agents.py", "person_label"): (SEED, 1),  # the owner's shown name is `owner_name`
+    # Said to a reader beside each comment and question: which person the owner is.
+    ("api.py", "comment_view"): (SEED, 1),
+    ("decisions.py", "public"): (SEED, 1),
     ("comments.py", "reopen"): (REQUEST, 1),
     # Both answering predicates now ask `agents.page_owners`/`owner_sql` (no owner-id read of their own).
     # record_elsewhere: the `said_by` default moved to page_owners; what stays is the signed-in
