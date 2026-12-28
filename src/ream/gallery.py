@@ -1700,6 +1700,8 @@ function early(g,e){var t=now(),at=e.timeStamp;
 # Its first repeat comes 510 to 600 ms after the window is back, and not every browser marks it as
 # one, so keys wait 800 ms (`keys`).
 #
+# `ream-wait` starts the same wait where a button that stays in its place comes to send (`undoToast`
+# in /comments.js).
 #
 # Judged by where it began: a press that began on this button, when it had stood long enough,
 # was meant for it.
@@ -1857,6 +1859,7 @@ function beat(ms){clearTimeout(ticks);ticks=setTimeout(function(){
 if(document.activeElement===iframe)beat(0);
 window.addEventListener("blur",function(){ticked=false;beat(0)});
 window.addEventListener("focus",function(){if(focused())here(3)});
+document.addEventListener("ream-wait",pause);
 ["keydown","keyup"].forEach(function(n){window.addEventListener(n,function(e){var t=e.target,d=n==="keydown";
   if(d){here(1);if(!e.repeat)bad=early(keys,e)}
   if(!bad||(e.key===" "?typeof t.selectionStart==="number":e.key!=="Enter")||group(t,1)<0)return;
@@ -4413,6 +4416,8 @@ function undoToast(did,url,then){dropToast();
       if(!r||r.status!==409||!r.json)throw new Error("status");
       return r.json().then(function(j){if(!j||j.code!=="never_sent"||/send=1$/.test(url))throw new Error("status");
         url+="?send=1";ownAct(function(){s.textContent="These words were never sent.";u.textContent="Undo and send"});u.disabled=false;
+        // Now it sends, in the same place: no press meant for Undo may count (`ream-wait`, /gallery.js).
+        document.dispatchEvent(new CustomEvent("ream-wait"));
         if(tt===t){clearTimeout(tm);tm=setTimeout(dropToast,15000)}})})
     .catch(function(){u.disabled=false;ownAct(function(){s.textContent="Could not undo \\u00b7"})})});
   // Above a sheet at once, not only when that is drawn anew.

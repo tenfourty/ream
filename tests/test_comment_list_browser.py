@@ -396,9 +396,11 @@ def test_comments_left_unsent_say_so_and_are_sent_from_the_list(
         ctx.close()
 
 
-def test_undo_asks_before_it_sends_words_that_were_never_sent(browser, served, db):
+@pytest.mark.parametrize("key", [False, True])
+def test_undo_asks_before_it_sends_words_that_were_never_sent(browser, served, db, key):
     """The start of a thread is deleted unsent and the review ends: the thread goes without its
-    words. Undo says that it would send them, and only the second press does."""
+    words. Undo says that it would send them, and only another press does, not the second one
+    of a double click."""
     origin, ident = served
     review = decisions.ask_review(db, agent="seat", artifact_id=ident, mode="held")
     root = _mark(db, ident, 3, "Shorter, please")
@@ -419,10 +421,29 @@ def test_undo_asks_before_it_sends_words_that_were_never_sent(browser, served, d
         toast = pg.locator(".ctoast")
         expect(toast).to_contain_text("Deleted")
         decisions.close(db, "seat", review.id)
+        spot = toast.get_by_role("button", name="Undo").bounding_box()
         toast.get_by_role("button", name="Undo").click()
-        expect(toast).to_contain_text("These words were never sent.")
+        pg.wait_for_function(
+            "() => /never sent/.test(document.querySelector('.ctoast').textContent)"
+        )
         assert "Shorter" not in repr(comments.list_for_artifact(db, ident))
-        toast.get_by_role("button", name="Undo and send").click()
+        # Undo sends now, and its right end is still a button: what was meant for Undo does nothing.
+        send = toast.get_by_role("button", name="Undo and send")
+        if key:
+            send.focus()
+            pg.keyboard.press("Enter")
+        else:
+            x, y = spot["x"] + spot["width"] - 10, spot["y"] + 10
+            assert send.evaluate(
+                "(e, [x, y]) => document.elementFromPoint(x, y) === e", [x, y]
+            )
+            pg.mouse.click(x, y)
+        expect(pg.locator(".cchordhint")).to_have_text(
+            "That was a little early. Please press again."
+        )
+        pg.wait_for_timeout(900 if key else 600)
+        assert "Shorter" not in repr(comments.list_for_artifact(db, ident))
+        send.press("Enter") if key else send.click()
         expect(toast).to_have_count(0)
         assert "Shorter" in repr(comments.list_for_artifact(db, ident))
         assert not errors, errors
