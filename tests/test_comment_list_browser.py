@@ -475,6 +475,55 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
         ctx.close()
 
 
+def test_a_finger_on_the_card_leaves_it_and_undo_where_they_are(browser, served, db):
+    """The card closes when a mouse leaves it. A finger leaves it each time it is lifted: once
+    it had moved over the card the card closed, and Undo dropped to the bottom of the window."""
+    origin, ident = served
+    root = _mark(db, ident, 3, "Shorter, please")
+    comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="human",
+        author="jeremy",
+        body="And a date",
+        thread_root=root.id,
+    )
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    try:
+        pg.goto(f"{origin}/a/{ident}")
+        pg.locator(".cbtn").tap()
+        pg.locator(f"#comments li.thread[data-mark-id='{root.id}'] .crow").tap()
+        card = pg.locator(".hovercard")
+        press(card.get_by_role("button", name="Delete").first, touch=True)
+        undo = pg.locator(".ctoast").get_by_role("button", name="Undo")
+        expect(undo).to_be_visible()
+        expect(card).to_contain_text("Comment deleted")
+        stood = undo.bounding_box()["y"]
+        pg.evaluate("""() => {window.left = 0; document.querySelector(".hovercard")
+          .addEventListener("pointerleave", () => {left++})}""")
+        top = card.bounding_box()["y"]
+        finger = ctx.new_cdp_session(pg)
+        for kind, y in (("Start", 90), ("Move", 70), ("Move", 50), ("Move", 30), ("End", None)):
+            at = [] if y is None else [{"x": 60, "y": top + y}]
+            finger.send(
+                "Input.dispatchTouchEvent", {"type": f"touch{kind}", "touchPoints": at}
+            )
+        pg.wait_for_function("left > 0", timeout=5000)
+        pg.wait_for_timeout(600)  # the card used to close a quarter of a second later
+        expect(card).to_have_count(1)
+        assert undo.bounding_box()["y"] == stood
+        undo.tap()
+        expect(pg.locator(".ctoast")).to_have_count(0)
+        row = comments.list_for_artifact(db, ident, include_resolved=True)[0]
+        assert row.deleted_at is None
+    finally:
+        ctx.close()
+
+
 # -- changing a comment that is already there --------------------------------------------------
 
 
