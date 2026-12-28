@@ -542,6 +542,83 @@ def test_messages_that_change_nothing_are_not_measured(browser, served, db):
         ctx.close()
 
 
+def test_messages_nobody_acts_on_do_not_ask_for_the_layout(browser, served, db):
+    """How far something is scrolled, and how large the window is, makes the browser look at
+    its layout. Asked at every message, that alone used up the gallery's time."""
+    origin, _ = served
+    page, _row = _placed(db)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        pg.frames[-1].evaluate("""() => setInterval(() => [{}, 7, null, {type: "x"},
+          {type: "artifact-slot-press", id: "nope"}].forEach(m => parent.postMessage(m, "*")), 5)""")
+        heard, read = pg.evaluate("""() => new Promise(done => {
+          let heard = 0, read = 0;
+          const undo = [[window, "scrollX"], [window, "scrollY"], [window, "innerWidth"],
+            [window, "innerHeight"], [Element.prototype, "scrollTop"]].map(([on, name]) => {
+              const real = Object.getOwnPropertyDescriptor(on, name);
+              Object.defineProperty(on, name, {...real, get() {read++; return real.get.call(this)}});
+              return () => Object.defineProperty(on, name, real)});
+          const on = () => {if (++heard < 300) return;
+            removeEventListener("message", on); undo.forEach(f => f()); done([heard, read])};
+          addEventListener("message", on)})""")
+        assert read < heard / 5, (heard, read)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_move_beside_messages_nobody_acts_on_is_still_found(browser, served, db):
+    """What such a message does not look at is found by whoever looks next, and counts as what
+    it was: a scroll nobody announced yet as a scroll, a move by the page's report as the
+    page's. Each case runs in one turn, up to the press or to the drawing before it."""
+    origin, _ = served
+    page, row = _placed(db, tall=60)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        pg.evaluate(
+            """id => {
+          const f = document.getElementById("artifact-frame"), card = document.getElementById("q-" + id),
+            option = card.querySelectorAll("label.opt")[1], field = option.querySelector("input"),
+            frame = () => new Promise(requestAnimationFrame),
+            say = data => dispatchEvent(new MessageEvent("message",
+              {data, source: f.contentWindow, origin: new URL(f.src).origin})),
+            report = slots => say({type: "artifact-state", height: f.clientHeight, slots}),
+            idle = () => {say(7); say({type: "artifact-slot-press", id: "nope"})};
+          // `after`: ms since the pause began to run, which is when the move was drawn.
+          window.trial = async (what, after) => {
+            field.checked = false; scrollTo(0, 0);
+            await new Promise(done => setTimeout(done, 700));
+            const top = option.getBoundingClientRect().top;
+            idle();
+            if (what === "report") report([{id, top: card.offsetTop - 200, left: 0, width: 600}]);
+            else scrollBy(0, 90);
+            idle();
+            if (what === "scroll, then a report") report();
+            if (after) {
+              await frame(); await frame();
+              for (const t = performance.now(); performance.now() - t < after;);
+            }
+            const moved = Math.abs(option.getBoundingClientRect().top - top) > 50;
+            for (const [kind, name] of [[PointerEvent, "pointerdown"], [MouseEvent, "click"]])
+              option.dispatchEvent(new kind(name, {bubbles: true, cancelable: true, detail: 1}));
+            return [moved, field.checked]}}""",
+            str(row.id),
+        )
+        for what, after, counts in (
+            ("scroll", 0, False),
+            ("scroll, then a report", 0, False),
+            ("scroll, then a report", 420, True),
+            ("report", 420, False),
+        ):
+            got = pg.evaluate("a => trial(...a)", [what, after])
+            assert got == [True, counts], (what, after, got)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
     """The page puts the question elsewhere, also outside itself, while the reader presses:
     it stays inside the frame, a press just after a move does nothing and says so, and

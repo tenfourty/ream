@@ -2862,7 +2862,9 @@ sheet and keeps its place when the sheet is drawn anew and lower. If something m
 
 **A message that changed nothing is not measured.** Measuring every button for each message kept the gallery too busy to draw
 or to hear a press when a page sent hundreds a second. No change in the document, no scrolling and no other focus since the
-last look means that the message moved nothing; what the reader does is always measured.
+last look means that the message moved nothing; what the reader does is always measured. For a message no script of the gallery
+acts on, not even the scrolling is read: that alone kept a busy page's gallery without time to spare. A scroll found later is found
+by its own event, by a press, or before the next message that is acted on, and counts as what it was.
 
 **Known limit:** a page that moves its questions, or scrolls the window, every 300 ms keeps a pointer's press from ever
 counting. Keys still work; a phone has none. It is left so, because it fails to the safe side: nothing is sent that the reader

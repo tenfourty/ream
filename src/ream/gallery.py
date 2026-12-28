@@ -1674,7 +1674,13 @@ function early(g,e){var t=now(),at=e.timeStamp;
 # press, on a page with 200 comments for any message. A message can move something here only by
 # changing the document (a MutationObserver's records, read in the same turn), by scrolling the
 # window or the panel, or by moving the focus; if none of that happened there is no move of the
-# page's to find. A press and everything else the reader does is always measured, so a change
+# page's to find. Reading how far a thing is scrolled makes the browser look at its layout, and at a
+# thousand messages a second that too left no time to spare. So before a message that no script
+# here acts on (not one of the gallery's kind, `artifact-...`, or a press for a question that does
+# not stand on the page) only what costs nothing is asked: the records, the focus, and whether the
+# window was resized; and nothing after it. A scroll not yet announced is then left for whoever looks
+# next: its own event, a press, or, before it is acted on, a message that is. A new kind of message that
+# moves something here must be called `artifact-...`. A press and everything else the reader does is always measured, so a change
 # that came without any of these (a picture that finished loading) is found there at the latest.
 _GALLERY_JS = """(function(){
 "use strict";
@@ -1754,12 +1760,15 @@ function spots(g){
 }
 var news=true,last,seen=typeof MutationObserver==="function"?new MutationObserver(function(){news=true}):null;
 if(seen)seen.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
-function same(){var c=document.getElementById("comments"),
+window.addEventListener("resize",function(){news=true});
+function same(quick){if(seen&&seen.takeRecords().length)news=true;
+  if(quick&&seen&&!news&&document.activeElement===last[5])return true;
+  var c=document.getElementById("comments"),
   k=[window.scrollX,window.scrollY,window.innerWidth,window.innerHeight,c&&c.scrollTop,document.activeElement],
-  s=seen&&!seen.takeRecords().length&&!news&&k.every(function(v,i){return v===last[i]});
+  s=seen&&!news&&k.every(function(v,i){return v===last[i]});
   news=false;last=k;return s}
-// `page`: after or before a message of the page's (`same`, above this script).
-function look(pause,page){if(same()&&page)return;watch.forEach(function(g){
+// `page`: after or before a message of the page's (`same`, above this script); 2: one nobody acts on.
+function look(pause,page){if(same(page===2)&&page)return;watch.forEach(function(g){
   var now=spots(g),moved=now.size!==g.stands.size;
   now.forEach(function(r,n){var b=g.stands.get(n);
     if(!b||r.some(function(v,i){return Math.abs(v-b[i])>.5}))moved=true});
@@ -1777,7 +1786,8 @@ document.addEventListener("DOMContentLoaded",function(){look(SCROLLED)});
 window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
 // Before /comments.js acts on a message, what the reader changed is taken in; after it, the rest
 // is the page's.
-window.addEventListener("message",function(){look(SCROLLED,1)});
+window.addEventListener("message",function(e){var d=e.data,t=d&&d.type;
+  look(SCROLLED,typeof t!=="string"||t.indexOf("artifact-")||t==="artifact-slot-press"&&!lifted(d.id)?2:1)});
 document.addEventListener("ream-look",function(e){var p=e.detail==null;look(p?STILL:e.detail,p)});
 // A comment's card, a toast (/comments.js) or a form's sheet (/forms.js) is about to go: the
 // questions wait, and so does each other group it lay over.
@@ -1809,9 +1819,8 @@ document.addEventListener("click",function(e){
 // The page can send this whenever it likes, so it does one thing, once, and only for a
 // control that is on the screen: the controls go above the page, and the view goes along.
 // Moving the element keeps what is marked and typed in it.
-function missed(id){
-  var el=typeof id==="string"&&decisionEls.get(id);
-  if(lost||!el||el.parentNode!==sheet)return;
+function lifted(id){var el=!lost&&typeof id==="string"&&decisionEls.get(id);return el&&el.parentNode===sheet?el:null}
+function missed(el){
   var top=el.getBoundingClientRect().top,had=document.activeElement;
   if(top>window.innerHeight||top+el.offsetHeight<0)return;
   lost=true;try{localStorage.setItem(LOST,String(Date.now()))}catch(e){}
@@ -1889,7 +1898,7 @@ window.addEventListener("message",function(event){
     if(data&&data.type==="artifact-expired"){renew();return}
     if(data&&data.type==="artifact-view-renew"){viewPass();return}
     if(data&&data.type==="artifact-db-write"){dbWrite(data);return}
-    if(data&&data.type==="artifact-slot-press"){watched(function(){missed(data.id)});return}
+    if(data&&data.type==="artifact-slot-press"){var el=lifted(data.id);if(el)watched(function(){missed(el)});return}
     if(!data||typeof data!=="object"||data.type!=="artifact-state")return;
     watched(function(){report(data)});
   }catch(e){}
@@ -4651,7 +4660,9 @@ window.addEventListener("message",function(e){try{
   else if(d.type==="artifact-comment-type")typedKey(d);
 }catch(x){}});
 // The last one to hear a message: whatever it did here is done.
-window.addEventListener("message",function(e){if(e.source===f.contentWindow)shifted()});
+window.addEventListener("message",function(e){var t=e.source===f.contentWindow&&e.data&&e.data.type;
+  // On another message no script acts, and after a press /gallery.js looks itself.
+  if(typeof t==="string"&&!t.indexOf("artifact-")&&t!=="artifact-slot-press")shifted()});
 })();
 // Full screen: the sheet, not the page, so the bar's own chrome drops away and
 // the framed page has the whole window. Shown only where the API exists.
