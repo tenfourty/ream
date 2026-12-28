@@ -21,7 +21,7 @@ import urllib.request
 import pytest
 import uvicorn
 
-from ream import client, clientlevel, keys, store
+from ream import client, clientlevel, fence, keys, store
 from ream.app import create_app
 
 SECRET_BODY = "<!doctype html><body>AKIA" + "IOSFODNN7EXAMPLE</body>"
@@ -886,6 +886,56 @@ def test_pin_and_unpin_round_trip(live, key_file, tmp_path, capsys):
 
     assert client.main(["--key-file", str(path), "--unpin", artifact_id]) == 0
     assert json.loads(capsys.readouterr().out.strip())["pinned_at"] is None
+
+
+@pytest.mark.parametrize("flag", ["--list", "--deleted"])
+def test_a_title_adds_no_line_and_no_column(monkeypatch, key_file, capsys, flag):
+    path, _ = key_file
+    row = {
+        "id": "p1",
+        "title": "Plan\np2\tOther\x1b[2J\u2028x",
+        "url": "https://p1.example.com/",
+        "deleted_at": "2026-12-27T10:00:00+00:00",
+    }
+    monkeypatch.setattr(client, "_request", lambda *_a, **_k: [row])
+    assert client.main(["--key-file", str(path), flag]) == 0
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.split("\t")[:2] == ["p1", "Plan\\np2\\tOther\\x1b[2J\\u2028x"]
+
+
+# What `str.splitlines` or a terminal takes for a line break, a tab, and an escape.
+_BREAKS = "\n\r\x0b\x0c\x1b\x1c\x1d\x1e\x84\x85\u2028\u2029\t"
+
+
+@pytest.mark.parametrize("char", _BREAKS, ids=ascii)
+@pytest.mark.parametrize("command", ["watches", "--folders", "--versions"])
+def test_a_title_or_a_note_is_printed_on_its_own_line(
+    monkeypatch, key_file, capsys, command, char
+):
+    path, _ = key_file
+    text = f"Plan{char}forged"
+    row = {
+        "id": "p1",
+        "agent": "ops",
+        "version": 1,
+        "title": text,
+        "slug": "plans",
+        "pages": 1,
+        "open_questions": 0,
+        "n": 1,
+        "note": text,
+    }
+    answer = {"watches": [row]} if command == "watches" else [row]
+    monkeypatch.setattr(client, "_request", lambda *_a, **_k: answer)
+    if command == "watches":
+        code = client.watch_main("watches", ["--key-file", str(path)])
+    else:
+        argv = [command, *(["p1"] if command == "--versions" else [])]
+        code = client.main(["--key-file", str(path), *argv])
+    assert code == 0
+    (line,) = capsys.readouterr().out.splitlines()
+    shown = "\\t" if char == "\t" else fence.escape(char)
+    assert f"Plan{shown}forged" in line and shown != char
 
 
 def test_the_listing_keeps_its_three_columns_and_adds_state_only_when_there_is_some(

@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
 from ream import (
+    agents,
     decisions,
     grants,
     hosts,
@@ -765,6 +766,35 @@ def test_only_a_quarterdeck_verified_press_counts(
     del no_who["answered_by"]
     r = post(client, partner_key, make("answered", f"artifacts:{q.id}", 1, no_who))
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("who", ["ann", "jeremy", None])
+def test_a_press_answers_only_a_question_the_owner_may_answer(
+    db, bridge, client, partner_key, page, who
+):
+    """It is stored as the owner's: a question put to somebody else stays open."""
+    q = ask(db, page)
+    with db.connect() as conn:
+        conn.execute("update decision set addressed_to = %s where id = %s", (who, q.id))
+    event = make("answered", f"artifacts:{q.id}", 1, pressed("b"))
+    assert post(client, partner_key, event).status_code == 200
+    mine = who != "ann"
+    assert _row(db, q.id).answer == ("b" if mine else None)
+    assert _seen(db, event["event_id"])[0] == ("applied" if mine else "refused")
+
+
+def test_a_press_does_not_answer_on_another_persons_page(
+    db, bridge, client, partner_key, page
+):
+    q = ask(db, page)
+    with db.connect() as conn:
+        conn.execute("insert into person (id, name) values ('ann', 'Ann')")
+    keys.mint(db, agent="owner")
+    agents.set_person(db, "owner", "ann", by="jeremy")
+    event = make("answered", f"artifacts:{q.id}", 1, pressed("b"))
+    assert post(client, partner_key, event).status_code == 200
+    assert _row(db, q.id).answer is None
+    assert _seen(db, event["event_id"])[0] == "refused"
 
 
 def test_an_option_that_does_not_exist_is_ignored_with_2xx(

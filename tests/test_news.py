@@ -39,6 +39,12 @@ def test_it_can_be_silenced_and_never_breaks_a_command(tmp_path, monkeypatch):
     assert silent.getvalue() == ""
 
 
+def test_the_news_says_that_an_open_tab_needs_a_reload():
+    said = dict(news.NEWS)["2026-12-27g"]
+    for part in ("one reload", "half-typed reply", "attached picture", "Delete"):
+        assert part in said
+
+
 def test_the_entries_are_newest_first():
     tags = [tag for tag, _ in news.NEWS]
     assert tags == sorted(tags, reverse=True)

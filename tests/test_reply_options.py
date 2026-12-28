@@ -11,7 +11,7 @@ from test_client import key_file, live  # noqa: F401
 from test_mcp import HOST, LEGACY_HEADERS, call_tool, on, token  # noqa: F401
 from test_mcp import client as mcp_client  # noqa: F401
 
-from ream import client, comments, decide, decisions, events, keys, store
+from ream import client, comments, decide, decisions, events, holds, keys, people, store
 from ream import db as dbmod
 from ream.app import create_gallery_app
 
@@ -244,6 +244,98 @@ def test_no_agent_can_send_an_answer(db, web, head, page, root):
         headers=head,
     )
     assert [r for r in _rows(db, page).values() if r.answer or r.answer_to] == []
+
+
+# --- who may choose ---------------------------------------------------------------------
+
+
+@pytest.fixture()
+def ann(db, web, monkeypatch):
+    """A second person who is signed in and may read the page."""
+    monkeypatch.setattr(people, "OPEN_SIGN_IN", True)
+    app = create_gallery_app(db)
+    who = people.Person(id="ann", name="Ann", is_owner=False)
+    app.dependency_overrides[people.current] = lambda: who
+    return TestClient(app, base_url="https://testserver")
+
+
+def test_only_the_person_who_wrote_the_comment_chooses(db, web, ann, head, page, root):
+    q = _ask(web, head, page, root).json()["id"]
+    seen = ann.get(f"/a/{page.id}").text
+    assert "Nights only" in seen and "Waits for " in seen
+    assert 'name="answer_to"' not in seen and "Needs your answer" not in seen
+
+    got = _press(ann, page, root, letter="a", answer_to=q, body="my words")
+    assert got.status_code == 403 and "who wrote the comment" in got.json()["detail"]
+    assert len(_rows(db, page)) == 2  # nothing was stored
+
+    # Words of theirs are a remark, and the question still waits for whom it was put to.
+    assert _press(ann, page, root, body="I would say b").status_code == 303
+    (said,) = (r for r in _rows(db, page).values() if r.author == "ann")
+    assert said.answer_to is None
+    assert _press(web, page, root, letter="b", answer_to=q).status_code == 303
+    assert [r.author for r in _rows(db, page).values() if r.answer == "b"] == ["jeremy"]
+
+
+def test_the_rule_is_in_the_code_every_way_in_shares(db, web, head, page, root):
+    """`comments.add` is the only place that stores a choice, and refuses it whoever calls. No
+    way in but the gallery can name a person: over the API, also with the body naming the
+    owner, the comment is the agent's and holds no choice."""
+    q = _ask(web, head, page, root).json()["id"]
+    with pytest.raises(comments.NotAsked):
+        comments.add(
+            db,
+            artifact_id=page.id,
+            author_kind="human",
+            author="ann",
+            body="",
+            thread_root=root.id,
+            answer=(q, "a"),
+        )
+    owner = {"author_kind": "human", "author": "jeremy", "person": "jeremy"}
+    sent = {"body": "x", "thread_root": root.id, "answer_to": q, "letter": "a"}
+    got = web.post(
+        f"/api/v1/pages/{page.id}/comments",
+        json=sent | owner | {"answer": "a"},
+        headers=head,
+    )
+    assert got.status_code in (201, 422), got.text
+    rows = _rows(db, page).values()
+    assert not [r for r in rows if r.answer or r.answer_to]
+    assert [r.author for r in rows if r.author_kind == "human"] == ["jeremy"]
+
+
+def test_a_question_under_another_persons_comment_is_theirs(db, web, ann, head, page):
+    root = comments.add(
+        db, artifact_id=page.id, author_kind="human", author="ann", body="Which?"
+    )
+    q = _ask(web, head, page, root).json()["id"]
+    assert f'name="answer_to" value="{q}"' in ann.get(f"/a/{page.id}").text
+    assert 'name="answer_to"' not in web.get(f"/a/{page.id}").text
+    assert _press(web, page, root, letter="a", answer_to=q).status_code == 403
+    assert _press(ann, page, root, letter="a", answer_to=q).status_code == 303
+
+
+def test_an_unsent_choice_of_somebody_else_goes_as_a_remark(db, web, head, page, root):
+    """One that was stored, not sent, before the rule."""
+    q = _ask(web, head, page, root).json()["id"]
+    late = comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="human",
+        author="ann",
+        body="Yes",
+        thread_root=root.id,
+    )
+    with db.connect() as conn:
+        conn.execute(
+            "update comment set held = true, answer = 'a', answer_to = %s where id = %s",
+            (q, late.id),
+        )
+        with conn.transaction():
+            holds.release(conn, page.id, "ann", emit=False, emissions=[])
+    sent = _rows(db, page)[late.id]
+    assert (sent.answer, sent.answer_to, sent.body) == (None, None, "(a) Yes")
 
 
 # --- the version that answers a comment -----------------------------------------------

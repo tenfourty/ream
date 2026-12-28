@@ -22,10 +22,12 @@ from ream import (
     admin,
     decisions,
     listening,
+    owner,
     partner,
     plugin_api,
     plugin_cli,
     readside,
+    settings,
     sinks,
     store,
 )
@@ -786,3 +788,30 @@ def test_admin_release_with_nobody_holding_it_says_so(db, monkeypatch, capsys):
     monkeypatch.setenv("DATABASE_URL", db.dsn)
     admin.main(["partner-bridge", "--release"])
     assert "held by core" in capsys.readouterr().out
+
+
+def test_a_question_for_somebody_else_is_not_handed_over(db, page, bridge):
+    """What waited in core's outbox stays out of the plug-in's, and one the partner has is
+    withdrawn through the plug-in's own stage."""
+    owner.check(db, settings.owner_id())
+    waiting, there = _ask(db, page), _ask(db, page)
+    with db.connect() as conn:
+        conn.execute(
+            "update partner_outbox set delivered_at = created_at where decision_id = %s",
+            (there.id,),
+        )
+        conn.execute("update decision set addressed_to = 'ann'")
+    _claim(db)
+    qd = FakeQuarterdeck()
+    with (
+        settings.override(gallery_sign_in="on"),
+        sinks.isolated(*sinks._builtin_sinks(), qd.sink()),
+    ):
+        with db.connect() as conn, conn.transaction():
+            moved = partner.hand_over(conn, datetime.now(UTC))
+        assert moved.rows == [] and moved.held == {waiting.id}
+        assert partner.sender_pass(db, bridge, FakePartner()) is None
+        assert partner.sender_pass(db, bridge, FakePartner()) is None
+        mine = _ask(db, page)  # the owner's: told as ever
+    assert qd.staged == [(there.id, 2, "withdrawn"), (mine.id, 1, "asked")]
+    assert [r[0] for r in _outbox(db)] == [there.id]

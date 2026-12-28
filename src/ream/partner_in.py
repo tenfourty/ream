@@ -562,11 +562,16 @@ def _apply_artifacts(db: Database, event: Event, now: datetime) -> str:
     with db.connect() as conn:
         row = conn.execute(
             "select d.kind, d.closed_at, d.partner_version, d.answer, d.answer_note,"
-            " (a.archived_at is not null or a.deleted_at is not null)"
+            " (a.archived_at is not null or a.deleted_at is not null),"
+            " d.addressed_to, a.agent"
             " from decision d join artifact a on a.id = d.artifact_id"
             " where d.id = %s",
             (event.question,),
         ).fetchone()
+        # A press here is stored as the owner's, so it counts only where the owner may answer.
+        may = row is not None and decisions.addressed_ok_id(
+            conn, settings.owner_id(), row[6], row[7]
+        )
     # An id that is not ours, not a question, closed, SET ASIDE (its page is archived
     # or binned, answered or not: he cannot answer it from Slack either) or never announced to the
     # partner: indistinguishable from "no such decision", and not recorded as a
@@ -579,6 +584,8 @@ def _apply_artifacts(db: Database, event: Event, now: datetime) -> str:
         or row[5]
     ):
         return _record_only(db, event, "unknown", now, advance=False)
+    if not may:
+        return _record_only(db, event, "refused", now)
     if row[3] == letter and row[4] == note:
         return _record_only(db, event, "unchanged", now)
 

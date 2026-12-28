@@ -2774,3 +2774,104 @@ owner in the tools' own settings is a default on most machines, so to compare wi
 
 **Unchanged:** who may answer. With gallery sign-in off, everyone the proxy lets in is stored as the owner, so the print cannot
 tell them apart either.
+
+## An option inside a comment is chosen by the person who wrote the comment (27 Dec 2026)
+
+**Chosen:** a question with options in a comment thread is put to whoever wrote that comment, and the rule of a question
+addressed to a person holds: that person chooses and nobody else, also not the owner where another person wrote the comment. The
+server refuses anyone else's choice with 403. They see the options, without a button that works.
+
+**Anybody else's words in the thread are a remark** and leave the question open.
+
+**Not chosen:** the owner alone. An agent that asks back under Ann's comment asks Ann, who then could not answer. An agent that
+wants the owner's word asks its own question.
+
+## A gallery page writes only as the person it was drawn for (27 Dec 2026)
+
+One browser can be used by more than one person. So every write says whom its page was drawn for: a form in its address (`?viewer=`, put in by the server, so it works
+without scripts), a script in the header `X-Ream-Viewer`. The gate answers 409 with a sentence when that is not who is signed in.
+
+**A page that says nothing is refused too.** Its scripts keep the words in
+their box and show the sentence; a form sent without a script gets a page that shows the words again. Only a view pass is still given, since it writes nothing.
+
+**The page's own reads send the header as well.** The forms in what such a read brings back name a person only when it did.
+
+**A new sign-in clears the other tabs** of whoever was there before, as a sign-out does. With sign-in off nothing changes.
+
+## Every line inside the fence of a relayed answer is marked (27 Dec 2026)
+
+A fence says where a writer's words begin and end; a script may read line by line. So what was written down for a person (an answer's note, a form field) stands in its fence with `    | ` before every line, the
+first too. A question by a signed-in app keeps its lines as they were written.
+
+## A page cannot move a button under a press (27 Dec 2026)
+
+**Its place is kept inside the frame,** its height included, so it never covers the gallery's own controls.
+
+**For half a second after anything in a question moved, a pointer's press on a question does nothing,** and the card says to press again. That line lies over the
+card's upper edge and takes no room, so it moves no option and no Send. A key's press counts: it goes where the focus is,
+wherever that stands.
+
+**A move is anything that changes where a card, an option or a button stands on the screen, or how large it is.** All of them are
+measured before and after a report of the page is applied: one pixel off a card's width can put a label on two lines, and
+everything under it a line lower. Half a pixel is allowed, for rounding, and is counted from where the thing stood last, so
+small steps add up. A move of one question holds for all of them, since a card that leaves uncovers what is under it.
+
+**Scrolling counts too, whoever did it.** A script in the frame can scroll its own element into view or give it the focus; the
+browser then scrolls the gallery's window as well, and nothing tells that from the reader's own scrolling, which over the
+frame the gallery never sees. So after any scrolling a pointer's press waits, but only 350 ms from the last movement. That is
+the shortest pause we call safe, by reasoning and not by a measurement of our own: people need about a quarter of a second,
+some a little more, to hold back a hand already on its way, and a screen and a touch add their own delay. Whoever scrolls,
+looks and then presses rarely gets there sooner. After a move by the page it stays half a second, which costs the reader nothing.
+
+**A comment's card takes no pointer's press for half a second after it came up,** went to another comment, or was drawn anew with
+other words or in another place; the gallery says so at the foot of the window. The page tells when a card opens, where and
+on which comment. It also tells of a press on its own line, so the gallery cannot know that press for the reader's and gives
+it no exception. A card the reader stepped to with Back or Forward still comes when and where the page answers, so there only
+those two count at once: they settle nothing. When a card goes away by itself, the questions wait half a second as well,
+since it may have lain over one.
+
+**The panel of comments waits as well,** for half a second after the page's order of its marks sorted it again, a line or an
+unfinished comment came into it, or a refresh changed it. It is watched on its own: the window's scrolling does not move it,
+and a row the reader opened or a list they scrolled makes nothing wait. Resolve, Send, Delete, an option and whatever else
+changes something wait; opening a row, a link, the search and closing the panel never do.
+
+**So does the card a comment is written in.** The page can open it again with the words kept from before, and then its Send is on
+at once; it can also put the first letter in, which turns Send on. Both count as a move. On a narrow window the card lies
+over the panel, which waits after the page put it away.
+
+**So do the gallery's other buttons on and over the page:** Remove on words that were not sent, Hide here on the strip of
+changes, a form's Submit and the sheet it opens, Undo on a toast, Show it. They stand in the page's flow or at the window's
+edge, so scrolling counts for them as it does for the questions, and so does a card or a sheet that lay over one and that the
+page put away. What the reader's own act brought up or moved makes nothing wait: a toast, a row they opened, the answer in a
+form's sheet. Restore stands on the History page, where no page is embedded.
+
+**What goes by a press on it makes what it uncovered wait,** half a second: a card closed by its cross or by Resolve, a form's
+sheet by Back, Close or a press beside it, a toast by Undo's answer, and a toast whose time is up. The page may have chosen
+where it lay, and the second click of a double click lands on what is under it. Escape and a press beside a card make nothing
+wait.
+
+**A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
+long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.
+The time of a press is the one its event carries, and the pause runs again from when the move was drawn, because a page can keep
+the gallery's thread busy in between. Where nothing is drawn (a tab in the background), or the events carry another clock than
+the gallery's, one press after a move is refused and the next, half a second later, counts. Half a second later means when it was
+made: presses made just after a move can wait in the queue together, and a slow machine works through them for longer than that.
+As long as the move is not drawn, a press that waited in the queue does not count either.
+
+**Undo counts at once.** After Resolve the card goes first and the toast comes up after it, so it is not something the card
+uncovered: only the reader's own Resolve brings it up. Beside a card that stays (Delete, on a phone) it comes up above the
+sheet and keeps its place when the sheet is drawn anew and lower. If something moves it later, it waits like the rest.
+
+**A message that changed nothing is not measured.** Measuring every button for each message kept the gallery too busy to draw
+or to hear a press when a page sent hundreds a second. No change in the document, no scrolling and no other focus since the
+last look means that the message moved nothing; what the reader does is always measured. For a message no script of the gallery
+acts on, not even the scrolling is read: that alone kept a busy page's gallery without time to spare. A scroll found later is found
+by its own event, by a press, or before the next message that is acted on, and counts as what it was.
+
+**Known limit:** a page that moves its questions, or scrolls the window, every 300 ms keeps a pointer's press from ever
+counting. Keys still work; a phone has none. It is left so, because it fails to the safe side: nothing is sent that the reader
+did not mean, and a page that wants no answer can as well not ask.
+
+**Known limit:** a flood of `artifact-...` messages with ids nobody knows is still measured twice a message, since scripts here act
+on that kind. It makes the page slow and lets no wrong press through, and a page can make itself unusable anyway by moving its
+questions.

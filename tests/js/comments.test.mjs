@@ -6,6 +6,13 @@
 // note to add, and leave an in-progress note alone.
 import fs from "node:fs";
 const src = fs.readFileSync(process.argv[2], "utf8");
+// /gallery.js, which runs before it on a page: its guard watches the panel and the writing card.
+const gallerySrc = process.argv[3] ? fs.readFileSync(process.argv[3], "utf8") : "";
+// /forms.js, whose bar and sheet the same guard watches.
+const formsSrc = process.argv[4] ? fs.readFileSync(process.argv[4], "utf8") : "";
+// One clock for the scripts, held still by the tests that set Date.now, and a frame drawn at once.
+Object.defineProperty(performance, "now", { value: () => Date.now(), configurable: true });
+globalThis.requestAnimationFrame = (fn) => { fn(); };
 let fails = 0, passes = 0;
 const ok = (c, m) => { c ? passes++ : (fails++, console.log("FAIL: " + m)); if (c) console.log("ok   " + m); };
 
@@ -61,7 +68,7 @@ function clock() {
              now = end; } };
 }
 const TPLS = new Map();
-function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefined, storage = true, hash = "", noPanel = false, threads = [], page = "abc", seed = null, touch = false, offer = true, commentsDefault = null, frameAttr = null } = {}) {
+function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefined, storage = true, hash = "", noPanel = false, threads = [], page = "abc", seed = null, touch = false, offer = true, commentsDefault = null, frameAttr = null, guard = null } = {}) {
   // What the frame is told of the gallery's own state (is commenting offered, what is a card
   // open on) goes in `states`; everything it is asked or given in `framePosts`.
   const framePosts = [], states = [], STATE = ["artifact-comment-mode", "artifact-comment-card"];
@@ -130,6 +137,10 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const FD = function (f) { this.form = f; this.fields = []; };
   FD.prototype.append = function (k, v) { this.fields.push([k, v]); };
   const clk = clock();
+  if (guard) { byId["artifact-sheet"] = el("div"); doc.documentElement = el("html"); doc.querySelectorAll = () => [];
+    iframe.setAttribute = () => {}; guard({ panel, tlist, unplacedEl, docBody, doc });
+    new Function("document", "window", "location", "URL", "localStorage", "setTimeout", "clearTimeout", gallerySrc)(
+      doc, win, location, URL, localStorage, clk.setTimeout, clk.clearTimeout); }
   new Function("document", "window", "location", "URL", "fetch", "FormData", "setTimeout", "clearTimeout", src)(
     doc, win, location, URL, fetchImpl || undefined, FD, clk.setTimeout, clk.clearTimeout);
   const bar = docBody.children.find((c) => c.className === "wcard");
@@ -152,7 +163,7 @@ function build({ marks = "[]", fetchImpl = null, noForm = false, stored = undefi
   const card = () => docBody.children.filter((c) => c.className === "hovercard");
   const scroll = () => (listeners.scroll || []).concat(capture.scroll || []).forEach((fn) => fn({}));
   return { scrolls, bar, wform, field, iframe, session, form, body, location, send, framePosts, states, unplacedEl, reload, submit, extra, doc,
-           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, sw, setTouch, matchMedia, mqList };
+           panel, cbtn, docBody, dispatched, store, history, tap, key, isOpen, clk, card, scroll, tlist, press, fsChange, pagebtn, win, docOn, winOn: listeners, winCapture: capture, sw, setTouch, matchMedia, mqList };
 }
 const SEL = { type: "artifact-selection", quote: "the plan", edge: 700,
               anchor: { kind: "range", path: "body>p:nth-of-type(1)", start: 4, end: 12 },
@@ -865,6 +876,186 @@ const placed = (rects, extra = {}) => ({ type: "artifact-marks-placed", placed: 
   g.send(HOV("m2")); g.clk.advance(500);
   ok(g.card().length === 0 && !g.bar.hidden, "passing over a mark shows nothing while a comment is being written");
   g.send(PIN); ok(card().write.anchor.id === "plans", "a part picked by its line"); }
+// A CARD THAT HAS JUST COME UP takes no pointer's press for half a second, and says so. The
+// page says when a card comes up, so its word that a line was pressed changes nothing.
+{ const real = Date.now; let now = 1e6; Date.now = () => now;
+  const two = () => [threadLi("m1", { settle: true }), threadLi("m2", { note: "Say more", settle: true })];
+  const g = build({ marks: HMARKS, threads: two() }), OPEN = (id) => ({ ...HOV(id), type: "artifact-mark-open" });
+  const said = () => { const h = g.extra[".cchordhint"] || g.docBody.children.find((c) => c.className === "cchordhint"); return h && !h.hidden ? h.textContent : ""; };
+  // Whether a press on `b` got through; `up` where it is let go, `key` for one from the keyboard.
+  const press = (b, { key = false, up = () => b } = {}) => { let through = true;
+    if (!key) (g.docOn.pointerdown || []).forEach((fn) => fn({ target: b, button: 0, timeStamp: now }));
+    const ev = { target: up(), detail: key ? 0 : 1, timeStamp: now, preventDefault() { through = false; }, stopImmediatePropagation() {} };
+    for (const fn of g.docOn.click || []) { fn(ev); if (!through) break; }
+    (g.docOn.pointerup || []).forEach((fn) => fn({}));
+    return through; };
+  const resolve = () => btnOf(g.card()[0], "Resolve");
+  g.send(OPEN("m1")); now += 300;
+  ok(!press(resolve()) && /just come up/.test(said()), "a press on Resolve just after it opened does nothing, and says so");
+  ok(press(resolve(), { key: true }), "a key's press counts");
+  ok(!press(btnOf(g.card()[0], "\u203a")), "nor does one on Next, when it was not the reader who stepped here");
+  now += 201;
+  ok(press(resolve()), "half a second after it opened it counts");
+  g.send(OPEN("m2")); now += 100;
+  ok(g.card()[0].getAttribute("data-mark-id") === "m2" && !press(resolve()), "another comment's card in its place starts again");
+  now += 501;
+  ok(!press(resolve(), { up: () => { g.send(OPEN("m1")); now += 501; return resolve(); } }), "a press that began on the card before is not for this one");
+  g.dispatched.length = 0; g.send({ type: "artifact-comment-press" });
+  ok(g.card().length === 0 && g.dispatched.some((e) => e.type === "ream-moved"), "the questions hear of a card that went away");
+  g.send(OPEN("m1")); g.dispatched.length = 0; g.press(g.panel);
+  ok(g.card().length === 0 && !g.dispatched.length, "but not when the reader's press beside it put it away");
+  // Stepped to with Next: the arrows count at once, what settles something does not.
+  g.send(OPEN("m1")); now += 600; btnOf(g.card()[0], "\u203a").on.click();
+  const at = { type: "artifact-mark-at", id: "m2", rect: { top: 300, left: 10, width: 60, height: 18 } };
+  g.send(at); g.clk.advance(200); g.send(at); now += 50;
+  ok(g.card()[0]?.getAttribute("data-mark-id") === "m2", "Next brought the second comment's card");
+  ok(!press(resolve()), "but Resolve on that card waits");
+  ok(press(btnOf(g.card()[0], "\u2039")), "Back and Forward count at once on a card the reader stepped to");
+  Date.now = real; }
+// Drawn anew by a refresh: the same words in the same place are no change, others are.
+{ const real = Date.now; let now = 1e6; Date.now = () => now;
+  const lis = [threadLi("m2", { note: "Say more", settle: true })], g = build({ marks: HMARKS, threads: lis });
+  const make = g.doc.createElement; let x = 0;
+  g.doc.createElement = (t) => { const n = make(t); const left = x; n.getBoundingClientRect = () => ({ left, top: 0, width: 10, height: 10 });
+    // As in a browser, a box's text is that of everything in it.
+    if (t === "div") Object.defineProperty(n, "textContent", { get: () => n.children.map(text).join(""), set() {} });
+    return n; };
+  lis[0].querySelectorAll("form.creply").forEach((f) => f.parentNode.removeChild(f));
+  const again = () => (g.docOn["ream-marks"] || []).forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
+  const press = () => { let through = true; const b = btnOf(g.card()[0], "Resolve");
+    (g.docOn.pointerdown || []).forEach((fn) => fn({ target: b, button: 0, timeStamp: now }));
+    for (const fn of g.docOn.click || []) { fn({ target: b, detail: 1, timeStamp: now, preventDefault() { through = false; }, stopImmediatePropagation() {} }); if (!through) break; }
+    (g.docOn.pointerup || []).forEach((fn) => fn({})); return through; };
+  g.send({ ...HOV("m2"), type: "artifact-mark-open" }); now += 600;
+  again(); ok(press(), "a card drawn anew as it was takes a press at once");
+  x = 5; again(); ok(!press(), "one drawn elsewhere does not");
+  now += 600; ok(press(), "until it has stood for half a second");
+  lis[0].querySelector(".bubbles").appendChild(Object.assign(el("li"), { textContent: "A new word" }));
+  again(); ok(!press(), "nor one with other words in it");
+  Date.now = real; }
+
+// THE PANEL AND WHAT THE PAGE MOVES IN IT, with /gallery.js running as well. Rows of 40 under one
+// another, 60 more for one that is open, with a summary and a Resolve each; the clock is held still.
+function guarded(ids = ["m1", "m2"], more = {}) {
+  const real = Date.now, t = { now: 1e6, scrolled: 0, open: new Set() }; Date.now = () => t.now;
+  const drawn = globalThis.requestAnimationFrame;
+  t.done = () => { Date.now = real; globalThis.requestAnimationFrame = drawn; };
+  // From here on nothing is drawn until `paint`: a busy thread, or a tab in the background.
+  t.still = () => { let next = []; globalThis.requestAnimationFrame = (fn) => { next.push(fn); };
+    t.paint = () => { for (let i = 0; i < 2; i++) { const now = next; next = []; now.forEach((fn) => fn()); } }; };
+  const rows = ids.map((id) => threadLi(id, { settle: true })), ctl = (li, tag, cls, dy) => { const n = el(tag); n.tagName = tag.toUpperCase(); n.className = cls;
+    n.closest = (q) => (q.split(",").includes("#comments") ? t.g.panel : q === "label" || q === "[data-decision-id]" ? null
+      : q.split(",").some((x) => x === tag || (cls && x === "." + cls)) ? n : null);
+    n.getBoundingClientRect = () => { let y = t.g_unplaced.hidden ? 0 : 20;
+      for (const r of t.list.children) { if (r === li) break; y += t.open.has(r) ? 100 : 40; }
+      return { left: 0, top: y + dy() - t.scrolled, width: 100, height: 30 }; };
+    return n; };
+  rows.forEach((li) => { li.crow = ctl(li, "summary", "crow", () => 0); li.resolve = ctl(li, "button", "", () => (t.open.has(li) ? 60 : 0)); });
+  t.g = build({ ...more, marks: HMARKS, threads: rows, guard: ({ panel, tlist, unplacedEl }) => {
+    t.list = tlist; t.g_unplaced = unplacedEl; panel.getBoundingClientRect = () => ({ left: 600, top: 48, width: 384, height: 600 });
+    const was = panel.querySelectorAll; panel.querySelectorAll = (q) => (q.startsWith("label,button") ? tlist.children.flatMap((li) => [li.crow, li.resolve]) : was(q)); } });
+  const fire = (type, ev) => { for (const fn of t.g.docOn[type] || []) { fn(ev); if (ev.stopped) return; } (t.g.winOn[type] || []).forEach((fn) => fn(ev)); };
+  // Whether a press got through; `up` where it is let go, after `held` ms and `between`; `at` the
+  // time its events carry, where that is not the time they are heard.
+  t.press = (b, { key = false, up = b, held = 0, between = () => {}, at = null } = {}) => {
+    if (!key) fire("pointerdown", { target: b, button: 0, timeStamp: at ?? t.now });
+    t.now += held; between();
+    const ev = { target: up, detail: key ? 0 : 1, timeStamp: at ?? t.now, preventDefault() { ev.stopped = true; }, stopImmediatePropagation() { ev.stopped = true; } };
+    fire("click", ev); return !ev.stopped; };
+  // The row opens once the click is over, as a browser does it.
+  t.toggle = (li) => { const r = t.press(li.crow); if (r) t.open.has(li) ? t.open.delete(li) : t.open.add(li); return r; };
+  t.order = (...order) => t.g.send({ type: "artifact-marks-placed", unplaced: [], order });
+  t.said = () => { const h = t.g.docBody.children.find((c) => c.className === "cchordhint"); return h ? h.textContent : ""; };
+  t.rows = rows; t.scroll = () => (t.g.winCapture.scroll || []).forEach((fn) => fn({}));
+  return t;
+}
+{ const t = guarded(), [a, b] = t.rows;
+  t.order("m1", "m2"); t.now += 600;
+  ok(t.press(a.resolve), "a panel that stands takes a press");
+  t.order("m1", "m2"); ok(t.press(a.resolve), "a report that moves nothing holds nothing back");
+  t.order("m2", "m1");
+  ok(t.list.children[0] === b && !t.press(b.resolve) && /just moved/.test(t.said()), "sorted again by the page, Resolve takes no press, and the gallery says so");
+  t.now += 499; ok(!t.press(b.resolve), "for half a second");
+  ok(!t.press(b.resolve, { held: 600 }), "nor when the finger is lifted later");
+  ok(t.press(b.resolve, { key: true }), "a key's press counts");
+  t.now += 1; ok(t.press(b.resolve), "then it takes one again");
+  t.done(); }
+{ const t = guarded(), [a, b] = t.rows; t.order("m1", "m2"); t.now += 600;
+  ok(!t.press(a.resolve, { up: b.resolve, held: 600, between: () => t.order("m2", "m1") }), "a press ends on the button it began on");
+  t.done(); }
+{ const t = guarded(), [a] = t.rows; t.order("m1", "m2"); t.now += 600;
+  t.g.send({ type: "artifact-marks-placed", unplaced: ["m1"], order: ["m1", "m2"] });
+  ok(!t.g_unplaced.hidden && !t.press(a.resolve), "the line about marks not placed moves the list too");
+  ok(t.press(a.crow), "opening a row changes nothing, so it never waits");
+  t.done(); }
+{ const t = guarded(), [a, b] = t.rows; t.order("m1", "m2"); t.now += 600;
+  ok(t.toggle(a) && t.press(a.resolve), "a row opened by the reader: Resolve at once is not refused");
+  t.toggle(b); t.g.send({ type: "artifact-mark-leave" });
+  ok(t.press(b.resolve), "nor when the page says something in between");
+  t.toggle(a); t.order("m1", "m2"); ok(t.press(b.resolve), "nor when it reports the order it had");
+  t.scrolled = 30; t.scroll(); ok(t.press(b.resolve), "nor after scrolling the list");
+  t.scrolled = 60; ok(t.press(b.resolve), "announced or not");
+  t.done(); }
+{ const t = guarded(), [a, b] = t.rows; t.order("m1", "m2"); t.now += 600;
+  t.list.children.splice(t.list.children.indexOf(a), 1);
+  (t.g.docOn["ream-marks"] || []).forEach((fn) => fn({ detail: JSON.parse(HMARKS) }));
+  ok(!t.press(b.resolve), "a refresh that moved the list holds a press back");
+  t.done(); }
+{ const t = guarded(), [a] = t.rows; t.order("m1", "m2"); t.now += 600;
+  let left = 100; const make = t.g.doc.createElement;
+  t.g.doc.createElement = (x) => { const n = make(x); n.getBoundingClientRect = () => ({ left, top: 100, width: 300, height: 200 }); return n; };
+  t.g.doc.querySelector = ((was) => (q) => (q === ".hovercard" ? t.g.card()[0] || null : was(q)))(t.g.doc.querySelector);
+  t.g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.g.send({ type: "artifact-comment-press" });
+  ok(t.press(a.resolve), "a card beside the panel that goes away uncovers nothing in it");
+  left = 500; t.g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.g.send({ type: "artifact-comment-press" });
+  ok(!t.press(a.resolve), "one that lay over it does");
+  t.done(); }
+
+// THE WRITING CARD. Opened again by the page with the words that were kept, its Send is on at
+// once; it waits as the questions do. `height` is the card's own.
+function writing() {
+  const t = guarded(), bar = t.g.bar, send = t.g.wform.querySelector("button"), box = t.g.wform.querySelector("[name=body]");
+  t.height = 90; const at = (dy, h) => () => bar.hidden ? { left: 0, top: 0, width: 0, height: 0 }
+    : { left: parseFloat(bar.style.left) || 0, top: (parseFloat(bar.style.top) || 0) + dy() - t.scrolled, width: 100, height: h() };
+  send.tagName = "BUTTON"; bar.getBoundingClientRect = at(() => 0, () => t.height); send.getBoundingClientRect = at(() => t.height - 30, () => 30);
+  bar.querySelectorAll = () => [send];
+  send.closest = (q) => (/^\.wcard|,\.wcard/.test(q) ? bar : q.split(",").includes("button") ? send : null);
+  t.g.doc.querySelector = ((was) => (q) => (q === ".wcard" ? bar : q === ".wcard.wsheet" ? (bar.classList.contains("wsheet") ? bar : null) : was(q)))(t.g.doc.querySelector);
+  t.write = (v) => { box.value = v; box.on.input({}); (t.g.winOn.input || []).forEach((fn) => fn({})); };
+  t.wait = () => { t.g.clk.advance(0); t.now += 600; };
+  t.g.send(SEL); t.wait();
+  return Object.assign(t, { bar, send, box });
+}
+const REOPEN = { type: "artifact-draft-open", id: 0, rect: { top: 300, left: 10, width: 60, height: 18 }, edge: 700 };
+{ const t = writing(); t.write("half a thought");
+  ok(t.press(t.send), "words the reader typed: Send at once is not refused");
+  t.g.send({ type: "artifact-comment-press" }); t.wait();
+  ok(t.bar.hidden && t.box.value === "", "put by");
+  t.g.send(REOPEN);
+  ok(!t.bar.hidden && t.box.value === "half a thought" && !t.send.disabled, "the page opens it again, with its words and Send on");
+  ok(!t.press(t.send) && /just moved/.test(t.said()), "Send takes no press, and the gallery says so");
+  ok(t.box.value === "half a thought" && !t.bar.hidden, "and nothing typed is lost");
+  ok(t.press(t.send, { key: true }), "a key's press counts");
+  t.now += 499; ok(!t.press(t.send), "it waits half a second");
+  t.now += 1; ok(t.press(t.send), "and no longer");
+  t.g.send({ ...SEL, rect: { ...SEL.rect, top: 200 } }); t.now += 600;
+  t.done(); }
+{ const t = writing(); t.write("words");
+  t.g.send({ ...SEL, rect: { ...SEL.rect, top: 200 } });
+  ok(!t.press(t.send), "moved by the page, it waits again"); t.done(); }
+{ const t = writing(); t.g.doc.activeElement = t.g.iframe;
+  t.g.send({ type: "artifact-comment-type", key: "k" });
+  ok(!t.send.disabled && !t.press(t.send), "a letter the page puts in turns Send on, and it waits"); t.done(); }
+{ const t = writing(); t.write("words"); t.height = 130;
+  t.g.wform.querySelector(".cpics-say") || t.g.wform.appendChild(Object.assign(el("p"), { className: "cpics-say" }));
+  t.g.win.innerWidth = 1100; (t.g.winOn.resize || []).forEach((fn) => fn({})); t.wait();
+  ok(t.press(t.send), "a change of the reader's own is not held against a press long after it");
+  t.g.send({ type: "artifact-comment-press" }); t.wait();
+  ok(t.press(t.rows[0].resolve), "nor is a card that went"); t.done(); }
+{ const t = writing(); t.g.win.innerWidth = 390; t.g.send({ ...SEL, rect: { ...SEL.rect, top: 200 } }); t.wait();
+  ok(t.press(t.rows[0].resolve), "on a phone the list under the card's sheet takes a press");
+  t.g.send({ type: "artifact-comment-press" });
+  ok(!t.press(t.rows[0].resolve), "but not just after the page put that sheet away"); t.done(); }
 
 // A comment pressed in the panel takes the page to its anchor: the frame is told which
 // mark, and its answer scrolls this page there.
@@ -1032,7 +1223,7 @@ const REAL = (id, opts = {}) => { const li = threadLi(id, opts); li.html = "<li>
   btnOf(c, "Resolve").on.click({}); await tick(); await tick();
   ok(fetches.length === 1 && fetches[0][0] === "/c/m2/resolve" && fetches[0][1].method === "POST" && fetches[0][1].redirect === "manual",
      "Resolve posts the panel's own resolve action, without following its redirect");
-  ok(g.dispatched.length === 1 && g.dispatched[0].type === "ream-refresh", "then the panel is asked to refresh");
+  ok(g.dispatched.filter((e) => e.type === "ream-refresh").length === 1, "then the panel is asked to refresh");
   ok(g.tlist.children.find((l) => l.getAttribute("data-mark-id") === "m2").querySelector("form.cresolve").submitted === 0, "no plain form submit on success");
   ok(g.card().length === 0 && g.framePosts.some(([m]) => m.type === "artifact-mark-show" && m.id === "h1"),
      "the card goes, and the page is asked for the next open comment");
@@ -1183,5 +1374,215 @@ const withDelete = (li, cid) => { const f = el("form"); f.className = "cdel"; f.
   ok(reloaded === 1 && !toastOf(g), "a failed delete reloads the page and shows no toast");
   const other = el("form"); other.className = "cresolve";
   ok(!g.submit(other).prevented, "a form that is not a Delete is left alone"); }
+// THE GALLERY'S OTHER BUTTONS on and over the page, its third group. `add` puts a button in the
+// document under the selector it answers to; what the scripts make themselves is laid out too:
+// a toast at the window's foot, a form's rows above one another there, its sheet, a card's.
+function others(fetchImpl = null) {
+  const t = guarded(undefined, { fetchImpl }), g = t.g, mk = g.doc.createElement, put = []; t.now += 600;
+  const isBtn = (sel) => (q) => (q === "label" || q === "[data-decision-id]" ? null : q.split(",").some((x) => x === sel || x === "button"));
+  const none = { left: 0, top: 0, width: 0, height: 0 }, box = (left, top, width, height) => ({ left, top, width, height });
+  const find = (cls) => g.docBody.children.find((c) => String(c.className).split(" ").includes(cls)) || null;
+  const inside = (n) => n.children.flatMap((c) => [c, ...inside(c)]);
+  t.bar = el("div"); t.over = box(0, 300, 400, 400);
+  const place = (n) => { const toast = find("ctoast"), sheet = find("fscrim");
+    if (n.hidden) return none;
+    if (toast && toast.contains(n)) return box(100, 660 - (parseFloat(toast.style.bottom) || 0), 60, 30);
+    if (sheet && n === sheet) return box(0, 0, 1000, 700);
+    if (sheet && sheet.contains(n)) return box(20 + 100 * n.parentNode.children.indexOf(n), 350 + 20 * inside(sheet).filter((c) => c.className === "ferr" && !c.hidden).length, 80, 30);
+    if (t.bar.contains(n)) return box(20, 700 - 40 * (t.bar.children.length - t.bar.children.indexOf(n.parentNode)), 80, 30);
+    return n.className === "hovercard" || n.className === "hovercard hsheet" ? t.over : none; };
+  g.doc.createElement = (tag) => { const n = mk(tag); n.offsetHeight = 200; n.getBoundingClientRect = () => place(n);
+    n.remove = () => n.parentNode && n.parentNode.removeChild(n);
+    if (tag === "button") { n.tagName = "BUTTON"; const was = n.closest;
+      n.closest = (q) => { const s = ownSel(n); return s ? (isBtn(s)(q) ? n : null) : was.call(n, q); }; }
+    return n; };
+  const ownSel = (n) => (find("ctoast")?.contains(n) ? ".newer:not(.senttoast) button" : find("fscrim")?.contains(n) ? ".fscrim button" : t.bar.contains(n) ? "#artifact-forms-bar button" : null);
+  t.add = (sel, rect) => { const b = el("button"); b.tagName = "BUTTON"; b.closest = (q) => (isBtn(sel)(q) ? b : null);
+    b.getBoundingClientRect = rect; put.push([sel, b]); return b; };
+  g.doc.querySelectorAll = (q) => q.split(",").flatMap((sel) => put.filter(([s]) => s === sel).map(([, b]) => b).concat(
+    [find("ctoast"), find("fscrim"), t.bar].flatMap((r) => (r ? inside(r) : [])).filter((n) => n.tag === "button" && ownSel(n) === sel)));
+  g.doc.querySelector = ((was) => (q) => ([".hovercard", ".fscrim", ".ctoast"].includes(q) ? find(q.slice(1)) : was(q)))(g.doc.querySelector);
+  t.scrolls = () => (g.winOn.scroll || []).concat(g.winCapture.scroll || []).forEach((fn) => fn({}));
+  // What is there from the start is taken in when the document is ready.
+  t.ready = () => { (g.docOn.DOMContentLoaded || []).forEach((fn) => fn({})); t.now += 600; g.clk.advance(0); };
+  t.rest = () => { g.clk.advance(0); t.now += 600; };
+  // The real /forms.js, which listens before /gallery.js does, as on a page.
+  t.forms = (list, answer) => { const byId = g.doc.getElementById, on = g.winOn.message;
+    const data = { textContent: JSON.stringify({ artifact_id: "abc", forms: list }) };
+    g.doc.getElementById = (id) => (id === "artifact-forms-bar" ? t.bar : id === "artifact-forms" ? data : byId(id));
+    g.iframe.getAttribute = (k) => (k === "src" ? g.iframe.src : null); g.doc.removeEventListener = () => {};
+    new Function("document", "location", "URL", "fetch", "sessionStorage", "addEventListener", formsSrc)(
+      g.doc, { href: "https://artifacts.example/a/abc" }, URL, answer, { getItem: () => null, setItem() {} }, (n, fn) => on.unshift(fn));
+    t.ready(); };
+  t.go = (i = 0) => t.bar.children[i].children[2];
+  t.sheet = (i) => find("fscrim") && inside(find("fscrim")).filter((n) => n.tag === "button")[i];
+  // The reader's press, and what it does once it got through.
+  t.use = (b) => { const r = t.press(b); if (r) { b.on.click({ target: b }); (g.winOn.click || []).forEach((fn) => fn({ target: b })); } return r; };
+  return t;
+}
+// Refused three times in a row, with no press that counted in between: say what helps.
+{ const t = guarded(), [a, b] = t.rows; let turn = 0;
+  const moved = () => (++turn % 2 ? t.order("m2", "m1") : t.order("m1", "m2"));
+  // The newest line: this document gives none back, so each is a new one.
+  const said = () => t.g.docBody.children.filter((c) => c.className === "cchordhint").pop().textContent;
+  const no = () => { moved(); const r = t.press(b.resolve); return r ? "counted" : said(); };
+  const yes = (o) => { t.now += 600; return t.press(b.resolve, o); };
+  const plain = "This had just moved. Please press again.", help = "This page keeps moving. It works with a keyboard: Tab to the button, then Enter.";
+  t.order("m1", "m2"); t.now += 600;
+  ok(no() === plain && no() === plain, "two refusals say to press again");
+  ok(no() === help, "the third says what helps, and promises nothing else: " + said());
+  ok(no() === help, "and so does the next");
+  ok(yes() && no() === plain && no() === plain, "after a press that counted it starts again");
+  ok(yes({ key: true }) && no() === plain && no() === plain && no() === help, "after a key's press too");
+  t.done(); }
+// 1 and 3: in the page's flow, so a scroll of the window moves them as well as a move does.
+for (const [name, sel] of [["Remove on words not sent", ".ask.off>button"], ["Hide here", ".chgstrip button"]]) {
+  const t = others(); t.g.iframe.style = {};
+  const b = t.add(sel, () => ({ left: 10, top: (t.g.iframe.style.height ? 240 : 200) - t.scrolled, width: 80, height: 30 })); t.ready();
+  ok(t.press(b), name + ": one that stands takes a press");
+  t.scrolled = 60; t.scrolls(); t.now += 300;
+  ok(!t.press(b) && /just moved/.test(t.said()), name + " takes none just after the window scrolled, and the gallery says so");
+  ok(t.press(b, { key: true }), name + ": a key's press counts");
+  t.now += 51; ok(t.press(b), name + ": 350 ms after the last movement it takes one");
+  t.scrolled = 120; ok(!t.press(b), name + ": a scroll not announced yet is found at the press");
+  t.now += 600; t.g.send({ type: "artifact-state", height: 900, slots: [] });
+  t.now += 499; ok(!t.press(b), name + " waits half a second after the page moved it");
+  t.now += 1; ok(t.press(b), name + ": and no longer");
+  t.now += 600; const other = t.add(sel, () => ({ left: 10, top: 500, width: 80, height: 30 })); t.ready();
+  ok(!t.press(b, { up: other, held: 100 }), name + ": a press ends on the button it began on");
+  t.done(); }
+{ const t = others(), b = t.add(".ask.off>button", () => ({ left: 10, top: 200 + (t.opened ? 80 : 0), width: 80, height: 30 })); t.ready();
+  const row = { tagName: "DETAILS" }, sum = { closest: (q) => (q === "summary" ? sum : null), parentNode: row };
+  const toggle = () => (t.g.docOn.toggle || []).forEach((fn) => fn({ target: row }));
+  t.g.winOn.click.forEach((fn) => fn({ target: sum })); t.opened = true; toggle();
+  ok(t.press(b), "a row the reader opened above Remove: the next press is not refused");
+  t.opened = false; toggle();
+  ok(!t.press(b), "one that closed without the reader is a move");
+  t.done(); }
+// 4 and 5: a form's bar and its sheet.
+const FORM = (form, over = {}) => ({ form, title: form, version: 1, complete: null, answered: null, fields: [{ name: "why", type: "text", label: "Why", options: [] }], ...over });
+const values = (form, why) => ({ type: "artifact-form", form, values: { why } });
+{ const t = others(); t.forms([FORM("a")], () => Promise.resolve({ ok: true, json: () => ({ forms: [FORM("b")] }) }));
+  t.g.send(values("a", "x")); ok(t.press(t.go()), "typing in the form moves nothing: Submit at once is not refused");
+  t.g.send(values("b", "x")); await tick(); await tick(); t.now += 499;
+  ok(t.bar.children.length === 2 && !t.press(t.go(1)) && !t.press(t.go(0)), "a form the page named late moves the rows, and Submit takes no press");
+  t.now += 1; ok(t.press(t.go(0)), "half a second after it came it does");
+  t.done(); }
+{ const t = others(); t.forms([FORM("a", { answered: { answered_at: "2026-12-01T00:00:00Z" } })]);
+  t.g.send(values("a", "x")); t.now += 600; ok(t.go().hidden, "sent: no button");
+  t.g.send({ type: "artifact-form-edit", form: "a" }); t.now += 499;
+  ok(!t.go().hidden && !t.press(t.go()), "one the page brings up takes no press just then"); t.done(); }
+{ let fail = true; const t = others(); t.forms([FORM("a")], () => (fail ? Promise.reject(new Error("x")) : Promise.resolve({ ok: true, json: () => ({}) })));
+  t.g.send(values("a", "x")); t.now += 600;
+  ok(t.use(t.go()) && t.sheet(1) && t.use(t.sheet(1)), "the sheet the reader opened: Confirm at once is not refused");
+  await tick(); await tick(); await tick();
+  ok(t.press(t.sheet(1)), "nor when the answer put a line above it");
+  t.g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.now += 600;
+  ok(t.g.card().length === 1, "a card of the page's stands over it");
+  t.g.send({ type: "artifact-comment-press" });
+  ok(!t.g.card().length && !t.press(t.sheet(1)), "put away by the page, Confirm under it takes no press");
+  t.now += 600; t.g.send(values("a", "y"));
+  ok(!t.sheet(1) && !t.press(t.go()), "changed values close the sheet: the bar under it takes no press");
+  ok(!t.press(t.rows[0].resolve), "nor does the panel");
+  t.now += 500; ok(t.press(t.go()) && t.press(t.rows[0].resolve), "half a second later both do"); t.done(); }
+// 6: Undo on a toast.
+{ const t = others(() => Promise.resolve({ ok: true, status: 200 })), g = t.g;
+  g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }]; t.ready();
+  const undo = () => toastOf(g).children[1], del = withDelete(t.rows[0], "c9");
+  const remove = t.add(".ask.off>button", () => ({ left: 10, top: 200, width: 80, height: 30 })); t.ready();
+  g.submit(del); await tick(); await tick();
+  ok(toastOf(g) && t.press(undo()) && t.press(remove), "a toast the reader's own act brought up refuses no press, on it or elsewhere");
+  g.clk.advance(15000); ok(!toastOf(g) && t.press(remove), "nor when it has gone");
+  g.submit(del); await tick(); await tick(); t.rest();
+  g.win.innerWidth = 390; g.send({ ...HOV("m1"), type: "artifact-mark-open" });
+  ok(toastOf(g).style.bottom === "210px" && !t.press(undo()), "lifted by a card the page opened, Undo takes no press");
+  t.rest(); ok(t.press(undo()), "until it has stood");
+  t.done(); }
+// 7: "Show it", and what stood over it.
+{ const t = others(), g = t.g, show = t.add(".newer:not(.senttoast) button", () => ({ left: 10, top: 640, width: 80, height: 30 })); t.ready();
+  const card = () => { g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.rest(); };
+  ok(t.press(show), "Show it takes a press"); card();
+  g.send({ type: "artifact-comment-press" });
+  ok(!t.press(show), "a card over it that the page put away: no press");
+  t.rest(); card(); g.key("Escape");
+  ok(!g.card().length && t.press(show), "one the reader closed refuses none");
+  t.over = { left: 500, top: 0, width: 100, height: 100 }; card(); g.send({ type: "artifact-comment-press" });
+  ok(t.press(show), "nor does a card that lay beside it");
+  g.bar.getBoundingClientRect = () => (g.bar.hidden ? { left: 0, top: 0, width: 0, height: 0 } : { left: 0, top: 500, width: 400, height: 200 });
+  g.doc.querySelector = ((was) => (q) => (q === ".wcard" ? g.bar : was(q)))(g.doc.querySelector);
+  g.send(SEL); t.rest(); ok(t.press(show), "with the writing card over it");
+  g.send({ type: "artifact-comment-press" });
+  ok(g.bar.hidden && !t.press(show), "put away by the page: no press either"); t.done(); }
+
+// 8. WHAT GOES BY A PRESS ON IT uncovers a button as well: the card's place is the page's choice,
+// and the second click of a double click lands below. Not refused once half a second has passed.
+const inTree = (n, cls) => n.className === cls ? n : n.children.map((c) => inTree(c, cls)).find(Boolean) || null;
+const twice = (t, below, what) => { t.now += 120; ok(!t.press(below()), what + ": a press on what it uncovered does nothing at 120 ms");
+  t.now += 480; ok(t.press(below()), what + ": and counts at 600 ms"); };
+{ const t = others(), g = t.g, show = t.add(".newer:not(.senttoast) button", () => ({ left: 10, top: 640, width: 80, height: 30 })); t.ready();
+  g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.rest();
+  ok(t.use(inTree(g.card()[0], "hcx")) && !g.card().length, "the card's cross closes it"); twice(t, () => show, "the cross"); t.done(); }
+{ let answer; const t = others(() => new Promise((r) => { answer = r; })), g = t.g; g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];
+  const show = t.add(".newer:not(.senttoast) button", () => ({ left: 10, top: 640, width: 80, height: 30 })); t.ready();
+  g.send({ ...HOV("m1"), type: "artifact-mark-open" }); t.rest();
+  ok(t.use(btnOf(g.card()[0], "Resolve")) && g.card().length === 1, "Resolve keeps the card until the answer"); t.now += 2000;
+  answer({ ok: true, status: 200 }); await tick(); await tick();
+  ok(!g.card().length, "and then it goes"); twice(t, () => show, "Resolve answered late"); t.done(); }
+{ const t = others(), g = t.g; t.forms([FORM("a")], () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }));
+  g.send(values("a", "x")); t.now += 600;
+  const scrim = () => g.docBody.children.find((c) => c.className === "fscrim");
+  const open = () => { t.now += 600; ok(t.use(t.go()) && scrim(), "the sheet opens"); };
+  open(); ok(t.use(t.sheet(0)) && !scrim(), "Back closes the sheet"); twice(t, () => t.go(), "Back");
+  open(); ok(t.use(scrim()) && !scrim(), "so does a press beside it"); twice(t, () => t.go(), "beside the sheet");
+  open(); for (const on of [g.docOn, g.winOn]) on.keydown.forEach((fn) => fn({ key: "Escape", preventDefault() {}, stopPropagation() {} }));
+  ok(!scrim() && t.press(t.go()), "Escape makes nothing wait");
+  open(); t.use(t.sheet(1)); await tick(); await tick(); await tick();
+  ok(t.sheet(0).textContent === "Close" && t.use(t.sheet(0)) && !scrim(), "Close, once it was sent"); twice(t, () => t.rows[0].resolve, "Close"); t.done(); }
+{ const t = others(() => Promise.resolve({ ok: true, status: 200 })), g = t.g; g.docOn["ream-refresh"] = [(e) => { e.detail.handled = true; }];
+  const under = t.add(".ask.off>button", () => ({ left: 110, top: 650, width: 80, height: 30 })), del = withDelete(t.rows[0], "c9"); t.ready();
+  g.submit(del); await tick(); await tick(); t.rest();
+  g.dispatched.length = 0; g.clk.advance(15000);
+  ok(!toastOf(g) && g.dispatched.some((e) => e.type === "ream-moved"), "a toast goes by its timer, and the questions hear of it"); twice(t, () => under, "the toast's timer");
+  g.submit(del); await tick(); await tick(); t.rest();
+  ok(t.use(toastOf(g).children[1]), "Undo"); await tick(); await tick();
+  ok(!toastOf(g), "its answer takes the toast away"); twice(t, () => under, "Undo's answer"); t.done(); }
+// 9. WHEN IT WAS PRESSED, AND WHEN THE MOVE WAS SEEN, for a button the page moves and for a card
+// it opens. `act` is the page's; `what` gives the button.
+const CASES = [["a moved button", () => { const t = others(); t.g.iframe.style = {}; let far = 200;
+    const b = t.add(".ask.off>button", () => ({ left: 10, top: parseFloat(t.g.iframe.style.height) || 0, width: 80, height: 30 })); t.ready();
+    return Object.assign(t, { what: () => b, act: () => { t.g.send({ type: "artifact-state", height: far += 40, slots: [] }); } }); }],
+  ["a card that came up", () => { const t = others(); let n = 0; t.ready();
+    return Object.assign(t, { what: () => btnOf(t.g.card()[0], "Resolve"), act: () => t.g.send({ ...HOV(n++ % 2 ? "m2" : "m1"), type: "artifact-mark-open" }) }); }]];
+for (const [name, make] of CASES) {
+  let t = make(); t.act(); let at = t.now + 100; t.now += 600;
+  ok(!t.press(t.what(), { at }), name + ": pressed at 100 ms and heard at 600, it takes none");
+  ok(!t.press(t.what(), { at: at + 150 }), name + ": nor the second click of that double click");
+  t.now += 500; ok(t.press(t.what()), name + ": the next press counts"); t.done();
+  t = make(); t.still(); t.act(); t.now += 600;
+  ok(!t.press(t.what()), name + ": not drawn yet, it takes none after 600 ms");
+  ok(t.press(t.what(), { key: true }), name + ": a key's press counts all the same");
+  t.done(); t = make(); t.still(); t.act(); t.now += 600; t.paint(); t.now += 499; ok(!t.press(t.what()), name + ": the half second runs from when it was drawn");
+  t.now += 1; ok(t.press(t.what()), name + ": and no longer");
+  t.done();
+  t = make(); t.still(); t.act(); t.now += 5000;
+  ok(!t.press(t.what()), name + ": no frames: refused once");
+  t.now += 499; ok(!t.press(t.what()), name + ": for half a second");
+  t.now += 1; ok(t.press(t.what()), name + ": and then it takes one, frames or not");
+  t.now += 5000; t.paint(); ok(!t.press(t.what()), name + ": drawn late, it waits from there");
+  t.now += 500; ok(t.press(t.what()), name + ": once"); t.done();
+  t = make(); t.act(); at = t.now + 100; t.now += 600; t.press(t.what(), { at }); t.now += 501;
+  ok(!t.press(t.what(), { at: at + 150 }), name + ": pressed at 250 ms and heard half a second after a refused one, it takes none");
+  ok(!t.press(t.what(), { at: t.now - 2 }), name + ": nor one made less than half a second after that one was heard");
+  t.now += 2; ok(t.press(t.what()), name + ": but then it does"); t.done();
+  t = make(); t.still(); t.act(); t.now += 600; t.press(t.what()); t.now += 900;
+  ok(!t.press(t.what(), { at: t.now - 300 }), name + ": not drawn and heard late, it takes none");
+  ok(t.press(t.what()), name + ": heard at once, it does"); t.done();
+  for (const [clock, off] of [["of the epoch", 1.7e12], ["a quarter of an hour behind", -9e5], ["that says nothing", NaN]]) {
+    t = make(); t.act(); t.now += 600; const press = () => t.press(t.what(), { at: t.now + off });
+    ok(!press(), name + ", events with a clock " + clock + ": refused once");
+    t.now += 500; ok(press(), "then it counts"); t.now += 5000; ok(press(), "and goes on counting");
+    t.act(); t.now += 600; ok(!press(), "after the next move once more"); t.now += 500; ok(press(), "and no more than once"); t.done(); }
+}
+
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

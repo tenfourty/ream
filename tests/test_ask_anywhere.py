@@ -115,6 +115,21 @@ def test_the_answer_wakes_the_apps_feed_and_not_the_page_agents(db, page):
     )
 
 
+@pytest.mark.parametrize("tool", ["whats_new", "wait_for_answer"])
+@pytest.mark.parametrize("by", ["ann", settings.owner_id()])
+def test_a_question_is_labelled_with_who_asked_it(db, page, tool, by):
+    """Not with the person who answered it, nor with the agent whose page it is on."""
+    app, out = _ask_as_app(db, page.id)
+    qid = out["structuredContent"]["id"]
+    _tool(_as(db, app), "whats_new")
+    decisions.answer(db, qid, letter="b", by=by, note="go")
+    feed = _tool(_as(db, app), tool)["structuredContent"]["events"]
+    (got,) = (e for e in feed if e["kind"] == "decision_answered")
+    assert got["question_by"] == app.agent and got["actor"] == by
+    label = got["question"].splitlines()[0]
+    assert f"the question it answers, written by agent {app.agent!r}" in label
+
+
 def test_an_unread_answer_is_the_apps_to_collect_not_the_page_agents(db, page):
     app, out = _ask_as_app(db, page.id)
     qid = out["structuredContent"]["id"]

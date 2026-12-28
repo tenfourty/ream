@@ -1,5 +1,7 @@
 """Review requests and verdicts (page review step 2, homelab-ij8.108)."""
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -205,6 +207,72 @@ def test_changes_with_no_marks_point_at_his_note_not_at_zero_items(db):
     assert "Do not republish it unchanged." in message
 
 
+ANN = "ann (a person, not the owner)"
+
+
+def test_another_persons_verdict_note_and_marks_carry_their_name(db):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    mark = {"artifact_id": page.id, "author_kind": "human"}
+    root = comments.add(db, author="ann", body="Shorter", **mark)
+    comments.add(db, author="ann", body="Please", thread_root=root.id, **mark)
+    decisions.answer(db, row.id, letter="c", note="see mine", by="ann")
+    message, _ = review.render(db, row.id, agent="seat")
+    assert f"The note of {ANN}:\n   > see mine" in message
+    assert f"{ANN} left 1 mark:" in message and f"- {ANN}: Please" in message
+    assert "His " not in message and "He " not in message
+
+
+def test_marks_of_two_people_say_whose_each_is(db):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    _human(db, page, body="his words")
+    theirs = comments.add(
+        db, artifact_id=page.id, author_kind="human", author="ann", body="her words"
+    )
+    holds.send(db, page.id, "ann")
+    _answer(db, row, "c", note="see below")
+    message, _ = review.render(db, row.id, agent="seat")
+    assert "His note:\n   > see below" in message
+    assert "his own where nobody is named: 2 marks:" in message
+    assert f"(mark {theirs.id}) by {ANN}\n   > her words" in message
+    assert message.count(ANN) == 1
+
+
+@pytest.mark.parametrize("by", ["ann", "jeremy", None])
+def test_the_data_say_whose_the_verdict_and_each_mark_is(db, by):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    his = _human(db, page, body="his words")
+    hers = comments.add(
+        db, artifact_id=page.id, author_kind="human", author="ann", body="her words"
+    )
+    holds.send(db, page.id, "ann")
+    holds.send(db, page.id, "jeremy")
+    decisions.answer(db, row.id, letter="c", by=by or "jeremy")
+    if by is None:  # a verdict from before a person was stored with it
+        with db.connect() as conn:
+            conn.execute(
+                "update decision set answered_by = null where id = %s", (row.id,)
+            )
+    _, data = review.render(db, row.id, agent="seat")
+    assert data["answered_by"] == (by or "jeremy")
+    assert {i["id"]: i["author"] for i in data["items"]} == {
+        his.id: "jeremy",
+        hers.id: "ann",
+    }
+
+
+@pytest.mark.parametrize("note", ["", "x"])
+def test_a_verdict_of_another_person_without_marks_names_them(db, note):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    decisions.answer(db, row.id, letter="c", note=note, by="ann")
+    message, _ = review.render(db, row.id, agent="seat")
+    asks = f"as the note of {ANN} asks" if note else f"{ANN} did not say what to change"
+    assert asks in message and f"{ANN} left no marks." in message
+
+
 def test_changes_with_no_marks_and_no_note_say_to_ask_him(db):
     page = _page(db)
     row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
@@ -252,6 +320,35 @@ def test_invisible_characters_and_a_leading_slash_are_stripped(db):
     assert message.startswith("Artifacts review:")
     for ch in "\u202e\u200b\ufeff":
         assert ch not in message and ch not in str(data)
+
+
+def test_a_verdict_holds_no_control_character_but_line_breaks_and_tabs(db):
+    page = _page(db)
+    row = decisions.ask_review(db, agent="seat", artifact_id=page.id)
+    esc = "\x1b[1A\x1b[2K\x07\x9b2J"
+    mark = _human(
+        db,
+        page,
+        body=f"look{esc}\n\there",
+        kind="comment",
+        quote="Rotate the keys every 90 days.",
+        anchor=RANGE1,
+    )
+    _human(db, page, body=f"and{esc}", thread_root=mark.id)
+    _answer(db, row, "c", note=f"one{esc}\r\n\ttwo\u2028three")
+    message, data = review.render(db, row.id, agent="seat")
+    for text in (message, *map(str, _strings(data))):
+        assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]", text)
+    assert "\n   > one[1A[2K2J\n   > \ttwo\n   > three\n" in message
+    assert "\n   > look[1A[2K2J\n   > \there\n" in message
+
+
+def _strings(value):
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [found for one in value for found in _strings(one)]
+    return [value]
 
 
 def test_replies_nest_unnumbered_and_resolved_marks_are_left_out(db):

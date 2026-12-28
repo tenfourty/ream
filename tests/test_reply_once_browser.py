@@ -15,6 +15,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _marks_painted,
     _open_page,
     browser,
+    press,
     served,
 )
 from test_reply_options_browser import _asked, _row, _said
@@ -65,7 +66,7 @@ def _held(pg, ident):
 
 
 def _send(where):
-    where.locator("form.creply > button[type=submit]").click()
+    press(where.locator("form.creply > button[type=submit]"))
 
 
 def _box(where):
@@ -88,7 +89,7 @@ def test_a_mark_belongs_to_one_question(browser, served, db, where, what):
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
         at = _row(pg, root) if where == "list" else _card_at(pg)
-        at.locator("label.opt").nth(1).click()
+        press(at.locator("label.opt").nth(1))
         _box(at).fill("Not on Friday")
         old = _question(db, ident, root)
         if what == "answered":
@@ -125,7 +126,7 @@ def test_a_mark_belongs_to_one_question(browser, served, db, where, what):
                 at.locator("label.opt").nth(1).inner_text() == "(b) Delete everything"
             )
         if where == "card":
-            at.get_by_role("button", name="Close").click()
+            press(at.get_by_role("button", name="Close"))
             at = (
                 _row(pg, root)
                 if what == "another"
@@ -190,7 +191,7 @@ def test_a_send_that_fails_keeps_everything_and_says_why(browser, served, db, cl
     try:
         held = _held(pg, ident)
         at = _card_at(pg)
-        at.locator("label.opt").nth(1).click()
+        press(at.locator("label.opt").nth(1))
         _box(at).fill("hello")
         _send(at)
         _until(pg, lambda: held)
@@ -226,7 +227,7 @@ def test_a_picture_stays_with_its_words_when_the_card_closes(browser, served, db
         card = _card_at(pg)
         _with_picture(card, "see this")
         card.locator(".cpic").wait_for()
-        card.get_by_role("button", name="Close").click()
+        press(card.get_by_role("button", name="Close"))
         row = _row(pg, root)
         assert _box(row).input_value() == "see this"
         assert row.locator(".cpic").count() == 1
@@ -288,9 +289,17 @@ def test_a_picture_on_its_way_cannot_be_taken_off(browser, served, db):
         pg.locator(".cbtn").click()
         card = _card_at(pg)
         assert card.locator(".cpicx").is_disabled()
+        # After a reply that failed the list is read once more, and that draws the card's
+        # pictures anew: the button to press is the one drawn then.
+        reads = []
+        pg.route(re.compile(r"/comments-live\?"), lambda r: reads.append(r))
         held[0].abort()
         card.locator(".cpics-say", has_text="Not sent.").wait_for(timeout=5000)
-        card.locator(".cpicx").click()  # not sent, so it can go again
+        before = card.locator(".cpicx").element_handle()
+        _until(pg, lambda: reads)
+        reads[0].continue_()
+        before.wait_for_element_state("hidden", timeout=10000)
+        press(card.locator(".cpicx"))  # not sent, so it can go again
         assert card.locator(".cpic").count() == 0
         assert not errors, errors
     finally:
@@ -347,7 +356,7 @@ def test_a_refused_answer_stays_on_the_page(browser, served, db, where):
     try:
         held = _held(pg, ident)
         at = _row(pg, root) if where == "list" else _card_at(pg)
-        at.locator("label.opt").nth(1).click()
+        press(at.locator("label.opt").nth(1))
         _box(at).fill("Not on Friday")
         _send(at)
         _until(pg, lambda: held)

@@ -303,6 +303,11 @@ class QuestionGone(Exception):
     person has written since, or the agent took it back."""
 
 
+class NotAsked(Exception):
+    """An option chosen by a person the question was not put to: it is put to
+    whoever wrote the comment it stands under, as a question addressed to a person is theirs."""
+
+
 class AnswerFinal(Exception):
     """An answer cannot be deleted or edited, nor a question that was answered."""
 
@@ -840,7 +845,8 @@ def open_question(
     conn, root_id: str, *, unsent_of: str | None
 ) -> tuple[str, list] | None:
     """The question with options that still waits in a thread, (its id, its options), or None. A
-    person's next reply ends it, whether it names an option or not. A reply that is not sent yet
+    reply of the person it is put to (who wrote the comment) ends it, whether it names an option or not;
+    anybody else's is a remark and leaves it open. A reply that is not sent yet
     ends it for its writer (`unsent_of`) and for nobody else; None counts only what is sent."""
     row = conn.execute(
         "select q.id, q.options from comment q where q.thread_root = %s"
@@ -957,9 +963,9 @@ def add(
     `options` ([{"letter", "label"}, ...]) makes an agent's reply a question the person
     answers with one press. Only the page's own agent, only in an open thread a person
     started, and one at a time (`AskRefused`): it belongs to that comment, and any other
-    question goes through `decisions.ask` or the chat hub. A person's next reply in the thread
-    ends it. `answer` is (that question's id, the letter) when the reply names an option;
-    `QuestionGone` when it no longer waits. `changed` is {"version": N} on the reply an update
+    question goes through `decisions.ask` or the chat hub. The next reply of the person it is put
+    to ends it. `answer` is (that question's id, the letter) when the reply names an option;
+    `QuestionGone` when it no longer waits, `NotAsked` when it is put to somebody else. `changed` is {"version": N} on the reply an update
     writes for the comment it answers (`version_answers`).
 
     `person_id` is who was signed in for this request (`people.verified_id`), or None: the
@@ -1044,7 +1050,7 @@ def add(
         if is_reply:
             root = conn.execute(
                 "select comment.anchor, comment.quote, comment.author_kind,"  # noqa: S608 -- fixed constant
-                " comment.resolved_at from comment"
+                " comment.resolved_at, comment.author from comment"
                 " where comment.id = %s and comment.artifact_id = %s"
                 " and comment.thread_root is null and comment.withdrawn_at is null"
                 f" and {_STILL_SHOWN_TO}"
@@ -1189,7 +1195,12 @@ def add(
                         "a question with options is still open in this thread: one at a time."
                         f" Take it back first if it is wrong (delete-comment {waiting[0]})"
                     )
-                if author_kind == "human":
+                # The rule of a question addressed to a person (`decisions.may_answer`): options
+                # stand only under a person's comment, and that person is asked.
+                theirs = author_kind == "human" and author == root[4]
+                if author_kind == "human" and answer is not None and not theirs:
+                    raise NotAsked()
+                if theirs:
                     if answer is not None:
                         if waiting is None or waiting[0] != answer[0]:
                             raise QuestionGone()

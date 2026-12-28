@@ -19,6 +19,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _open_page,
     _rest_on,
     browser,
+    press,
     served,
 )
 
@@ -171,10 +172,10 @@ def test_a_question_has_a_row_that_leads_to_its_card(browser, served, db):
         pg.wait_for_function(
             "() => document.activeElement && document.activeElement.type === 'radio'"
         )
-        card.locator("label.opt").nth(1).click()
+        press(card.locator("label.opt").nth(1))
         ask.get_by_text("(b) is not sent yet.").wait_for(timeout=5000)
         with pg.expect_navigation():
-            card.get_by_role("button", name="Send").click()
+            press(card.get_by_role("button", name="Send"))
         assert pg.locator(".cbtn .cn").count() == 0
         pg.locator("#cpane-resolved > summary").click()
         assert "Your answer: (b) Split in two" in ask.inner_text()
@@ -271,6 +272,73 @@ def test_all_pages_leads_to_older_conversations_and_stays_there(browser, served,
         ctx.close()
 
 
+def test_a_key_typed_measures_nothing_in_the_closed_rows(browser, served, db):
+    """Measuring one control in a closed row makes the browser lay that row out. Done for
+    every row at each key, a page with 200 comments stood still while the reader typed."""
+    origin, ident = served
+    for n in range(5):
+        _say(db, ident, f"word{n}")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator("#comments li.thread").first
+        li.locator(".crow").click()
+        box = li.locator(".creply [name=body]")
+        box.click()
+        pg.evaluate(
+            """()=>{var real=Element.prototype.getBoundingClientRect;window.nDrawn=window.nClosed=0;
+            Element.prototype.getBoundingClientRect=function(){
+              if(this.closest("#comments"))this.checkVisibility()?window.nDrawn++:window.nClosed++;
+              return real.call(this)}}"""
+        )
+        box.press("a")
+        assert box.input_value() == "a"
+        assert pg.evaluate("window.nDrawn") > 0, "the panel is still watched"
+        assert pg.evaluate("window.nClosed") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_row_the_page_had_opened_takes_no_press_at_once(browser, served, db):
+    """What is in a closed row is not measured. When a row opens for a message or a refresh, what
+    comes up in it is new: a press on it at once does nothing, one after the pause counts. So
+    too right after a message that no script acts on."""
+    origin, ident = served
+    for n in range(2):
+        _say(db, ident, f"word{n}")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        pg.wait_for_timeout(700)
+        got = pg.evaluate("""async () => {
+          const row = document.querySelector("#comments li.thread details.cit"), through = [],
+            button = [...row.querySelectorAll("button")].find(b => b.textContent === "Resolve"),
+            wait = ms => new Promise(done => setTimeout(done, ms));
+          // Whether the press counts, seen where it would arrive; nothing is sent.
+          button.addEventListener("click", e => {through.push(e.detail); e.preventDefault()});
+          const press = () => {
+            for (const [kind, name] of [[PointerEvent, "pointerdown"], [MouseEvent, "click"]])
+              button.dispatchEvent(new kind(name, {bubbles: true, cancelable: true, detail: 1}));
+            return through.length};
+          const all = [];
+          for (const message of [false, true]) {
+            const drawn = button.checkVisibility();
+            if (message) dispatchEvent(new MessageEvent("message", {data: 7}));
+            row.open = true;
+            document.dispatchEvent(new CustomEvent("ream-look"));  // as after each of the page's
+            const before = through.length, at_once = press() - before;
+            await wait(700);
+            all.push([drawn, at_once, press() - before]);
+            row.open = false; await wait(700);
+          }
+          return all}""")
+        assert got == [[False, 0, 1], [False, 0, 1]]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_with_scripts_off_the_list_still_opens_and_its_rows_too(browser, served, db):
     origin, ident = served
     root = _say(db, ident, "Say more here")
@@ -319,7 +387,7 @@ def test_comments_left_unsent_say_so_and_are_sent_from_the_list(
         expect(note).to_contain_text("2 comments of yours are not sent.", timeout=8000)
         expect(note).to_contain_text("The review ended before you sent them.")
         assert holds.held_count(db, ident, "ann") == 2
-        note.get_by_role("button", name="Send them now").click()
+        press(note.get_by_role("button", name="Send them now"))
         pg.wait_for_url("**#comments")
         expect(pg.locator("#comments .htag")).to_have_count(0, timeout=8000)
         assert note.count() == 0 and holds.held_count(db, ident, "ann") == 0
@@ -365,7 +433,9 @@ def test_undo_asks_before_it_sends_words_that_were_never_sent(browser, served, d
 @pytest.mark.parametrize("act", ("Delete", "Resolve"))
 def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
     """The notice stands above the card at the bottom. The tap on Undo closed the card first, so
-    the notice moved down and the tap reached whatever came under the finger."""
+    the notice moved down and the tap reached whatever came under the finger. The notice comes
+    up in its place and stays there while the list is fetched anew, so the first tap counts,
+    however soon."""
     origin, ident = served
     root = _mark(db, ident, 3, "Shorter, please")
     comments.add(
@@ -386,14 +456,81 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
         pg.locator(".cbtn").tap()
         pg.locator(f"#comments li.thread[data-mark-id='{root.id}'] .crow").tap()
         card = pg.locator(".hovercard")
-        card.get_by_role("button", name=act).first.tap()
+        # Where Undo is, from when it is there and as often as the window is drawn.
+        pg.evaluate("""() => {window.stood = []; (function look() {
+          const u = document.querySelector(".ctoast button");
+          if (u) {const y = Math.round(u.getBoundingClientRect().top);
+            if (y !== stood[stood.length - 1]) stood.push(y)}
+          requestAnimationFrame(look)})()}""")
+        press(card.get_by_role("button", name=act).first, touch=True)
         toast = pg.locator(".ctoast")
         expect(toast).to_contain_text("Undo")
         expect(card).to_have_count(1 if act == "Delete" else 0)
         toast.get_by_role("button", name="Undo").tap()
         expect(toast).to_have_count(0)
+        assert len(pg.evaluate("stood")) == 1, pg.evaluate("stood")
         row = comments.list_for_artifact(db, ident, include_resolved=True)[0]
         assert (row.deleted_at, row.resolved_at) == (None, None)
+    finally:
+        ctx.close()
+
+
+def test_a_finger_on_the_card_leaves_it_and_undo_where_they_are(browser, served, db):
+    """The card closes when a mouse leaves it. A finger leaves it each time it is lifted: once
+    it had moved over the card the card closed, and Undo dropped to the bottom of the window."""
+    origin, ident = served
+    root = _mark(db, ident, 3, "Shorter, please")
+    comments.add(
+        db,
+        artifact_id=ident,
+        author_kind="human",
+        author="jeremy",
+        body="And a date",
+        thread_root=root.id,
+    )
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    try:
+        pg.goto(f"{origin}/a/{ident}")
+        pg.locator(".cbtn").tap()
+        pg.locator(f"#comments li.thread[data-mark-id='{root.id}'] .crow").tap()
+        card = pg.locator(".hovercard")
+        press(card.get_by_role("button", name="Delete").first, touch=True)
+        undo = pg.locator(".ctoast").get_by_role("button", name="Undo")
+        expect(undo).to_be_visible()
+        expect(card).to_contain_text("Comment deleted")
+        pg.wait_for_timeout(1000)  # the list has been fetched anew and the card redrawn
+        stood = undo.bounding_box()["y"]
+        pg.evaluate("""() => {window.left = 0; document.querySelector(".hovercard")
+          .addEventListener("pointerleave", () => {left++})}""")
+        top = card.bounding_box()["y"]
+        finger = ctx.new_cdp_session(pg)
+        for kind, y in (
+            ("Start", 90),
+            ("Move", 80),
+            ("Move", 65),
+            ("Move", 50),
+            ("Move", 35),
+            ("End", None),
+        ):
+            at = [] if y is None else [{"x": 60, "y": top + y}]
+            finger.send(
+                "Input.dispatchTouchEvent", {"type": f"touch{kind}", "touchPoints": at}
+            )
+            pg.wait_for_timeout(
+                30
+            )  # as a hand moves, so that the window scrolls with it
+        pg.wait_for_function("() => left > 0", timeout=5000)
+        pg.wait_for_timeout(600)  # the card used to close a quarter of a second later
+        expect(card).to_have_count(1)
+        assert undo.bounding_box()["y"] == stood
+        undo.tap()
+        expect(pg.locator(".ctoast")).to_have_count(0)
+        row = comments.list_for_artifact(db, ident, include_resolved=True)[0]
+        assert row.deleted_at is None
     finally:
         ctx.close()
 
@@ -402,7 +539,7 @@ def test_undo_arrives_with_the_first_tap_on_a_phone(browser, served, db, act):
 
 
 def _edit_box(where):
-    where.locator(".cedit > summary").first.click()
+    press(where.locator(".cedit > summary").first)
     box = where.locator(".cedform textarea").first
     expect(box).to_be_focused()
     return box
@@ -441,7 +578,7 @@ def test_ones_own_comment_is_changed_in_its_place(browser, served, db):
         expect(box).to_be_focused()
         assert box.evaluate("i => [i.selectionStart, i.selectionEnd]") == [4, 6]
         assert _body(db, ident, root.id) == "Make it Friday", "nothing went by itself"
-        li.locator(".cedform").get_by_role("button", name="Send").click()
+        press(li.locator(".cedform").get_by_role("button", name="Send"))
         word = li.locator(".cedited > summary")
         word.wait_for(timeout=8000)
         assert _body(db, ident, root.id) == "Make it Saturday"
@@ -476,7 +613,7 @@ def test_on_a_phone_a_comment_is_changed_in_its_card(browser, served, db):
         card = pg.locator(".hovercard")
         card.wait_for(state="visible", timeout=8000)
         _edit_box(card).fill("Make it Saturday")
-        card.locator(".cedform").get_by_role("button", name="Send").click()
+        press(card.locator(".cedform").get_by_role("button", name="Send"))
         card.locator(".cedited").wait_for(timeout=8000)
         assert _body(db, ident, root.id) == "Make it Saturday"
         assert "Make it Saturday" in card.locator(".cwords").inner_text()
@@ -533,7 +670,7 @@ def test_a_change_given_up_leaves_the_comment_as_it_was(browser, served, db):
         if not pg.locator("#cfind").is_visible():
             pg.locator(".cbtn").click()
         assert box.is_visible() and box.input_value() == "Make it Sat"
-        li.locator(".cedform").get_by_role("button", name="Cancel").click()
+        press(li.locator(".cedform").get_by_role("button", name="Cancel"))
         assert not box.is_visible()
         assert _edit_box(li).input_value() == "Make it Friday"
         assert not errors, errors
@@ -554,7 +691,7 @@ def test_with_scripts_off_a_comment_can_still_be_changed(browser, served, db):
         assert not li.get_by_role("button", name="Cancel").is_visible()
         li.locator(".cedform textarea").fill("Make it Saturday")
         with pg.expect_navigation():
-            li.locator(".cedform").get_by_role("button", name="Send").click()
+            press(li.locator(".cedform").get_by_role("button", name="Send"))
         assert _body(db, ident, root.id) == "Make it Saturday"
     finally:
         ctx.close()
@@ -609,7 +746,7 @@ def test_the_card_over_ones_own_comment_closes_when_the_pointer_goes(
         pg.mouse.move(5, 5)
         pg.wait_for_timeout(600)
         assert box.is_visible()
-        card.locator(".cedform").get_by_role("button", name="Cancel").click()
+        press(card.locator(".cedform").get_by_role("button", name="Cancel"))
         pg.mouse.move(5, 5)
         card.wait_for(state="detached", timeout=3000)
         assert not errors, errors

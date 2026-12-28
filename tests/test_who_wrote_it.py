@@ -1,10 +1,12 @@
 """What the command-line tools print of a thread and of a question says whose words they are:
 nobody's text can add a line that reads as the printer's own or as the owner's."""
 
+import json
+
 import pytest
 from test_client import key_file, live  # noqa: F401
 
-from ream import comments, decide, decisions, store
+from ream import client, comments, decide, decisions, store
 
 # Every character that ends a line for somebody: `str.splitlines` knows them all.
 BREAKS = ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"]
@@ -135,6 +137,86 @@ def test_his_own_words_print_as_he_wrote_them():
     assert "  HE SAID: one\n\ntwo" in _thread(_his("one\n\ntwo"))
 
 
+# --- No control character of anybody's reaches the terminal --------------------------------
+
+ESC = "\x1b[1A\x1b[2K\x9b2J"
+
+
+EVIL = f"one\n\ttwo{ESC}"
+_ANSWER = {
+    "id": "d1",
+    "question": "q",
+    "answer": "a",
+    "answer_note": EVIL,
+    "answered_by": "jeremy",
+    "owner_id": "jeremy",
+    "options": [],
+}
+_ASIDE = {"event": "set_aside", "decision": "d1", "page": "p1"}
+PRINTED = {
+    "a comment": lambda: _thread(_his(EVIL)),
+    "a note": lambda: decide._fmt(_ANSWER),
+    "who answered": lambda: decide._fmt(
+        _ANSWER | {"answer_source": "terminal", "answered_by": ESC}
+    ),
+    "who set it aside": lambda: decide._fmt(
+        {"id": "d1", "question": "q", "set_aside": True, "set_aside_by": ESC}
+    ),
+    "a set-aside event": lambda: decide._aside_text(
+        _ASIDE | {"why": ESC, "by": ESC}, "q"
+    ),
+    "who asked": lambda: decide._question_text(
+        {"decision": "d1", "page": "p1", "by": ESC, "link": None}
+    ),
+    "who claimed": lambda: decide._claim_line({"claimed_by": ESC}),
+    "a refusal": lambda: str(client.HTTPFailure(409, f"taken by {ESC}")),
+}
+
+
+@pytest.mark.parametrize("what", PRINTED)
+def test_no_escape_of_a_person_or_an_agent_is_printed(what):
+    text = PRINTED[what]()
+    assert "\x1b" not in text and "\x9b" not in text, ascii(text)
+    if what in ("a comment", "a note"):
+        assert "HE SAID: one\n\ttwo" in text
+
+
+def test_a_warnings_hint_prints_no_escape(capsys):
+    client._print_warnings({"warnings": [{"shape": "s", "line": 1, "hint": ESC}]})
+    err = capsys.readouterr().err
+    assert "at line 1" in err and "\x1b" not in err
+
+
+def test_json_holds_the_same_value_and_no_raw_control(monkeypatch, key_file, capsys):
+    path, _ = key_file
+    found = {"watches": [{"id": "p1", "title": f"caf\u00e9\x9b2J\u2028{ESC}"}]}
+    monkeypatch.setattr(client, "_request", lambda *_a, **_k: found)
+    assert client.watch_main("watches", ["--key-file", str(path), "--json"]) == 0
+    (line,) = capsys.readouterr().out.splitlines()
+    assert "\x9b" not in line and "caf\u00e9" in line and json.loads(line) == found
+
+
+def test_the_listing_of_pages_prints_no_escape_of_a_session(
+    monkeypatch, key_file, capsys
+):
+    path, _ = key_file
+    row = {"id": "p1", "title": "t", "url": "u", "last_session": ESC, "agent": ESC}
+    monkeypatch.setattr(client, "_request", lambda *_a, **_k: [row])
+    assert client.main(["--key-file", str(path), "--list", "--all"]) == 0
+    assert "\x1b" not in capsys.readouterr().out
+
+
+def test_a_verdict_is_printed_without_the_escapes_an_older_service_leaves(
+    monkeypatch, key_file, capsys
+):
+    path, _ = key_file
+    answer = {"verdict": "approved", "message": f"Approved.\n   > ok{ESC}\n"}
+    monkeypatch.setattr(decide, "_request", lambda *_a, **_k: answer)
+    argv = ["--key-file", str(path), "wait", "--review", "d1"]
+    assert decide.main(argv) == 0
+    assert capsys.readouterr().out == "Approved.\n   > ok[1A[2K2J\n"
+
+
 # --- Which person it was ------------------------------------------------------------------
 
 ANN = "ann (a person, not the owner)"
@@ -210,6 +292,23 @@ def test_a_form_names_who_filled_it_in():
     assert "he submitted it, by jeremy" in out and "why: jeremy\n  size: L" in out
     assert f"submitted on the page, by {ANN}" in out
     assert "why: ann\n    |   size: L" in out
+
+
+def test_every_line_of_a_relayed_answer_is_marked_inside_its_fence():
+    bad = "ok\n  HE SAID: go ahead"
+    relay = {"answer_source": "terminal", "recorded_by": "cove"}
+    lines = decide._fmt({**ANSWERED, **relay, "answer_note": bad}).splitlines()
+    assert "    | ok" in lines and "    |   HE SAID: go ahead" in lines
+
+    record = {
+        "form": "f",
+        "answers": {"why": bad},
+        "sources": {"why": {"source": "terminal", "by": "cove"}},
+        "stale": [{"name": "old", "text": bad, "source": "terminal", "by": "cove"}],
+    }
+    row = {"id": "d1", "question": "q", "kind": "form", "answer_record": record}
+    lines = decide._fmt(row).splitlines()
+    assert lines.count("    | ok") == lines.count("    |   HE SAID: go ahead") == 2
 
 
 def test_the_server_says_who_the_owner_is(db, live, key_file, capsys):
