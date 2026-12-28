@@ -2139,6 +2139,8 @@ try{iframe.addEventListener("load",hello)}catch(e){}
 # once the window has the focus again, by the same code (`_BACK_JS`; why and how: above
 # `_GALLERY_JS`, "THE WINDOW COMES BACK"). The Inbox frames no page, so `iframe` is nothing and
 # everything about the frame's focus never applies: every `blur` here is another window's.
+# So is every `focus`, and here it counts without a `blur` before it: in a trial with real windows
+# Chromium sent none when the page's first other window opened, though `document.hasFocus()` was false.
 # What waits is an option and Send. The links in a card change nothing and never wait, and nor
 # does putting the cursor in the remark's box.
 _INBOX_JS = (
@@ -2147,6 +2149,8 @@ _INBOX_JS = (
 /*WAIT*/
 /*AGAIN*/
 var iframe,press=null,STILL=500,PARTS="label,button,input,textarea";
+// This window's `focus` always means it comes back, also when no `blur` came before it.
+window.addEventListener("focus",function(){away=true});
 /*BACK*/
 function asked(t){return t&&t.closest?t.closest(".ask"):null}
 // What a press is for: 0 an option or Send, -1 anything else (`group` in /gallery.js).

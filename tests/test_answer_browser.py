@@ -889,6 +889,8 @@ def test_a_press_in_the_inbox_waits_once_the_window_has_the_focus_again(
     row = _ask(db, ident)
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
     try:
+        # Before the page's own script, which keeps a refused key from what listens after it.
+        pg.add_init_script(f"({_SEEN})()")
         pg.goto(f"{origin}/inbox")
         _real_focus(pg)
         form = _form(pg, row)
@@ -903,13 +905,8 @@ def test_a_press_in_the_inbox_waits_once_the_window_has_the_focus_again(
             else:
                 pg.keyboard.press(how)
 
-        pg.evaluate(_SEEN)
         for _ in range(6):  # until the press came soon enough, on a slow machine
-            with ctx.expect_page() as opened:
-                pg.evaluate(
-                    "() => {open('about:blank', '', 'popup,width=400,height=300')}"
-                )
-            other = opened.value
+            other = ctx.new_page()
             pg.wait_for_function("() => !document.hasFocus()")
             if how != "press":
                 send.evaluate("e => e.focus()")

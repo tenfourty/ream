@@ -50,6 +50,9 @@ for (const [name, away] of [["a second", 1000], ["less than one look", 5]]) {
   ok(!t.press(t.label), "an option neither");
   t.now += 499; ok(!t.press(t.send), "for half a second");
   t.now += 1; ok(t.press(t.send) && t.said() === "", "then it counts, and the line goes"); }
+{ const t = build(); t.now += 5000; t.has = false; t.look(1000); t.come();
+  ok(!t.press(t.send) && !t.key(t.send, "Enter"), "the window comes back and no blur was sent when it went: a press waits");
+  t.now += 800; ok(t.press(t.send) && t.key(t.send, "Enter"), "and then it counts"); }
 { const t = build(); t.leave(); t.look(1000); t.has = true;
   ok(!t.press(t.send), "a press that comes before the window's own focus event waits too");
   t.now += 500; ok(t.press(t.send), "and the next one counts"); }
