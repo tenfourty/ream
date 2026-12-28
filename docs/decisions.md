@@ -2854,7 +2854,9 @@ wait.
 long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.
 The time of a press is the one its event carries, and the pause runs again from when the move was drawn, because a page can keep
 the gallery's thread busy in between. Where nothing is drawn (a tab in the background), or the events carry another clock than
-the gallery's, one press after a move is refused and the next, half a second later, counts.
+the gallery's, one press after a move is refused and the next, half a second later, counts. Half a second later means when it was
+made: presses made just after a move can wait in the queue together, and a slow machine works through them for longer than that.
+As long as the move is not drawn, a press that waited in the queue does not count either.
 
 **Undo counts at once.** After Resolve the card goes first and the toast comes up after it, so it is not something the card
 uncovered: only the reader's own Resolve brings it up. Beside a card that stays (Delete, on a phone) it comes up above the

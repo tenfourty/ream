@@ -1570,6 +1570,13 @@ for (const [name, make] of CASES) {
   t.now += 1; ok(t.press(t.what()), name + ": and then it takes one, frames or not");
   t.now += 5000; t.paint(); ok(!t.press(t.what()), name + ": drawn late, it waits from there");
   t.now += 500; ok(t.press(t.what()), name + ": once"); t.done();
+  t = make(); t.act(); at = t.now + 100; t.now += 600; t.press(t.what(), { at }); t.now += 501;
+  ok(!t.press(t.what(), { at: at + 150 }), name + ": pressed at 250 ms and heard half a second after a refused one, it takes none");
+  ok(!t.press(t.what(), { at: t.now - 2 }), name + ": nor one made less than half a second after that one was heard");
+  t.now += 2; ok(t.press(t.what()), name + ": but then it does"); t.done();
+  t = make(); t.still(); t.act(); t.now += 600; t.press(t.what()); t.now += 900;
+  ok(!t.press(t.what(), { at: t.now - 300 }), name + ": not drawn and heard late, it takes none");
+  ok(t.press(t.what()), name + ": heard at once, it does"); t.done();
   for (const [clock, off] of [["of the epoch", 1.7e12], ["a quarter of an hour behind", -9e5], ["that says nothing", NaN]]) {
     t = make(); t.act(); t.now += 600; const press = () => t.press(t.what(), { at: t.now + off });
     ok(!press(), name + ", events with a clock " + clock + ": refused once");

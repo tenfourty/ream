@@ -1488,8 +1488,15 @@ _MENUS_TAG = '<script src="/menus.js" defer></script>'
 # Neither may leave a button waiting for good. A tab in the background gets no frames, and on some
 # machines events carry another clock (an older browser's epoch times, a clock that ran on in
 # sleep). So where our clock says the wait is over, but the move is not drawn or the press's own
-# time is too early or cannot be read, that press is refused and the pause runs once more by our
-# clock alone (`own`): one press too many, never a button that cannot be pressed. No timer.
+# time is too early or cannot be read, that press is refused and the pause runs once more (`own`):
+# one press too many, never a button that cannot be pressed. No timer.
+#
+# After that refusal a press counts when it was made half a second later. `own` is that moment on
+# the events' clock: the refused press's own time, how long it had waited in the queue (over ten
+# seconds is another clock, not a queue), and the pause. By our clock alone, presses made just
+# after a move counted when a slow machine took half a second to work through the queue. And as
+# long as the move is not drawn, a press that waited in the queue does not count: the thread was
+# busy, so the reader still sees the old place.
 _WAIT_JS = """function now(){return performance.now()}
 function wait(g,ms){
   function start(){g.until=Math.max(g.until,now()+g.ms);g.own=false}
@@ -1497,10 +1504,11 @@ function wait(g,ms){
   if(g.asked||typeof requestAnimationFrame!=="function")return;g.asked=true;
   requestAnimationFrame(function(){requestAnimationFrame(function(){
     g.asked=false;start();g.ms=0})})}
-function early(g,e){var t=now(),at=e.timeStamp;
+function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
   if(t<g.until)return true;
-  if(g.own||!g.asked&&at>=g.until&&at<=t+100)return false;
-  g.own=true;g.until=t+500;return true}
+  if(g.own)return at<g.own||g.asked&&d>50;
+  if(!g.asked&&at>=g.until&&at<=t+100)return false;
+  g.own=at+d+500||true;g.until=t+500;return true}
 """
 
 # Served from 'self' at /gallery.js (script-src 'self' above; no inline script, no
@@ -1659,6 +1667,8 @@ function early(g,e){var t=now(),at=e.timeStamp;
 # reload brings the same page back, so nobody is told to try one.
 #
 # The groups that are watched (`watch`), beside the questions:
+# The card a comment is written in counts with the questions, since it stands over the page like
+# them, and with the panel where it is a sheet over that.
 # The comments panel: the page's order of marks sorts it again, and its reports put lines and
 # unfinished comments in it. The window's scrolling does not move it, so it waits only for what
 # the page or a refresh did (`least`): /comments.js says so in the same turn (`ream-look`). Any
@@ -1747,8 +1757,6 @@ var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
   FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",
   REST=".ask.off>button,.chgstrip button,#artifact-forms-bar button,.fscrim button,.newer:not(.senttoast) button",
   press=null,row=null,refused=0;
-// The card a comment is written in counts with the questions, since it stands over the page like
-// them, and with the panel where it is a sheet over that.
 function questions(){var a=[document.querySelector(".wcard")];decisionEls.forEach(function(el){a.push(el)});return a}
 function panel(){return [document.getElementById("comments"),document.querySelector(".wcard.wsheet")]}
 function over(a,b){if(!a||!b||!a.getBoundingClientRect||!b.getBoundingClientRect)return false;
