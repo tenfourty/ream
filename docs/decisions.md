@@ -2858,9 +2858,35 @@ the gallery's, one press after a move is refused and the next, half a second lat
 made: presses made just after a move can wait in the queue together, and a slow machine works through them for longer than that.
 As long as the move is not drawn, a press that waited in the queue does not count either.
 
-**Undo counts at once.** After Resolve the card goes first and the toast comes up after it, so it is not something the card
+**Undo counts at once,** while that is all it does. After Resolve the card goes first and the toast comes up after it, so it is not something the card
 uncovered: only the reader's own Resolve brings it up. Beside a card that stays (Delete, on a phone) it comes up above the
 sheet and keeps its place when the sheet is drawn anew and lower. If something moves it later, it waits like the rest.
+
+**A press waits once the window has the focus again** (28 Dec 2026). For half a second after the gallery's window got the focus back
+from another window, no press on a question, a comment or one of those buttons counts, and the gallery says to press again. The
+other window may have lain over a button and closed at the first press of a double click. A key's press waits too, 0.8 s, since a
+key goes to whichever window has the focus: one held down goes on in the gallery, and its first repeat comes 510 to 600 ms after
+the return. A press that finds the window without the focus is refused once, and the wait begins there. From the page's own frame
+to a button nothing waits. The browser's address bar counts as another window.
+
+**That is looked up ten times a second, not told by an event.** While the page's frame has the focus, the gallery hears nothing
+when another window takes it and nothing when it comes back; its own `focus` comes after the press began (Chromium, Firefox and
+WebKit agree). `document.hasFocus()` tells the two apart. So there is one timer. It runs from the gallery's `blur` until something
+of the gallery's own has the focus, asks the server nothing, and never runs in a page nobody has touched. A look more than half a
+second late counts as "was away", because a page can keep the thread busy: one press too many, never one that was not meant. It
+counts once: that press gives the gallery the focus of its own, and from then on events tell of every other window. A window
+that opens and closes again between two looks, within 100 ms, is not noticed: the first press would have to come in just that
+time, and a page cannot choose it. A `focus` without a `blur` before it counts as "was away" too: Chromium sent no `blur` when the
+gallery's first other window opened (28 Dec 2026, a trial with real windows). **Not chosen:** events alone, which miss a window that opened from the page and closed; a wait after every step from the page to a
+button, which every reader would pay for each answer.
+
+**The Inbox waits the same way** (28 Dec 2026), with the same code (`_BACK_JS`), in a script of its own, `/inbox.js`: an option
+and Send count half a second after the window got the focus back, a key's press after 0.8 s. The Inbox frames no page and nothing
+in it moves, so the rest of the gallery's guard has no place there. Links in a card change nothing and never wait, nor does the
+remark's box: a reader who comes back from another window by pressing a link gets there at once.
+
+**A button that comes to send in the place where it stands waits as well:** Undo, once it says "Undo and send". The second press
+of a double click was meant for Undo.
 
 **A message that changed nothing is not measured.** Measuring every button for each message kept the gallery too busy to draw
 or to hear a press when a page sent hundreds a second. No change in the document, no scrolling and no other focus since the

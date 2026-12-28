@@ -1511,6 +1511,52 @@ function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
   g.own=at+d+500||true;g.until=t+500;return true}
 """
 
+# What /gallery.js and /inbox.js say in a question's card when a press did not count.
+_AGAIN_JS = """// The line takes no room (`.lostpress`), so it moves nothing. In a card whose upper edge is
+// out of sight it stands where the card comes into sight, under the gallery's bar.
+function again(el,words){
+  var p=el.querySelector(".lostpress"),r=el.getBoundingClientRect();
+  if(!p){p=document.createElement("p");p.className="lostpress";p.setAttribute("role","status");
+    el.appendChild(p);el.addEventListener("input",function(){p.remove()},{once:true})}
+  p.textContent=words;
+  p.style.top=Math.max(0,Math.min(56-r.top,r.height-24))+"px";
+}
+"""
+
+# A press waits once the window has the focus again, for /gallery.js and /inbox.js alike: "THE WINDOW
+# COMES BACK" above `_GALLERY_JS`. Around it each has `iframe` (the page's frame, or nothing), `press`,
+# `STILL` (the pause), `PARTS`, `asked` (a press's question) and `group` (what a press is for; under 0:
+# nothing that waits).
+_BACK_JS = """// THE WINDOW COMES BACK: see above this script.
+var back={until:0,own:true},keys={until:0,own:true},away=!focused(),blind=false,ticked=true,tick=now(),ticks=0,bad=false;
+function pause(){bad=true;press=null;wait(back,STILL);wait(keys,800)}
+function focused(){return !document.hasFocus||document.hasFocus()}
+// `n`: 1 a press, 2 the watch, 3 the focus.
+function here(n){var t=now(),h=focused();
+  if(h?ticks&&(ticked?t-tick>STILL&&(n===3||document.activeElement===iframe):n&1):!blind)away=true;
+  if(h)blind=false;
+  if(n)ticked=true;
+  if(ticked)tick=t;
+  if(away&&(h||n===1)){away=false;blind=!h;pause()}
+  return h}
+function beat(ms){clearTimeout(ticks);ticks=setTimeout(function(){
+  if(here(2)&&ms&&document.activeElement!==iframe)ticks=0;else beat(100)},ms)}
+if(document.activeElement===iframe)beat(0);
+window.addEventListener("blur",function(){ticked=false;beat(0)});
+window.addEventListener("focus",function(){if(!ticks)away=true;if(focused())here(3)});
+document.addEventListener("ream-wait",pause);
+["keydown","keyup"].forEach(function(n){window.addEventListener(n,function(e){var t=e.target,d=n==="keydown";
+  if(d){here(1);if(!e.repeat)bad=early(keys,e)}
+  if(!bad||(e.key===" "?typeof t.selectionStart==="number":e.key!=="Enter")||group(t,1)<0)return;
+  if(d)stop(e,EARLY);else e.preventDefault()},true)});
+// The button a press is on: a label and its field are one.
+function pressed(t){var l=t&&t.closest?t.closest("label"):null;
+  return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
+var EARLY="That was a little early. Please press again.";
+function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePropagation();
+  if(el)again(el,say);else document.dispatchEvent(new CustomEvent("ream-say",{detail:say}))}
+"""
+
 # Served from 'self' at /gallery.js (script-src 'self' above; no inline script, no
 # CDN, no framework, no dependency). One file, single-digit KB, so the CSP change
 # stays a one-liner and there is nothing to bundle.
@@ -1666,6 +1712,59 @@ function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
 # and the gallery's other buttons have no second place, so nothing is promised for them. A
 # reload brings the same page back, so nobody is told to try one.
 #
+# NO POINTER'S PRESS ON WHAT HAS JUST MOVED. The page says where the questions stand and wrote
+# their words, so it could put a button under the pointer as the reader presses. Where every
+# card, option and button stands on the screen, and how large it is, is measured before and
+# after a report is applied, in one turn. More than half a pixel is a move: less is rounding,
+# and it is taken from where the thing stood last, so small steps add up. A move of one is a
+# move of all, because a card that leaves uncovers what is under it. For a moment after it a
+# pointer's press on a question does nothing and says so; a key's press goes where the focus
+# is, and counts. What the reader's own press or typing changes is no move (`look(0)`).
+#
+# THE WINDOW'S SCROLLING IS A MOVE TOO, whoever did it: a script in the frame can scroll its own
+# element into view, and the browser takes this window along and does not say who asked. A
+# reader scrolls all day, so the pause after it is as short as is safe: a hand already on its
+# way to a button can be held back only when the eye has seen the change about a quarter of a
+# second before, a little more for some; with a screen's and a touch's own delay that makes
+# 350 ms from the last movement. A scroll not yet announced is found by measuring at the press.
+#
+# THE WINDOW COMES BACK (`back`, `here`). Another window can lie over a button and close at the first
+# press on it; the second press of a double click then lands on the button. So after the window
+# got the focus back every press waits as after a move, a key's too: it goes to whichever window
+# has the focus. A press that finds the window still without the focus is refused, once, and the wait
+# begins there (`blind`: never twice in a row, should a browser always say it has none).
+#
+# No event tells of it. While the page's own frame has the focus, this window hears nothing when
+# another one takes it and nothing when it comes back; `focus` comes after the pointerdown (measured in
+# Chromium, Firefox and WebKit). Only `document.hasFocus()` tells the page's frame (true) from another
+# window (false). So it is asked every 100 ms, but only from this window's `blur` until something of
+# its own has the focus again (`beat`); that asks the server nothing. A look that came more than half a
+# second late (`tick`), or not at all between `blur` and `focus` (`ticked`), says that this thread was
+# kept busy meanwhile: that counts as having been away. Never judged inside `blur` itself: there
+# Firefox says false on the way to the frame as well.
+#
+# A `focus` while nothing is asked (`ticks` is 0) had no `blur` before it, so nobody saw the window
+# go: that counts as having been away too. In a trial with real windows Chromium sent no `blur` when
+# the page's first other window opened, though `hasFocus()` was false. From the page's frame to
+# this window it never comes to that: the asking runs as long as the frame has the focus.
+#
+# A late look counts against a press only while the page's frame is the active element. Once a press
+# has given this window the focus of its own, `blur` and `focus` tell of every other window, and a
+# press refused for a late look must not be refused again for the next one: with a busy thread the
+# button would never work. For the same reason a press settles a `blur` nobody had looked at yet.
+# So no refusal starts the wait again by itself; what still can is a drawing that comes late
+# (`_WAIT_JS`), once.
+#
+# A key held down goes on in this window, so a repeat fares as the key's first press did (`bad`).
+# Its first repeat comes 510 to 600 ms after the window is back, and not every browser marks it as
+# one, so keys wait 800 ms (`keys`).
+#
+# `ream-wait` starts the same wait where a button that stays in its place comes to send (`undoToast`
+# in /comments.js).
+#
+# Judged by where it began: a press that began on this button, when it had stood long enough,
+# was meant for it.
+#
 # The groups that are watched (`watch`), beside the questions:
 # The card a comment is written in counts with the questions, since it stands over the page like
 # them, and with the panel where it is a sheet over that.
@@ -1698,10 +1797,17 @@ function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
 # is always measured, so a change that came without any of these (a picture that finished
 # loading) is found there at the latest.
 #
+# THE HUB'S QUESTIONS (25 Dec 2026). They are answered, changed and withdrawn elsewhere while
+# the page is open, so /live.js hands over their cards whenever one moved. A card that says
+# what it said is left alone, with what is marked and typed in it; a new one goes where its
+# place is, or above the page; one that is no longer served (changed: its successor is here)
+# goes. Words typed under a question that has just been answered stay, as a remark to send.
+#
 # `missed`: the page can send this whenever it likes, so it does one thing, once, and only for a
 # control that is on the screen: the controls go above the page, and the view goes along.
 # Moving the element keeps what is marked and typed in it.
-_GALLERY_JS = """(function(){
+_GALLERY_JS = (
+    """(function(){
 "use strict";
 /*WAIT*/
 // Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
@@ -1727,32 +1833,10 @@ try{lost=Date.now()-(+localStorage.getItem(LOST)||0)<2592e6}catch(e){}
 function down(el){var h=homes.get(el);
   if(h&&h!==sheet&&el.parentNode===sheet)h.appendChild(el);
   el.style.top=el.style.left=el.style.width=""}
-// The line takes no room (`.lostpress`), so it moves nothing. In a card whose upper edge is
-// out of sight it stands where the card comes into sight, under the gallery's bar.
-function again(el,words){
-  var p=el.querySelector(".lostpress"),r=el.getBoundingClientRect();
-  if(!p){p=document.createElement("p");p.className="lostpress";p.setAttribute("role","status");
-    el.appendChild(p);el.addEventListener("input",function(){p.remove()},{once:true})}
-  p.textContent=words;
-  p.style.top=Math.max(0,Math.min(56-r.top,r.height-24))+"px";
-}
-// NO POINTER'S PRESS ON WHAT HAS JUST MOVED. The page says where the questions stand and wrote
-// their words, so it could put a button under the pointer as the reader presses. Where every
-// card, option and button stands on the screen, and how large it is, is measured before and
-// after a report is applied, in one turn. More than half a pixel is a move: less is rounding,
-// and it is taken from where the thing stood last, so small steps add up. A move of one is a
-// move of all, because a card that leaves uncovers what is under it. For a moment after it a
-// pointer's press on a question does nothing and says so; a key's press goes where the focus
-// is, and counts. What the reader's own press or typing changes is no move (`look(0)`).
-//
-// THE WINDOW'S SCROLLING IS A MOVE TOO, whoever did it: a script in the frame can scroll its own
-// element into view, and the browser takes this window along and does not say who asked. A
-// reader scrolls all day, so the pause after it is as short as is safe: a hand already on its
-// way to a button can be held back only when the eye has seen the change about a quarter of a
-// second before, a little more for some; with a screen's and a touch's own delay that makes
-// 350 ms from the last movement. A scroll not yet announced is found by measuring at the press.
-//
-// The panel and `REST`: see above this script. FREE changes nothing and never waits.
+/*AGAIN*/
+// NO POINTER'S PRESS ON WHAT HAS JUST MOVED, the window's scrolling included: see above this
+// script. What the reader's own press or typing changes is no move (`look(0)`).
+// FREE changes nothing and never waits.
 var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
   FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",
   REST=".ask.off>button,.chgstrip button,#artifact-forms-bar button,.fscrim button,.newer:not(.senttoast) button",
@@ -1802,7 +1886,7 @@ document.addEventListener("DOMContentLoaded",function(){look(SCROLLED)});
 window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
 // Before /comments.js acts on a message, what the reader changed is taken in; after it, the rest
 // is the page's.
-window.addEventListener("message",function(e){var d=e.data,t=d&&d.type;
+window.addEventListener("message",function(e){var d=e.data,t=d&&d.type;here();
   look(SCROLLED,typeof t!=="string"||t.indexOf("artifact-")||t==="artifact-slot-press"&&!lifted(d.id)?2:1)});
 document.addEventListener("ream-look",function(e){var p=e.detail==null;look(p?STILL:e.detail,p)});
 // A comment's card, a toast (/comments.js) or a form's sheet (/forms.js) is about to go: the
@@ -1810,27 +1894,26 @@ document.addEventListener("ream-look",function(e){var p=e.detail==null;look(p?ST
 document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
   [".hovercard",".fscrim",".ctoast"].forEach(function(q){var c=document.querySelector(q);
     if(c)watch.slice(1).forEach(function(g){if(g.of().some(function(n){return !c.contains(n)&&over(c,n)}))wait(g,STILL)})})});
-// The button a press is on: a label and its field are one.
-function pressed(t){var l=t&&t.closest?t.closest("label"):null;
-  return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
+/*BACK*/
 document.addEventListener("pointerdown",function(e){
-  press={early:watch.map(function(g){return early(g,e)}),on:pressed(e.target)}},true);
-// Judged by where it began: a press that began on this button, when it had stood long enough,
-// was meant for it.
+  here(1);press={back:early(back,e),early:watch.map(function(g){return early(g,e)}),on:pressed(e.target)}},true);
+function asked(t){return t&&t.closest?t.closest("[data-decision-id]"):null}
+// Which of `watch` a press is for; 3: a comment's card (/comments.js); -1: none.
+function group(t,key){var el=asked(t),p=pressed(t),area=t&&t.tagName==="TEXTAREA",
+    i=el||p&&p.closest(".wcard")?0:p&&p.closest(REST)?2:p&&p.closest(".hovercard")?3:1;
+  return !t||area&&!key||!el&&(!p||i===1&&!p.closest("#comments")||p.closest(FREE)&&!area)?-1:i}
 document.addEventListener("click",function(e){
-  var t=e.target,el=t&&t.closest?t.closest("[data-decision-id]"):null,p=pressed(t),
-    i=el||p&&p.closest(".wcard")?0:p&&p.closest(REST)?2:1;
-  if(!t||t.tagName==="TEXTAREA")return;
-  if(!el&&(!p||i===1&&!p.closest("#comments")||p.closest(FREE)))return;
+  var t=e.target,el=asked(t),p=pressed(t),i=group(t);
+  if(i<0)return;
+  if(e.detail&&press?press.back:early(back,e)){stop(e,EARLY);return}
+  if(i===3)return;
   if(!e.detail||(press?!press.early[i]&&(!p||press.on===p):!early(watch[i],e))){
     refused=0;p=e.detail&&el&&el.querySelector(".lostpress");if(p)p.remove();return}
-  e.preventDefault();e.stopImmediatePropagation();
-  var say=++refused>2?"This page keeps moving. "+
+  stop(e,++refused>2?"This page keeps moving. "+
     (el&&el.id&&!el.hasAttribute("data-done")&&el.querySelector("form")?
       "You can answer in your Inbox, on the start page, or with":"It works with")+
     " a keyboard: Tab to the button, then Enter.":
-    (el?"This question":"This")+" had just moved. Please press again.";
-  if(el)again(el,say);else document.dispatchEvent(new CustomEvent("ream-say",{detail:say}));
+    (el?"This question":"This")+" had just moved. Please press again.");
 },true);
 function lifted(id){var el=!lost&&typeof id==="string"&&decisionEls.get(id);return el&&el.parentNode===sheet?el:null}
 function missed(el){
@@ -2002,11 +2085,7 @@ function place(){
         }
       });
 }
-// THE HUB'S QUESTIONS (25 Dec 2026). They are answered, changed and withdrawn elsewhere while
-// the page is open, so /live.js hands over their cards whenever one moved. A card that says
-// what it said is left alone, with what is marked and typed in it; a new one goes where its
-// place is, or above the page; one that is no longer served (changed: its successor is here)
-// goes. Words typed under a question that has just been answered stay, as a remark to send.
+// THE HUB'S QUESTIONS: see above this script.
 document.addEventListener("ream-asks",function(e){try{watched(function(){
   var now=new Set();
   (e.detail||[]).forEach(function(html){
@@ -2056,6 +2135,42 @@ hello();
 try{iframe.addEventListener("load",hello)}catch(e){}
 })();
 """.replace("/*WAIT*/\n", _WAIT_JS)
+    .replace("/*AGAIN*/\n", _AGAIN_JS)
+    .replace("/*BACK*/\n", _BACK_JS)
+)
+
+# The Inbox's script, served from 'self' at /inbox.js and loaded by the Inbox alone. The questions
+# there are the same forms as on a page (`_answer_form`), so a press on one waits in the same way
+# once the window has the focus again, by the same code (`_BACK_JS`; why and how: above
+# `_GALLERY_JS`, "THE WINDOW COMES BACK"). The Inbox frames no page, so `iframe` is nothing and
+# everything about the frame's focus never applies: every `blur` here is another window's.
+# So is every `focus`: here each one means that the window comes back, also after a `blur` during
+# which `document.hasFocus()` never said false, which in the gallery is the way to the frame.
+# What waits is an option and Send. The links in a card change nothing and never wait, and nor
+# does putting the cursor in the remark's box.
+_INBOX_JS = (
+    """(function(){
+"use strict";
+/*WAIT*/
+/*AGAIN*/
+var iframe,press=null,STILL=500,PARTS="label,button,input,textarea";
+// This window's `focus` always means it comes back, whatever was seen before it.
+window.addEventListener("focus",function(){away=true});
+/*BACK*/
+function asked(t){return t&&t.closest?t.closest(".ask"):null}
+// What a press is for: 0 an option or Send, -1 anything else (`group` in /gallery.js).
+function group(t,key){var p=pressed(t);
+  return p&&p.closest("form.choose")&&(key||p.tagName!=="TEXTAREA")?0:-1}
+document.addEventListener("pointerdown",function(e){here(1);press={back:early(back,e)}},true);
+document.addEventListener("click",function(e){if(group(e.target)<0)return;
+  if(e.detail&&press?press.back:early(back,e)){stop(e,EARLY);return}
+  var p=asked(e.target).querySelector(".lostpress");if(p)p.remove();
+},true);
+})();
+""".replace("/*WAIT*/\n", _WAIT_JS)
+    .replace("/*AGAIN*/\n", _AGAIN_JS)
+    .replace("/*BACK*/\n", _BACK_JS)
+)
 
 # The menus' script, served from 'self' at /menus.js and loaded by EVERY gallery page
 # (`_shell` adds it, so a new page gets it without anyone remembering to). It used to
@@ -4363,6 +4478,8 @@ function undoToast(did,url,then){dropToast();
       if(!r||r.status!==409||!r.json)throw new Error("status");
       return r.json().then(function(j){if(!j||j.code!=="never_sent"||/send=1$/.test(url))throw new Error("status");
         url+="?send=1";ownAct(function(){s.textContent="These words were never sent.";u.textContent="Undo and send"});u.disabled=false;
+        // Now it sends, in the same place: no press meant for Undo may count (`ream-wait`, /gallery.js).
+        document.dispatchEvent(new CustomEvent("ream-wait"));
         if(tt===t){clearTimeout(tm);tm=setTimeout(dropToast,15000)}})})
     .catch(function(){u.disabled=false;ownAct(function(){s.textContent="Could not undo \\u00b7"})})});
   // Above a sheet at once, not only when that is drawn anew.
@@ -9485,6 +9602,7 @@ def gallery_router(db: Database) -> APIRouter:
                 )
                 + slack_status,
                 meta=meta,
+                scripts='<script src="/inbox.js" defer></script>',
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
@@ -11514,6 +11632,14 @@ def gallery_router(db: Database) -> APIRouter:
                 ),
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.get("/inbox.js")
+    def inbox_script() -> Response:
+        return Response(
+            _INBOX_JS,
+            media_type="text/javascript; charset=utf-8",
+            headers={**gallery_headers(), "cache-control": "no-cache"},
         )
 
     @router.get("/live.js")

@@ -21,6 +21,14 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-28b",
+        "In the Inbox too, a press on an option or Send counts once the window has had the focus for half a second (a key's press: 0.8 seconds). Before that it does nothing, and the question says `That was a little early. Please press again.` Links and the remark's box never wait. Nothing to install.",
+    ),
+    (
+        "2026-12-28a",
+        "In the gallery, a press on an answer, a comment or another button that changes something counts once its window has had the focus for half a second (a key's press: 0.8 seconds). Right after coming back from another window or from the address bar it does nothing, and the gallery says `That was a little early. Please press again.` Going from the page straight to a button counts at once. Undo waits the same way when it turns into `Undo and send`. Nothing to install.",
+    ),
+    (
         "2026-12-27h",
         "Where people sign in to the gallery, a question that somebody other than {{owner_name}} has to answer no longer shows in the chat hub: only that person can answer it, on its page. One that was there already is withdrawn there and stays open on its page. `ream listening` then says that it was not sent. Nothing to install.",
     ),
