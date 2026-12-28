@@ -1511,6 +1511,52 @@ function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
   g.own=at+d+500||true;g.until=t+500;return true}
 """
 
+# What /gallery.js and /inbox.js say in a question's card when a press did not count.
+_AGAIN_JS = """// The line takes no room (`.lostpress`), so it moves nothing. In a card whose upper edge is
+// out of sight it stands where the card comes into sight, under the gallery's bar.
+function again(el,words){
+  var p=el.querySelector(".lostpress"),r=el.getBoundingClientRect();
+  if(!p){p=document.createElement("p");p.className="lostpress";p.setAttribute("role","status");
+    el.appendChild(p);el.addEventListener("input",function(){p.remove()},{once:true})}
+  p.textContent=words;
+  p.style.top=Math.max(0,Math.min(56-r.top,r.height-24))+"px";
+}
+"""
+
+# A press waits once the window has the focus again, for /gallery.js and /inbox.js alike: "THE WINDOW
+# COMES BACK" above `_GALLERY_JS`. Around it each has `iframe` (the page's frame, or nothing), `press`,
+# `STILL` (the pause), `PARTS`, `asked` (a press's question) and `group` (what a press is for; under 0:
+# nothing that waits).
+_BACK_JS = """// THE WINDOW COMES BACK: see above this script.
+var back={until:0,own:true},keys={until:0,own:true},away=!focused(),blind=false,ticked=true,tick=now(),ticks=0,bad=false;
+function pause(){bad=true;press=null;wait(back,STILL);wait(keys,800)}
+function focused(){return !document.hasFocus||document.hasFocus()}
+// `n`: 1 a press, 2 the watch, 3 the focus.
+function here(n){var t=now(),h=focused();
+  if(h?ticks&&(ticked?t-tick>STILL&&(n===3||document.activeElement===iframe):n&1):!blind)away=true;
+  if(h)blind=false;
+  if(n)ticked=true;
+  if(ticked)tick=t;
+  if(away&&(h||n===1)){away=false;blind=!h;pause()}
+  return h}
+function beat(ms){clearTimeout(ticks);ticks=setTimeout(function(){
+  if(here(2)&&ms&&document.activeElement!==iframe)ticks=0;else beat(100)},ms)}
+if(document.activeElement===iframe)beat(0);
+window.addEventListener("blur",function(){ticked=false;beat(0)});
+window.addEventListener("focus",function(){if(focused())here(3)});
+document.addEventListener("ream-wait",pause);
+["keydown","keyup"].forEach(function(n){window.addEventListener(n,function(e){var t=e.target,d=n==="keydown";
+  if(d){here(1);if(!e.repeat)bad=early(keys,e)}
+  if(!bad||(e.key===" "?typeof t.selectionStart==="number":e.key!=="Enter")||group(t,1)<0)return;
+  if(d)stop(e,EARLY);else e.preventDefault()},true)});
+// The button a press is on: a label and its field are one.
+function pressed(t){var l=t&&t.closest?t.closest("label"):null;
+  return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
+var EARLY="That was a little early. Please press again.";
+function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePropagation();
+  if(el)again(el,say);else document.dispatchEvent(new CustomEvent("ream-say",{detail:say}))}
+"""
+
 # Served from 'self' at /gallery.js (script-src 'self' above; no inline script, no
 # CDN, no framework, no dependency). One file, single-digit KB, so the CSP change
 # stays a one-liner and there is nothing to bundle.
@@ -1755,7 +1801,8 @@ function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
 # `missed`: the page can send this whenever it likes, so it does one thing, once, and only for a
 # control that is on the screen: the controls go above the page, and the view goes along.
 # Moving the element keeps what is marked and typed in it.
-_GALLERY_JS = """(function(){
+_GALLERY_JS = (
+    """(function(){
 "use strict";
 /*WAIT*/
 // Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
@@ -1781,15 +1828,7 @@ try{lost=Date.now()-(+localStorage.getItem(LOST)||0)<2592e6}catch(e){}
 function down(el){var h=homes.get(el);
   if(h&&h!==sheet&&el.parentNode===sheet)h.appendChild(el);
   el.style.top=el.style.left=el.style.width=""}
-// The line takes no room (`.lostpress`), so it moves nothing. In a card whose upper edge is
-// out of sight it stands where the card comes into sight, under the gallery's bar.
-function again(el,words){
-  var p=el.querySelector(".lostpress"),r=el.getBoundingClientRect();
-  if(!p){p=document.createElement("p");p.className="lostpress";p.setAttribute("role","status");
-    el.appendChild(p);el.addEventListener("input",function(){p.remove()},{once:true})}
-  p.textContent=words;
-  p.style.top=Math.max(0,Math.min(56-r.top,r.height-24))+"px";
-}
+/*AGAIN*/
 // NO POINTER'S PRESS ON WHAT HAS JUST MOVED, the window's scrolling included: see above this
 // script. What the reader's own press or typing changes is no move (`look(0)`).
 // FREE changes nothing and never waits.
@@ -1850,41 +1889,14 @@ document.addEventListener("ream-look",function(e){var p=e.detail==null;look(p?ST
 document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
   [".hovercard",".fscrim",".ctoast"].forEach(function(q){var c=document.querySelector(q);
     if(c)watch.slice(1).forEach(function(g){if(g.of().some(function(n){return !c.contains(n)&&over(c,n)}))wait(g,STILL)})})});
-// THE WINDOW COMES BACK: see above this script.
-var back={until:0,own:true},keys={until:0,own:true},away=!focused(),blind=false,ticked=true,tick=now(),ticks=0,bad=false;
-function pause(){bad=true;press=null;wait(back,STILL);wait(keys,800)}
-function focused(){return !document.hasFocus||document.hasFocus()}
-// `n`: 1 a press, 2 the watch, 3 the focus.
-function here(n){var t=now(),h=focused();
-  if(h?ticks&&(ticked?t-tick>STILL&&(n===3||document.activeElement===iframe):n&1):!blind)away=true;
-  if(h)blind=false;
-  if(n)ticked=true;
-  if(ticked)tick=t;
-  if(away&&(h||n===1)){away=false;blind=!h;pause()}
-  return h}
-function beat(ms){clearTimeout(ticks);ticks=setTimeout(function(){
-  if(here(2)&&ms&&document.activeElement!==iframe)ticks=0;else beat(100)},ms)}
-if(document.activeElement===iframe)beat(0);
-window.addEventListener("blur",function(){ticked=false;beat(0)});
-window.addEventListener("focus",function(){if(focused())here(3)});
-document.addEventListener("ream-wait",pause);
-["keydown","keyup"].forEach(function(n){window.addEventListener(n,function(e){var t=e.target,d=n==="keydown";
-  if(d){here(1);if(!e.repeat)bad=early(keys,e)}
-  if(!bad||(e.key===" "?typeof t.selectionStart==="number":e.key!=="Enter")||group(t,1)<0)return;
-  if(d)stop(e,EARLY);else e.preventDefault()},true)});
-// The button a press is on: a label and its field are one.
-function pressed(t){var l=t&&t.closest?t.closest("label"):null;
-  return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
+/*BACK*/
 document.addEventListener("pointerdown",function(e){
   here(1);press={back:early(back,e),early:watch.map(function(g){return early(g,e)}),on:pressed(e.target)}},true);
-var EARLY="That was a little early. Please press again.";
 function asked(t){return t&&t.closest?t.closest("[data-decision-id]"):null}
 // Which of `watch` a press is for; 3: a comment's card (/comments.js); -1: none.
 function group(t,key){var el=asked(t),p=pressed(t),area=t&&t.tagName==="TEXTAREA",
     i=el||p&&p.closest(".wcard")?0:p&&p.closest(REST)?2:p&&p.closest(".hovercard")?3:1;
   return !t||area&&!key||!el&&(!p||i===1&&!p.closest("#comments")||p.closest(FREE)&&!area)?-1:i}
-function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePropagation();
-  if(el)again(el,say);else document.dispatchEvent(new CustomEvent("ream-say",{detail:say}))}
 document.addEventListener("click",function(e){
   var t=e.target,el=asked(t),p=pressed(t),i=group(t);
   if(i<0)return;
@@ -2118,6 +2130,38 @@ hello();
 try{iframe.addEventListener("load",hello)}catch(e){}
 })();
 """.replace("/*WAIT*/\n", _WAIT_JS)
+    .replace("/*AGAIN*/\n", _AGAIN_JS)
+    .replace("/*BACK*/\n", _BACK_JS)
+)
+
+# The Inbox's script, served from 'self' at /inbox.js and loaded by the Inbox alone. The questions
+# there are the same forms as on a page (`_answer_form`), so a press on one waits in the same way
+# once the window has the focus again, by the same code (`_BACK_JS`; why and how: above
+# `_GALLERY_JS`, "THE WINDOW COMES BACK"). The Inbox frames no page, so `iframe` is nothing and
+# everything about the frame's focus never applies: every `blur` here is another window's.
+# What waits is an option and Send. The links in a card change nothing and never wait, and nor
+# does putting the cursor in the remark's box.
+_INBOX_JS = (
+    """(function(){
+"use strict";
+/*WAIT*/
+/*AGAIN*/
+var iframe,press=null,STILL=500,PARTS="label,button,input,textarea";
+/*BACK*/
+function asked(t){return t&&t.closest?t.closest(".ask"):null}
+// What a press is for: 0 an option or Send, -1 anything else (`group` in /gallery.js).
+function group(t,key){var p=pressed(t);
+  return p&&p.closest("form.choose")&&(key||p.tagName!=="TEXTAREA")?0:-1}
+document.addEventListener("pointerdown",function(e){here(1);press={back:early(back,e)}},true);
+document.addEventListener("click",function(e){if(group(e.target)<0)return;
+  if(e.detail&&press?press.back:early(back,e)){stop(e,EARLY);return}
+  var p=asked(e.target).querySelector(".lostpress");if(p)p.remove();
+},true);
+})();
+""".replace("/*WAIT*/\n", _WAIT_JS)
+    .replace("/*AGAIN*/\n", _AGAIN_JS)
+    .replace("/*BACK*/\n", _BACK_JS)
+)
 
 # The menus' script, served from 'self' at /menus.js and loaded by EVERY gallery page
 # (`_shell` adds it, so a new page gets it without anyone remembering to). It used to
@@ -9548,6 +9592,7 @@ def gallery_router(db: Database) -> APIRouter:
                 )
                 + slack_status,
                 meta=meta,
+                scripts='<script src="/inbox.js" defer></script>',
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
@@ -11577,6 +11622,14 @@ def gallery_router(db: Database) -> APIRouter:
                 ),
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.get("/inbox.js")
+    def inbox_script() -> Response:
+        return Response(
+            _INBOX_JS,
+            media_type="text/javascript; charset=utf-8",
+            headers={**gallery_headers(), "cache-control": "no-cache"},
         )
 
     @router.get("/live.js")

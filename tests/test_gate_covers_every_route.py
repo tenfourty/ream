@@ -91,6 +91,7 @@ GATED = {
     "/forms.js",
     "/gallery.js",
     "/inbox",
+    "/inbox.js",
     "/live.js",
     "/menus.js",
     "/machines",

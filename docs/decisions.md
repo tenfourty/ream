@@ -2879,6 +2879,11 @@ that opens and closes again between two looks, within 100 ms, is not noticed: th
 time, and a page cannot choose it. **Not chosen:** events alone, which miss a window that opened from the page and closed; a wait after every step from the page to a
 button, which every reader would pay for each answer.
 
+**The Inbox waits the same way** (28 Dec 2026), with the same code (`_BACK_JS`), in a script of its own, `/inbox.js`: an option
+and Send count half a second after the window got the focus back, a key's press after 0.8 s. The Inbox frames no page and nothing
+in it moves, so the rest of the gallery's guard has no place there. Links in a card change nothing and never wait, nor does the
+remark's box: a reader who comes back from another window by pressing a link gets there at once.
+
 **A button that comes to send in the place where it stands waits as well:** Undo, once it says "Undo and send". The second press
 of a double click was meant for Undo.
 

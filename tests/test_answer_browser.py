@@ -812,6 +812,15 @@ def _real_focus(pg):
     pg.wait_for_timeout(700)
 
 
+# When the window got the focus back, and when the last press or key began.
+_SEEN = """() => {window.seen = {};
+  (function look() {const f = document.hasFocus();
+    if (f && seen.away) seen.back = performance.now();
+    seen.away = !f; setTimeout(look, 5)})();
+  for (const n of ["pointerdown", "keydown"])
+    addEventListener(n, e => {seen.down = performance.now()}, true)}"""
+
+
 @pytest.mark.parametrize("how", ["press", "Enter", "Space"])
 def test_a_press_waits_once_the_window_has_the_focus_again(browser, served, db, how):
     """Another window had the focus and went away. What is pressed in the first half second
@@ -833,12 +842,7 @@ def test_a_press_waits_once_the_window_has_the_focus_again(browser, served, db, 
             else:
                 pg.keyboard.press(how)
 
-        pg.evaluate("""() => {window.seen = {};
-          (function look() {const f = document.hasFocus();
-            if (f && seen.away) seen.back = performance.now();
-            seen.away = !f; setTimeout(look, 5)})();
-          for (const n of ["pointerdown", "keydown"])
-            addEventListener(n, e => {seen.down = performance.now()}, true)}""")
+        pg.evaluate(_SEEN)
         # From the page's own frame straight to the option: that counts.
         pg.frames[-1].locator("p").first.click()
         pg.wait_for_timeout(200)
@@ -862,6 +866,69 @@ def test_a_press_waits_once_the_window_has_the_focus_again(browser, served, db, 
         else:
             pytest.fail("no press came within 400 ms")
         early = pg.locator(".lostpress")
+        expect(early).to_have_text("That was a little early. Please press again.")
+        assert _answer(db, row)[0] is None
+        pg.wait_for_timeout(700 if how == "press" else 1000)
+        with pg.expect_navigation():
+            act()
+        assert _answer(db, row) == ("b", "")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("then", ["closed", "left open"])
+@pytest.mark.parametrize("how", ["press", "Enter", "Space"])
+def test_a_press_in_the_inbox_waits_once_the_window_has_the_focus_again(
+    browser, served, db, how, then
+):
+    """The same on the start page: a second window opens and has the focus, then it closes, or
+    the Inbox comes in front of it. A press on Send at once does nothing and says so; after
+    the pause it sends. Without another window an option counts at once."""
+    origin, ident = served
+    row = _ask(db, ident)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        pg.goto(f"{origin}/inbox")
+        _real_focus(pg)
+        form = _form(pg, row)
+        send = form.locator(".send")
+        press(form.locator("label.opt").nth(1))
+        assert form.locator("input[value=b]").is_checked()
+        where = send.bounding_box()
+
+        def act():
+            if how == "press":
+                pg.mouse.click(where["x"] + 10, where["y"] + 10)
+            else:
+                pg.keyboard.press(how)
+
+        pg.evaluate(_SEEN)
+        for _ in range(6):  # until the press came soon enough, on a slow machine
+            with ctx.expect_page() as opened:
+                pg.evaluate(
+                    "() => {open('about:blank', '', 'popup,width=400,height=300')}"
+                )
+            other = opened.value
+            pg.wait_for_function("() => !document.hasFocus()")
+            if how != "press":
+                send.evaluate("e => e.focus()")
+            pg.wait_for_timeout(250)
+            pg.evaluate("seen.back = 0")
+            if then == "closed":
+                other.close()
+            else:
+                pg.bring_to_front()
+            pg.wait_for_function("() => seen.back && !seen.away")
+            act()
+            if pg.evaluate("seen.down - seen.back") < 400:
+                break
+            assert _answer(db, row)[0] is None, (
+                "a press after the pause: too slow to tell"
+            )
+        else:
+            pytest.fail("no press came within 400 ms")
+        early = pg.locator(f"#i-{row.id} .lostpress")
         expect(early).to_have_text("That was a little early. Please press again.")
         assert _answer(db, row)[0] is None
         pg.wait_for_timeout(700 if how == "press" else 1000)
