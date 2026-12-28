@@ -1669,6 +1669,10 @@ function early(g,e){var t=now(),at=e.timeStamp;
 # window's edge, so scrolling counts, and so does a card that lay over one. The script that brings
 # one up for something the reader did says so with a pause of 0.
 #
+# Only what is drawn is measured (`checkVisibility` in `spots`): nobody can press what is in a
+# closed row, and to measure it the browser lays out every closed row. With 200 comments that
+# took seconds as the page came up, and a good part of one for each key typed.
+#
 # A message that changed nothing is not measured (`same`). A page can send a thousand a second,
 # and measuring every button several times for each kept this window too busy to draw or to hear a
 # press, on a page with 200 comments for any message. A message can move something here only by
@@ -1754,7 +1758,7 @@ function spots(g){
   var all=new Map();
   g.of().forEach(function(el){if(!el)return;
     [el].concat(el.querySelectorAll?Array.prototype.slice.call(el.querySelectorAll(PARTS)):[]).forEach(function(n){
-      if(typeof n.getBoundingClientRect!=="function")return;
+      if(typeof n.getBoundingClientRect!=="function"||n.checkVisibility&&!n.checkVisibility())return;
       var r=n.getBoundingClientRect();all.set(n,[r.left,r.top,r.width,r.height])})});
   return all;
 }

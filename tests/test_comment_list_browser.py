@@ -271,6 +271,73 @@ def test_all_pages_leads_to_older_conversations_and_stays_there(browser, served,
         ctx.close()
 
 
+def test_a_key_typed_measures_nothing_in_the_closed_rows(browser, served, db):
+    """Measuring one control in a closed row makes the browser lay that row out. Done for
+    every row at each key, a page with 200 comments stood still while the reader typed."""
+    origin, ident = served
+    for n in range(5):
+        _say(db, ident, f"word{n}")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        li = pg.locator("#comments li.thread").first
+        li.locator(".crow").click()
+        box = li.locator(".creply [name=body]")
+        box.click()
+        pg.evaluate(
+            """()=>{var real=Element.prototype.getBoundingClientRect;window.nDrawn=window.nClosed=0;
+            Element.prototype.getBoundingClientRect=function(){
+              if(this.closest("#comments"))this.checkVisibility()?window.nDrawn++:window.nClosed++;
+              return real.call(this)}}"""
+        )
+        box.press("a")
+        assert box.input_value() == "a"
+        assert pg.evaluate("window.nDrawn") > 0, "the panel is still watched"
+        assert pg.evaluate("window.nClosed") == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_row_the_page_had_opened_takes_no_press_at_once(browser, served, db):
+    """What is in a closed row is not measured. When a row opens for a message or a refresh, what
+    comes up in it is new: a press on it at once does nothing, one after the pause counts. So
+    too right after a message that no script acts on."""
+    origin, ident = served
+    for n in range(2):
+        _say(db, ident, f"word{n}")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _panel(pg)
+        pg.wait_for_timeout(700)
+        got = pg.evaluate("""async () => {
+          const row = document.querySelector("#comments li.thread details.cit"), through = [],
+            button = [...row.querySelectorAll("button")].find(b => b.textContent === "Resolve"),
+            wait = ms => new Promise(done => setTimeout(done, ms));
+          // Whether the press counts, seen where it would arrive; nothing is sent.
+          button.addEventListener("click", e => {through.push(e.detail); e.preventDefault()});
+          const press = () => {
+            for (const [kind, name] of [[PointerEvent, "pointerdown"], [MouseEvent, "click"]])
+              button.dispatchEvent(new kind(name, {bubbles: true, cancelable: true, detail: 1}));
+            return through.length};
+          const all = [];
+          for (const message of [false, true]) {
+            const drawn = button.checkVisibility();
+            if (message) dispatchEvent(new MessageEvent("message", {data: 7}));
+            row.open = true;
+            document.dispatchEvent(new CustomEvent("ream-look"));  // as after each of the page's
+            const before = through.length, at_once = press() - before;
+            await wait(700);
+            all.push([drawn, at_once, press() - before]);
+            row.open = false; await wait(700);
+          }
+          return all}""")
+        assert got == [[False, 0, 1], [False, 0, 1]]
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_with_scripts_off_the_list_still_opens_and_its_rows_too(browser, served, db):
     origin, ident = served
     root = _say(db, ident, "Say more here")
