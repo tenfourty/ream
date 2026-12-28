@@ -289,8 +289,16 @@ def test_a_picture_on_its_way_cannot_be_taken_off(browser, served, db):
         pg.locator(".cbtn").click()
         card = _card_at(pg)
         assert card.locator(".cpicx").is_disabled()
+        # After a reply that failed the list is read once more, and that draws the card's
+        # pictures anew: the button to press is the one drawn then.
+        reads = []
+        pg.route(re.compile(r"/comments-live\?"), lambda r: reads.append(r))
         held[0].abort()
         card.locator(".cpics-say", has_text="Not sent.").wait_for(timeout=5000)
+        before = card.locator(".cpicx").element_handle()
+        _until(pg, lambda: reads)
+        reads[0].continue_()
+        before.wait_for_element_state("hidden", timeout=10000)
         press(card.locator(".cpicx"))  # not sent, so it can go again
         assert card.locator(".cpic").count() == 0
         assert not errors, errors
