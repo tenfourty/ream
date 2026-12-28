@@ -7,6 +7,7 @@ keyboard does the same as the mouse, and the form still works with scripts off.
 Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
 """
 
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -808,11 +809,16 @@ def test_a_page_that_sorts_the_panel_cannot_move_a_button_under_a_press(
             ids,
         )
         pg.wait_for_timeout(300)
-        for _ in range(5):
+        # Every other time the button is elsewhere, and the press meets the empty part of a row,
+        # which says nothing. The third refusal in a row has other words.
+        said = pg.locator(".cchordhint")
+        for n in range(40):
             pg.mouse.click(box["x"] + 10, box["y"] + 10)
             pg.locator("#cfind").focus()
             pg.wait_for_timeout(130)
-        assert "had just moved" in pg.locator(".cchordhint").inner_text()
+            if n >= 4 and said.count():
+                break
+        assert re.search("had just moved|keeps moving", said.inner_text(timeout=1000))
         pg.frames[-1].evaluate("clearInterval(window.on)")
         pg.wait_for_timeout(700)
         left = comments.list_for_artifact(db, ident, include_resolved=True)
