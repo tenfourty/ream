@@ -748,6 +748,8 @@ def test_the_keyboard_answers_on_a_page_that_keeps_moving(browser, served, db):
           dispatchEvent(new Event("resize"))}, 100)}""")
         pg.wait_for_timeout(500)
         pg.evaluate(_PRESSES, f"#q-{row.id} label.opt")
+        # A press before the first move it has seen would not be told as refused.
+        pg.wait_for_function("() => !presses.still()")
         hint = pg.locator(".lostpress")
         # Three refused in a row: one that came after a stall counts, and the row begins again.
         for _ in range(20):
