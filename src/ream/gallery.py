@@ -1684,8 +1684,13 @@ function early(g,e){var t=now(),at=e.timeStamp;
 # not stand on the page) only what costs nothing is asked: the records, the focus, and whether the
 # window was resized; and nothing after it. A scroll not yet announced is then left for whoever looks
 # next: its own event, a press, or, before it is acted on, a message that is. A new kind of message that
-# moves something here must be called `artifact-...`. A press and everything else the reader does is always measured, so a change
-# that came without any of these (a picture that finished loading) is found there at the latest.
+# moves something here must be called `artifact-...`. A press and everything else the reader does
+# is always measured, so a change that came without any of these (a picture that finished
+# loading) is found there at the latest.
+#
+# `missed`: the page can send this whenever it likes, so it does one thing, once, and only for a
+# control that is on the screen: the controls go above the page, and the view goes along.
+# Moving the element keeps what is marked and typed in it.
 _GALLERY_JS = """(function(){
 "use strict";
 /*WAIT*/
@@ -1737,8 +1742,7 @@ function again(el,words){
 // second before, a little more for some; with a screen's and a touch's own delay that makes
 // 350 ms from the last movement. A scroll not yet announced is found by measuring at the press.
 //
-// THE COMMENTS PANEL, and THE OTHER BUTTONS ON AND OVER THE PAGE (`REST`), are watched the same
-// way, each on its own: see above this script. What changes nothing (FREE) never waits.
+// The panel and `REST`: see above this script. FREE changes nothing and never waits.
 var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
   FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",
   REST=".ask.off>button,.chgstrip button,#artifact-forms-bar button,.fscrim button,.newer:not(.senttoast) button",
@@ -1771,7 +1775,7 @@ function same(quick){if(seen&&seen.takeRecords().length)news=true;
   k=[window.scrollX,window.scrollY,window.innerWidth,window.innerHeight,c&&c.scrollTop,document.activeElement],
   s=seen&&!news&&k.every(function(v,i){return v===last[i]});
   news=false;last=k;return s}
-// `page`: after or before a message of the page's (`same`, above this script); 2: one nobody acts on.
+// `page`: after or before a message of the page's (`same`, above); 2: one nobody acts on.
 function look(pause,page){if(same(page===2)&&page)return;watch.forEach(function(g){
   var now=spots(g),moved=now.size!==g.stands.size;
   now.forEach(function(r,n){var b=g.stands.get(n);
@@ -1820,9 +1824,6 @@ document.addEventListener("click",function(e){
     (el?"This question":"This")+" had just moved. Please press again.";
   if(el)again(el,say);else document.dispatchEvent(new CustomEvent("ream-say",{detail:say}));
 },true);
-// The page can send this whenever it likes, so it does one thing, once, and only for a
-// control that is on the screen: the controls go above the page, and the view goes along.
-// Moving the element keeps what is marked and typed in it.
 function lifted(id){var el=!lost&&typeof id==="string"&&decisionEls.get(id);return el&&el.parentNode===sheet?el:null}
 function missed(el){
   var top=el.getBoundingClientRect().top,had=document.activeElement;
