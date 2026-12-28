@@ -264,6 +264,7 @@ def test_all_pages_leads_to_older_conversations_and_stays_there(browser, served,
         expect(bar).to_have_text("204", timeout=8000)
         assert rows.count() == 3 and "word001" in rows.nth(1).inner_text()
         pg.get_by_role("link", name="Newest").click()
+        pg.wait_for_url("**?comments=all#comments")
         pg.get_by_text("a new one").first.wait_for(timeout=5000)
         assert rows.count() == 200
         assert not errors, errors
