@@ -2872,8 +2872,9 @@ when another window takes it and nothing when it comes back; its own `focus` com
 WebKit agree). `document.hasFocus()` tells the two apart. So there is one timer. It runs from the gallery's `blur` until something
 of the gallery's own has the focus, asks the server nothing, and never runs in a page nobody has touched. A look more than half a
 second late counts as "was away", because a page can keep the thread busy: one press too many, never one that was not meant. It
-counts once: that press gives the gallery the focus of its own, and from then on events tell of every other window. **Not
-chosen:** events alone, which miss a window that opened from the page and closed; a wait after every step from the page to a
+counts once: that press gives the gallery the focus of its own, and from then on events tell of every other window. A window
+that opens and closes again between two looks, within 100 ms, is not noticed: the first press would have to come in just that
+time, and a page cannot choose it. **Not chosen:** events alone, which miss a window that opened from the page and closed; a wait after every step from the page to a
 button, which every reader would pay for each answer.
 
 **A button that comes to send in the place where it stands waits as well:** Undo, once it says "Undo and send". The second press
