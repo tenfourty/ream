@@ -507,12 +507,18 @@ def test_a_finger_on_the_card_leaves_it_and_undo_where_they_are(browser, served,
           .addEventListener("pointerleave", () => {left++})}""")
         top = card.bounding_box()["y"]
         finger = ctx.new_cdp_session(pg)
-        for kind, y in (("Start", 90), ("Move", 70), ("Move", 50), ("Move", 30), ("End", None)):
+        for kind, y in (
+            ("Start", 90),
+            ("Move", 70),
+            ("Move", 50),
+            ("Move", 30),
+            ("End", None),
+        ):
             at = [] if y is None else [{"x": 60, "y": top + y}]
             finger.send(
                 "Input.dispatchTouchEvent", {"type": f"touch{kind}", "touchPoints": at}
             )
-        pg.wait_for_function("left > 0", timeout=5000)
+        pg.wait_for_function("() => left > 0", timeout=5000)
         pg.wait_for_timeout(600)  # the card used to close a quarter of a second later
         expect(card).to_have_count(1)
         assert undo.bounding_box()["y"] == stood
