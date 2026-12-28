@@ -1577,5 +1577,29 @@ for (const [name, make] of CASES) {
     t.act(); t.now += 600; ok(!press(), "after the next move once more"); t.now += 500; ok(press(), "and no more than once"); t.done(); }
 }
 
+// THE WINDOW COMES BACK. `look` lets the one timer run, `t.now` alone is time in which it did not.
+{ const make = () => { const t = guarded(), g = t.g; let has = true; g.doc.hasFocus = () => has; t.order("m1", "m2"); t.now += 600;
+    t.leave = () => { has = false; }; t.come = () => { has = true; }; t.look = () => { t.now += 100; g.clk.advance(100); };
+    // Into the page's frame: this window hears `blur` and still counts as the one with the focus.
+    t.frame = () => { g.doc.activeElement = g.iframe; (g.winOn.blur || []).forEach((fn) => fn({})); };
+    // A press gives this window the focus of its own, after its pointerdown.
+    t.hit = (b) => t.press(b, { between: () => { if (g.doc.activeElement !== b) { g.doc.activeElement = b; (g.winOn.focus || []).forEach((fn) => fn({})); } } });
+    return t; };
+  let t = make(), b = t.rows[0].resolve; t.now += 5000;
+  ok(t.hit(b), "a page nobody used runs no timer, and a press counts however long that was");
+  t.frame(); t.look(); ok(t.hit(b), "from the page to a button at once");
+  t.frame(); t.look(); t.leave(); t.look(); t.look(); t.come();
+  ok(!t.hit(b) && /a little early/.test(t.said()), "another window had the focus: no press, and it says so");
+  t.now += 499; ok(!t.hit(b), "for half a second"); t.now += 1; ok(t.hit(b), "then it counts"); t.done();
+  t = make(); b = t.rows[0].resolve; t.frame(); t.look(); t.now += 600;
+  ok(!t.hit(b), "a thread too busy to look: refused, somebody may have been there");
+  for (const i of [1, 2]) { t.now += 900; ok(t.hit(b), "but once, though there is still no look: " + i); } t.done();
+  t = make(); b = t.rows[0].resolve; t.frame(); ok(!t.hit(b), "no look since the page took the focus: refused");
+  t.now += 900; ok(t.hit(b), "once as well"); t.done();
+  t = make(); b = t.rows[0].resolve; t.frame(); t.look(); t.now += 600; t.g.doc.activeElement = null; t.g.winOn.focus.forEach((fn) => fn({}));
+  ok(!t.hit(b), "the page handing the focus back after a busy time is no way round it"); t.done();
+  t = make(); b = t.rows[0].resolve; t.leave(); ok(!t.hit(b), "a press while the window has no focus"); t.now += 500;
+  ok(t.hit(b), "is refused once, should the browser never say it has"); t.done(); }
+
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

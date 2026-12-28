@@ -7,10 +7,13 @@ keyboard does the same as the mouse, and the form still works with scripts off.
 Needs the system's headless browser, as test_panel_browser.py does (same fixtures).
 """
 
+import os
 import re
 from datetime import UTC, datetime
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import expect
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
     _frame_height_settled,
@@ -724,6 +727,86 @@ def test_the_keyboard_answers_on_a_page_that_keeps_moving(browser, served, db):
         assert len(tops) > 1, "the page did not move any more"
         with pg.expect_navigation():
             pg.keyboard.press("Enter")
+        assert _answer(db, row) == ("b", "")
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def _real_focus(pg):
+    """From here on the page has the focus only while it is in front: the test tool says that
+    every page has it. An older headless Chromium has one focus for all pages; nothing to see there."""
+    cdp = pg.context.new_cdp_session(pg)
+    cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+    pg.bring_to_front()
+    other = pg.context.new_page()
+    try:
+        pg.wait_for_function("() => !document.hasFocus()", timeout=3000)
+    except PlaywrightTimeoutError:
+        if os.environ.get("REAM_REQUIRE_BROWSER"):
+            raise
+        pytest.skip("in this browser every page always has the focus")
+    finally:
+        other.close()
+    pg.wait_for_function("() => document.hasFocus()")
+    pg.wait_for_timeout(700)
+
+
+@pytest.mark.parametrize("how", ["press", "Enter", "Space"])
+def test_a_press_waits_once_the_window_has_the_focus_again(browser, served, db, how):
+    """Another window had the focus and went away. What is pressed in the first half second
+    (a key: 0.8 s) does nothing and says so; later it counts. From the page itself to
+    Send nothing waits."""
+    origin, _ = served
+    page, row = _placed(db)
+    ctx, pg, errors = _open_page(browser, origin, page.id, 1280)
+    try:
+        _lifted(pg)
+        _real_focus(pg)
+        form = _form(pg, row)
+        send = form.locator(".send")
+        where = send.bounding_box()
+
+        def act():
+            if how == "press":
+                pg.mouse.click(where["x"] + 10, where["y"] + 10)
+            else:
+                pg.keyboard.press(how)
+
+        pg.evaluate("""() => {window.seen = {};
+          (function look() {const f = document.hasFocus();
+            if (f && seen.away) seen.back = performance.now();
+            seen.away = !f; setTimeout(look, 5)})();
+          for (const n of ["pointerdown", "keydown"])
+            addEventListener(n, e => {seen.down = performance.now()}, true)}""")
+        # From the page's own frame straight to the option: that counts.
+        pg.frames[-1].locator("p").first.click()
+        pg.wait_for_timeout(200)
+        form.locator("label.opt").nth(1).click()
+        assert form.locator("input[value=b]").is_checked()
+        for _ in range(6):  # until the press came soon enough, on a slow machine
+            pg.frames[-1].locator("p").first.click()
+            other = ctx.new_page()
+            pg.wait_for_function("() => !document.hasFocus()")
+            if how != "press":
+                send.evaluate("e => e.focus()")
+            pg.wait_for_timeout(250)
+            other.close()
+            pg.wait_for_function("() => seen.back && !seen.away")
+            act()
+            if pg.evaluate("seen.down - seen.back") < 400:
+                break
+            assert _answer(db, row)[0] is None, (
+                "a press after the pause: too slow to tell"
+            )
+        else:
+            pytest.fail("no press came within 400 ms")
+        early = pg.locator(".lostpress")
+        expect(early).to_have_text("That was a little early. Please press again.")
+        assert _answer(db, row)[0] is None
+        pg.wait_for_timeout(700 if how == "press" else 1000)
+        with pg.expect_navigation():
+            act()
         assert _answer(db, row) == ("b", "")
         assert not errors, errors
     finally:
