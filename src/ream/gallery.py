@@ -1697,6 +1697,11 @@ function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
 # kept busy meanwhile: that counts as having been away. Never judged inside `blur` itself: there
 # Firefox says false on the way to the frame as well.
 #
+# A `focus` while nothing is asked (`ticks` is 0) had no `blur` before it, so nobody saw the window
+# go: that counts as having been away too. In a trial with real windows Chromium sent no `blur` when
+# the page's first other window opened, though `hasFocus()` was false. From the page's frame to
+# this window it never comes to that: the asking runs as long as the frame has the focus.
+#
 # A late look counts against a press only while the page's frame is the active element. Once a press
 # has given this window the focus of its own, `blur` and `focus` tell of every other window, and a
 # press refused for a late look must not be refused again for the next one: with a busy thread the
@@ -1866,7 +1871,7 @@ function beat(ms){clearTimeout(ticks);ticks=setTimeout(function(){
   if(here(2)&&ms&&document.activeElement!==iframe)ticks=0;else beat(100)},ms)}
 if(document.activeElement===iframe)beat(0);
 window.addEventListener("blur",function(){ticked=false;beat(0)});
-window.addEventListener("focus",function(){if(focused())here(3)});
+window.addEventListener("focus",function(){if(!ticks)away=true;if(focused())here(3)});
 document.addEventListener("ream-wait",pause);
 ["keydown","keyup"].forEach(function(n){window.addEventListener(n,function(e){var t=e.target,d=n==="keydown";
   if(d){here(1);if(!e.repeat)bad=early(keys,e)}
