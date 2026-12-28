@@ -45,6 +45,60 @@ IDLE = "Nothing is sent until you press Send."
 GONE = "Your mark is gone, your words are still here."
 
 
+# In the gallery: when each of these buttons last moved, and what became of each pointer's press on
+# one. The rule is about time, so a test that only counts presses is wrong as soon as the machine
+# stalls: the page's timer stops, the buttons stand still, and a press then counts, rightly. A
+# press that got through goes no further than here, so the buttons stay for the next one.
+_PRESSES = """sel => {
+  const P = window.presses = {all: [], off: false};
+  const of = t => t.closest && t.closest(sel);
+  const where = () => JSON.stringify([...document.querySelectorAll(sel)].filter(
+    b => b.checkVisibility()).map(b => {const r = b.getBoundingClientRect();
+      return [b.closest("[data-mark-id]")?.dataset.markId, r.x, r.y, r.width, r.height]}));
+  let was = where(), told = 0, moved = null, press = null;
+  // `drawn`: the first frame after the move. The gallery counts from there or a little later.
+  P.still = () => !moved || moved.drawn && performance.now() - moved.drawn > 700;
+  const look = at => {const is = where(); if (is === was) return; was = is;
+    const m = moved = {at, drawn: null};
+    requestAnimationFrame(f => {m.drawn = Math.max(f, at)})};
+  addEventListener("message", () => {told = performance.now()}, true);
+  addEventListener("message", () => look(told));
+  (function frame() {look(performance.now()); requestAnimationFrame(frame)})();
+  addEventListener("pointerdown", e => {press = !P.off && of(e.target) ? {at: e.timeStamp, moved,
+    counted: false} : null}, true);
+  addEventListener("click", e => {if (press && e.detail && of(e.target)) {
+    press.stood = !press.moved ? null : press.moved.drawn === null ? -1 : press.at - press.moved.drawn;
+    P.all.push(press)}}, true);
+  document.addEventListener("click", e => {if (P.off || !e.detail || !of(e.target)) return;
+    if (press) press.counted = true;
+    e.preventDefault(); e.stopImmediatePropagation()}, true)}"""
+
+# Keeps this window's thread busy for `ms`, over and over until `calm`, as a slow machine or a big
+# message does.
+_STALLS = """([ms, every]) => {setTimeout(function stall() {
+  const from = performance.now(); while (performance.now() - from < ms);
+  if (!window.calm) setTimeout(stall, every)}, every)}"""
+
+
+def _pressed(pg):
+    """Every press on a watched button so far: whether it counted, and how long the buttons had
+    stood where they were when it was made (None: they had not moved yet; -1: not drawn yet).
+    None may have counted within half a second of a move."""
+    all_ = pg.evaluate("presses.all")
+    wrong = [
+        p for p in all_ if p["counted"] and p["stood"] is not None and p["stood"] < 500
+    ]
+    assert not wrong, wrong
+    return all_
+
+
+def _held_and_counted(all_):
+    """How many presses after a move were refused, and how many counted."""
+    after = [p for p in all_ if p["moved"]]
+    counted = sum(p["counted"] for p in after)
+    return len(after) - counted, counted
+
+
 def _ask(db, ident, question="Where should the key live?"):
     return decisions.ask(
         db,
@@ -682,7 +736,7 @@ def test_a_press_finds_a_move_that_no_change_of_the_document_tells_of(
 
 
 def test_the_keyboard_answers_on_a_page_that_keeps_moving(browser, served, db):
-    """There no pointer's press ever counts. What is said after the third one is true: Tab and
+    """There no pointer's press counts. What is said after the third one is true: Tab and
     Enter mark and send. Tab stops at one option of the question; an arrow goes to the others."""
     origin, _ = served
     page, row = _placed(db, tall=60)
@@ -696,11 +750,17 @@ def test_the_keyboard_answers_on_a_page_that_keeps_moving(browser, served, db):
           s.style.cssText = "position:absolute;left:0;width:600px;top:" + (++n % 2 ? 300 : 304) + "px";
           dispatchEvent(new Event("resize"))}, 100)}""")
         pg.wait_for_timeout(500)
+        pg.evaluate(_PRESSES, f"#q-{row.id} label.opt")
         hint = pg.locator(".lostpress")
-        for _ in range(3):
+        # Three refused in a row: one that came after a stall counts, and the row begins again.
+        for _ in range(20):
             box = form.locator("label.opt").nth(1).bounding_box()
             pg.mouse.click(box["x"] + 20, box["y"] + box["height"] / 2)
             pg.wait_for_timeout(600)
+            if hint.count() and "keeps moving" in hint.inner_text():
+                break
+        assert _held_and_counted(_pressed(pg))[0] >= 3
+        pg.evaluate("presses.off = true")
         assert hint.inner_text() == (
             "This page keeps moving. You can answer in your Inbox, on the start page, or "
             "with a keyboard: Tab to the button, then Enter."
@@ -838,13 +898,10 @@ def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
             pg.frames[-1].evaluate(move, y)
             return pg.evaluate(there, [f"q-{row.id}", max(y, 0)])
 
-        pg.evaluate("""() => {window.seen = {};
-          addEventListener("message", () => {seen.said = performance.now()}, true);
-          addEventListener("pointerdown", e => {seen.down = e.timeStamp}, true)}""")
+        pg.evaluate(_PRESSES, f"#q-{row.id} label.opt")
         tops = "f => [...f.querySelectorAll('label.opt,.send')].map(e => e.offsetTop)"
         for y in (-900, 300):
             for _ in range(6):  # until the press came soon enough, on a slow machine
-                option.nth(1).locator("input").evaluate("e => {e.checked = false}")
                 moved(900)
                 stood = (
                     _form(pg, row).evaluate(tops),
@@ -853,10 +910,10 @@ def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
                 pg.wait_for_timeout(600)
                 box = moved(y)
                 pg.mouse.click(box["x"] + 20, box["y"] + 10)
-                if pg.evaluate("seen.down - seen.said") < 400:
+                if not _pressed(pg)[-1]["counted"]:
                     break
             else:
-                pytest.fail("no press came within 400 ms of the move")
+                pytest.fail("no press came within half a second of the move")
             assert not option.nth(1).locator("input").is_checked()
             assert "had just moved" in pg.locator(".lostpress").inner_text()
             # What is said takes no room.
@@ -870,6 +927,7 @@ def test_a_page_cannot_move_a_button_under_a_press(browser, served, db):
                 && e.offsetLeft + e.offsetWidth <= f.clientWidth + 1}"""
             assert card.evaluate(inside)
             pg.wait_for_timeout(600)
+        pg.evaluate("presses.off = true")
         pg.mouse.wheel(0, 60)
         pg.wait_for_timeout(500)
         box = option.nth(1).bounding_box()
@@ -960,15 +1018,22 @@ def test_a_card_the_page_opens_takes_no_press_at_once(browser, served, db):
         box = pg.evaluate("""() => {const r = [...document.querySelectorAll(".hovercard button")]
           .find(b => b.textContent === "Resolve").getBoundingClientRect();
           return {x: r.x, y: r.y}}""")
-        for _ in range(5):
+        pg.evaluate(_PRESSES, ".hovercard button")
+        said, words = pg.locator(".cchordhint"), set()
+        for _ in range(40):
             pg.mouse.click(box["x"] + 10, box["y"] + 10)
+            words.update(said.all_inner_texts())
             pg.wait_for_timeout(130)
-        assert "had just come up" in pg.locator(".cchordhint").inner_text()
+            if _held_and_counted(_pressed(pg))[0] >= 5:
+                break
+        assert _held_and_counted(_pressed(pg))[0] >= 5
+        assert any("had just come up" in w for w in words), words
         assert card.count() == 1
         pg.frames[-1].evaluate("clearInterval(window.on)")
         pg.wait_for_timeout(700)
         rows = comments.list_for_artifact(db, ident, include_resolved=True)
         assert all(r.resolved_at is None for r in rows)
+        pg.evaluate("presses.off = true")
         press(resolve)
         pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=8000)
         assert not errors, errors
@@ -981,7 +1046,9 @@ def test_a_page_that_sorts_the_panel_cannot_move_a_button_under_a_press(
 ):
     """The page reports another order of its marks ten times a second, as a script in it can,
     and the list of comments is sorted by it: a press on Resolve does nothing and says so.
-    A row the reader opens takes a press on its Resolve at once."""
+    Both windows stall now and then. The list stands still meanwhile, and a press counts only
+    when it had stood for half a second. A row the reader opens takes a press on its Resolve
+    at once."""
     origin, ident = served
     ids = [_mark(db, ident, n, f"note {n}").id for n in (3, 5)]
     ctx, pg, errors = _open_page(browser, origin, ident, 1280)
@@ -1001,21 +1068,29 @@ def test_a_page_that_sorts_the_panel_cannot_move_a_button_under_a_press(
               order: n++ % 2 ? ids : ids.slice().reverse()}, '*'), 100)}""",
             ids,
         )
-        pg.wait_for_timeout(300)
+        pg.evaluate(_PRESSES, "#comments form.cresolve button")
+        pg.evaluate(_STALLS, [600, 1700])
+        pg.frames[-1].evaluate(_STALLS, [900, 1100])
         # Every other time the button is elsewhere, and the press meets the empty part of a row,
         # which says nothing. The third refusal in a row has other words.
-        said = pg.locator(".cchordhint")
-        for n in range(40):
+        said, words = pg.locator(".cchordhint"), set()
+        for _ in range(150):
             pg.mouse.click(box["x"] + 10, box["y"] + 10)
             pg.locator("#cfind").focus()
+            words.update(said.all_inner_texts())
             pg.wait_for_timeout(130)
-            if n >= 4 and said.count():
+            held, counted = _held_and_counted(_pressed(pg))
+            if held >= 5 and counted:
                 break
-        assert re.search("had just moved|keeps moving", said.inner_text(timeout=1000))
-        pg.frames[-1].evaluate("clearInterval(window.on)")
+        assert held >= 5 and counted, (held, counted)
+        assert any(re.search("had just moved|keeps moving", w) for w in words), words
+        pg.frames[-1].evaluate("clearInterval(window.on); window.calm = true")
+        pg.evaluate("window.calm = true")
         pg.wait_for_timeout(700)
+        pg.wait_for_function("presses.still()")
         left = comments.list_for_artifact(db, ident, include_resolved=True)
         assert all(r.resolved_at is None for r in left)
+        pg.evaluate("presses.off = true")
         rows[1].locator(".crow").click()
         rows[1].get_by_role("button", name="Resolve").click(no_wait_after=True)
         pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=8000)
