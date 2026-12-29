@@ -3546,8 +3546,9 @@ def _people_section(
     return (
         "<section><h2>Share with a person</h2>"
         "<p>They get their own link by email. The first time they open it on a "
-        "device, they confirm with a code sent to the same address, so forwarding "
-        "the email doesn't let anyone else in.</p>"
+        "device, they press \u201cEmail me a code\u201d and confirm with the code "
+        "then sent to the same address, so forwarding the email doesn't let "
+        "anyone else in.</p>"
         f"{form}<h2>Who has access</h2>{listing}</section>"
     )
 
@@ -11255,9 +11256,13 @@ def gallery_router(db: Database) -> APIRouter:
                 textvars.render("{{Owner_name}} has shared a page with you: ")
                 + f"{row[0]}\n\n"
                 + f"Open it here: {link}\n\n"
-                "The first time you open it on a device, you'll be asked for a code "
-                "we email to this address. The link is yours: forwarding this email "
-                "won't let anyone else open it.",
+                "The first time you open it on a device:\n"
+                "1. Open the link above.\n"
+                '2. Press "Email me a code".\n'
+                "3. Type the code from the second email. It works for "
+                f"{email_share.CODE_MINUTES} minutes.\n\n"
+                "The link is yours: forwarding this email won't let anyone else "
+                "open it.",
             )
         except mail.MailFailed:
             email_share.withdraw(db, artifact_id, share.id)

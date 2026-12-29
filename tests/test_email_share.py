@@ -81,6 +81,23 @@ def test_the_share_mail_and_the_door_page_follow_the_configured_owner(
     assert outbox[-1][1] == "The owner shared \u201cPlan\u201d with you"
 
 
+def test_the_share_mail_says_how_to_get_the_code(db, gallery, page, outbox):
+    url = _share(gallery, page, outbox)
+    body = outbox[-1][2]
+    reader, path = _reader(db, url)
+    button = re.search(
+        r'<button type="submit">([^<]+)</button>', reader.get(path).text
+    ).group(1)
+    assert (
+        "The first time you open it on a device:\n"
+        "1. Open the link above.\n"
+        f'2. Press "{button}".\n'
+        "3. Type the code from the second email. It works for "
+        f"{email_share.CODE_MINUTES} minutes.\n"
+    ) in body
+    assert len(outbox) == 1, "no code is sent until the button is pressed"
+
+
 def test_the_whole_journey_link_code_open(db, gallery, page, outbox):
     url = _share(gallery, page, outbox)
     assert "Jeremy shared" in outbox[-1][1] and "Plan" in outbox[-1][1]
