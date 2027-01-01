@@ -29,13 +29,15 @@ name: security-floor
     - cron: "*/5 * * * *"
   workflow_dispatch:
 
+# A newer event of a pull request replaces its older run. The sweep is never replaced: with every runner busy, each new
+# one would cancel the one still waiting, and none would ever run. They queue instead, and a sweep takes seconds.
 concurrency:
   group: security-floor-${{ github.event.pull_request.number || 'sweep' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
+# Only the sweep posts a status; `approval` just passes or fails.
 permissions:
   contents: read
-  statuses: write
 
 defaults:
   run:
@@ -77,6 +79,9 @@ jobs:
     runs-on: docker-light
     timeout-minutes: 10
     if: "github.repository == 'runcove/ream' && github.event_name != 'pull_request_target'"
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: every open pull request says what its approvals say now
         env:

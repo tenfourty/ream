@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import textwrap
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -50,6 +51,7 @@ class Forge:
         self.pull, self.statuses, self.posts, self.asked = {}, {}, [], []
         self.down = ()  # paths answered with a 500
         self.flaky = 0  # how many answers fail before one works
+        self.cut = 0  # how many answers end before their Content-Length
         forge = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -60,7 +62,9 @@ class Forge:
                 self.send_response(code)
                 for name, value in headers.items():
                     self.send_header(name, value)
-                self.send_header("Content-Length", str(len(body)))
+                short = forge.cut > 0
+                forge.cut -= short
+                self.send_header("Content-Length", str(len(body) + short))
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -181,7 +185,9 @@ def check(forge, capsys):
 
     def run(mode="approval", **over):
         code = floor.main([mode], forge.env(**over))
-        return code, capsys.readouterr().out
+        out = capsys.readouterr().out
+        sys.stderr.write(out)  # so a failing test shows what the check said
+        return code, out
 
     return run
 
@@ -237,6 +243,73 @@ def test_one_bad_answer_is_asked_again(forge, check):
     forge.commit("src/other.py")
     forge.flaky = 2
     assert check()[0] == 0
+
+
+def test_an_answer_cut_short_is_asked_again(forge, check):
+    """`http.client.IncompleteRead` is not an OSError: it used to end the script, a sweep for
+    every pull request after it too."""
+    forge.commit("src/other.py")
+    forge.cut = 2
+    assert check()[0] == 0
+    forge.cut = 1000
+    code, out = check()
+    assert code == 1 and "did not answer" in out
+
+
+class _Git:
+    """Stands in for `subprocess.run`: one git command ends with a code of its own `times` times."""
+
+    def __init__(self, monkeypatch, command, code, times):
+        self.left, self.real, self.runs = times, subprocess.run, 0
+
+        def run(cmd, **kwargs):
+            if "--git-dir" in cmd and command in cmd:
+                self.runs += 1
+                if self.left:
+                    self.left -= 1
+                    said = b"fatal: SAID-BY-GIT\n"
+                    return subprocess.CompletedProcess(cmd, code, b"", said)
+            return self.real(cmd, **kwargs)
+
+        monkeypatch.setattr(floor.subprocess, "run", run)
+
+
+@pytest.mark.parametrize("command", ["merge-base", "merge-tree", "diff"])
+@pytest.mark.parametrize("code", [128, -9])
+def test_git_failing_by_chance_is_tried_again_and_logged(
+    forge, check, monkeypatch, command, code
+):
+    forge.commit("src/keys.py")
+    forge.review()
+    _Git(monkeypatch, command, code, 1)
+    got, out = check()
+    assert got == 0
+    assert f"git {command} ended with {code}: 'fatal: SAID-BY-GIT'" in out
+
+
+@pytest.mark.parametrize("command", ["merge-base", "merge-tree", "diff"])
+def test_git_that_keeps_failing_is_red_also_in_a_sweep(
+    forge, check, monkeypatch, command
+):
+    """Never left as it was: an old green must not outlive a change nobody can read."""
+    forge.commit("src/keys.py")
+    forge.review()
+    forge.statuses[forge.head] = "success"
+    git = _Git(monkeypatch, command, 128, 1000)
+    code, out = check()
+    assert code == 1 and f"git {command} failed 3 times (exit code 128)" in out
+    assert git.runs == 3
+    check("sweep")
+    assert [body["state"] for _, body in forge.posts] == ["failure"]
+
+
+def test_a_branch_that_shares_nothing_with_main_is_red_at_once(forge, check):
+    _git(forge.work, "switch", "-q", "--orphan", "fresh")
+    forge.commit("src/other.py")
+    _git(forge.work, "branch", "-q", "-f", "topic", "fresh")
+    code, out = check()
+    assert code == 1 and "no commit in common with main" in out
+    assert "ended with" not in out
 
 
 @pytest.mark.parametrize("name", ["FLOOR_REPO", "FLOOR_TOKEN", "FLOOR_APPROVER"])
@@ -327,7 +400,9 @@ def test_a_conflict_with_main_is_red(forge, check):
     forge.commit("README", "theirs")
     _git(forge.work, "switch", "-q", "main")
     forge.commit("README", "ours")
-    assert check()[0] == 1
+    code, out = check()
+    assert code == 1 and "conflicts with main" in out
+    assert "ended with" not in out, "git's answer, not its trouble: asked once"
 
 
 @pytest.mark.parametrize(
@@ -345,6 +420,19 @@ def test_a_line_in_the_wrong_form_lists_every_path(forge, check):
     assert check()[0] == 1
     forge.review()
     assert check()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "wrong", ["!private/zebra", "private//zebra", "a**zebra", "[z]ebra"]
+)
+def test_the_log_names_a_wrong_line_by_its_number_and_never_quotes_the_list(
+    forge, check, wrong
+):
+    forge.commit("src/other.py")
+    forge.list = f"# zebra\nzebra/fine\n\n{wrong}\nsrc/keys.py\n{wrong}\n".encode()
+    code, said = check()[:2]
+    assert code == 1 and "wrong form at line 4, 6," in said
+    assert "zebra" not in said and "ebra" not in said
 
 
 @pytest.mark.parametrize(
@@ -394,6 +482,18 @@ def test_the_status_it_posts_is_the_one_the_job_has():
     assert re.search(r"(?m)^  schedule:$", head), (
         "a late approval needs a run nobody has to start"
     )
+
+
+def test_only_the_sweep_may_write_and_no_newer_one_cancels_it():
+    head, jobs = _jobs()
+    assert "statuses: write" not in head + jobs["approval"]
+    assert re.search(r"(?m)^permissions:\n  contents: read\n\n", head)
+    assert (
+        "    permissions:\n      contents: read\n      statuses: write\n"
+        in jobs["sweep"]
+    )
+    [cancel] = re.findall(r"(?m)^  cancel-in-progress: (.+)$", head)
+    assert cancel == "${{ github.event_name == 'pull_request_target' }}"
 
 
 @pytest.mark.parametrize("mode", ["approval", "sweep"])
