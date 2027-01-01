@@ -189,6 +189,9 @@ redraws or a status board, on for anything meant to be discussed. Off means no c
 words and nothing inviting a comment; the reader can still turn commenting on for that page, and
 their choice wins. Change it later with `ream publish --update <page-id> --comments on|off`.
 
+A person can save any page to a phone's home screen. `--icon <emoji>` on a publish or update gives
+it an icon of its own there (`--icon-colour #rrggbb` the colour; `icon`, `icon_colour` in the API).
+
 ## After a publish: the render check
 
 After a publish, Ream renders your page once. A script error, a blank page or a file the page
@@ -1182,6 +1185,9 @@ a reader who presses it, or turns the select-text switch on, has commenting full
 page; that choice is remembered in their browser for that page and wins over yours.
 The service refuses (422) a new page that does not say; a tool that does not know
 the flag needs reinstalling (the tools update themselves).
+
+A person can save any page to a phone's home screen. `--icon <emoji>` on a publish or update gives
+it an icon of its own there (`--icon-colour #rrggbb` the colour; `icon`, `icon_colour` in the API).
 
 ## The loop
 

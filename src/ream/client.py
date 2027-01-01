@@ -1038,6 +1038,7 @@ def _publish(
     closed: bool = False,
     readers: list[str] | None = None,
     db: object = _NO_DB,
+    icon: dict[str, str] | None = None,
 ) -> dict:
     body = _read_page(file_path)
     payload = {
@@ -1045,6 +1046,7 @@ def _publish(
         "body": body,
         **_format_of(file_path),
         **_folder_fields(folder, folder_title),
+        **(icon or {}),
     }
     if refresh_every:
         payload["refresh_every"] = refresh_every
@@ -1094,6 +1096,7 @@ def _patch(
     comments: str | None = None,
     db: object = _NO_DB,
     answers: list[str] | None = None,
+    icon: dict[str, str] | None = None,
 ) -> dict:
     """PATCH with `expected_revision`, and REFUSE on a conflict rather than
     retrying.
@@ -1123,6 +1126,7 @@ def _patch(
         "body": body,
         "expected_revision": expected_revision,
         **_format_of(file_path),
+        **(icon or {}),
     }
     if title is not None:
         payload["title"] = title
@@ -1166,6 +1170,7 @@ def _update(
     comments: str | None = None,
     db: object = _NO_DB,
     answers: list[str] | None = None,
+    icon: dict[str, str] | None = None,
 ) -> dict:
     """A whole-page update. With `if_revision` (the hash, 8 or more of its characters, or the version
     number the caller last published or read), refuse if the page has moved on since: a
@@ -1202,6 +1207,7 @@ def _update(
         comments=comments,
         db=db,
         answers=answers,
+        icon=icon,
     )
 
 
@@ -2431,6 +2437,18 @@ def build_parser() -> argparse.ArgumentParser:
             " changes the setting; with --update ID alone it changes only the setting."
         ),
     )
+    shelf.add_argument(
+        "--icon",
+        metavar="EMOJI",
+        help="with FILE: one emoji, the page's icon when a person saves it to a phone's home"
+        " screen (default: the title's first letter). An update without it keeps it;"
+        ' --icon "" goes back to the letter',
+    )
+    shelf.add_argument(
+        "--icon-colour",
+        metavar="#RRGGBB",
+        help="with FILE: the colour behind the icon (default: one Ream picks)",
+    )
     shelf.add_argument("--pin", metavar="ID", help="pin a page to the front")
     shelf.add_argument("--unpin", metavar="ID", help="unpin it")
     shelf.add_argument("--duplicate", metavar="ID", help="copy a page to a new address")
@@ -2815,6 +2833,17 @@ def main(argv: list[str] | None = None) -> int:
         except UsageError as exc:
             print(str(exc), file=sys.stderr)
             return 2
+    icon = {
+        name: value
+        for name, value in (("icon", args.icon), ("icon_colour", args.icon_colour))
+        if value is not None
+    }
+    if icon and (not args.file or args.section):
+        print(
+            "--icon and --icon-colour go with FILE (publish, or --update ID)",
+            file=sys.stderr,
+        )
+        return 2
     if args.folder is not None and not args.list and not args.file:
         print(
             "--folder goes with FILE (publish or --update ID) or with --list;"
@@ -3096,6 +3125,7 @@ def main(argv: list[str] | None = None) -> int:
                 comments=args.comments,
                 db=db,
                 answers=args.answers,
+                icon=icon,
             )
             _print_published(updated)
             _say_answered(args.answers, updated)
@@ -3129,6 +3159,7 @@ def main(argv: list[str] | None = None) -> int:
                 closed=args.closed_to_agents,
                 readers=readers,
                 db=db,
+                icon=icon,
             )
             _print_published(published)
             # A server that does not know the field publishes the page OPEN. Close it at once
@@ -3151,7 +3182,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "usage: ream publish FILE --title TITLE --comments on|off"
             " [--folder SLUG [--folder-title NAME]] [--closed-to-agents]"
-            " [--readers A,B] [--db FILE|JSON]"
+            " [--readers A,B] [--db FILE|JSON] [--icon EMOJI] [--icon-colour #RRGGBB]"
             " | FILE --update ID [--title TITLE] [--folder SLUG | --no-folder]"
             " | --list [--folder SLUG] | --folders"
             " | --move ID [ID ...] (--folder SLUG [--folder-title NAME] | --no-folder)"

@@ -36,7 +36,13 @@ from fastapi.responses import (
     JSONResponse,
     PlainTextResponse,
 )
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from starlette.concurrency import run_in_threadpool
 
 from ream import (
@@ -60,6 +66,7 @@ from ream import (
     hosts,
     htmlbound,
     hubpage,
+    icons,
     idempotency,
     image_store,
     images,
@@ -206,6 +213,10 @@ def _markdown_page(text: str, title: str | None) -> tuple[str, str | None]:
     return markdown.render_page(_markdown_input(text), title)
 
 
+Icon = Annotated[str, AfterValidator(icons.clean_icon)]
+IconColour = Annotated[str, AfterValidator(icons.clean_colour)]
+
+
 class PublishBody(BaseModel):
     # Optional only for markdown, whose first `#` heading names the page when
     # no title is given; an HTML publish without one is refused as before.
@@ -241,6 +252,10 @@ class PublishBody(BaseModel):
     # defaults; omitted or null declares none. A malformed one is a 422 naming the rule
     # (`{field: "db", rule, detail}`). The answer echoes `db` when this was sent.
     db: dict | None = None
+    # The page's icon on a phone's home screen: one emoji, and the colour behind it (#rrggbb).
+    # Omitted: Ream takes the title's first letter and a colour of its own (`icons.py`).
+    icon: Icon | None = None
+    icon_colour: IconColour | None = None
 
 
 _BAD_SLUG = {
@@ -326,6 +341,9 @@ class PatchBody(BaseModel):
     # (the data stays, unreachable). Not with `edits`. A changed one makes a version, even for an
     # identical body. The answer echoes `db` when this was sent.
     db: dict | None = None
+    # Omitted (or null) keeps the page's icon; "" goes back to the one Ream makes.
+    icon: Icon | None = None
+    icon_colour: IconColour | None = None
     answers: Answers = Field(default_factory=list)
 
     @model_validator(mode="before")
@@ -1237,7 +1255,10 @@ def publish_page(
             agents_can_read=payload.agents_can_read,
             readers=payload.readers,
             db_rules=payload.db,
+            icon=payload.icon,
+            icon_colour=payload.icon_colour,
         )
+        icons.ready(db, published.id)  # drawn now, before anybody opens the page
         # After the write, never inside it: a publish must not wait on a
         # browser, nor fail because of one. See thumbs.render_in_background.
         thumbs.render_in_background(db, published.id, published.version, body)
@@ -1405,7 +1426,10 @@ def update_page(
             ),
             comments=(payload.comments if payload.comments is not None else store.KEEP),
             db_rules=(payload.db if "db" in payload.model_fields_set else store.KEEP),
+            icon=payload.icon,
+            icon_colour=payload.icon_colour,
         )
+        icons.ready(db, published.id)
         # After the write, never inside it: a publish must not wait on a
         # browser, nor fail because of one. See thumbs.render_in_background.
         if published.volatile_ignored:
@@ -1593,7 +1617,10 @@ def update_page_edits(
             ),
             comments=(payload.comments if payload.comments is not None else store.KEEP),
             on_version=answering.on_version,
+            icon=payload.icon,
+            icon_colour=payload.icon_colour,
         )
+        icons.ready(db, published.id)
     except comments.BadAnswers as exc:
         raise answering.refused(exc) from exc
     except quoteedit.EditError as exc:
@@ -1864,6 +1891,7 @@ def rename_page(db: Database, agent: str, artifact_id: str, title: str) -> dict:
         ) from exc
     if not renamed:
         raise HTTPException(404, "no such page")
+    icons.ready(db, artifact_id)  # its letter may be another now
     return store.get_owned(db, agent, artifact_id).__dict__
 
 
