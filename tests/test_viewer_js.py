@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from ream.gallery import _GALLERY_JS, _MENUS_JS
+from ream.gallery import _GALLERY_JS, _INBOX_JS, _MENUS_JS
 
 _HARNESS = Path(__file__).parent / "js" / "viewer.test.mjs"
 
@@ -48,6 +48,27 @@ def test_the_gallery_script_behaves_when_actually_run(tmp_path):
     assert "0 failed" in result.stdout
     passed = int(result.stdout.rsplit("\n", 2)[-2].split(" passed")[0].strip())
     assert passed >= 96, result.stdout
+
+
+_INBOX = Path(__file__).parent / "js" / "inbox.test.mjs"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="no node runtime here")
+def test_the_inbox_script_behaves_when_actually_run(tmp_path):
+    """A press on an option or Send counts once the window has been in front for a moment."""
+    script = tmp_path / "inbox.js"
+    script.write_text(_INBOX_JS)
+    result = subprocess.run(  # noqa: S603
+        [shutil.which("node"), str(_INBOX), str(script)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "0 failed" in result.stdout
+    passed = int(result.stdout.rsplit("\n", 2)[-2].split(" passed")[0].strip())
+    assert passed >= 26, result.stdout
 
 
 _RENEW = Path(__file__).parent / "js" / "renew.test.mjs"
@@ -106,12 +127,23 @@ _COMMENTSJS = Path(__file__).parent / "js" / "comments.test.mjs"
 def test_the_comment_on_selection_button_behaves_when_actually_run(tmp_path):
     """homelab-ij8.18: select text, choose Comment/Remove this/Looks good
     (page review step 1, homelab-ij8.108), the right thing happens."""
+    from ream.forms_ui import FORMS_JS
     from ream.gallery import _COMMENTS_JS
 
     script = tmp_path / "comments.js"
     script.write_text(_COMMENTS_JS)
+    guard = tmp_path / "gallery.js"
+    guard.write_text(_GALLERY_JS)
+    forms = tmp_path / "forms.js"
+    forms.write_text(FORMS_JS)
     result = subprocess.run(  # noqa: S603
-        [shutil.which("node"), str(_COMMENTSJS), str(script)],
+        [
+            shutil.which("node"),
+            str(_COMMENTSJS),
+            str(script),
+            str(guard),
+            str(forms),
+        ],
         capture_output=True,
         text=True,
         timeout=60,
@@ -120,7 +152,7 @@ def test_the_comment_on_selection_button_behaves_when_actually_run(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "0 failed" in result.stdout
     passed = int(result.stdout.rsplit("\n", 2)[-2].split(" passed")[0].strip())
-    assert passed >= 306, result.stdout
+    assert passed >= 483, result.stdout
 
 
 _LIVEJS = Path(__file__).parent / "js" / "live.test.mjs"

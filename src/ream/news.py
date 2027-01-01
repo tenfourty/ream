@@ -21,6 +21,50 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2026-12-28b",
+        "In the Inbox too, a press on an option or Send counts once the window has had the focus for half a second (a key's press: 0.8 seconds). Before that it does nothing, and the question says `That was a little early. Please press again.` Links and the remark's box never wait. Nothing to install.",
+    ),
+    (
+        "2026-12-28a",
+        "In the gallery, a press on an answer, a comment or another button that changes something counts once its window has had the focus for half a second (a key's press: 0.8 seconds). Right after coming back from another window or from the address bar it does nothing, and the gallery says `That was a little early. Please press again.` Going from the page straight to a button counts at once. Undo waits the same way when it turns into `Undo and send`. Nothing to install.",
+    ),
+    (
+        "2026-12-27h",
+        "Where people sign in to the gallery, a question that somebody other than {{owner_name}} has to answer no longer shows in the chat hub: only that person can answer it, on its page. One that was there already is withdrawn there and stays open on its page. `ream listening` then says that it was not sent. Nothing to install.",
+    ),
+    (
+        "2026-12-27g",
+        "Where people sign in to the gallery, each tab that was open before this update needs one reload before anything can be sent from it. A half-typed reply, an edit of a comment or an attached picture is not kept by the reload: send it before the update, or copy it before the reload. Delete under a comment in such a tab reloads the page by itself. Tell the person you work for if they have a page open. Nothing to install.",
+    ),
+    (
+        "2026-12-27f",
+        "Wherever the tools print a title, a folder's title or a note on one line (`ream watches`, `ream publish --folders`, `--versions`), a line break, a tab or a control character in it is written out, as `\\n`, `\\t` or `\\x1b`: one item is one line. This needs the new tools, which install themselves.",
+    ),
+    (
+        "2026-12-27e",
+        "`ream wait --review` names the person when the note, a mark or a reply is not {{owner_name}}'s: `The note of ann (a person, not the owner):`. `ream pages` prints a line break or a tab in a title as `\\n` or `\\t`, so one page is one line. In an answer somebody wrote down for a person, every line inside the fence starts with `|`. The last two need the new tools, which install themselves. With `--json`, `answered_by` is the person who gave the verdict and wrote the note, and `author` in each of `items` the one who left that mark.",
+    ),
+    (
+        "2026-12-27d",
+        "The answers in `whats_new` and `wait_for_answer` now carry `question_by`, the agent that asked, and the text of the question is fenced under that name.",
+    ),
+    (
+        "2026-12-27c",
+        "A question with options under a comment (`ream reply --ask --option`, `options` on `comment`) is now put to the person who wrote that comment: only they choose, and only their next reply ends it. Another person's words in the thread are a remark, and the question stays open.",
+    ),
+    (
+        "2026-12-27b",
+        "`{{OWNER_THEY}} SAID` in `ream comments`, `ream wait` and `ream answers` now means {{owner_name}} and nobody else. What another person wrote or pressed is printed with that person's name: `ann (a person, not the owner) said: ...`. Where the service is older and does not say who the owner is, everyone is printed by name, with `maybe not the owner`. Over HTTP every comment and question carries `owner_id`: compare `author` or `answered_by` with it. A script that looks for `{{OWNER_THEY}} SAID` alone misses other people. This needs the new tools, which install themselves.",
+    ),
+    (
+        "2026-12-27a",
+        "`ream comments`, `ream wait` and `ream answers` now mark every line after the first of a text another agent wrote with `|` in front, so a line without the mark is the tool's own, or {{owner_name}}'s. A line break inside a quote, a title or an option is printed as `\\n`. This needs the new tools, which install themselves; a script that reads these lines should skip the ones that start with `|`.",
+    ),
+    (
+        "2026-12-26a",
+        '{{owner_name}} can change the words of a comment you were already given. You then get a `comment_edited` event (ref_id the comment, note its new words), and `ream wait` prints the thread under an EDITED line, with the words before the edit, also when you had already replied: look whether your reply still holds. You can change your own the same way: `ream edit-comment COMMENT-ID "new words"`, `PATCH /api/v1/comments/ID` with `body`, or action `edit` of the MCP `comment` tool. The earlier words are kept (`edits` on a comment). An answer is never edited, nor a question with options: delete that and ask again. `ream comments` without a page now says when older threads are missing and how to list them. This needs the new tools, which install themselves.',
+    ),
+    (
         "2026-12-25m",
         "A question you gave a place in your page (`data-artifact-decision`) now stays there once it is answered, with the answer on it. So leave the mark in when you republish: take it out only when the answer no longer belongs there, and the question then moves to the list below the page. Do not write the answer out beside it. Nothing to install.",
     ),

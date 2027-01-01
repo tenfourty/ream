@@ -684,7 +684,18 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     # 14336 on 25 Dec 2026 (12288): the chat hub's questions stand on the page. About 1900 bytes
     # put in, change and take out their cards while the page is open, and tell the page which
     # places to make room at.
-    assert len(text.encode()) < 14336
+    #
+    # 18432 on 27 Dec 2026 (14336): no pointer's press counts on what has just moved. About 3700
+    # bytes measure the questions, wait half a second after a move and 350 ms after a scroll,
+    # hold a press to the button it began on, and say so. The argument lives above `_GALLERY_JS`.
+    #
+    # 22016 on 27 Dec 2026 (18432): the same guard watches the comments panel, the writing card
+    # and the gallery's other buttons on and over the page, each group on its own. About 3750
+    # bytes, over a third of them the comments that say what counts as a move, and whose; 500 judge
+    # a press by when it was made and start the pause again once the move is drawn (`_WAIT_JS`).
+    # Unchanged on 28 Dec 2026, when a press came to wait for its window as well: about 1900 bytes,
+    # paid for by moving two of the script's comments above `_GALLERY_JS`.
+    assert len(text.encode()) < 22016
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text
@@ -729,7 +740,7 @@ def test_gallery_js_stops_the_frame_scrolling_once_it_holds_the_whole_page(db):
 
 
 def test_gallery_js_never_polls(db):
-    """No timer of any kind, still. The "has this page been republished" watch
+    """No timer that asks the server anything, still. The "has this page been republished" watch
     added on 21 Sep (homelab-ij8.74) is a HELD request -- the server waits, so
     the browser does not have to wake up and ask, and a hidden tab stops asking
     until it is looked at again. A `setInterval` here would be the "poll hard
@@ -737,7 +748,19 @@ def test_gallery_js_never_polls(db):
     text = TestClient(create_gallery_app(db)).get("/gallery.js").text
     assert "ResizeObserver" not in text  # that lives in the content shim, not here
     assert "setInterval" not in text
-    assert "setTimeout" not in text
+    # One timer, since 28 Dec 2026, and it asks nobody anything: while the page's frame has the
+    # focus, whether this window still has it can only be looked up (`beat`, `_GALLERY_JS`).
+    assert text.count("setTimeout") == 1
+    beat = text[text.index("function beat(") : text.index("beat(0);\n")]
+    assert "setTimeout" in beat and "fetch" not in beat and "ticks=0" in beat
+    # It starts when this window loses the focus (or had lost it to the frame before this script
+    # ran), never in a page nobody uses, and ends once something of this window's own has it.
+    assert text.count("beat(") == 4  # itself, its next round, and the two starts
+    assert "\nif(document.activeElement===iframe)beat(0);\n" in text
+    assert 'addEventListener("blur",function(){ticked=false;beat(0)})' in text
+    assert (
+        "if(here(2)&&ms&&document.activeElement!==iframe)ticks=0;else beat(100)" in beat
+    )
     # The republish watch moved to /live.js (runtime bug .99): this file holds no timer
     # and so cannot back a failed read off. The watch is in the other script now.
     assert "/current" not in text

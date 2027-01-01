@@ -21,7 +21,7 @@ import sys
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from ream import grants, keys
+from ream import fence, grants, keys
 from ream.cli import prog_name
 
 # The database modules are imported by the commands that use them, never here:
@@ -799,7 +799,7 @@ def cmd_closed_to_agents(args) -> None:
         ).fetchall()
     if args.open_all_except is None:
         for row in closed:
-            print(f"{row[0]}\t{row[1]}\t{row[2]}")
+            print(f"{row[0]}\t{row[1]}\t{fence.cell(row[2])}")
         print(f"{len(closed)} closed")
         return
     keep = {x.strip() for x in args.open_all_except.split(",") if x.strip()}
@@ -851,7 +851,7 @@ def cmd_purge_deleted(args) -> None:
             <= datetime.now(UTC)
         ]
         for row in due:
-            print(f"would destroy {row.id}\t{row.agent}\t{row.title}")
+            print(f"would destroy {row.id}\t{row.agent}\t{fence.cell(row.title)}")
         print(f"{len(due)} due")
         return
     # A purge withdraws each open question on the pages it destroys, which is a partner

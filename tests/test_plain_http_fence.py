@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import select
 import socket
 import threading
 
@@ -34,18 +35,19 @@ def test_address_private(ip, private):
     assert webhook.address_private(ip) is private
 
 
-def _serve():
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(5)
-    hits = []
+@pytest.fixture
+def served():
+    """A server's port and what reached it. Its thread is over before its socket is closed: a
+    thread still in `accept()` takes a connection of whichever server gets the socket's number
+    next, in another test, when the kernel starts the call again (any signal does that)."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    hits, stop = [], threading.Event()
 
     def run():
-        while True:
-            try:
-                conn, _ = listener.accept()
-            except OSError:
-                return
+        while not stop.is_set():
+            if not select.select([listener], [], [], 0.02)[0]:
+                continue
+            conn, _ = listener.accept()
             hits.append(1)
             conn.recv(4096)
             conn.sendall(
@@ -53,8 +55,13 @@ def _serve():
             )
             conn.close()
 
-    threading.Thread(target=run, daemon=True).start()
-    return listener, hits
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    yield listener.getsockname()[1], hits
+    stop.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    listener.close()
 
 
 def _request(url, **more):
@@ -78,34 +85,26 @@ def _resolve_to(monkeypatch, ip, port):
     monkeypatch.setattr(socket, "getaddrinfo", fake)
 
 
-def test_plain_http_to_loopback_connects(monkeypatch):
-    listener, hits = _serve()
-    try:
-        port = listener.getsockname()[1]
-        _resolve_to(monkeypatch, "127.0.0.1", port)
-        got = _request(f"http://backchannel.test:{port}/x", require_private=True)
-    finally:
-        listener.close()
+def test_plain_http_to_loopback_connects(monkeypatch, served):
+    port, hits = served
+    _resolve_to(monkeypatch, "127.0.0.1", port)
+    got = _request(f"http://backchannel.test:{port}/x", require_private=True)
     assert got == (200, b"ok") and hits
 
 
 @pytest.mark.parametrize("ip", ["93.184.216.34", "169.254.169.254"])
 @pytest.mark.parametrize("allow_private", [True, False])
 def test_plain_http_to_a_public_or_metadata_address_is_refused(
-    monkeypatch, ip, allow_private
+    monkeypatch, served, ip, allow_private
 ):
-    listener, hits = _serve()
-    try:
-        port = listener.getsockname()[1]
-        _resolve_to(monkeypatch, ip, port)
-        with pytest.raises(webhook.WebhookError):
-            _request(
-                f"http://backchannel.test:{port}/x",
-                allow_private=allow_private,
-                require_private=True,
-            )
-    finally:
-        listener.close()
+    port, hits = served
+    _resolve_to(monkeypatch, ip, port)
+    with pytest.raises(webhook.WebhookError):
+        _request(
+            f"http://backchannel.test:{port}/x",
+            allow_private=allow_private,
+            require_private=True,
+        )
     assert not hits
 
 
@@ -115,12 +114,8 @@ def test_the_refusal_names_plain_http_when_the_address_is_public(monkeypatch):
         _request("http://backchannel.test/x", require_private=True)
 
 
-def test_without_require_private_nothing_changes(monkeypatch):
-    listener, hits = _serve()
-    try:
-        port = listener.getsockname()[1]
-        _resolve_to(monkeypatch, "127.0.0.1", port)
-        assert _request(f"http://x.test:{port}/x")[0] == 200
-    finally:
-        listener.close()
+def test_without_require_private_nothing_changes(monkeypatch, served):
+    port, hits = served
+    _resolve_to(monkeypatch, "127.0.0.1", port)
+    assert _request(f"http://x.test:{port}/x")[0] == 200
     assert hits

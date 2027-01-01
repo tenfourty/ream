@@ -140,6 +140,15 @@ def _open_page(browser, origin, ident, width, height=800, js=True, hash_=""):
     return ctx, pg, errors
 
 
+def press(target, touch=False):
+    """A person's press on a button of a question or of a comment's card: they scroll to it
+    and look. What has just moved, scrolled or opened takes no pointer's press, and a test
+    is quicker than any person."""
+    target.scroll_into_view_if_needed()
+    target.page.wait_for_timeout(600)
+    target.tap() if touch else target.click()
+
+
 def _frame_height_settled(pg):
     """Wait until the gallery has sized the frame to what the page reports."""
     pg.wait_for_function(
@@ -533,6 +542,36 @@ def _rest_on(pg, n, state="visible", timeout=10000):
                 ) from None
 
 
+def test_the_card_stays_while_the_pointer_is_on_it(browser, served, db):
+    """The frame says that the pointer left the words in a message of its own, which can come
+    when the pointer is on the card already. The card closes when the pointer leaves the card."""
+    origin, ident = served
+    _mark(db, ident, 30, "Shorter, please")
+    ctx, pg, errors = _open_page(browser, origin, ident, 1280)
+    try:
+        _frame_height_settled(pg)
+        pg.frames[1].locator("p").nth(30).scroll_into_view_if_needed()
+        _marks_painted(pg.frames[1], 1)
+        _at_rest(pg)
+        card = _rest_on(pg, 30)
+        box = card.bounding_box()
+        pg.mouse.move(box["x"] + 12, box["y"] + 12, steps=3)
+        pg.wait_for_timeout(400)
+        assert card.count() == 1
+        pg.frames[1].evaluate("parent.postMessage({type: 'artifact-mark-leave'}, '*')")
+        pg.wait_for_timeout(500)
+        assert card.count() == 1, "closed under the pointer"
+        # To the gallery's own bar, not into the frame: where the frame has a process of its
+        # own, the simulated pointer goes in without the gallery being told that it left the
+        # card. A real pointer is reported to both.
+        bar = pg.locator(".cbtn").bounding_box()
+        pg.mouse.move(bar["x"] + 5, bar["y"] + 5, steps=3)
+        card.wait_for(state="detached", timeout=3000)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_a_reply_being_typed_survives_and_full_screen_shows_the_card(
     browser, served, db
 ):
@@ -556,7 +595,7 @@ def test_a_reply_being_typed_survives_and_full_screen_shows_the_card(
         shot = os.environ.get("REAM_HOVER_SHOT2")
         if shot:
             pg.screenshot(path=shot)
-        box = card.locator("[name=body]")
+        box = card.locator(".creply [name=body]")
         assert box.is_visible()
         box.type("half a thought")
         _point_at(pg, 5)
@@ -597,7 +636,7 @@ def test_the_card_deletes_his_own_comment_and_undo_brings_it_back(browser, serve
         _frame_height_settled(pg)
         _marks_painted(pg.frames[1], 1)
         card = _rest_on(pg, 3)
-        card.locator("form.cdel button").click()
+        press(card.locator("form.cdel button"))
         pg.locator(".ctoast").wait_for(state="visible", timeout=5000)
         assert "Deleted" in pg.locator(".ctoast").inner_text()
         pg.wait_for_function(
@@ -632,7 +671,7 @@ def _resolve_from_card(pg, db, ident, root_id, timeout=8000):
     runcove-5t3oj.178: one click, never a second. A press lost because the card was
     redrawn between mouse-down and mouse-up is a fault a person would meet too, so it
     must fail, and the failure says from the store whether the click was lost."""
-    pg.locator(".hovercard").get_by_role("button", name="Resolve").click()
+    press(pg.locator(".hovercard").get_by_role("button", name="Resolve"))
     try:
         pg.locator(".ctoast", has_text="Resolved").wait_for(timeout=timeout)
     except sync_api.TimeoutError:
@@ -663,6 +702,7 @@ def test_a_panel_swap_between_press_and_release_does_not_lose_the_click(
         )
         _rest_on(pg, 3)
         btn = pg.locator(".hovercard").get_by_role("button", name="Resolve")
+        pg.wait_for_timeout(600)  # it has only just come up
         box = btn.bounding_box()
         pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         pg.mouse.down()
@@ -693,7 +733,7 @@ def test_the_card_replies_and_settles_in_place(browser, served, db):
             timeout=10000,
         )
         card = _rest_on(pg, 3)
-        box = card.locator("[name=body]")
+        box = card.locator(".creply [name=body]")
         box.click()
         box.type("A REPLY FROM THE CARD")
         box.press("Enter")
@@ -735,7 +775,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         pg.evaluate("() => { window.stayed = true }")
         card = _rest_on(pg, 3)
         assert "1 of 2" in card.inner_text()
-        card.locator("[name=body]").fill("HALF A REPLY")
+        card.locator(".creply [name=body]").fill("HALF A REPLY")
         _resolve_from_card(pg, db, ident, first.id)
         shown = (
             "t => { const c = document.querySelector('.hovercard');"
@@ -747,7 +787,9 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
 
         pg.locator(".ctoast button", has_text="Undo").click()
         pg.wait_for_function(shown, arg="FIRSTNOTE", timeout=8000)
-        assert pg.locator(".hovercard [name=body]").input_value() == "HALF A REPLY"
+        assert (
+            pg.locator(".hovercard .creply [name=body]").input_value() == "HALF A REPLY"
+        )
         assert not _resolved(db, ident, first.id)
         assert not pg.locator(".ctoast").count()
 
@@ -766,7 +808,7 @@ def test_resolving_goes_to_the_next_comment_and_undo_brings_it_back(
         assert _resolved(db, ident, first.id) and not _resolved(db, ident, second.id)
         pg.locator("#cpane-resolved > summary").click()
         li.locator(".crow").click()
-        li.locator("form.creopen button").click()
+        press(li.locator("form.creopen button"))
         pg.wait_for_function(
             "id => !!document.querySelector('.cpane-open #thread-' + id)",
             arg=first.id,
@@ -795,7 +837,7 @@ def test_on_a_phone_the_list_does_not_cover_undo(browser, served, db):
     try:
         pg.locator(".cbtn").click()
         pg.locator(f"#thread-{root.id} .crow").click()
-        pg.locator(f"#thread-{root.id} form.cresolve button").click()
+        press(pg.locator(f"#thread-{root.id} form.cresolve button"))
         undo = pg.locator(".ctoast button", has_text="Undo")
         undo.click(timeout=8000)
         pg.wait_for_function("() => !document.querySelector('.ctoast')")
@@ -1258,7 +1300,7 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
 
         # He starts typing a reply; then a second thread arrives from the agent.
         pg.click(f"#thread-{root.id} .crow")
-        pg.click(f"#thread-{root.id} [name=body]")
+        pg.click(f"#thread-{root.id} .creply [name=body]")
         pg.keyboard.type("half a rep")
         second = _agent_mark(
             db, ident, "AGENT-TWO", "Paragraph 9: a sentence that wraps", 10
@@ -1266,7 +1308,7 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
         pg.wait_for_selector(f"#thread-{second.id}", timeout=10000)
         assert pg.inner_text(".cbtn .cn") == "2 for you"
         _marks_painted(frame, 2)
-        assert pg.input_value(f"#thread-{root.id} [name=body]") == "half a rep"
+        assert pg.input_value(f"#thread-{root.id} .creply [name=body]") == "half a rep"
 
         # A reply from the agent lands in the thread he is looking at.
         comments.add(

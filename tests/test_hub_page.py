@@ -173,7 +173,8 @@ def test_the_card_stands_on_the_page_for_the_owner_who_is_signed_in(
     assert 'data-decision-id="qd:q1"' in card
     assert 'data-place="key&#34;&gt;&lt;script&gt;"' in card and "<b>it" not in card
     assert (
-        'action="/pq/q1/answer"' in card and f'name="page" value="{paper.id}"' in card
+        'action="/pq/q1/answer?viewer=jeremy"' in card
+        and f'name="page" value="{paper.id}"' in card
     )
     assert "It is also in " in card and "in the thread about Network" in card
     assert "Answer in either place." in card
@@ -408,6 +409,11 @@ def test_an_open_tab_hears_of_it(db, hub, web, provider, paper):
     got = web.get(f"/a/{paper.id}/live", params=ask).json()["asks"]
     assert got["sig"] != sig and len(got["cards"]) == 1
     assert 'data-place="key"' in got["cards"][0]
+    # a card names whom it is for only to a page that said whom it was drawn for
+    said = web.headers.pop("X-Ream-Viewer")
+    unsaid = web.get(f"/a/{paper.id}/live", params=ask).json()["asks"]
+    web.headers["X-Ream-Viewer"] = said
+    assert "viewer=jeremy" in got["cards"][0] and "viewer=" not in unsaid["cards"][0]
     again = web.get(
         f"/a/{paper.id}/live", params={"since": 1, "qsig": got["sig"]}
     ).json()

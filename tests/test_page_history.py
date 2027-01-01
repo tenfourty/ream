@@ -125,7 +125,7 @@ def test_a_row_says_who_which_session_and_the_note(db, gallery, three):
     rows = _rows(gallery.get(f"/a/{three.id}/history").text)
     assert "By seat" in rows[1] and "via session seat/def456" in rows[1]
     assert '<p class="hnote">five jobs now</p>' in rows[1]
-    assert "hnote" not in rows[0] and "hnote" not in rows[2]
+    assert 'class="hnote"' not in rows[0] + rows[2]
     assert "via session seat/abc123" in rows[2]
 
 

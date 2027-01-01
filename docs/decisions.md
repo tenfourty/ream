@@ -2678,4 +2678,226 @@ cannot be answered or resolved by anybody else, with the answer of a comment tha
 A form that is not sent yet follows the rule unsent answers have: with sign-in on its draft carries the person's id in the
 browser, and signing out, or another person signing in, deletes it in every open tab.
 
-**Unchanged:** the review's verdict, or switching it to live, sends every held comment of the page, whoever wrote it.
+**Unchanged here, changed in the next entry:** the review's verdict, or switching it to live, sends every held comment of the
+page, whoever wrote it.
+
+## A verdict sends its own person's comments (26 Dec 2026)
+
+**Chosen:** a verdict, and switching a review to live, send the held comments of the person who does it and nobody else's.
+"Approved" becomes "Approved with notes" only through that person's own. Everyone else's stay with their writer, unsent. The
+comment list says how many there are and why, and has a button that sends them (`holds.send`); each can be deleted instead. The
+same note is there from the first comment for a person whose review it is not, because no verdict will send theirs.
+
+**What is not sent counts for its writer alone.** An unsent answer to an agent's question in a comment ends the question for its
+writer and for nobody else, and the agent may still take the question back. An answer is final, and the first one *sent* is the
+answer: another person's then goes as a remark, "(b)" and their words, and their page says so, and who was first, before they
+send it. An unsent answer can be deleted; a sent one cannot. A deleted thread stays, as "Comment deleted", only for those who
+can see a reply in it.
+
+**When nobody ends the review by hand** (the agent closes it, the page is archived or binned), the comments of the person the
+review was for are sent, as before. With one reader nothing changes.
+
+**No agent's twin:** an agent never learns of an unsent comment, so it has none to send.
+
+**Not chosen:** sending everybody's with the verdict (words go out that their writer had not finished); not holding the
+comments of a person whose review it is not (they would go out one by one while the page says comments wait).
+
+## A comment can be changed after it was sent (26 Dec 2026)
+
+**Chosen:** everyone has Edit on their own comments, beside Delete; an agent has `PATCH /api/v1/comments/{id}`,
+`ream edit-comment` and the MCP `comment` tool's `edit`. A comment nobody else was given simply changes. One that was sent is
+sent again: the earlier text is kept in `comment.edits` with its time (at most 20), readers see "edited", which opens to before
+and now, and whoever was told of the comment gets a `comment_edited` event with the new words. While a review holds what people
+write on the page, the new words wait like a comment (`comment.edit_held`): only their writer sees them, everybody else reads
+the ones they were given, and the writer's verdict sends them.
+
+**A person's edit counts as said when it is sent**, so a thread the agent had answered is with the agent again: its reply was
+to the earlier words. An agent's own edit answers nobody and changes nothing about whose turn it is. An open question with
+options still waits for the person.
+
+**Not editable:** an answer, a question with options, a comment in a resolved thread, a deleted one. Someone else's comment
+answers like a missing one. A form opened on an older text is refused rather than written over the newer one.
+
+**An older `ream wait` does not know the new kind.** The tools' level rises to 29, so it updates itself at its next call, which a
+waiting one makes within a minute. For one that cannot update, `/events` answers the change as `thread_reopened`, which every
+such tool prints whoever wrote last.
+
+**Not chosen:** changing the text silently (the agent works from words that are gone); a second comment instead of an edit
+(the thread then holds two texts, and which one counts is a guess); writing over the earlier text without keeping it.
+
+## A comment's event says who wrote it only when they were signed in to Ream (26 Dec 2026)
+
+**Chosen:** `comment_added`, `comment_edited` and `comment_restored` carry `author_id` under the rule of `answered_by.id`: the
+person's id when they were signed in to Ream for that very request, and no key otherwise. With it come `author_kind`, the
+passage (`quote`) and the thread (`thread_root`), so whoever gets the event can act on the comment without fetching it.
+`comment_restored` has the comment's words again: whoever was told that it was deleted needs what came back.
+
+**In an edit, the id is of who wrote the new words,** not of who wrote the comment first: the receiver acts on the new
+words. Today that is one person, since only the writer can change a comment. An edit that waited for a review and is sent by
+somebody else's act (the agent closes the review, the page is archived) has no id: its writer was not there.
+
+**Words are cut in the event, not refused:** a comment of control characters grew past what a webhook sends, and its event was
+parked. `note_cut` says so; an ordinary comment of the longest size is never cut.
+
+## A comment held during a review reaches the sinks when it is sent (27 Dec 2026)
+
+**Chosen:** a held comment that is sent (its writer's Send, the switch to live, the review closed, the page archived) gives the
+same `comment_added` as one written with no review open, to webhooks and to the doorbell too. Until now it was a journal row
+only, so an office that is told by a webhook never heard of it.
+
+**A reply sent together with its thread** goes to the outbox sinks as its own event and stays out of the journal, which has
+one row for a thread: a reader of the journal reads the thread, a webhook's receiver has only what it is sent.
+
+**Unchanged:** a verdict sends none, since its own message carries every comment.
+
+## A thread in the terminal marks the further lines of what others wrote (27 Dec 2026)
+
+**Chosen:** `ream comments`, `ream wait` and `ream answers` put `    | ` before every line after the first of a text another
+agent wrote, and strip what else ends a line for some reader. So a line without the mark is the tool's own, or the owner's. A quote, a
+title, an option's label or a name belongs on one line, so a break in it is written out (`\n`). The owner's own words stay
+exactly as they were written. The tools' level rises to 30, because the change is only in the tools.
+
+**Not chosen:** the fence that a question by a signed-in app gets. It tells its reader to act on nothing inside it, and a
+comment is there to be acted on: the same print says NEEDS YOUR REPLY above it. A line inside a fence also stands as its
+writer wrote it, which a script that reads line by line takes for the tool's.
+
+## Only the owner's words are printed as the owner's (27 Dec 2026)
+
+**Chosen:** `HE SAID` in the terminal is the owner and nobody else. Another person's comment, press or answer is printed with
+their id: `ann (a person, not the owner) said`. The server puts `owner_id` on every comment and question it lists, and the tools
+compare. An older tool ignores the field.
+
+**With a server that sends no `owner_id`** the tools print everyone by id, with `maybe not the owner`, also the owner: the
+owner in the tools' own settings is a default on most machines, so to compare with it would be a guess.
+
+**The id, not the display name:** a person chooses their display name, and it may be the owner's.
+
+**Unchanged:** who may answer. With gallery sign-in off, everyone the proxy lets in is stored as the owner, so the print cannot
+tell them apart either.
+
+## An option inside a comment is chosen by the person who wrote the comment (27 Dec 2026)
+
+**Chosen:** a question with options in a comment thread is put to whoever wrote that comment, and the rule of a question
+addressed to a person holds: that person chooses and nobody else, also not the owner where another person wrote the comment. The
+server refuses anyone else's choice with 403. They see the options, without a button that works.
+
+**Anybody else's words in the thread are a remark** and leave the question open.
+
+**Not chosen:** the owner alone. An agent that asks back under Ann's comment asks Ann, who then could not answer. An agent that
+wants the owner's word asks its own question.
+
+## A gallery page writes only as the person it was drawn for (27 Dec 2026)
+
+One browser can be used by more than one person. So every write says whom its page was drawn for: a form in its address (`?viewer=`, put in by the server, so it works
+without scripts), a script in the header `X-Ream-Viewer`. The gate answers 409 with a sentence when that is not who is signed in.
+
+**A page that says nothing is refused too.** Its scripts keep the words in
+their box and show the sentence; a form sent without a script gets a page that shows the words again. Only a view pass is still given, since it writes nothing.
+
+**The page's own reads send the header as well.** The forms in what such a read brings back name a person only when it did.
+
+**A new sign-in clears the other tabs** of whoever was there before, as a sign-out does. With sign-in off nothing changes.
+
+## Every line inside the fence of a relayed answer is marked (27 Dec 2026)
+
+A fence says where a writer's words begin and end; a script may read line by line. So what was written down for a person (an answer's note, a form field) stands in its fence with `    | ` before every line, the
+first too. A question by a signed-in app keeps its lines as they were written.
+
+## A page cannot move a button under a press (27 Dec 2026)
+
+**Its place is kept inside the frame,** its height included, so it never covers the gallery's own controls.
+
+**For half a second after anything in a question moved, a pointer's press on a question does nothing,** and the card says to press again. That line lies over the
+card's upper edge and takes no room, so it moves no option and no Send. A key's press counts: it goes where the focus is,
+wherever that stands.
+
+**A move is anything that changes where a card, an option or a button stands on the screen, or how large it is.** All of them are
+measured before and after a report of the page is applied: one pixel off a card's width can put a label on two lines, and
+everything under it a line lower. Half a pixel is allowed, for rounding, and is counted from where the thing stood last, so
+small steps add up. A move of one question holds for all of them, since a card that leaves uncovers what is under it.
+
+**Scrolling counts too, whoever did it.** A script in the frame can scroll its own element into view or give it the focus; the
+browser then scrolls the gallery's window as well, and nothing tells that from the reader's own scrolling, which over the
+frame the gallery never sees. So after any scrolling a pointer's press waits, but only 350 ms from the last movement. That is
+the shortest pause we call safe, by reasoning and not by a measurement of our own: people need about a quarter of a second,
+some a little more, to hold back a hand already on its way, and a screen and a touch add their own delay. Whoever scrolls,
+looks and then presses rarely gets there sooner. After a move by the page it stays half a second, which costs the reader nothing.
+
+**A comment's card takes no pointer's press for half a second after it came up,** went to another comment, or was drawn anew with
+other words or in another place; the gallery says so at the foot of the window. The page tells when a card opens, where and
+on which comment. It also tells of a press on its own line, so the gallery cannot know that press for the reader's and gives
+it no exception. A card the reader stepped to with Back or Forward still comes when and where the page answers, so there only
+those two count at once: they settle nothing. When a card goes away by itself, the questions wait half a second as well,
+since it may have lain over one.
+
+**The panel of comments waits as well,** for half a second after the page's order of its marks sorted it again, a line or an
+unfinished comment came into it, or a refresh changed it. It is watched on its own: the window's scrolling does not move it,
+and a row the reader opened or a list they scrolled makes nothing wait. Resolve, Send, Delete, an option and whatever else
+changes something wait; opening a row, a link, the search and closing the panel never do.
+
+**So does the card a comment is written in.** The page can open it again with the words kept from before, and then its Send is on
+at once; it can also put the first letter in, which turns Send on. Both count as a move. On a narrow window the card lies
+over the panel, which waits after the page put it away.
+
+**So do the gallery's other buttons on and over the page:** Remove on words that were not sent, Hide here on the strip of
+changes, a form's Submit and the sheet it opens, Undo on a toast, Show it. They stand in the page's flow or at the window's
+edge, so scrolling counts for them as it does for the questions, and so does a card or a sheet that lay over one and that the
+page put away. What the reader's own act brought up or moved makes nothing wait: a toast, a row they opened, the answer in a
+form's sheet. Restore stands on the History page, where no page is embedded.
+
+**What goes by a press on it makes what it uncovered wait,** half a second: a card closed by its cross or by Resolve, a form's
+sheet by Back, Close or a press beside it, a toast by Undo's answer, and a toast whose time is up. The page may have chosen
+where it lay, and the second click of a double click lands on what is under it. Escape and a press beside a card make nothing
+wait.
+
+**A press is judged by where and when it began.** It counts when it ends on the button it began on and that button had stood
+long enough by then. What the reader's own press or typing changes is no move, so an option and then Send go through at once.
+The time of a press is the one its event carries, and the pause runs again from when the move was drawn, because a page can keep
+the gallery's thread busy in between. Where nothing is drawn (a tab in the background), or the events carry another clock than
+the gallery's, one press after a move is refused and the next, half a second later, counts. Half a second later means when it was
+made: presses made just after a move can wait in the queue together, and a slow machine works through them for longer than that.
+As long as the move is not drawn, a press that waited in the queue does not count either.
+
+**Undo counts at once,** while that is all it does. After Resolve the card goes first and the toast comes up after it, so it is not something the card
+uncovered: only the reader's own Resolve brings it up. Beside a card that stays (Delete, on a phone) it comes up above the
+sheet and keeps its place when the sheet is drawn anew and lower. If something moves it later, it waits like the rest.
+
+**A press waits once the window has the focus again** (28 Dec 2026). For half a second after the gallery's window got the focus back
+from another window, no press on a question, a comment or one of those buttons counts, and the gallery says to press again. The
+other window may have lain over a button and closed at the first press of a double click. A key's press waits too, 0.8 s, since a
+key goes to whichever window has the focus: one held down goes on in the gallery, and its first repeat comes 510 to 600 ms after
+the return. A press that finds the window without the focus is refused once, and the wait begins there. From the page's own frame
+to a button nothing waits. The browser's address bar counts as another window.
+
+**That is looked up ten times a second, not told by an event.** While the page's frame has the focus, the gallery hears nothing
+when another window takes it and nothing when it comes back; its own `focus` comes after the press began (Chromium, Firefox and
+WebKit agree). `document.hasFocus()` tells the two apart. So there is one timer. It runs from the gallery's `blur` until something
+of the gallery's own has the focus, asks the server nothing, and never runs in a page nobody has touched. A look more than half a
+second late counts as "was away", because a page can keep the thread busy: one press too many, never one that was not meant. It
+counts once: that press gives the gallery the focus of its own, and from then on events tell of every other window. A window
+that opens and closes again between two looks, within 100 ms, is not noticed: the first press would have to come in just that
+time, and a page cannot choose it. A `focus` without a `blur` before it counts as "was away" too: Chromium sent no `blur` when the
+gallery's first other window opened (28 Dec 2026, a trial with real windows). **Not chosen:** events alone, which miss a window that opened from the page and closed; a wait after every step from the page to a
+button, which every reader would pay for each answer.
+
+**The Inbox waits the same way** (28 Dec 2026), with the same code (`_BACK_JS`), in a script of its own, `/inbox.js`: an option
+and Send count half a second after the window got the focus back, a key's press after 0.8 s. The Inbox frames no page and nothing
+in it moves, so the rest of the gallery's guard has no place there. Links in a card change nothing and never wait, nor does the
+remark's box: a reader who comes back from another window by pressing a link gets there at once.
+
+**A button that comes to send in the place where it stands waits as well:** Undo, once it says "Undo and send". The second press
+of a double click was meant for Undo.
+
+**A message that changed nothing is not measured.** Measuring every button for each message kept the gallery too busy to draw
+or to hear a press when a page sent hundreds a second. No change in the document, no scrolling and no other focus since the
+last look means that the message moved nothing; what the reader does is always measured. For a message no script of the gallery
+acts on, not even the scrolling is read: that alone kept a busy page's gallery without time to spare. A scroll found later is found
+by its own event, by a press, or before the next message that is acted on, and counts as what it was.
+
+**Known limit:** a page that moves its questions, or scrolls the window, every 300 ms keeps a pointer's press from ever
+counting. Keys still work; a phone has none. It is left so, because it fails to the safe side: nothing is sent that the reader
+did not mean, and a page that wants no answer can as well not ask.
+
+**Known limit:** a flood of `artifact-...` messages with ids nobody knows is still measured twice a message, since scripts here act
+on that kind. It makes the page slow and lets no wrong press through, and a page can make itself unusable anyway by moving its
+questions.

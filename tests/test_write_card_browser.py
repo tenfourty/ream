@@ -3,6 +3,8 @@
 Driven in the real gallery (a browser, the page in its own origin), on a laptop and as a touch
 phone."""
 
+import zlib
+
 import pytest
 from test_comment_images import png
 from test_panel_browser import (  # noqa: F401  (fixtures)
@@ -12,6 +14,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _open_page,
     _rest_on,
     browser,
+    press,
     pytestmark,
     served,
 )
@@ -254,7 +257,9 @@ def test_on_a_phone_the_cross_on_a_picture_leaves_the_picture_to_be_seen(
         at, box = x.bounding_box(), pic.bounding_box()
         assert at["width"] <= 26 and at["height"] <= 26, at
         assert at["x"] + at["width"] / 2 > box["x"] + box["width"] * 0.75
-        # Small to look at, and still a finger wide to press.
+        # Small to look at, and still a finger wide to press. A person looks first: what has
+        # just come up takes no press (`press`).
+        pg.wait_for_timeout(600)
         pg.touchscreen.tap(
             at["x"] + at["width"] / 2 - 18, at["y"] + at["height"] / 2 + 18
         )
@@ -338,11 +343,16 @@ def _slow_picture(ctx, outcomes):
 
 
 def _with_picture(card, words, n=1):
-    card.locator("[name=body]").fill(words)
+    # Not the box to change a comment that is already there.
+    card.locator('[name=body]:not([aria-label="Your comment"])').fill(words)
+    red = zlib.compress(
+        (b"\x00" + b"\xff\x00\x00" * 20) * 20
+    )  # one the browser can read
     card.locator("input.cfile").set_input_files(
-        {"name": "a.png", "mimeType": "image/png", "buffer": png(20, 20)}
+        {"name": "a.png", "mimeType": "image/png", "buffer": png(20, 20, idat=red)}
     )
-    card.locator(".cpic").nth(n - 1).wait_for()
+    # Drawn first by its name and anew once it is read: only then does it keep its place.
+    card.locator(".cpic").nth(n - 1).locator("canvas").wait_for()
 
 
 def _until(pg, fn):
@@ -367,7 +377,7 @@ def test_a_picture_refused_after_the_card_closed_loses_nothing(
         _select(frame, "#p1")
         card.wait_for(state="visible")
         _with_picture(card, "my first words")
-        card.get_by_role("button", name="Send").click()
+        press(card.get_by_role("button", name="Send"))
         _until(pg, lambda: go.held)
         # On its way: nothing typed or attached now could be told from what is being sent.
         assert not card.locator("[name=body]").is_editable()
@@ -399,7 +409,7 @@ def test_a_picture_refused_after_the_card_closed_loses_nothing(
         kept.click()
         assert i.input_value() == "my first words"
         assert card.locator(".cpic").count() == 1
-        card.get_by_role("button", name="Send").click()
+        press(card.get_by_role("button", name="Send"))
         _until(pg, lambda: go.held)
         go()
         row = _wait_for(pg, lambda: _mine(db, plan.id), 2)[1]
@@ -429,7 +439,7 @@ def test_an_unfinished_one_pressed_while_a_picture_uploads_stays(
         _select(frame, "#p2")
         card.wait_for(state="visible")
         _with_picture(card, "with a picture")
-        card.get_by_role("button", name="Send").click()
+        press(card.get_by_role("button", name="Send"))
         _until(pg, lambda: go.held)
         pg.click(".cbtn")
         pg.locator(".cdrafts button").click()
@@ -472,7 +482,7 @@ def test_a_reply_whose_card_is_gone_goes_to_the_panel_when_its_picture_fails(
         _rest_on(pg, 1)
         card = pg.locator(".hovercard")
         _with_picture(card, "half an answer")
-        card.locator("[name=body]").press("Enter")
+        card.locator(".creply [name=body]").press("Enter")
         _until(pg, lambda: go.held)
         pg.keyboard.press("Escape")
         assert card.count() == 0

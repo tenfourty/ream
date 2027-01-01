@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from ream import comments, decisions, store, text, textvars
+from ream import comments, decisions, fence, settings, store, text, textvars
 from ream.db import Database
 
 # Bidi controls, zero-width characters and the BOM: a note that renders one
@@ -39,7 +39,10 @@ _LABEL = {
 
 
 def sanitize(s: str) -> str:
-    return _INVISIBLE.sub("", s or "")
+    """Words for a terminal: every line break a newline, a tab as it is, and no other control
+    character (an escape sequence could rewrite the lines above it)."""
+    lines = "\n".join((s or "").splitlines())
+    return _INVISIBLE.sub("", fence.BODY_CONTROL.sub("", lines))
 
 
 def _quote(s: str) -> str:
@@ -73,6 +76,14 @@ def _page_order(threads: list, body: str) -> list:
 def _round_of(db: Database, review_id: str):
     with db.connect() as conn:
         return decisions.current_round(conn, review_id)
+
+
+def _another(person: str | None) -> str:
+    """`ann (a person, not the owner)`, or "" for the owner. A verdict that names nobody is
+    the owner's: it is older than there being anybody else."""
+    if person is None or person == settings.owner_id():
+        return ""
+    return f"{_quote(person)} (a person, not the owner)"
 
 
 def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
@@ -124,6 +135,8 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
 
     note = sanitize(decision.answer_note).strip()
     n = len(ordered)
+    who = _another(decision.answered_by)
+    left_by = {_another(root.author) for root in ordered} or {who}
     # Round 1 keeps the step-2 line exactly, so its callers are unchanged.
     where = f"{page.id}, v{version}" + (f", round {round_n}" if carried else "")
     lines = [
@@ -141,31 +154,43 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
         if n:
             what = f"You MUST revise the page to address ALL {n} items below, then"
         elif note:
-            what = textvars.render(
-                "You MUST revise the page as {{owner_their}} note asks, then"
+            what = (
+                f"You MUST revise the page as the note of {who} asks, then"
+                if who
+                else textvars.render(
+                    "You MUST revise the page as {{owner_their}} note asks, then"
+                )
             )
         else:
             # No marks and no note: nothing here says what to change, and
             # guessing is how a page gets republished unchanged in spirit.
             what = (
-                textvars.render(
+                f"{who} did not say what to change: ask them"
+                if who
+                else textvars.render(
                     "{{Owner_they}} did not say what to change: ask {{owner_them}}"
                 )
-                + f" (artifacts-decide ask {page.id} ...), then revise the page and"
-            )
+            ) + f" (artifacts-decide ask {page.id} ...), then revise the page and"
         lines.append(what + republish)
     else:
         lines.append(_HEAD[verdict])
     if note:
-        lines.append(textvars.render("{{Owner_their}} note:"))
+        lines.append(
+            f"The note of {who}:" if who else textvars.render("{{Owner_their}} note:")
+        )
         lines.extend(f"   > {line}" for line in note.splitlines())
     lines.append("")
-    lines.append(
-        textvars.render("{{Owner_they}} left no marks.")
-        if n == 0
-        else textvars.render("{{Owner_they}} left ")
-        + f"{n} mark{'' if n == 1 else 's'}:"
-    )
+    marks = f"{n or 'no'} mark{'' if n == 1 else 's'}{':' if n else '.'}"
+    if len(left_by) == 1:
+        lines.append(
+            f"{next(iter(left_by)) or textvars.render('{{Owner_they}}')} left {marks}"
+        )
+    else:
+        lines.append(
+            "More than one person left marks,"
+            + textvars.render(" {{owner_their}} own where nobody is named: ")
+            + marks
+        )
 
     items = []
     for number, root in enumerate(ordered, 1):
@@ -175,6 +200,8 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
         else:
             label = _LABEL.get(root.kind, _LABEL["comment"])
             head = f'{number}. {label}: "{_quote(root.quote)}" (mark {root.id})'
+        if len(left_by) > 1 and (name := _another(root.author)):
+            head += f" by {name}"
         state = states.get(root.id)
         lines.append(head + (f" [{state}]" if state else ""))
         for line in body.splitlines():
@@ -186,15 +213,17 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
             if r.author_kind != "human" and comments.is_foreign(
                 r.author, r.session, agent, decision.session
             ):
-                via = comments.office_of(r.session)
+                via = _quote(comments.office_of(r.session))
                 author = f"(agent {author}" + (f", via session {via})" if via else ")")
-            lines.append(f"   - {author}: {said}")
+            other = _another(r.author) if r.author_kind == "human" else ""
+            lines.append(f"   - {other or author}: {said}")
             thread.append({"author": author, "text": said})
         items.append(
             {
                 "n": number,
                 "id": root.id,
                 "kind": root.kind,
+                "author": root.author,
                 "quote": _quote(root.quote),
                 "note": body,
                 "state": states.get(root.id, "new"),
@@ -204,6 +233,8 @@ def render(db: Database, review_id: str, *, agent: str) -> tuple[str, dict]:
 
     data = {
         "verdict": verdict,
+        # Whose verdict and note these are. One that names nobody is the owner's (`_another`).
+        "answered_by": decision.answered_by or settings.owner_id(),
         "round": round_n,
         "version": version,
         "base_version": base_version,

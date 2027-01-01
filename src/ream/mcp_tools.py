@@ -260,6 +260,8 @@ _REAM: dict[str, Callable[[str, dict], bool]] = {
             "archived_at",
             "pinned_at",
             "deleted_at",
+            "edited_at",
+            "at",
             "seen_at",
             "checked_at",
             "changed_at",
@@ -285,9 +287,11 @@ _REAM: dict[str, Callable[[str, dict], bool]] = {
             "updated_by",
             "resolved_by",
             "answered_by",
+            "owner_id",
             "acknowledged_by",
             "recorded_by",
             "page_agent",
+            "question_by",
             # A form's `answers[]` (people slice 3b): the person, and who gave a field.
             "person",
             "by",
@@ -994,9 +998,9 @@ def _get_template(call: Call, arguments: dict[str, Any]) -> dict:
 
 
 def _comment_writer(obj: dict, key: str):
-    """A comment's body and session are its author's (bare when the owner wrote it); its
+    """A comment's body (and its earlier ones, `edits`) and session are its author's (bare when the owner wrote it); its
     quote and anchor are the page's text, so they stay with the page's agent."""
-    if "author_kind" not in obj or key not in ("body", "session"):
+    if "author_kind" not in obj or key not in ("body", "session", "edits"):
         return None
     if obj["author_kind"] != "agent" and obj.get("author") == settings.owner_id():
         return OWNER
@@ -1030,7 +1034,7 @@ def _comments(call: Call, arguments: dict[str, Any]) -> ToolOutput:
     rows = comments.list_for_artifact(
         call.db, page_id, include_resolved=include_resolved
     )
-    out = jsonable_encoder([row.__dict__ for row in rows])
+    out = jsonable_encoder([api.comment_view(row) for row in rows])
     return ToolOutput({"comments": out}, written_by=page.agent)
 
 
@@ -1265,7 +1269,7 @@ def _save_seen(call: Call, seq: int) -> None:
 
 
 def _with_questions(db, rows: list[dict]) -> list[dict]:
-    """Each answer with the `question` it answers. The summary holds the letter and the
+    """Each answer with the `question` it answers and `question_by`, the agent that asked. The summary holds the letter and the
     option alone, and the question has left the open list by then, so a session that did not
     ask it itself could not tell what had been decided."""
     ids = sorted(
@@ -1275,14 +1279,17 @@ def _with_questions(db, rows: list[dict]) -> list[dict]:
         return rows
     marks = ", ".join(["%s"] * len(ids))
     with db.connect() as conn:
-        asked = dict(
-            conn.execute(
-                f"select id, question from decision where id in ({marks})",  # noqa: S608 -- only placeholders are interpolated
+        asked = {
+            found[0]: {"question": found[1], "question_by": found[2]}
+            for found in conn.execute(
+                "select d.id, d.question, coalesce(d.asked_by, a.agent)"  # noqa: S608 -- only placeholders are interpolated
+                " from decision d join artifact a on a.id = d.artifact_id"
+                f" where d.id in ({marks})",
                 tuple(ids),
             ).fetchall()
-        )
+        }
     return [
-        {**r, "question": asked[r["ref_id"]]}
+        {**r, **asked[r["ref_id"]]}
         if r["kind"] == "decision_answered" and r["ref_id"] in asked
         else r
         for r in rows
@@ -1297,6 +1304,8 @@ def _event_writer(obj: dict, key: str):
     that is unknown the text is fenced under a label saying so, never left bare."""
     if "actor" not in obj:
         return None
+    if key == "question":  # the asking agent's words, whoever answered
+        return obj.get("question_by") or _UNKNOWN_WRITER
     if obj["actor"] != settings.owner_id():
         return obj["actor"] or None
     if obj.get("kind") in events.WATCHED_KINDS:
@@ -2643,7 +2652,15 @@ _COMMENT_FIELDS = {
     k: k
     for k in ("body", "quote", "anchor", "thread_root", "kind", "images", "options")
 }
-_COMMENT_ACTIONS = ("comment", "resolve", "reopen", "delete", "restore", "upload_image")
+_COMMENT_ACTIONS = (
+    "comment",
+    "resolve",
+    "reopen",
+    "edit",
+    "delete",
+    "restore",
+    "upload_image",
+)
 
 
 def _picture_bytes(arguments: dict[str, Any]) -> bytes:
@@ -2682,10 +2699,9 @@ def _upload_image(call: Call, arguments: dict[str, Any]) -> dict:
     description=(
         "Comment on a page you may read (action comment, the default; thread_root replies "
         "under a thread; anchor {kind: text, quote, section?} pins it to a passage), "
-        "resolve or reopen a thread on your own page (not one a "
-        "person started: reply), or delete a comment "
-        "you wrote (action delete) and take that back within ten minutes (action "
-        "restore). To add pictures: action upload_image with page_id and data (one "
+        "resolve or reopen a thread on your own page (not one a person started: reply), "
+        "reword a comment you wrote (edit, with body), delete it, or restore it within "
+        "ten minutes. To add pictures: action upload_image with page_id and data (one "
         "PNG, JPEG or WebP, base64, at most 5 MB once decoded) answers an image_id; "
         "name up to four of them in images on a comment within the hour. Not for "
         "putting a choice to the person: use ask."
@@ -2709,7 +2725,7 @@ def _upload_image(call: Call, arguments: dict[str, Any]) -> dict:
             "page_id": PAGE_ID,
             "comment_id": {
                 "type": "string",
-                "description": "A thread's root comment (resolve, reopen), or a comment you wrote (delete, restore).",
+                "description": "A thread's root comment (resolve, reopen), or a comment you wrote (edit, delete, restore).",
             },
             "body": {"type": "string"},
             "quote": {"type": "string"},
@@ -2749,6 +2765,14 @@ def _comment(call: Call, arguments: dict[str, Any]) -> ToolOutput | dict:
     action = _choice(arguments, "action", _COMMENT_ACTIONS)
     if action == "upload_image":
         return _upload_image(call, arguments)
+    if action == "edit":
+        _only(arguments, {"action", "comment_id", "body"})
+        comment_id = _str(arguments, "comment_id", required=True)
+        body = _str(arguments, "body", required=True)
+        later: list = []
+        out = api.comment_edit(call.db, call.agent, comment_id, body, later)
+        call.after.extend(later)
+        return ToolOutput({"comment": jsonable_encoder(out)}, written_by=call.agent)
     if action != "comment":
         _only(arguments, {"action", "comment_id"})
         comment_id = _str(arguments, "comment_id", required=True)

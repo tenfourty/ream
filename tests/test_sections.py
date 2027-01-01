@@ -553,7 +553,7 @@ def test_versions_printing_strips_escape_characters(capsys):
     )
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\x07" not in out and "\u202e" not in out
-    assert "#rows: append -- [31mred" in out
+    assert "#rows: append -- \\x1b[31mred\\u202e" in out
 
 
 def test_a_label_is_clean_where_it_is_derived_and_everywhere_it_goes(client, db, page):

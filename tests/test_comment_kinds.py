@@ -365,6 +365,7 @@ def _mark_row(**over):
         "kind": "looks_good",
         "author_kind": "human",
         "author": "jeremy",
+        "owner_id": "jeremy",
         "body": "",
         "created_at": "2026-09-28T10:00:00Z",
         "thread_root": None,
@@ -444,7 +445,7 @@ def test_an_existing_remove_or_looks_good_thread_still_shows_its_label(
 def test_the_page_view_has_the_switch_and_no_box_of_steps(client, db):
     page = _page(db)
     html = client.get(f"/a/{page.id}").text
-    assert "How to comment" not in html and "chow" not in html
+    assert "How to comment" not in html and '"chow"' not in html
     assert 'id="coffer" checked' in html, "the switch is on by default"
     assert "Offer a comment when I select words" in html
     assert "Comment on page" not in html and "pagecbtn" not in html

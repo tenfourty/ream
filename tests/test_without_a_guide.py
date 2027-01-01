@@ -241,7 +241,8 @@ ROW = {
 
 def test_the_answer_and_its_hints_use_the_right_words(monkeypatch):
     _bare(monkeypatch, "http://localhost:8000/api/v1")
-    said = decide._fmt({**ROW, "answer": "b", "answer_note": "go", "answered_by": "x"})
+    answer = {"answer": "b", "answer_note": "go", "answered_by": "x", "owner_id": "x"}
+    said = decide._fmt({**ROW, **answer})
     assert "ANSWER (they tapped it): (b) keep one" in said
     assert "THEY SAID: go" in said and "ream ack d1" in said
     assert "artifacts-" not in said

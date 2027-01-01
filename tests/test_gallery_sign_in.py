@@ -46,6 +46,8 @@ def sessions(db):
 def signed_in(web, provider):
     got = sign_in(web, provider)
     assert got.status_code == 303, got.text
+    # From here on `web` writes as a page drawn for that person does (tests/test_drawn_for.py).
+    web.headers[signin.VIEWER_HEADER] = "jeremy"
     return got
 
 
@@ -238,7 +240,8 @@ def test_other_person_gets_404_on_the_owner_routes(web, db, provider):
     for path in ("/machines", "/connect"):
         got = web.get(path)
         assert got.status_code == 404, path
-    assert web.post("/machines/k/revoke", headers=SAME).status_code == 404
+    theirs = SAME | {signin.VIEWER_HEADER: "other"}
+    assert web.post("/machines/k/revoke", headers=theirs).status_code == 404
 
 
 def test_the_gate_leaves_the_agent_and_mcp_and_oauth_doors_to_their_own_checks(web):

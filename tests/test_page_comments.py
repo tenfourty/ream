@@ -198,14 +198,14 @@ def test_the_panel_is_one_list_in_groups_with_resolved_folded(client, db, page):
 
     old = say("old thing")
     say("only mine")
-    say("asked", ("agent", "which one?"))
+    say("I asked", ("agent", "which one?"))
     say("answered back", ("agent", "which one?"), ("human", "the second"))
     comments.resolve(db, old.id, by="jeremy", agent=None)
     body = client.get(f"/a/{page.id}").text
-    you, sent = _group(body, "cg-you"), _group(body, "cg-sent")
+    you, sent = _group(body, 'class="cg cg-you'), _group(body, "cg-sent")
     done = _group(body, 'id="cpane-resolved"')
-    assert "asked" in you and "only mine" not in you and "answered back" not in you
-    assert "only mine" in sent and "answered back" in sent and "asked" not in sent
+    assert "I asked" in you and "only mine" not in you and "answered back" not in you
+    assert "only mine" in sent and "answered back" in sent and "I asked" not in sent
     assert "old thing" in done and "only mine" not in done
     assert body.index("cg-you") < body.index("cg-sent") < body.index("cpane-resolved")
     assert '<details class="cpane cpane-resolved cg" id="cpane-resolved">' in body

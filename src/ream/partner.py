@@ -240,10 +240,152 @@ def enqueue(
     return version
 
 
+def _others(decision_id: str) -> tuple[str, tuple]:
+    """SQL (and its parameters) that finds the question `decision_id` names, a column or `%s`, when
+    somebody other than the owner has to answer it. The partner's chat is the owner's: a press
+    there counts as the owner's (`partner_in._apply_artifacts` asks the same rule,
+    `decisions.addressed_ok_id`), so such a question is not told to it. Everything about what
+    may go out is decided by this one query. With gallery sign-in off everyone counts as the
+    owner, and it finds nothing."""
+    from ream import decisions  # late: decisions imports this module
+
+    if not settings.current().gallery_signs_in():
+        return "select 1 where 1 = 0", ()
+    his = decisions.addressed_sql("d.addressed_to", agent_col="a.agent")
+    sql = (
+        "select 1 from decision d join artifact a on a.id = d.artifact_id"  # noqa: S608 -- fixed columns, no caller input
+        f" where d.id = {decision_id} and not ({his})"
+    )
+    return sql, (settings.owner_id(),)
+
+
+def for_the_owner(conn: Connection, decision_id: str) -> bool:
+    """Whether the partner may be told about this question (`_others`)."""
+    sql, params = _others("%s")
+    return (
+        conn.execute(sql, (decision_id, *params) if params else ()).fetchone() is None
+    )
+
+
+# On a waiting row `o`: its question is still announced (a withdrawal of one that was taken back
+# leaves the counter below zero, and that row does go out) and somebody else has to answer it.
+def _held_back() -> tuple[str, tuple]:
+    sql, params = _others("o.decision_id")
+    clause = (
+        " and not exists (select 1 from decision k where k.id = o.decision_id"  # noqa: S608 -- fixed text
+        f" and k.partner_version > 0 and exists ({sql}))"
+    )
+    return clause, params
+
+
+TAKEN_BACK = "Somebody else has to answer this question. It is open on its page."
+
+
+def take_back_question(conn: Connection, decision_id: str):
+    """Take one question that somebody else has to answer out of the partner's chat, in the
+    caller's transaction: what still waits for it is dropped, and if anything about it may have
+    been delivered it is withdrawn there. Its counter is then negative, which every reader takes
+    for "not announced": nothing more goes out, and a late press answers nothing. The question
+    itself stays open. Returns the Emission to fire after the commit, or None."""
+    from ream import events
+
+    row = conn.execute(
+        "select d.partner_version, d.artifact_id, coalesce(d.asked_by, a.agent)"  # noqa: S608 -- clause from the db layer, no caller input
+        " from decision d join artifact a on a.id = d.artifact_id"
+        " where d.id = %s and d.kind = 'question'" + conn.for_update(" of d"),
+        (decision_id,),
+    ).fetchone()
+    if row is None or row[0] < 1 or for_the_owner(conn, decision_id):
+        return None
+    now = datetime.now(UTC)
+    waiting = conn.execute(
+        "select attempts, coalesce(claimed_until > %s, false) from partner_outbox"  # noqa: S608 -- clause from the db layer, no caller input
+        " where decision_id = %s and delivered_at is null" + conn.for_update(),
+        (now, decision_id),
+    ).fetchall()
+    # One being attempted this moment stays: the withdrawal follows it, and it is not tried
+    # again (`_drop_overtaken`).
+    conn.execute(
+        "delete from partner_outbox where decision_id = %s and delivered_at is null"
+        " and (claimed_until is null or claimed_until <= %s)",
+        (decision_id, now),
+    )
+    if len(waiting) == row[0] and not any(tried or busy for tried, busy in waiting):
+        # Every version was still here, never tried: the partner knows nothing of it.
+        conn.execute(
+            "update decision set partner_version = -partner_version where id = %s",
+            (decision_id,),
+        )
+        return None
+    return events.emit(
+        conn,
+        events.Event(
+            kind="withdrawn",
+            artifact_id=row[1],
+            agent=row[2],
+            actor=row[2],
+            ref_id=decision_id,
+            data={"body": {"reason": TAKEN_BACK}},
+        ),
+    )
+
+
+def _drop_overtaken(
+    conn: Connection, now: datetime, event_id: str | None = None
+) -> bool:
+    """Drop every waiting row (or the one `event_id` names) that its question's withdrawal has
+    overtaken: once a question was taken back (`take_back_question`, whose withdrawal has the
+    counter's number), nothing older about it goes out again. A row being attempted this
+    moment stays until its attempt is over: recorded as failed, or its lease has run out
+    because nobody recorded it. Returns whether any went."""
+    return bool(
+        conn.execute(
+            "delete from partner_outbox where delivered_at is null"  # noqa: S608 -- fixed text
+            " and (claimed_until is null or claimed_until <= %s)"
+            " and version < (select -d.partner_version from decision d"
+            "   where d.id = partner_outbox.decision_id)"
+            + (" and event_id = %s" if event_id is not None else ""),
+            (now, event_id) if event_id is not None else (now,),
+        ).rowcount
+    )
+
+
+def take_back_others(db: Database) -> int:
+    """`take_back_question` for every question in the partner's chat, or on its way there, that
+    somebody else has to answer: one announced before this rule, or whose page or agent went to
+    another person since. The sender runs it before each pass, also while a plug-in sends.
+    Returns how many it took back."""
+    if not enabled() or not settings.current().gallery_signs_in():
+        return 0
+    sql, params = _others("q.id")
+    with db.connect() as conn:
+        holder = bridge_owner(conn)
+        if holder is not None and not _owner_here(holder):
+            return 0  # a process that has the holder's stage does it
+        found = conn.execute(
+            "select q.id from decision q where q.partner_version > 0"  # noqa: S608 -- fixed text
+            " and ((q.answered_at is null and q.closed_at is null)"
+            "  or exists (select 1 from partner_outbox o"
+            "   where o.decision_id = q.id and o.delivered_at is null))"
+            f" and exists ({sql})",
+            params,
+        ).fetchall()
+    taken = 0
+    for (decision_id,) in found:
+        with db.connect() as conn, conn.transaction():
+            emission = take_back_question(conn, decision_id)
+        if emission is not None:
+            emission.fire()
+            taken += 1
+    return taken
+
+
 def next_version(conn: Connection, decision_id: str, kind: str) -> int | None:
     """Bump and return the question's partner version, in the caller's open
     transaction; None for a question that is not a plain question, or that was never
-    announced (`kind` other than `asked` while the counter is 0). Core's own stage
+    announced (`kind` other than `asked` while the counter is 0), or that somebody other than
+    the owner has to answer (`_others`): of that one only a withdrawal still goes out, once, and
+    it turns the counter negative. Core's own stage
     calls it through `enqueue`; while the house plug-in stands in (step 9e-3) its stage
     calls it too, so the partner sees one unbroken run of versions across the switch
     and back. It does not read core's partner settings: the caller decided to send.
@@ -261,6 +403,9 @@ def next_version(conn: Connection, decision_id: str, kind: str) -> int | None:
     for one question never share a number."""
     if kind not in KINDS:
         raise ValueError(f"unknown partner event kind {kind!r}")
+    others = not for_the_owner(conn, decision_id)
+    if others and kind != "withdrawn":
+        return None
     row = conn.execute(
         "update decision set partner_version = partner_version + 1"
         " where id = %s and kind = 'question'"
@@ -268,6 +413,11 @@ def next_version(conn: Connection, decision_id: str, kind: str) -> int | None:
         " returning partner_version",
         (decision_id, kind == "asked"),
     ).fetchone()
+    if row is not None and others:
+        conn.execute(
+            "update decision set partner_version = -partner_version where id = %s",
+            (decision_id,),
+        )
     return None if row is None else row[0]
 
 
@@ -473,10 +623,13 @@ def _claim(db: Database, now: datetime, limit: int = 1) -> list[dict]:
     Postgres the select takes `for update of o skip locked`, so two processes
     claiming together get different rows; the lease (`claimed_until`) then holds
     the row without holding a transaction open across the network. SQLite has
-    one process and `begin immediate` already serialises writers. Nothing is due
+    one process and `begin immediate` already serialises writers. A row about a question
+    somebody else has to answer is not due (`_held_back`; `take_back_others` drops it), and one its
+    withdrawal has overtaken is dropped before the rows are taken (`_drop_overtaken`). Nothing is due
     while a plug-in holds the bridge (step 9e-3), read in the same statement."""
+    held_back, others = _held_back()
     due = (
-        " where o.delivered_at is null and o.parked_at is null"
+        " where o.delivered_at is null and o.parked_at is null"  # noqa: S608 -- fixed text
         " and o.next_attempt_at <= %s"
         " and (o.claimed_until is null or o.claimed_until <= %s)"
         " and not exists (select 1 from partner_outbox p"
@@ -484,24 +637,25 @@ def _claim(db: Database, now: datetime, limit: int = 1) -> list[dict]:
         "   and p.delivered_at is null)"
         # Step 9e-3: the owner is read here, in the statement that takes the row, so a
         # plug-in that claimed the bridge after the pass began gets every later row.
-        " and not exists (select 1 from service_meta m where m.key = %s)"
+        " and not exists (select 1 from service_meta m where m.key = %s)" + held_back
     )
     with db.connect() as conn:
         waiting = conn.execute(
             "select 1 from partner_outbox o" + due + " limit 1",  # noqa: S608 -- fixed text
-            (now, now, BRIDGE_OWNER_KEY),
+            (now, now, BRIDGE_OWNER_KEY, *others),
         ).fetchone()
     if waiting is None:
         return []
     lease = now + timedelta(seconds=LEASE_SECONDS)
     with db.connect() as conn, conn.transaction():
+        _drop_overtaken(conn, now)
         rows = conn.execute(
             "select o.event_id, o.decision_id, o.version, o.kind, o.body,"  # noqa: S608 -- clause from the db layer, no caller input
             " o.created_at, o.attempts from partner_outbox o"
             + due
             + " order by o.created_at, o.version limit %s"
             + conn.for_update(" of o skip locked"),
-            (now, now, BRIDGE_OWNER_KEY, limit),
+            (now, now, BRIDGE_OWNER_KEY, *others, limit),
         ).fetchall()
         for row in rows:
             conn.execute(
@@ -566,6 +720,7 @@ def deliver_due(
     just before its own attempt and a slow neighbour cannot let it lapse), attempt
     it, record the outcome. Returns (delivered, failed). Safe to call from two
     processes at once. A pass is bounded by BATCH rows."""
+    take_back_others(db)
     delivered = failed = 0
     for _ in range(BATCH):
         claimed = _claim(db, clock(), 1)
@@ -575,7 +730,7 @@ def deliver_due(
         # Fresh each attempt: the receiver refuses a body whose sent_at is stale.
         error = _attempt(config, row, post, clock())
         finished = clock()
-        with db.connect() as conn:
+        with db.connect() as conn, conn.transaction():
             if error is None:
                 conn.execute(
                     "update partner_outbox set delivered_at = %s,"
@@ -601,11 +756,14 @@ def deliver_due(
                 ),
             )
             failed += 1
+            dropped = _drop_overtaken(conn, finished, row["event_id"])
             _log.warning(
                 "partner event v%s %s %s (attempt %d): %s",
                 row["version"],
                 row["kind"],
-                "PARKED, will not be retried until released"
+                "dropped, its question was taken back"
+                if dropped
+                else "PARKED, will not be retried until released"
                 if parked
                 else "not delivered",
                 attempts,
@@ -1028,6 +1186,8 @@ def would_enqueue(conn: Connection, decision_id: str, kind: str) -> bool:
     `next_version`."""
     if not enabled():
         return False
+    if kind != "withdrawn" and not for_the_owner(conn, decision_id):
+        return False
     return (
         conn.execute(
             "select 1 from decision where id = %s and kind = 'question'"
@@ -1089,15 +1249,18 @@ def hand_over(conn: Connection, now: datetime, limit: int = 200) -> Handover:
     in the same transaction and a row is in exactly one outbox, never both and never
     neither (a rollback keeps them here). Whole questions only, oldest first, at most
     `limit` questions; a question with a row under a live lease (a sender elsewhere
-    is attempting it now) is skipped whole and comes back in `held`. Parked rows move
-    parked. Delivered rows stay (the listening state still reads them). Postgres locks
+    is attempting it now) is skipped whole and comes back in `held`, as is one that somebody
+    other than the owner has to answer (`take_back_others` drops its rows). A row its question's
+    withdrawal has overtaken is dropped, not moved. Parked rows move parked. Delivered rows stay (the listening state still reads them). Postgres locks
     the rows it takes, skipping ones another hand-over holds; SQLite's writer lock
     already serialises. Called repeatedly by the plug-in's sender: core's inbound half
     still writes the partner-home answers here until 9e-4."""
+    _drop_overtaken(conn, now)
+    held_back, others = _held_back()
     free = (
-        " where o.delivered_at is null and not exists (select 1 from partner_outbox p"
+        " where o.delivered_at is null and not exists (select 1 from partner_outbox p"  # noqa: S608 -- fixed text
         "   where p.decision_id = o.decision_id and p.delivered_at is null"
-        "   and p.claimed_until is not null and p.claimed_until > %s)"
+        "   and p.claimed_until is not null and p.claimed_until > %s)" + held_back
     )
     picked = [
         r[0]
@@ -1106,7 +1269,7 @@ def hand_over(conn: Connection, now: datetime, limit: int = 200) -> Handover:
             + free
             + " group by o.decision_id order by min(o.created_at), o.decision_id"
             " limit %s",
-            (now, limit),
+            (now, *others, limit),
         ).fetchall()
     ]
     rows: list[dict] = []
@@ -1146,7 +1309,8 @@ def hand_over(conn: Connection, now: datetime, limit: int = 200) -> Handover:
 def take_back(conn: Connection, rows: list[dict]) -> int:
     """The undo of `hand_over`: put rows (the same dicts) back into core's outbox, in
     the caller's transaction. A row whose event id or (question, version) is already
-    here is skipped. Returns how many went in. Leases are not restored."""
+    here is skipped, and one its question's withdrawal has overtaken does not stay. Returns how
+    many went in. Leases are not restored."""
     put = 0
     for row in rows:
         put += conn.execute(
@@ -1158,6 +1322,7 @@ def take_back(conn: Connection, rows: list[dict]) -> int:
                 for c in _OUTBOX_COLS
             ),
         ).rowcount
+    _drop_overtaken(conn, datetime.now(UTC))
     return put
 
 
@@ -1255,6 +1420,7 @@ def sender_pass(
             _log.info("core partner sender stands down: a plug-in holds the bridge")
         if not _owner_here(holder):
             note_owner_absent(holder)
+        take_back_others(db)
     else:
         result = (
             deliver_due(db, config) if post is None else deliver_due(db, config, post)

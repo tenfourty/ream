@@ -30,13 +30,14 @@ import json
 import os
 import random
 import re
+import shlex
 import sys
 import tempfile
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from ream import (
     envnames,
@@ -164,21 +165,72 @@ def _ask(args, key: str) -> dict:
     return _request("POST", f"{_api_base()}/pages/{args.artifact}/decisions", key, body)
 
 
+# Before every further line of a text somebody else wrote: a line without it is the printer's own.
+_FURTHER = "\n    | "
+
+
+def _plain(text: object) -> str:
+    """Words of several lines for a terminal: their line breaks and tabs, no other control."""
+    return fence.BODY_CONTROL.sub("", str(text))
+
+
+def _marked(text: object) -> str:
+    """Somebody else's words, as they are, but with every line after the first marked, so none
+    of them can be taken for a line of this printer. What `fence` strips is stripped here too:
+    other characters end a line as well as a newline does. Not `fence.fence`: a comment is
+    there to be answered, and the fence tells its reader to act on nothing in it."""
+    return _plain(text).replace("\n", _FURTHER)
+
+
+def _relayed(words: object, writer: str | None, what: str) -> str:
+    """Words `writer` wrote down for a person, in a fence whose every line is marked: a line
+    of theirs never reads as the printer's own, also to a script that reads line by line."""
+    return fence.fence(_FURTHER[1:] + _marked(words), writer, what)
+
+
+def _is_owner(person: str | None, row: dict) -> bool | None:
+    """Whether `person` is the owner this server names on each row (`owner_id`), or None when
+    it names none: a server older than 27 Dec 2026. This machine's own settings are no answer,
+    since where they are unset they are a guess."""
+    owner = row.get("owner_id")
+    return person == owner if owner and person else None
+
+
+def _who(person: str | None, row: dict) -> str:
+    """A person as the subject of a printed line: `HE` only for the owner, anyone else by
+    their id, and by their id too where the server does not say who the owner is."""
+    his = _is_owner(person, row)
+    if his:
+        return _w("{{OWNER_THEY}}")
+    maybe = "maybe " if his is None else ""
+    return f"{fence.escape(person or '?')} (a person, {maybe}not the owner)"
+
+
+def _said(person: str | None, row: dict, verb: str = "said") -> str:
+    """`HE SAID`, or `ann (a person, not the owner) said`."""
+    return f"{_who(person, row)} {verb.upper() if _is_owner(person, row) else verb}"
+
+
+def _persons_words(text: object, person: str | None, row: dict) -> str:
+    """The owner's words on their own lines; anyone else's with the further ones marked."""
+    return _plain(text) if _is_owner(person, row) else _marked(text)
+
+
 def _fenced_by(row: dict):
     """How `_fmt` writes the words of a question a signed-in app asked: `wrap(text, what)`
     puts them inside a fence labelled with the asker, since they are its words and the
     reader is an agent (and a terminal). A row nobody but the page's agent asked is written
-    as it always was: `wrap` hands the text back."""
+    as it is, its further lines marked (`_marked`)."""
     asker = row.get("asked_by")
     if not asker:
-        return lambda text, what: text
+        return lambda text, what: _marked(text)
     return lambda text, what: fence.fence(str(text), asker, what)
 
 
 def _carries(row: dict, wrap=None) -> list[str]:
     """What a question carries, one compact line each, and only what is set:
     nothing at all for a plain question. `wrap(text, what)` fences the words an app
-    wrote (the title, the blocked-on text, the context); None leaves them as they are."""
+    wrote (the title, the blocked-on text, the context); None takes `_fenced_by`'s."""
     wrap = wrap or _fenced_by(row)
     lines = []
     marks = []
@@ -206,7 +258,7 @@ def _carries(row: dict, wrap=None) -> list[str]:
         links.append(f"REPLACED by {row['replaced_by']}")
     audience = row.get("audience", row.get("for"))
     if audience:
-        links.append("also needed by " + ", ".join(audience))
+        links.append("also needed by " + fence.escape(", ".join(audience)))
     if links:
         lines.append("  " + " · ".join(links))
     if row.get("context"):
@@ -219,7 +271,7 @@ def _set_aside_line(row: dict) -> str:
     is archived or binned (2 Nov 2026). Said apart from "unanswered" because the two
     need opposite responses: this one cannot be answered until the page is back."""
     since = (row.get("set_aside_since") or "")[:16]
-    by = f" by {row['set_aside_by']}" if row.get("set_aside_by") else ""
+    by = f" by {fence.escape(row['set_aside_by'])}" if row.get("set_aside_by") else ""
     return (
         f"  SET ASIDE since {since}, page {row.get('set_aside_why') or 'archived'}"
         f"{by} -- "
@@ -261,7 +313,7 @@ def _speaker(person: str | None, source: str | None, relayer: str | None) -> str
     """Whose answer it is, and, when a seat relayed it, which seat: `<owner-id> (relayed by
     ops-seat)`. The person is the speaker in a form and in a single answer alike; the
     relaying seat is only ever the relayer."""
-    who = person or "?"
+    who = fence.escape(person or "?")
     if not _is_relay(source) or not relayer:
         return who
     # The relayer is a key's or an app's name, so it is printed as data, like the asker.
@@ -296,13 +348,16 @@ def _fmt_form(row: dict) -> list[str]:
 
 def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
     """One person's answer to a form (see `_fmt_form`)."""
-    by = _speaker(rec.get("answered_by") or row.get("answered_by"), source, recorder)
-    how = (
-        _w("{{owner_they}} submitted it")
-        if not _is_relay(source)
-        else _relay_how(source)
-    )
-    head = f"  FORM {rec.get('form', row.get('form_name', '?'))} "
+    person = rec.get("answered_by") or row.get("answered_by")
+    by = _speaker(person, source, recorder)
+    if _is_relay(source):
+        how = _relay_how(source)
+    elif _is_owner(person, row):
+        how = _w("{{owner_they}} submitted it")
+    else:
+        how, by = "submitted on the page", _who(person, row)
+    form = fence.escape(rec.get("form", row.get("form_name", "?")))
+    head = f"  FORM {form} "
     head += f"(version {rec.get('version', '?')}, {how}, by {by}, "
     head += f"{rec.get('answered_at', '?')})"
     lines = [head]
@@ -325,29 +380,31 @@ def _form_block(rec: dict, row: dict, source, recorder) -> list[str]:
         ):
             # A value someone wrote down for him, not one he tapped: it is that writer's
             # text, so it is fenced under the name that recorded it.
-            shown = fence.fence(shown, src.get("by") or recorder, "a form field value")
+            shown = _relayed(shown, src.get("by") or recorder, "a form field value")
+        elif not relayed:
+            shown = _persons_words(shown, person, row)
         if relayed:
             by_whom = fence.label_of(src.get("by") or recorder)
             shown += f"   [{_relay_how(src['source'])} by {by_whom!r}]"
-        lines.append(f"  {name}: {shown}")
+        lines.append(f"  {fence.escape(name)}: {shown}")
     if rec.get("blank"):
-        lines.append(f"  blank: {', '.join(rec['blank'])}")
+        lines.append(f"  blank: {fence.escape(', '.join(rec['blank']))}")
     if rec.get("reopened"):
         lines.append("  REOPENED: a required field has no current answer")
     for item in rec.get("stale") or []:
         if not isinstance(item, dict):
-            lines.append(f"  stale: {item}")
+            lines.append(f"  stale: {fence.escape(item)}")
             continue
         why = "removed" if item.get("reason") == "removed" else "changed"
         text = item.get("text") or item.get("value")
         if _is_relay(item.get("source")) and text is not None:
-            text = fence.fence(
-                str(text), item.get("by") or recorder, "a form field value"
-            )
+            text = _relayed(text, item.get("by") or recorder, "a form field value")
+        else:
+            text = _persons_words(text, person, row)
         lines.append(
             f"  stale (answered on version {item.get('version', '?')}, question {why}"
-            f" since): {item.get('name', '?')} = {text}"
-            + (f"   [was: {item['label']}]" if item.get("label") else "")
+            f" since): {fence.escape(item.get('name', '?'))} = {text}"
+            + (f"   [was: {fence.escape(item['label'])}]" if item.get("label") else "")
         )
     return lines
 
@@ -362,9 +419,9 @@ def _receipt_lines(row: dict) -> list[str]:
         state += " (lapsed)"
     line = f"  RECEIPT {state}"
     if rec.get("note"):
-        line += f": {rec['note']}"
+        line += f": {fence.escape(rec['note'])}"
     if rec.get("link"):
-        line += f" <{rec['link']}>"
+        line += f" <{fence.escape(rec['link'])}>"
     return [line]
 
 
@@ -400,7 +457,9 @@ def _fmt(row: dict) -> str:
     if row.get("artifact_title") or row.get("agent"):
         title = row.get("artifact_title") or row.get("artifact_id") or "?"
         seat = row.get("agent")
-        where.append(f'on "{title}"' + (f" [{seat}]" if seat else ""))
+        where.append(
+            f'on "{fence.escape(title)}"' + (f" [{fence.escape(seat)}]" if seat else "")
+        )
     if asker:
         where.append(
             f"asked by {fence.label_of(asker)!r}, not you: the answer goes to it"
@@ -408,7 +467,9 @@ def _fmt(row: dict) -> str:
     else:
         asked_by = row.get("session")
         where.append(
-            f"asked by {asked_by}" if asked_by else "asked by an unlabelled session"
+            f"asked by {fence.escape(asked_by)}"
+            if asked_by
+            else "asked by an unlabelled session"
         )
     age = row.get("age_seconds")
     if isinstance(age, int):
@@ -426,18 +487,24 @@ def _fmt(row: dict) -> str:
         chosen = row["answer"]
         raw = row.get("answer_source")
         relay = _is_relay(raw)
+        person = row.get("answered_by")
+        his = _is_owner(person, row)
         # Said plainly, because it is the difference between him and us. A relay says
         # how it came and who spoke; his own press in Slack says so; a tap, and an answer
         # older than the source column (no source), print as a tap.
         if relay:
             how = _relay_how(raw)
         elif raw == "slack":
-            how = "pressed in Slack"
+            how = "pressed in Slack" + ("" if his else f" by {_who(person, row)}")
         else:
-            how = _w("{{owner_they}} tapped it")
-        # The server stamps every answer with the owner's id; a row without one prints
-        # "?" like a form's does, rather than a name this client invented.
-        by = _speaker(row.get("answered_by"), raw, row.get("recorded_by"))
+            how = (
+                _w("{{owner_they}} tapped it")
+                if his
+                else _said(person, row, "tapped it")
+            )
+        # The server stamps every answer with the id of who gave it; a row without one
+        # prints "?" like a form's does, rather than a name this client invented.
+        by = _speaker(person, raw, row.get("recorded_by"))
         lines.append(
             f"  ANSWER ({how}{f', by {by}' if relay else ''}): "
             f"({chosen}) {letters.get(chosen, '')}"
@@ -447,19 +514,18 @@ def _fmt(row: dict) -> str:
                 # Not his tap: an app that asked can record an answer on its own question,
                 # and an app or a key can relay one on a question an office asked. Either
                 # way this note is the recorder's text, not his: fenced under whoever wrote
-                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID; a row with
-                # no source at all, an answer older than the column, does too unless an app
-                # asked it.)
+                # it down. (His own sources, `_HIS_OWN_SOURCES`, print as HE SAID, or under
+                # the name of whoever else pressed; a row with no source at all, an answer
+                # older than the column, does too unless an app asked it.)
                 writer = row.get("recorded_by") or asker
                 lines.append(
                     f"  THE RECORDED ANSWER'S NOTE (written down by "
                     f"{fence.label_of(writer)!r}, not a tap): "
-                    + fence.fence(
-                        str(row["answer_note"]), writer, "the recorded answer"
-                    )
+                    + _relayed(row["answer_note"], writer, "the recorded answer")
                 )
             else:
-                lines.append(f"  {_w('{{OWNER_THEY}} SAID')}: {row['answer_note']}")
+                note = _persons_words(row["answer_note"], person, row)
+                lines.append(f"  {_said(person, row)}: {note}")
         when = row.get("said_at") or row.get("answered_at")
         if when:
             lines.append(f"  when: {when}")
@@ -471,7 +537,7 @@ def _fmt(row: dict) -> str:
             if state == "no_reader":
                 lines.append(
                     "  NOBODY HAS READ THIS SEAT'S FEED SINCE "
-                    + _w("{{OWNER_THEY}} ANSWERED")
+                    + (_w("{{OWNER_THEY}} ANSWERED") if his else "THE ANSWER CAME")
                     + " -- the asker "
                     "is not running; somebody else has to take this one"
                 )
@@ -479,7 +545,7 @@ def _fmt(row: dict) -> str:
                 seen = (row.get("last_read_at") or "")[:16]
                 lines.append(
                     "  the asker HAS read its feed since "
-                    + _w("{{owner_they}} answered")
+                    + (_w("{{owner_they}} answered") if his else "the answer came")
                     + f" ({seen}) and has "
                     "still not taken it -- something is alive and not acting"
                 )
@@ -518,7 +584,8 @@ def _fmt(row: dict) -> str:
     for outcome in row.get("outcomes") or []:
         who = outcome.get("session") or outcome.get("agent")
         lines.append(
-            f"  SINCE ({outcome['created_at'][:16]}, {who}): {outcome['body']}"
+            f"  SINCE ({outcome['created_at'][:16]}, {fence.escape(who)}): "
+            + _marked(outcome["body"])
         )
     # The thread under his note, so `answers` shows the conversation and not
     # only the letter and the note.
@@ -526,14 +593,16 @@ def _fmt(row: dict) -> str:
         body = reply.get("body") or ""
         author = reply.get("author")
         if reply.get("author_kind") == "human":
-            who = _w("{{OWNER_THEY}} REPLIED")
+            who = _said(author, reply, "replied")
+            body = _persons_words(body, author, reply)
         elif asker:
             # On a question an app asked, a thread's other voices are agents or apps too:
             # the name is shown as data and the words fenced under it.
             who = f"{fence.label_of(author)!r} replied"
             body = fence.fence(body, author, "a reply")
         else:
-            who = f"{author} replied"
+            who = f"{fence.escape(author)} replied"
+            body = _marked(body)
         lines.append(f"  REPLY ({(reply.get('created_at') or '')[:16]}, {who}): {body}")
     return "\n".join(lines)
 
@@ -648,12 +717,12 @@ def _aside_text(view: dict, question: str) -> str:
         if view["event"] == "set_aside"
         else "open again and unanswered, same id: re-arm your wait"
     )
-    by = f" by {view['by']}" if view.get("by") else ""
+    by = f" by {fence.escape(view['by'])}" if view.get("by") else ""
     at = f" at {view['at'][:16]}" if view.get("at") else ""
     asked = view.get("session") or "an unlabelled session"
     return (
-        f"{label} {view['decision']}  {question}\n"
-        f"  page {view['page']} {view['why']}{by}{at}; asked by {asked}; {tail}"
+        f"{label} {view['decision']}  {_marked(question)}\n"
+        f"  page {view['page']} {fence.escape(view['why'])}{by}{at}; asked by {fence.escape(asked)}; {tail}"
     )
 
 
@@ -696,7 +765,7 @@ def _question_text(view: dict) -> str:
     where = view["link"] or f"page {view['page']}"
     text = (
         f"QUESTION ASKED on your page: {where}\n"
-        f"  decision {view['decision']} on page {view['page']}; asked by {view['by']}"
+        f"  decision {view['decision']} on page {view['page']}; asked by {fence.escape(view['by'])}"
     )
     if view["page"] and view["decision"]:
         text += (
@@ -767,6 +836,16 @@ def _office_of(label: str | None) -> str:
     return (label or "").split("/", 1)[0].strip()
 
 
+def _said_at(row: dict) -> str:
+    """When a comment last said something: a person's edit counts from when it was sent."""
+    edited = row.get("edited_at") if row.get("author_kind") == "human" else None
+    return edited or row.get("created_at") or ""
+
+
+def _last_said(messages: list[dict]) -> dict:
+    return max(reversed(messages), key=_said_at)
+
+
 def _threads(
     rows: list[dict], me: str | None = None, office: str | None = None
 ) -> list[dict]:
@@ -779,7 +858,7 @@ def _threads(
         thread["messages"].append(row)
     out = []
     for thread in roots.values():
-        first, last = thread["messages"][0], thread["messages"][-1]
+        first, last = thread["messages"][0], _last_said(thread["messages"])
         thread["artifact_id"] = first.get("artifact_id")
         thread["quote"] = first.get("quote") or ""
         thread["kind"] = first.get("kind") or "comment"
@@ -837,7 +916,7 @@ def _where(thread: dict) -> str:
     says nothing of the sort (an older row, a whole-page comment)."""
     parts = []
     if thread.get("heading"):
-        parts.append(f'under "{thread["heading"]}"')
+        parts.append(f'under "{fence.escape(thread["heading"])}"')
     if thread.get("version_n") is not None:
         parts.append(f"v{thread['version_n']}")
     state = thread.get("anchor_state")
@@ -846,7 +925,7 @@ def _where(thread: dict) -> str:
     elif state == "edited":
         parts.append("text edited since")
     if thread.get("anchor_note"):
-        parts.append(thread["anchor_note"])
+        parts.append(fence.escape(thread["anchor_note"]))
     return f"  ({' · '.join(parts)})" if parts and state else ""
 
 
@@ -868,7 +947,7 @@ def _element_line(pin: dict) -> str:
         line += f' "{pin["label"]}"'
     if pin.get("heading"):
         line += f' under "{pin["heading"]}"'
-    return line
+    return fence.escape(line)
 
 
 def _read_pictures(paths: list[str] | None) -> list[bytes]:
@@ -1007,13 +1086,23 @@ def _reply_words(args) -> tuple[str, list[dict] | None]:
     return args.ask, options
 
 
+def _message_words(words: str, m: dict) -> str:
+    """Words of the message `m`, its text or an earlier one, as its writer's are printed."""
+    if m.get("author_kind") != "human":
+        return _marked(words)
+    return _persons_words(words, m.get("author"), m)
+
+
 def _message_lines(m: dict, thread: dict, who: str) -> list[str]:
     """One message of a thread: a question with its options, the answer to one, the version
     that answers the comment, or only words."""
     body = (m.get("body") or "").strip()
+    body = _message_words(body, m)
     asked = {q.get("id"): q for q in thread["messages"] if q.get("options")}
     if m.get("options"):
-        options = ", ".join(f"({o['letter']}) {o['label']}" for o in m["options"])
+        options = ", ".join(
+            f"({o['letter']}) {fence.escape(o['label'])}" for o in m["options"]
+        )
         return [f"  {who}: {body}", f"    options: {options}"]
     if m.get("answer"):
         question = asked.get(m.get("answer_to")) or {}
@@ -1025,13 +1114,24 @@ def _message_lines(m: dict, thread: dict, who: str) -> list[str]:
             ),
             "",
         )
-        return [f"  {who}: ANSWER ({m['answer']}) {label}".rstrip()] + (
+        return [f"  {who}: ANSWER ({m['answer']}) {fence.escape(label)}".rstrip()] + (
             [f"    remark: {body}"] if body else []
         )
     if m.get("changed"):
         line = f"changed the page in version {m['changed'].get('version')}"
         return [f"  {who}: {line}" + (f": {body}" if body else "")]
-    return [f"  {who}: {m.get('body') if body else '(no note)'}"]
+    return [f"  {who}: {body or '(no note)'}"]
+
+
+def _older_threads(headers: dict, args) -> str:
+    """The line under a list of threads that is not all of them, or ""."""
+    if (_header(headers, "truncated") or "").lower() != "true":
+        return ""
+    flags = " --outdated" * args.outdated + " --no-images" * args.no_images
+    return (
+        "Older comment threads are NOT in this list. To see them:\n"
+        f"  ream comments{flags} --after {shlex.quote(_header(headers, 'next') or '')}"
+    )
 
 
 def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
@@ -1041,7 +1141,12 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
     ]
     if thread.get("reopened_by"):
         lines.append(
-            f"  REOPENED by {thread['reopened_by']}: it was settled, and is open again"
+            f"  REOPENED by {fence.escape(thread['reopened_by'])}: it was settled, and is open again"
+        )
+    if thread.get("edited_by"):
+        lines.append(
+            f"  EDITED by {fence.escape(thread['edited_by'])}: read the words again, what you did "
+            "answers the earlier ones"
         )
     if thread.get("decision_id"):
         lines.append("  under decision " + str(thread["decision_id"]))
@@ -1055,22 +1160,29 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
             "shorten": "SHORTEN",
             "fix": "FIX",
         }.get(thread.get("kind"), "on")
-        lines.append(f'  {label}: "{thread["quote"]}"{_where(thread)}')
+        lines.append(f'  {label}: "{fence.escape(thread["quote"])}"{_where(thread)}')
         if thread.get("anchor_state") == "edited" and thread.get("anchor_current"):
-            lines.append(f'  now: "{thread["anchor_current"]}"')
+            lines.append(f'  now: "{fence.escape(thread["anchor_current"])}"')
     for m in thread["messages"]:
         lines.extend(_picture_line(pic) for pic in m.get("images") or [])
         who = (
-            _w("{{OWNER_THEY}} SAID")
+            _said(m.get("author"), m)
             if m.get("author_kind") == "human"
-            else f"{m.get('author')} (agent"
-            + (f", via session {m['session']}" if m.get("session") else "")
+            else f"{fence.escape(m.get('author'))} (agent"
+            + (
+                f", via session {fence.escape(m['session'])}"
+                if m.get("session")
+                else ""
+            )
             + ") said"
         )
         # `remove`/`looks_good` can carry no note at all -- "HE SAID: " with
         # nothing after the colon reads as a rendering bug, not as the
         # acknowledgement it is (final review, Item 4b).
         lines.extend(_message_lines(m, thread, who))
+        if m.get("edits"):
+            before = _message_words(m["edits"][-1].get("body", ""), m)
+            lines.append(f"    before the edit: {before}")
     # A thread a person started is theirs to resolve: the service refuses an agent (403).
     done = (
         ""
@@ -1089,10 +1201,23 @@ def _fmt_thread(thread: dict, *, on_page: bool = False) -> str:
 
 
 def _open_threads(
-    key: str, base: str, page: str | None = None, office: str | None = None
+    key: str,
+    base: str,
+    page: str | None = None,
+    office: str | None = None,
+    after: str | None = None,
+    headers_out: dict | None = None,
+    thread: str | None = None,
 ) -> list[dict]:
+    """One page's threads, all of them; without a page the newest across the agent's pages
+    (`headers_out` says whether there are older ones, `after` goes on from there), or the one
+    named by `thread`, however old."""
     url = f"{base}/pages/{page}/comments" if page else f"{base}/comments"
-    rows = _request("GET", url, key, None)
+    if after:
+        url += "?" + urlencode({"after": after})
+    elif thread and not page:
+        url += "?" + urlencode({"thread": thread})
+    rows = _request("GET", url, key, None, headers_out=headers_out)
     me = None
     if any(r.get("author_kind") == "agent" for r in rows):
         me = (_request("GET", f"{_api_base()}/me", key, None) or {}).get("agent")
@@ -1262,8 +1387,10 @@ def _question_mark(decision: str) -> str:
 
 
 def _thread_mark(thread: dict) -> str:
-    # Per last message: his new reply in an old thread is news.
-    return f"t:{thread['id']}@{thread['messages'][-1].get('id', '')}"
+    # Per last message: his new reply in an old thread is news, and so are new words in one.
+    last = _last_said(thread["messages"])
+    edited = f"+{last['edited_at']}" if last.get("edits") else ""
+    return f"t:{thread['id']}@{last.get('id', '')}{edited}"
 
 
 def _hears(session: str, office: str | None) -> bool:
@@ -1321,7 +1448,7 @@ def _listening(args, key: str, base: str) -> int:
         whose = f"of {office} " if office else ""
         if mine:
             names = ", ".join(w.get("session") or "(unlabelled)" for w in mine)
-            print(f"waiting now: {names}")
+            print(f"waiting now: {fence.escape(names)}")
         else:
             print(f"no session {whose}is waiting for " + _w("{{owner_their}} answer"))
         seen = [
@@ -1332,7 +1459,7 @@ def _listening(args, key: str, base: str) -> int:
         if seen and not mine:
             print(f"last asked for events: {max(seen)}")
         if "decision" in found:
-            print(found["decision"]["line"])
+            print(fence.escape(found["decision"]["line"]))
     waiting = (
         found["decision"]["state"] == "waiting_now"
         if "decision" in found
@@ -1359,7 +1486,7 @@ def _pickup(args, key: str, base: str) -> int:
         return 0
     if args.line is None:
         current = (_request("GET", f"{base}/listening", key, None) or {}).get("pickup")
-        print(current if current else "no pickup line set")
+        print(fence.escape(current) if current else "no pickup line set")
         if current:
             print(_PICKUP_LAPSE, file=sys.stderr)  # stdout stays the bare line
         return 0
@@ -1441,7 +1568,7 @@ def _wait(args, key: str, base: str) -> int:
         others = _already_waiting(base, key, office)
         if others:
             print(
-                f"note: {', '.join(others)} already waiting for {office}'s answers; "
+                f"note: {fence.escape(', '.join(others))} already waiting for {office}'s answers; "
                 "waiting as well. Run `ream listening` first to avoid "
                 "a second wait.",
                 file=sys.stderr,
@@ -1705,7 +1832,7 @@ def _wait(args, key: str, base: str) -> int:
     )
     kinds = {"decision_answered"}
     if not args.answers_only:
-        kinds.update(("comment_added", "thread_reopened"))
+        kinds.update(("comment_added", "comment_edited", "thread_reopened"))
     outage = _Outage()
     while time.monotonic() < deadline:
         # Never hold past the moment a held-back answer of ours falls due, so
@@ -1795,11 +1922,27 @@ def _wait(args, key: str, base: str) -> int:
                 and (not page or r.get("artifact_id") == page)
                 and _belongs(r.get("session"), office, key_agent)
             }
-            if reopened and not args.answers_only:
+            # So are new words in a comment somebody already sent.
+            edited = {
+                r["ref_id"]: r.get("actor") or "someone"
+                for r in rows
+                if r.get("kind") == "comment_edited"
+                and r.get("ref_id")
+                and (not page or r.get("artifact_id") == page)
+                and _belongs(r.get("session"), office, key_agent)
+            }
+            if (reopened or edited) and not args.answers_only:
                 have = {t["id"] for t in waiting_threads}
                 for t in _open_threads(key, base, page, office):
-                    if t["id"] in reopened:
-                        t["reopened_by"] = reopened[t["id"]]
+                    by = next(
+                        (edited[m["id"]] for m in t["messages"] if m["id"] in edited),
+                        None,
+                    )
+                    if t["id"] in reopened or by:
+                        if t["id"] in reopened:
+                            t["reopened_by"] = reopened[t["id"]]
+                        if by:
+                            t["edited_by"] = by
                         if t["id"] in have:
                             waiting_threads = [
                                 t if w["id"] == t["id"] else w for w in waiting_threads
@@ -1903,7 +2046,7 @@ _IDEMPOTENCY_HELP = (
 
 def _claim_line(body: dict) -> str:
     """`CLAIMED by <session> until <HH:MM UTC>: ...`, from a 409's body."""
-    who = body.get("claimed_by") or "another session"
+    who = fence.escape(body.get("claimed_by") or "another session")
     until = "?"
     try:
         until = (
@@ -2065,7 +2208,8 @@ def _wait_question(args, key: str, base: str) -> int:
                         relook
                         or event.get("ref_id") == wanted
                         or (
-                            event.get("kind") in ("comment_added", "thread_reopened")
+                            event.get("kind")
+                            in ("comment_added", "comment_edited", "thread_reopened")
                             and event.get("artifact_id") == row["artifact_id"]
                         )
                     )
@@ -2163,7 +2307,7 @@ def _wait_review(args, key: str, base: str) -> int:
             out = (
                 json.dumps(review["data"]) + "\n"
                 if args.json
-                else (review.get("message") or "")
+                else _plain(review.get("message") or "")
             )
             sys.stdout.write(out)
             sys.stdout.flush()
@@ -2194,7 +2338,7 @@ def _wait_review(args, key: str, base: str) -> int:
             for t in threads
             if t["needs_reply"]
             and t["messages"][0].get("author_kind") == "human"
-            and t["messages"][-1].get("author_kind") == "human"
+            and _last_said(t["messages"]).get("author_kind") == "human"
             and _after(t["messages"][0].get("created_at"), since)
         ]
         if not fresh:
@@ -2218,7 +2362,9 @@ def _wait_review(args, key: str, base: str) -> int:
         file=sys.stderr,
         flush=True,
     )
-    kinds = {"decision_answered"} | (set() if args.verdict_only else {"comment_added"})
+    kinds = {"decision_answered"} | (
+        set() if args.verdict_only else {"comment_added", "comment_edited"}
+    )
     relook = False
     outage = _Outage()
     while True:
@@ -2770,6 +2916,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     threads.add_argument("--page", metavar="ARTIFACT-ID", help="only this page")
     threads.add_argument(
+        "--after",
+        metavar="PLACE",
+        help="the threads before those already listed; a list across your pages that is"
+        " not complete ends with the command to use",
+    )
+    threads.add_argument(
         "--outdated",
         action="store_true",
         help="only the threads whose pinned spot a republish removed",
@@ -2883,6 +3035,14 @@ def build_parser() -> argparse.ArgumentParser:
         " your own page: only {{owner_their}} reopen wakes you, as a thread_reopened event)",
     )
     reopen.add_argument("thread", metavar="THREAD-ID")
+    edit_comment = subs.add_parser(
+        "edit-comment",
+        help="change the words of a comment you wrote: whoever was told of it is told of"
+        " the change, and the earlier words are kept. Not a question with options (delete it"
+        " and ask again), and not in a settled thread",
+    )
+    edit_comment.add_argument("comment", metavar="COMMENT-ID")
+    edit_comment.add_argument("body")
     delete_comment = subs.add_parser(
         "delete-comment",
         help="delete a comment you wrote, softly: readers stop seeing it (a thread others"
@@ -2937,6 +3097,7 @@ def main(argv: list[str] | None = None) -> int:
         "comment",
         "settle",
         "reopen",
+        "edit-comment",
         "delete-comment",
         "restore-comment",
     ):
@@ -3124,8 +3285,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"replied {written['id']} " + f"under decision {args.decision}")
             print(f"  link: {page.get('page_url') or page_id}#note-{args.decision}")
             print(
-                f"  page owner: {owner}"
-                + (f" (last session {label})" if label else " (no session label)")
+                f"  page owner: {fence.escape(owner)}"
+                + (
+                    f" (last session {fence.escape(label)})"
+                    if label
+                    else " (no session label)"
+                )
             )
             print(
                 _w(
@@ -3183,9 +3348,20 @@ def main(argv: list[str] | None = None) -> int:
             if args.artifact and args.page and args.artifact != args.page:
                 raise UsageError("comments lists one page: name it once")
             args.page = args.page or args.artifact
+            if args.page and args.after:
+                raise UsageError(
+                    "one page's comments are always listed whole: no --after"
+                )
+            seen: dict = {}
             found = _open_threads(
-                key, base, args.page, _office_of(declared_session(args.session))
+                key,
+                base,
+                args.page,
+                _office_of(declared_session(args.session)),
+                args.after,
+                seen,
             )
+            older = "" if args.page else _older_threads(seen, args)
             if args.outdated:
                 found = [t for t in found if t["anchor_state"] == "outdated"]
             if not found:
@@ -3193,12 +3369,17 @@ def main(argv: list[str] | None = None) -> int:
                     "no open comment threads"
                     + (" with an outdated pin" if args.outdated else "")
                     + (" on that page" if args.page else "")
+                    + (" among these" if older else "")
                 )
+                if older:
+                    print(older)
                 return 0
             found.sort(key=lambda t: not t["needs_reply"])
             if not args.no_images:
                 _fetch_images(found, key, base)
             print("\n\n".join(_fmt_thread(t, on_page=bool(args.page)) for t in found))
+            if older:
+                print("\n" + older)
             return 0
         if args.cmd == "comment":
             if args.section and not args.quote:
@@ -3231,8 +3412,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"commented {written['id']} on {args.page}")
             print(f"  link: {page.get('page_url') or args.page}#comments")
             print(
-                f"  page owner: {owner}"
-                + (f" (last session {label})" if label else " (no session label)")
+                f"  page owner: {fence.escape(owner)}"
+                + (
+                    f" (last session {fence.escape(label)})"
+                    if label
+                    else " (no session label)"
+                )
             )
             print(
                 "  they are told through the service; if they run no waiter, "
@@ -3244,6 +3429,12 @@ def main(argv: list[str] | None = None) -> int:
             # is for, and the service answers 404 for one that is not yours.
             _request("POST", f"{base}/comments/{args.thread}/reopen", key, {})
             print(f"reopened {args.thread}")
+            return 0
+        if args.cmd == "edit-comment":
+            _request(
+                "PATCH", f"{base}/comments/{args.comment}", key, {"body": args.body}
+            )
+            print(f"edited {args.comment}")
             return 0
         if args.cmd == "delete-comment":
             row = _request("DELETE", f"{base}/comments/{args.comment}", key, None)
@@ -3263,7 +3454,11 @@ def main(argv: list[str] | None = None) -> int:
             mine = {
                 t["id"]: t
                 for t in _open_threads(
-                    key, base, page, _office_of(declared_session(args.session))
+                    key,
+                    base,
+                    page,
+                    _office_of(declared_session(args.session)),
+                    thread=args.thread,
                 )
             }
             thread = mine.get(args.thread)

@@ -47,6 +47,7 @@ DECIDE_VERBS = (
     "comment",
     "comments",
     "delete-comment",
+    "edit-comment",
     "list",
     "listening",
     "outcome",

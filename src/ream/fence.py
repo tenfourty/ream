@@ -52,6 +52,12 @@ def escape(text: object) -> str:
     return _ESCAPED.sub(_visible, "" if text is None else str(text))
 
 
+def cell(text: object) -> str:
+    """`text` in a line or a table of a tool: `escape`, and a tab, which would begin another
+    column, written out as `\\t` too."""
+    return escape(text).replace("\t", "\\t")
+
+
 def label_of(written_by: str | None) -> str:
     """The writer's name as it goes in the fence's label: one line, no control character, at
     most 120 characters; "an unnamed agent" when there is none."""

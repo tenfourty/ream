@@ -12,6 +12,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _open_page,
     _point,
     browser,
+    press,
     pytestmark,
     served,
 )
@@ -329,7 +330,7 @@ def test_on_a_phone_a_comment_opens_as_a_sheet_that_does_not_cover_its_part(
         assert abs(sheet["y"] + sheet["height"] - 800) < 1
         assert f["y"] + b["y"] + b["h"] <= sheet["y"], "the chart is above the sheet"
         # Resolved from the sheet: Undo is in reach.
-        card.get_by_role("button", name="Resolve").tap()
+        press(card.get_by_role("button", name="Resolve"), touch=True)
         toast = pg.locator(".ctoast")
         toast.wait_for(state="visible")
         assert pg.locator(".hovercard").count() == 0
@@ -453,6 +454,9 @@ def test_an_unfinished_comment_keeps_a_dashed_line(browser, served, db, plan):
         pg.mouse.click(x, y)
         _card(pg).wait_for(state="visible")
         assert _card(pg).locator("[name=body]").input_value() == "half a thought"
+        # Off the line: a pointer resting on it opens the comment's card a moment after it is
+        # sent, and the line is then drawn as the open one.
+        pg.mouse.move(2, 60)
         _card(pg).locator("[name=body]").press("Enter")
         assert _wait_for(pg, lambda: _mine(db, plan.id))[0].body == "half a thought"
         solid = [["", "Comment here"]]

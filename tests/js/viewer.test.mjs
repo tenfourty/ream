@@ -16,6 +16,9 @@ const src = fs.readFileSync(process.argv[2], "utf8");
 // same fake document, after the frame script.
 const menusSrc = fs.readFileSync(process.argv[3], "utf8");
 
+// One clock for the scripts, held still by the tests that set Date.now, and a frame drawn at once.
+Object.defineProperty(performance, "now", { value: () => Date.now(), configurable: true });
+globalThis.requestAnimationFrame = (fn) => { fn(); };
 let fails = 0, passes = 0;
 // Swapped per-case by the clipboard tests below. node's own global `navigator`
 // has no `clipboard`, so passing it explicitly is what lets both arms be
@@ -111,9 +114,9 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
     createElement: () => ({ addEventListener(t, fn) { this._on = fn; },
                             textContent: "", type: "", className: "" }),
   };
-  const queried = [];
+  const queried = [], winListeners = {};
   const win = { innerWidth, innerHeight,
-                addEventListener: (t, fn) => t === "message" ? listeners.push(fn) : t === "resize" && resizers.push(fn),
+                addEventListener: (t, fn) => t === "message" ? listeners.push(fn) : t === "resize" ? resizers.push(fn) : (winListeners[t] ||= []).push(fn),
                 getComputedStyle: () => ({ position }) };
   // `media === null` means "this browser has no matchMedia", which is the
   // fallback path; otherwise it is the answer the stylesheet's own query gives.
@@ -137,8 +140,9 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   )(doc, win, URL, Map, Set, isFinite, navigatorStub, history, location);
   const send = (e) => listeners.forEach((fn) => fn(e));
   const fire = (t, e) => (docListeners[t] || []).forEach((fn) => fn(e));
+  const winFire = (t, e) => (winListeners[t] || []).forEach((fn) => fn(e));
   const resize = (h) => { win.innerHeight = h; resizers.forEach((fn) => fn({})); };
-  return { fetches, iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, doc };
+  return { fetches, iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, winFire, doc };
 }
 
 const good = (over = {}) => ({
@@ -155,6 +159,151 @@ const good = (over = {}) => ({
   ok(g.d1.parentNode === g.sheet, "moves the marked decision onto the sheet");
   ok(g.d1.style.top === "40px" && g.d1.style.left === "10px" && g.d1.style.width === "300px", "positions it where the page said");
   ok(g.d2.parentNode === null, "leaves an unmarked decision where it was");
+}
+// 1b. A SLOT STAYS INSIDE THE FRAME, and a control the page has just moved takes no press.
+{
+  const g = build(); g.iframe.clientWidth = 900; g.iframe.clientHeight = 1200;
+  const put = (slot) => {
+    const m = good({ source: g.iframe.contentWindow });
+    m.data.slots = [{ id: "dec1", ...slot }]; g.send(m);
+    return [g.d1.style.top, g.d1.style.left, g.d1.style.width].join(" ");
+  };
+  ok(put({ top: -500, left: -40, width: 300 }) === "0px 0px 300px", "a slot above or left of the frame is brought in");
+  ok(put({ top: 5000, left: 5000, width: 300 }) === "1112px 600px 300px", "one below or right of it too, with its height");
+  ok(put({ top: 40, left: 10, width: 9000 }) === "40px 0px 900px", "no wider than the frame");
+}
+// A question laid out as a browser would: two options and Send under one another, the first
+// option's label on two lines in a card narrower than 300, and a line put in front of the form
+// pushes them down. The clock is held still (`t.now`), and `t.scrolled` is the window's.
+function laidOut() {
+  const g = build(); g.iframe.clientWidth = 900; g.iframe.clientHeight = 1200;
+  const real = Date.now, t = { g, now: 1e6, scrolled: 0, off: 0, line: 24 }; Date.now = () => t.now;
+  t.done = () => { Date.now = real; };
+  const px = (v) => parseFloat(v) || 0, card = g.d1, wide = () => px(card.style.width);
+  const top = () => px(card.style.top) - t.scrolled + t.off, kids = [];
+  const above = () => kids.indexOf(form) * t.line, two = () => (wide() < 300 ? t.line : 0);
+  const box = (y, h) => () => ({ left: px(card.style.left), top: top() + y(), width: wide(), height: h() });
+  const control = (tag, y, h) => { const c = { tagName: tag, getBoundingClientRect: box(y, h), contains: (x) => x === c };
+    c.closest = (q) => (q === "[data-decision-id]" ? card : q.split(",").includes(tag.toLowerCase()) ? c : null); return c; };
+  const form = { tagName: "FORM", parentNode: card };
+  t.first = control("LABEL", () => above(), () => t.line + two());
+  t.second = control("LABEL", () => above() + t.line + two(), () => t.line);
+  t.send = control("BUTTON", () => above() + 2 * t.line + two(), () => t.line);
+  kids.push(form);
+  card.getBoundingClientRect = box(() => 0, () => above() + 3 * t.line + two());
+  card.contains = (x) => [t.first, t.second, t.send].includes(x);
+  card.querySelectorAll = () => [t.first, t.second, t.send];
+  t.said = () => kids.find((k) => k.className === "lostpress")?.textContent ?? null;
+  card.querySelector = (q) => (q === "form" ? form : q === ".lostpress" ? kids.find((k) => k.className === "lostpress") ?? null : null);
+  card.appendChild = (n) => kids.push(n);
+  card.insertBefore = (n, ref) => kids.splice(kids.indexOf(ref), 0, n);
+  card.addEventListener = () => {};
+  g.doc.createElement = () => { const n = { style: {}, setAttribute() {}, remove() { if (kids.includes(n)) kids.splice(kids.indexOf(n), 1); } }; return n; };
+  t.put = (slot) => { const m = good({ source: g.iframe.contentWindow });
+    m.data.slots = [{ id: "dec1", top: 40, left: 10, width: 300, ...slot }]; g.send(m); };
+  // Whether the press got through; `held` ms between down and up, `up` where it is let go.
+  t.press = (on, { key = false, held = 0, up = on } = {}) => { let through = true;
+    if (!key) g.fire("pointerdown", { target: on, timeStamp: t.now }); t.now += held;
+    g.fire("click", { target: up, detail: key ? 0 : 1, timeStamp: t.now, preventDefault() { through = false; }, stopImmediatePropagation() {} });
+    return through; };
+  return t;
+}
+{
+  const t = laidOut();
+  t.put({}); t.now += 600;
+  ok(t.press(t.first), "a control that stands takes a press");
+  t.put({ top: 400 }); t.now += 100;
+  ok(!t.press(t.first) && /had just moved/.test(t.said()), "one the page has just moved takes none, and says so");
+  ok(!t.press(t.first, { held: 600 }), "nor when the finger is lifted later");
+  ok(t.press(t.first, { key: true }), "a key's press counts");
+  t.put({}); t.now += 501;
+  ok(t.press(t.first), "half a second later it takes one again");
+  for (const top of [41, 42, 43]) t.put({ top });
+  ok(!t.press(t.first), "small steps add up");
+  t.done();
+}
+// 1b2. THE THIRD REFUSAL IN A ROW SAYS WHAT HELPS: the Inbox only for a question that stands there.
+for (const [name, id, done, inbox] of [["an open question", "q-dec1", false, true], ["a review", "", false, false], ["a settled one", "q-dec1", true, false]]) {
+  const t = laidOut(), card = t.g.d1, has = card.hasAttribute; card.id = id;
+  card.hasAttribute = (k) => (k === "data-done" ? done : has ? has.call(card, k) : false);
+  let top = 40; const no = () => { t.put({ top: (top += 50) }); return t.press(t.first) ? "counted" : t.said(); };
+  t.put({}); t.now += 600;
+  ok([no(), no()].every((s) => s === "This question had just moved. Please press again."), name + ": two refusals say to press again");
+  ok(no() === "This page keeps moving. " + (inbox ? "You can answer in your Inbox, on the start page, or with" : "It works with") + " a keyboard: Tab to the button, then Enter.", name + ": the third says what helps: " + t.said());
+  t.now += 600; ok(t.press(t.first) && t.said() === null && no() === "This question had just moved. Please press again.", name + ": a press that counts starts the count again");
+  t.done();
+}
+// 1c. WHAT IS SAID ABOUT A REFUSED PRESS MOVES NO BUTTON.
+{
+  const t = laidOut();
+  t.put({}); t.now += 600; t.put({ top: 400 }); t.now += 100;
+  const at = () => [t.first, t.second, t.send].map((c) => c.getBoundingClientRect().top).join();
+  const was = at();
+  ok(!t.press(t.first) && t.said() && at() === was, "the options and Send stand where they stood: " + was + " / " + at());
+  t.done();
+}
+// 1d. HEIGHT, WRAPPING AND EACH OPTION'S OWN PLACE COUNT; a rounding does not.
+{
+  const t = laidOut(), fresh = (slot) => { t.put(slot); t.now += 600; };
+  fresh({});
+  ok(t.press(t.second), "it stands");
+  t.put({ width: 299 });
+  ok(!t.press(t.second), "a card one pixel narrower, whose label now takes two lines, takes none");
+  t.now += 501;
+  ok(t.press(t.second), "until it has stood for half a second");
+  fresh({}); t.put({ width: 301 });
+  ok(!t.press(t.second), "one pixel wider either");
+  t.now += 600; t.line = 25; t.put({ width: 301 });
+  ok(!t.press(t.send), "options that grew in a card that stayed where it was");
+  t.now += 600; t.put({ width: 301 });
+  for (let i = 0; i < 40; i++) { t.off = i % 2 ? 0.4 : -0.05; t.put({ width: 301 }); }
+  ok(t.press(t.first), "a page that stands still but for a rounding is not dead");
+  for (let i = 0; i < 4; i++) { t.off += 0.3; t.put({ width: 301 }); }
+  ok(!t.press(t.first), "parts of a pixel in one direction add up");
+  t.done();
+}
+{
+  const t = laidOut(); t.put({}); t.now += 600;
+  ok(!t.press(t.first, { up: t.send }), "a press that ends on another button than it began on");
+  t.now += 600;
+  t.g.fire("pointerdown", { target: t.first, timeStamp: t.now }); t.put({ top: 300 });
+  let through = true; t.g.fire("click", { target: t.first, detail: 1, preventDefault() { through = false; }, stopImmediatePropagation() {} });
+  ok(through, "one that began on this button, while it stood, counts");
+  t.done();
+}
+{ // What the reader's own press changes is no move.
+  const t = laidOut(); t.put({}); t.now += 600;
+  t.press(t.first); t.line = 30; t.g.winFire("click", {}); t.now += 20;
+  ok(t.press(t.send), "an option marked, a line more, and Send at once");
+  t.done();
+}
+// 1e. THE WINDOW'S SCROLLING COUNTS AS A MOVE, whoever did it, with a shorter pause.
+{
+  const t = laidOut(); t.put({}); t.now += 600;
+  const scroll = (by) => { t.scrolled += by; t.g.winFire("scroll", {}); };
+  scroll(48); t.now += 300;
+  ok(!t.press(t.first) && t.said(), "a press three tenths of a second after a scroll takes none, and says so");
+  ok(t.press(t.first, { key: true }), "a key's press counts");
+  t.now += 51;
+  ok(t.press(t.first), "a moment later it does");
+  t.now += 600; t.scrolled += 48;
+  ok(!t.press(t.first), "a scroll the browser has not announced yet is found at the press");
+  t.now += 600; t.scrolled += 48; t.put({}); t.now += 100;
+  ok(!t.press(t.first), "or when the page reports");
+  t.now += 600; scroll(0); scroll(0.3);
+  ok(t.press(t.first), "a scroll that moved nothing is none");
+  t.put({ top: 300 }); t.now += 100; scroll(1); t.now += 360;
+  ok(!t.press(t.first), "a scroll does not cut short the pause after a move");
+  t.done();
+}
+// 1f. A comment's card that lay over a question went away: what it uncovers takes no press yet.
+{
+  const t = laidOut(); t.put({}); t.now += 600;
+  t.g.fire("ream-moved", {}); t.now += 400;
+  ok(!t.press(t.first), "a press where the card was does nothing");
+  t.now += 101;
+  ok(t.press(t.first), "half a second after it went it counts");
+  t.done();
 }
 // 2. wrong source window
 {

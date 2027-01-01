@@ -232,6 +232,19 @@ def test_the_wall_links_to_the_inbox_with_the_count(db, client, page):
     assert 'href="/inbox">Inbox (3)</a>' in client.get("/", headers=HIM).text
 
 
+def test_the_inbox_and_no_other_list_loads_its_script(db, client, page):
+    tag = '<script src="/inbox.js" defer></script>'
+    ask(db, page)
+    assert inbox_html(client).count(tag) == 1
+    for path in ("/", f"/a/{page.id}"):  # a page has the same wait in /gallery.js
+        assert tag not in client.get(path, headers=HIM).text, path
+    script = client.get("/inbox.js")
+    assert script.status_code == 200
+    assert "javascript" in script.headers["content-type"]
+    assert script.headers["cache-control"] == "no-cache"
+    assert "script-src 'self'" in script.headers["content-security-policy"]
+
+
 def test_every_agent_string_is_escaped(db, client):
     evil = "<script>alert(1)</script>"
     bad = store.publish(db, "ops", f"T {evil}", PAGE)

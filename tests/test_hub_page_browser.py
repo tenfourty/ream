@@ -11,6 +11,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
     _frame_height_settled,
     browser,
+    press,
     pytestmark,
     served,
 )
@@ -158,7 +159,7 @@ def test_it_follows_what_happens_elsewhere_and_keeps_what_was_typed(
     pg = tab()
     _lifted(pg)
     card = _card(pg)
-    card.get_by_text("(b) No").click()
+    press(card.get_by_text("(b) No"))
     card.locator("[name=note]").fill("Half a remark")
     assert "are not sent yet" in card.inner_text()
     # changed: the new one is there instead, the old one gone
@@ -177,7 +178,7 @@ def test_it_follows_what_happens_elsewhere_and_keeps_what_was_typed(
     assert card.locator("[name=note]").input_value() == "Half a remark"
     assert card.locator(".choose").count() == 0
     _between(pg, "q2", "h2", "#after")
-    card.locator("button", has_text="Send").click()
+    press(card.locator("button", has_text="Send"))
     pg.wait_for_url("**#q-qd-q2")
     _lifted(pg, "q2")
     assert "Half a remark" in _card(pg, "q2").inner_text()
@@ -185,11 +186,13 @@ def test_it_follows_what_happens_elsewhere_and_keeps_what_was_typed(
     # withdrawn: the page closes up again
     hub("asked", "q6", page=at(paper, "intro"), title="Still so?")
     _lifted(pg, "q6")
-    was = _y(pg, "h2")[0]
+    # Measured in the page: after Send the view goes along with the answered question.
+    top = "document.querySelector('h2').getBoundingClientRect().top"
+    was = pg.frames[1].evaluate(top)
     hub("withdrawn", "q6")
     _card(pg, "q6").get_by_text("Withdrawn by the agent").wait_for()
     pg.wait_for_timeout(300)
-    assert _y(pg, "h2")[0] < was - 60
+    assert pg.frames[1].evaluate(top) < was - 60
     _between(pg, "q6", "#intro", "h2")
     assert not pg.errors, pg.errors
 
@@ -207,14 +210,14 @@ def test_words_the_agent_never_got_can_be_written_as_a_comment(tab, hub, paper, 
     pg = tab()
     _lifted(pg)
     assert "The agent did not get this." in _card(pg).inner_text()
-    _card(pg).get_by_text("Write it as a comment.").click()
+    press(_card(pg).get_by_text("Write it as a comment."))
     box = pg.locator("#cwhole textarea")
     box.wait_for()
     assert box.input_value() == "On \u201cOpen port 80?\u201d: Not <b>now</b>"
     assert box.evaluate("e => e === document.activeElement")
     with db.connect() as conn:
         assert conn.execute("select count(*) from comment").fetchone()[0] == 0
-    _card(pg).get_by_text("Write it as a comment.").click()  # twice is once
+    press(_card(pg).get_by_text("Write it as a comment."))  # twice is once
     assert box.input_value().count("Not <b>now</b>") == 1
     pg.locator("#cwhole button", has_text="Send").click()
     pg.locator(".cg-sent .thread").wait_for()
@@ -227,10 +230,10 @@ def test_on_a_phone_it_is_answered_at_its_place(tab, hub, paper, db):
     _lifted(pg)
     _between(pg, "q1", "h2", "#after")
     card = _card(pg)
-    card.get_by_text("(b) No").tap()
+    press(card.get_by_text("(b) No"), touch=True)
     assert _outbox(db) == []  # marked, not sent
     card.locator("[name=note]").fill("Not on Friday")
-    card.locator("button.send").tap()
+    press(card.locator("button.send"), touch=True)
     pg.wait_for_url("**#q-qd-q1")
     _lifted(pg)
     said = _card(pg).inner_text()
@@ -258,8 +261,8 @@ def test_after_send_on_a_long_page_the_question_is_in_view(tab, hub, paper, db):
     hub("asked", page=at(paper, PLACE))
     pg = tab(390, touch=True)
     _lifted(pg)
-    _card(pg).get_by_text("(b) No").tap()
-    _card(pg).locator("button.send").tap()
+    press(_card(pg).get_by_text("(b) No"), touch=True)
+    press(_card(pg).locator("button.send"), touch=True)
     pg.wait_for_url("**#q-qd-q1")
     pg.wait_for_function(
         """() => { const e = document.querySelector("[id='q-qd-q1']");
@@ -313,20 +316,20 @@ def test_a_remark_is_kept_when_it_could_not_be_saved(tab, hub, paper, db):
     for words in ("Which port?", "And until when?"):
         note.fill(words)
         pg.context.route(
-            "**/pq/*/answer",
+            "**/pq/*/answer?viewer=*",
             lambda route: route.fulfill(
                 status=503, content_type="text/html", body="Not saved"
             ),
             times=1,
         )
         with pg.expect_navigation():
-            _card(pg).get_by_role("button", name="Send").click()
+            press(_card(pg).get_by_role("button", name="Send"))
         assert "Not saved" in pg.content()
         pg.goto(here)
         _lifted(pg)
         assert note.input_value() == words
         with pg.expect_navigation():
-            _card(pg).get_by_role("button", name="Send").click()
+            press(_card(pg).get_by_role("button", name="Send"))
         _lifted(pg)
         assert words in _card(pg).inner_text() and note.input_value() == ""
         hub("answered", answer="a", answer_source="slack", answered_by={"name": "Jeremy"})  # fmt: skip
@@ -342,7 +345,7 @@ def test_a_mark_belongs_to_one_question(tab, hub, paper, db):
     pg = tab()
     _lifted(pg)
     card = _card(pg)
-    card.get_by_text("(b) No").click()
+    press(card.get_by_text("(b) No"))
     card.locator("[name=note]").fill("Not on Friday")
     other = [{"letter": "a", "text": "Yes"}, {"letter": "b", "text": "Delete it"}]
     hub("asked", page=at(paper, PLACE), options=other)
@@ -351,7 +354,7 @@ def test_a_mark_belongs_to_one_question(tab, hub, paper, db):
     assert card.locator("input:checked").count() == 0
     assert card.locator("[name=note]").input_value() == "Not on Friday"
     # The page has not heard of the next change when he presses Send.
-    card.get_by_text("(b) Delete it").click()
+    press(card.get_by_text("(b) Delete it"))
     pg.route("**/live?*", lambda route: route.abort())
     pg.route("**/comments-live?*", lambda route: route.abort())
     pg.evaluate(  # and the question it has out already is dropped, as in a hidden tab
@@ -359,7 +362,7 @@ def test_a_mark_belongs_to_one_question(tab, hub, paper, db):
         " document.dispatchEvent(new Event('visibilitychange'))}"
     )
     hub("asked", page=at(paper, PLACE), title="Close the port?", options=other)
-    card.get_by_role("button", name="Send").click()
+    press(card.get_by_role("button", name="Send"))
     card.get_by_text("Close the port?").wait_for()
     card.get_by_text(GONE).wait_for()
     assert card.locator("input:checked").count() == 0
@@ -369,7 +372,7 @@ def test_a_mark_belongs_to_one_question(tab, hub, paper, db):
     left = pg.locator(".ask.off", has_text="The agent may not have got these words:")
     left.wait_for()
     assert "Not on Friday" in left.inner_text()
-    left.get_by_role("button", name="Remove").click()
+    press(left.get_by_role("button", name="Remove"))
     assert left.count() == 0
     assert _outbox(db) == []
     assert not pg.errors, pg.errors

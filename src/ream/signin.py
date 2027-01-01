@@ -394,6 +394,62 @@ def _refuse(request: Request) -> Response:
     )
 
 
+# Whom the page that sends a request was drawn for: its forms carry it in their address
+# (`gallery._for_viewer`), its scripts in a header.
+VIEWER_FIELD, VIEWER_HEADER = "viewer", "x-ream-viewer"
+_KEPT_WORDS = 64_000
+
+
+def not_theirs(request: Request, person: people.Person) -> str:
+    """Why this request is not `person`'s to make, or "": the page it comes from was drawn for
+    somebody else, who was signed in in this browser before. A write that does not say is
+    refused too: its page is older than this check and may be anybody's. Signing out is never
+    refused, nor a view pass by an older page, which writes nothing."""
+    path = request.url.path
+    named = {
+        *request.query_params.getlist(VIEWER_FIELD),
+        *request.headers.getlist(VIEWER_HEADER),
+    }
+    writes = request.method not in _SAFE
+    if path == "/signout" or not (writes or VIEWER_HEADER in request.headers):
+        return ""
+    if named == {person.id}:
+        return ""
+    if named:
+        return (
+            "Somebody else is signed in now, so nothing was sent. Copy your words, sign in"
+            " again as yourself and send them from a new page."
+        )
+    if path.endswith("/view-pass"):
+        return ""
+    return (
+        "This page is from before an update, so nothing was sent. Copy your words, reload"
+        " the page and send them again."
+    )
+
+
+async def _refuse_viewer(request: Request, why: str) -> Response:
+    """409 with `why`. A script keeps the words in their box and shows it; a form sent without
+    one has left its page, so the words it held are shown to be copied."""
+    if "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse(
+            {"code": "other_viewer", "detail": why}, status_code=409, headers=_NO_STORE
+        )
+    words = ""
+    kind = request.headers.get("content-type", "")
+    length = request.headers.get("content-length", "")
+    if (
+        kind.startswith("application/x-www-form-urlencoded")
+        and length.isdecimal()
+        and int(length) <= _KEPT_WORDS
+    ):
+        sent = await request.form()
+        for name in ("body", "note", "title"):
+            if text := str(sent.get(name) or "").strip():
+                words += f"<p>What you wrote:</p><pre>{escape(text)}</pre>"
+    return _page("Not sent", f"<p>{escape(why)}</p>{words}", 409)
+
+
 def install_gate(app: FastAPI, db: Database) -> None:
     """Put the gate in front of `app`. Call it before any middleware that should wrap it (the
     access log). While `REAM_GALLERY_SIGN_IN` is off it only calls on."""
@@ -421,6 +477,8 @@ def install_gate(app: FastAPI, db: Database) -> None:
                     status_code=refused.status_code,
                     headers=_NO_STORE,
                 )
+        if why := not_theirs(request, person):
+            return await _refuse_viewer(request, why)
         request.state.ream_person = person
         seen = people.VIEWER.set(person.id)
         try:

@@ -78,6 +78,7 @@ from ream import (
     rename,
     renderwire,
     settings,
+    signin,
     sinks,
     stamp,
     store,
@@ -445,12 +446,14 @@ details.settled > summary:hover{border-color:var(--accent)}
 /* the page itself */
 /* position:relative -- gallery.js positions a moved decision block against THIS box,
    not the viewport, so its top/left are the iframe's own page coordinates unchanged.
-   overflow:hidden stays for the iframe's rounded corners; a slot's rect is always
+   overflow:clip is for the iframe's rounded corners (hidden where clip is unknown), and
+   unlike hidden it cannot be scrolled: the browser, going to #note by itself, scrolled this
+   box as well as the window while a question hung over its end. A slot's rect is always
    inside the iframe's own content box (the height in the same message already sizes
    it), so it stays inside this box too -- there is no case where keeping it clips a
    block that is actually where the page said its slot was. */
 .sheet{position:relative;border:1px solid var(--line);border-radius:.7rem;
-  overflow:hidden;background:var(--card);box-shadow:var(--shadow)}
+  overflow:hidden;overflow:clip;background:var(--card);box-shadow:var(--shadow)}
 /* height:78vh is the SCRIPT-OFF floor: a fixed-height scrolling frame, exactly
    today's behaviour. gallery.js overrides it with an inline style once the framed
    page reports its real height -- inline always wins over this rule's specificity,
@@ -532,6 +535,12 @@ body.ctouch .cclose{width:2.75rem;height:2.75rem}
   border-top:1px solid var(--line)}
 .cfoot .cnew{margin:0}
 .cunplaced{padding:0 .95rem}
+.cunsent{margin:0 .95rem var(--space-6);padding:.7rem .8rem;border:1px solid var(--line);border-left:3px solid var(--now);border-radius:8px;font-size:var(--text-md);line-height:1.45}
+.cunsent p{margin:0 0 .6rem}
+.cunsent button{padding:var(--space-4) var(--space-7);border:1px solid var(--accent);border-radius:.45rem;background:var(--accent);
+  color:var(--on-accent);font:600 var(--text-md) var(--sans-short);cursor:pointer}
+body.ctouch .cunsent button{min-height:2.75rem}
+.cmt p.clate{color:var(--muted);font-size:var(--text-sm)}
 .cdrafts{padding:0 .95rem}
 .cclose{display:inline-flex;align-items:center;justify-content:center;
   width:1.75rem;height:1.75rem;border:0;border-radius:.45rem;background:transparent;
@@ -618,6 +627,33 @@ body.ctouch .coffer input{width:1.25rem;height:1.25rem}
 .cdel button{padding:0 var(--space-4);cursor:pointer;border:0;background:none;color:var(--muted);
   font:var(--text-sm)/1.4 var(--sans-system);text-decoration:underline}
 .cmt.gone p{color:var(--muted);font-style:italic}
+/* Edit stands in the comment's own line and "edited" at the end of its words; what they open
+   takes the lines below. */
+.cedit{display:inline-block;margin-left:var(--space-5)}
+.cedit[open]{display:block;margin-left:0}
+.cedit > summary,.cedited > summary{cursor:pointer;list-style:none;color:var(--muted);
+  font:var(--text-sm)/1.4 var(--sans-system);text-decoration:underline}
+.cedited > summary{font-size:var(--text-xs);text-decoration-style:dotted}
+.cedit > summary::-webkit-details-marker,.cedited > summary::-webkit-details-marker{display:none}
+.cedit[open] > summary,.cedit[open] ~ .cdel,.cedit[open] ~ p,.cedit[open] ~ .cwords{display:none}
+/* One line height for the words and "edited", which stays at their end when its box opens. */
+.cwords{margin:.15rem 0 0;font-size:var(--text-md);line-height:1.55}
+.cmt .cwords > p,.cedited,.cedited > summary{display:inline}
+.cedited > summary{margin-left:var(--space-5);line-height:inherit}
+.cedform{margin:var(--space-4) 0 0}
+.cedform textarea{display:block;box-sizing:border-box;width:100%;resize:none;max-height:14rem;overflow-y:auto;
+  padding:var(--space-4) var(--space-6);border:1px solid var(--accent);border-radius:.45rem;background:var(--paper);
+  color:var(--ink);font:var(--text-md)/1.55 var(--sans-short)}
+.cedrow{display:flex;flex-wrap:wrap;gap:var(--space-4);align-items:center;margin-top:var(--space-4)}
+.cedrow button{padding:var(--space-4) var(--space-7);cursor:pointer;border:1px solid var(--line);border-radius:.45rem;
+  background:var(--chip);color:var(--ink);font:var(--text-sm)/1.4 var(--sans-short)}
+.cedrow button[type=submit]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.cmt p.cedsay{flex:1 1 100%;margin:0;color:var(--now);font-size:var(--text-sm)}
+.cedsay:empty{display:none}
+.cmt p.cedstay{margin:var(--space-4) 0 0;color:var(--muted);font-size:var(--text-sm)}
+body:not(.cjs) .cedno{display:none}
+body.ctouch .cedform textarea{font-size:1rem}
+body.ctouch .cedrow button{min-height:2.5rem}
 .cnew,.creply{flex-wrap:wrap}
 .creply > .opts,.creply > .unsent{flex:1 1 100%}
 .creply > .opts{margin:0 0 var(--space-2)}
@@ -723,7 +759,12 @@ details[open] > summary.cgh::after{content:"hide"}
 .ask.off{border-left-color:var(--line);box-shadow:none}
 .ask.off .q{font-weight:500;color:var(--muted)}
 .ask.off .qsent{margin:0}
-.lostpress{margin:0 0 var(--space-5);color:var(--now);font-weight:600}
+/* Laid over the card's upper edge and out of the flow: a line that took room would move the
+   options and Send. */
+.ask:has(> .lostpress){position:relative}
+.lostpress{position:absolute;top:0;left:0;right:0;z-index:2;margin:0;padding:0 1.1rem;
+  border-radius:.7rem;background:var(--card);color:var(--now);font-size:.78rem;line-height:.95rem;
+  font-weight:600;pointer-events:none}
 .sheet .ask{position:absolute;margin:0;z-index:1;
   transform:translateZ(0);isolation:isolate}
 
@@ -854,7 +895,7 @@ details[open] > summary.cgh::after{content:"hide"}
    `hidden` property, never applies a stylesheet, so it cannot catch this --
    caught in review instead (page review step 1, homelab-ij8.108). */
 .wcard[hidden]{display:none}
-.cchordhint{position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);z-index:70;
+.cchordhint{pointer-events:none;position:fixed;left:50%;bottom:1.5rem;transform:translateX(-50%);z-index:70;
   padding:var(--space-5) .8rem;border-radius:.5rem;background:var(--ink);color:var(--paper);font-size:var(--text-sm)}
 .cchordhint[hidden]{display:none}
 /* The outline over the frame of the spot a thread is about: drawn here, over the
@@ -1272,7 +1313,8 @@ body.ctouch .hovercard .creply [name=body]{min-height:2.5rem;font-size:1rem}
 .newer button.ghost{background:var(--chip);color:var(--ink);border-color:var(--line)}
 /* Undo after Resolve or Delete: over the hover card, and on a phone above the comments
    panel (z-index 45), which would otherwise cover it. */
-.ctoast{z-index:75}
+.ctoast{z-index:75;width:max-content}
+.ctoast button{white-space:nowrap}
 @media (max-width:40rem){body.cpanel-open .ctoast{bottom:9.5rem}}
 
 /* --- the list view ---------------------------------------------------------
@@ -1436,6 +1478,85 @@ def _css() -> str:
 # (`_MENUS_JS`), so a page cannot have a menu that does not.
 _MENUS_TAG = '<script src="/menus.js" defer></script>'
 
+# HOW LONG A MOVE HOLDS A POINTER'S PRESS BACK, for /gallery.js and /comments.js alike (`g` is one
+# thing that waits: `until`, and `own`, see below). A page can move a button and then keep this
+# window's one thread busy with a huge message. Two things follow. A press waits in the queue
+# meanwhile, so it is judged by when it was made (`timeStamp`), not by when it is heard. And the
+# reader sees the move only once it is drawn, so the pause runs again from there: the second
+# animation frame after it (`asked` until then).
+#
+# Neither may leave a button waiting for good. A tab in the background gets no frames, and on some
+# machines events carry another clock (an older browser's epoch times, a clock that ran on in
+# sleep). So where our clock says the wait is over, but the move is not drawn or the press's own
+# time is too early or cannot be read, that press is refused and the pause runs once more (`own`):
+# one press too many, never a button that cannot be pressed. No timer.
+#
+# After that refusal a press counts when it was made half a second later. `own` is that moment on
+# the events' clock: the refused press's own time, how long it had waited in the queue (over ten
+# seconds is another clock, not a queue), and the pause. By our clock alone, presses made just
+# after a move counted when a slow machine took half a second to work through the queue. And as
+# long as the move is not drawn, a press that waited in the queue does not count: the thread was
+# busy, so the reader still sees the old place.
+_WAIT_JS = """function now(){return performance.now()}
+function wait(g,ms){
+  function start(){g.until=Math.max(g.until,now()+g.ms);g.own=false}
+  g.ms=Math.max(g.ms||0,ms);start();
+  if(g.asked||typeof requestAnimationFrame!=="function")return;g.asked=true;
+  requestAnimationFrame(function(){requestAnimationFrame(function(){
+    g.asked=false;start();g.ms=0})})}
+function early(g,e){var t=now(),at=e.timeStamp||NaN,d=t-at;d=d>0&&d<1e4?d:0;
+  if(t<g.until)return true;
+  if(g.own)return at<g.own||g.asked&&d>50;
+  if(!g.asked&&at>=g.until&&at<=t+100)return false;
+  g.own=at+d+500||true;g.until=t+500;return true}
+"""
+
+# What /gallery.js and /inbox.js say in a question's card when a press did not count.
+_AGAIN_JS = """// The line takes no room (`.lostpress`), so it moves nothing. In a card whose upper edge is
+// out of sight it stands where the card comes into sight, under the gallery's bar.
+function again(el,words){
+  var p=el.querySelector(".lostpress"),r=el.getBoundingClientRect();
+  if(!p){p=document.createElement("p");p.className="lostpress";p.setAttribute("role","status");
+    el.appendChild(p);el.addEventListener("input",function(){p.remove()},{once:true})}
+  p.textContent=words;
+  p.style.top=Math.max(0,Math.min(56-r.top,r.height-24))+"px";
+}
+"""
+
+# A press waits once the window has the focus again, for /gallery.js and /inbox.js alike: "THE WINDOW
+# COMES BACK" above `_GALLERY_JS`. Around it each has `iframe` (the page's frame, or nothing), `press`,
+# `STILL` (the pause), `PARTS`, `asked` (a press's question) and `group` (what a press is for; under 0:
+# nothing that waits).
+_BACK_JS = """// THE WINDOW COMES BACK: see above this script.
+var back={until:0,own:true},keys={until:0,own:true},away=!focused(),blind=false,ticked=true,tick=now(),ticks=0,bad=false;
+function pause(){bad=true;press=null;wait(back,STILL);wait(keys,800)}
+function focused(){return !document.hasFocus||document.hasFocus()}
+// `n`: 1 a press, 2 the watch, 3 the focus.
+function here(n){var t=now(),h=focused();
+  if(h?ticks&&(ticked?t-tick>STILL&&(n===3||document.activeElement===iframe):n&1):!blind)away=true;
+  if(h)blind=false;
+  if(n)ticked=true;
+  if(ticked)tick=t;
+  if(away&&(h||n===1)){away=false;blind=!h;pause()}
+  return h}
+function beat(ms){clearTimeout(ticks);ticks=setTimeout(function(){
+  if(here(2)&&ms&&document.activeElement!==iframe)ticks=0;else beat(100)},ms)}
+if(document.activeElement===iframe)beat(0);
+window.addEventListener("blur",function(){ticked=false;beat(0)});
+window.addEventListener("focus",function(){if(!ticks)away=true;if(focused())here(3)});
+document.addEventListener("ream-wait",pause);
+["keydown","keyup"].forEach(function(n){window.addEventListener(n,function(e){var t=e.target,d=n==="keydown";
+  if(d){here(1);if(!e.repeat)bad=early(keys,e)}
+  if(!bad||(e.key===" "?typeof t.selectionStart==="number":e.key!=="Enter")||group(t,1)<0)return;
+  if(d)stop(e,EARLY);else e.preventDefault()},true)});
+// The button a press is on: a label and its field are one.
+function pressed(t){var l=t&&t.closest?t.closest("label"):null;
+  return l?l.control||l:t&&t.closest?t.closest(PARTS):null}
+var EARLY="That was a little early. Please press again.";
+function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePropagation();
+  if(el)again(el,say);else document.dispatchEvent(new CustomEvent("ream-say",{detail:say}))}
+"""
+
 # Served from 'self' at /gallery.js (script-src 'self' above; no inline script, no
 # CDN, no framework, no dependency). One file, single-digit KB, so the CSP change
 # stays a one-liner and there is nothing to bundle.
@@ -1566,9 +1687,131 @@ _MENUS_TAG = '<script src="/menus.js" defer></script>'
 #
 # `land`: after Send, or by a link to a question, the card has only now got its place, and
 # the page still grows for a moment, so one jump would end short of it. The view goes along
-# for five seconds at most, and no longer once the reader has scrolled or is typing.
-_GALLERY_JS = """(function(){
+# for five seconds at most, and no longer once the reader has scrolled or is typing. Only
+# the window is scrolled: `scrollIntoView` also scrolls the inside of the sheet, as long as the
+# question hangs over its end, and when that snaps back the browser moves the window along,
+# which looked like the reader's hand. A page that gets shorter takes the view with it too.
+#
+# The heights sent back (`place`):
+# Tell the page how tall each control it asked for actually turned out,
+# so its slot can reserve exactly that room. Without this the control is
+# positioned over content that never moved aside and the page reads as
+# broken. This is the COMPLETE set of slots filled this round, not just
+# the ones whose number moved: a slot the page still marks but nothing
+# fills any more -- a withdrawn question, which is no longer anchorable --
+# must collapse rather than leave a reserved gap, and the page can only
+# know that from a list it can diff against its own marks.
+#
+# Sent only when the whole set differs from the last one sent, which is
+# what keeps this from oscillating with the watcher on the page's side:
+# the page reserves room, its height changes, it reports again, the
+# controls measure the same, the set is identical, nothing is sent.
+# What the third refused press in a row says (`say`): a key's press always counts, and a question
+# the reader has to answer (it has an id and a form, and is not done) stands in the Inbox too,
+# where no page can move it; that is what helps with only a phone. A review, a settled question
+# and the gallery's other buttons have no second place, so nothing is promised for them. A
+# reload brings the same page back, so nobody is told to try one.
+#
+# NO POINTER'S PRESS ON WHAT HAS JUST MOVED. The page says where the questions stand and wrote
+# their words, so it could put a button under the pointer as the reader presses. Where every
+# card, option and button stands on the screen, and how large it is, is measured before and
+# after a report is applied, in one turn. More than half a pixel is a move: less is rounding,
+# and it is taken from where the thing stood last, so small steps add up. A move of one is a
+# move of all, because a card that leaves uncovers what is under it. For a moment after it a
+# pointer's press on a question does nothing and says so; a key's press goes where the focus
+# is, and counts. What the reader's own press or typing changes is no move (`look(0)`).
+#
+# THE WINDOW'S SCROLLING IS A MOVE TOO, whoever did it: a script in the frame can scroll its own
+# element into view, and the browser takes this window along and does not say who asked. A
+# reader scrolls all day, so the pause after it is as short as is safe: a hand already on its
+# way to a button can be held back only when the eye has seen the change about a quarter of a
+# second before, a little more for some; with a screen's and a touch's own delay that makes
+# 350 ms from the last movement. A scroll not yet announced is found by measuring at the press.
+#
+# THE WINDOW COMES BACK (`back`, `here`). Another window can lie over a button and close at the first
+# press on it; the second press of a double click then lands on the button. So after the window
+# got the focus back every press waits as after a move, a key's too: it goes to whichever window
+# has the focus. A press that finds the window still without the focus is refused, once, and the wait
+# begins there (`blind`: never twice in a row, should a browser always say it has none).
+#
+# No event tells of it. While the page's own frame has the focus, this window hears nothing when
+# another one takes it and nothing when it comes back; `focus` comes after the pointerdown (measured in
+# Chromium, Firefox and WebKit). Only `document.hasFocus()` tells the page's frame (true) from another
+# window (false). So it is asked every 100 ms, but only from this window's `blur` until something of
+# its own has the focus again (`beat`); that asks the server nothing. A look that came more than half a
+# second late (`tick`), or not at all between `blur` and `focus` (`ticked`), says that this thread was
+# kept busy meanwhile: that counts as having been away. Never judged inside `blur` itself: there
+# Firefox says false on the way to the frame as well.
+#
+# A `focus` while nothing is asked (`ticks` is 0) had no `blur` before it, so nobody saw the window
+# go: that counts as having been away too. In a trial with real windows Chromium sent no `blur` when
+# the page's first other window opened, though `hasFocus()` was false. From the page's frame to
+# this window it never comes to that: the asking runs as long as the frame has the focus.
+#
+# A late look counts against a press only while the page's frame is the active element. Once a press
+# has given this window the focus of its own, `blur` and `focus` tell of every other window, and a
+# press refused for a late look must not be refused again for the next one: with a busy thread the
+# button would never work. For the same reason a press settles a `blur` nobody had looked at yet.
+# So no refusal starts the wait again by itself; what still can is a drawing that comes late
+# (`_WAIT_JS`), once.
+#
+# A key held down goes on in this window, so a repeat fares as the key's first press did (`bad`).
+# Its first repeat comes 510 to 600 ms after the window is back, and not every browser marks it as
+# one, so keys wait 800 ms (`keys`).
+#
+# `ream-wait` starts the same wait where a button that stays in its place comes to send (`undoToast`
+# in /comments.js).
+#
+# Judged by where it began: a press that began on this button, when it had stood long enough,
+# was meant for it.
+#
+# The groups that are watched (`watch`), beside the questions:
+# The card a comment is written in counts with the questions, since it stands over the page like
+# them, and with the panel where it is a sheet over that.
+# The comments panel: the page's order of marks sorts it again, and its reports put lines and
+# unfinished comments in it. The window's scrolling does not move it, so it waits only for what
+# the page or a refresh did (`least`): /comments.js says so in the same turn (`ream-look`). Any
+# other change in it is the reader's own (a row opened, the list scrolled) and is taken in
+# without a pause.
+# The gallery's other buttons on and over the page (`REST`): Remove on words not sent, Hide here,
+# a form's Submit and its sheet, a toast's Undo, Show it. They stand in the page's flow or at the
+# window's edge, so scrolling counts, and so does a card that lay over one. The script that brings
+# one up for something the reader did says so with a pause of 0.
+#
+# Only what is drawn is measured (`checkVisibility` in `spots`): nobody can press what is in a
+# closed row, and to measure it the browser lays out every closed row. With 200 comments that
+# took seconds as the page came up, and a good part of one for each key typed.
+#
+# A message that changed nothing is not measured (`same`). A page can send a thousand a second,
+# and measuring every button several times for each kept this window too busy to draw or to hear a
+# press, on a page with 200 comments for any message. A message can move something here only by
+# changing the document (a MutationObserver's records, read in the same turn), by scrolling the
+# window or the panel, or by moving the focus; if none of that happened there is no move of the
+# page's to find. Reading how far a thing is scrolled makes the browser look at its layout, and at a
+# thousand messages a second that too left no time to spare. So before a message that no script
+# here acts on (not one of the gallery's kind, `artifact-...`, or a press for a question that does
+# not stand on the page) only what costs nothing is asked: the records, the focus, and whether the
+# window was resized; and nothing after it. A scroll not yet announced is then left for whoever looks
+# next: its own event, a press, or, before it is acted on, a message that is. A new kind of message that
+# moves something here must be called `artifact-...`. A press and everything else the reader does
+# is always measured, so a change that came without any of these (a picture that finished
+# loading) is found there at the latest.
+#
+# THE HUB'S QUESTIONS (25 Dec 2026). They are answered, changed and withdrawn elsewhere while
+# the page is open, so /live.js hands over their cards whenever one moved. A card that says
+# what it said is left alone, with what is marked and typed in it; a new one goes where its
+# place is, or above the page; one that is no longer served (changed: its successor is here)
+# goes. Words typed under a question that has just been answered stay, as a remark to send.
+#
+# `missed`: the page can send this whenever it likes, so it does one thing, once, and only for a
+# control that is on the screen: the controls go above the page, and the view goes along.
+# Moving the element keeps what is marked and typed in it.
+_GALLERY_JS = (
+    """(function(){
 "use strict";
+/*WAIT*/
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 var iframe=document.getElementById("artifact-frame");
 var sheet=document.getElementById("artifact-sheet");
 if(!iframe||!sheet)return;
@@ -1590,23 +1833,97 @@ try{lost=Date.now()-(+localStorage.getItem(LOST)||0)<2592e6}catch(e){}
 function down(el){var h=homes.get(el);
   if(h&&h!==sheet&&el.parentNode===sheet)h.appendChild(el);
   el.style.top=el.style.left=el.style.width=""}
-// The page can send this whenever it likes, so it does one thing, once, and only for a
-// control that is on the screen: the controls go above the page, and the view goes along.
-// Moving the element keeps what is marked and typed in it.
-function missed(id){
-  var el=typeof id==="string"&&decisionEls.get(id);
-  if(lost||!el||el.parentNode!==sheet)return;
+/*AGAIN*/
+// NO POINTER'S PRESS ON WHAT HAS JUST MOVED, the window's scrolling included: see above this
+// script. What the reader's own press or typing changes is no move (`look(0)`).
+// FREE changes nothing and never waits.
+var STILL=500,SCROLLED=350,PARTS="label,button,a,summary,input,select,textarea",
+  FREE="a,summary,textarea,.crow,#cfind,.cclose,.cattachbtn,.cdrafts button",
+  REST=".ask.off>button,.chgstrip button,#artifact-forms-bar button,.fscrim button,.newer:not(.senttoast) button",
+  press=null,row=null,refused=0;
+function questions(){var a=[document.querySelector(".wcard")];decisionEls.forEach(function(el){a.push(el)});return a}
+function panel(){return [document.getElementById("comments"),document.querySelector(".wcard.wsheet")]}
+function over(a,b){if(!a||!b||!a.getBoundingClientRect||!b.getBoundingClientRect)return false;
+  a=a.getBoundingClientRect();b=b.getBoundingClientRect();
+  return a.left<b.left+b.width&&b.left<a.left+a.width&&a.top<b.top+b.height&&b.top<a.top+a.height}
+function rest(){var a=Array.prototype.slice.call(document.querySelectorAll(REST)),c=document.querySelector(".wcard");
+  if(a.some(function(n){return over(c,n)}))a.push(c);return a}
+var watch=[{of:questions,least:1},{of:panel,least:STILL},{of:rest,least:1}];
+watch.forEach(function(g){g.stands=spots(g);g.until=0;g.own=true});
+function spots(g){
+  var all=new Map();
+  g.of().forEach(function(el){if(!el)return;
+    [el].concat(el.querySelectorAll?Array.prototype.slice.call(el.querySelectorAll(PARTS)):[]).forEach(function(n){
+      if(typeof n.getBoundingClientRect!=="function"||n.checkVisibility&&!n.checkVisibility())return;
+      var r=n.getBoundingClientRect();all.set(n,[r.left,r.top,r.width,r.height])})});
+  return all;
+}
+var news=true,last,seen=typeof MutationObserver==="function"?new MutationObserver(function(){news=true}):null;
+if(seen)seen.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});
+window.addEventListener("resize",function(){news=true});
+function same(quick){if(seen&&seen.takeRecords().length)news=true;
+  if(quick&&seen&&!news&&document.activeElement===last[5])return true;
+  var c=document.getElementById("comments"),
+  k=[window.scrollX,window.scrollY,window.innerWidth,window.innerHeight,c&&c.scrollTop,document.activeElement],
+  s=seen&&!news&&k.every(function(v,i){return v===last[i]});
+  news=false;last=k;return s}
+// `page`: after or before a message of the page's (`same`, above); 2: one nobody acts on.
+function look(pause,page){if(same(page===2)&&page)return;watch.forEach(function(g){
+  var now=spots(g),moved=now.size!==g.stands.size;
+  now.forEach(function(r,n){var b=g.stands.get(n);
+    if(!b||r.some(function(v,i){return Math.abs(v-b[i])>.5}))moved=true});
+  if(!moved)return;
+  g.stands=now;if(pause>=g.least)wait(g,pause);
+})}
+function watched(act){look(SCROLLED,1);try{act()}finally{look(STILL,1)}}
+["pointerdown","click","input","change","keydown"].forEach(function(n){
+  document.addEventListener(n,function(){look(SCROLLED)},true);
+  window.addEventListener(n,function(){look(0)})});
+// A row the reader opens does so once the click is over.
+window.addEventListener("click",function(e){var t=e&&e.target;row=t&&t.closest?t.closest("summary"):null});
+document.addEventListener("toggle",function(e){if(row&&row.parentNode===e.target)look(0);row=null},true);
+document.addEventListener("DOMContentLoaded",function(){look(SCROLLED)});
+window.addEventListener("scroll",function(){look(SCROLLED)},{capture:true,passive:true});
+// Before /comments.js acts on a message, what the reader changed is taken in; after it, the rest
+// is the page's.
+window.addEventListener("message",function(e){var d=e.data,t=d&&d.type;here();
+  look(SCROLLED,typeof t!=="string"||t.indexOf("artifact-")||t==="artifact-slot-press"&&!lifted(d.id)?2:1)});
+document.addEventListener("ream-look",function(e){var p=e.detail==null;look(p?STILL:e.detail,p)});
+// A comment's card, a toast (/comments.js) or a form's sheet (/forms.js) is about to go: the
+// questions wait, and so does each other group it lay over.
+document.addEventListener("ream-moved",function(){wait(watch[0],STILL);
+  [".hovercard",".fscrim",".ctoast"].forEach(function(q){var c=document.querySelector(q);
+    if(c)watch.slice(1).forEach(function(g){if(g.of().some(function(n){return !c.contains(n)&&over(c,n)}))wait(g,STILL)})})});
+/*BACK*/
+document.addEventListener("pointerdown",function(e){
+  here(1);press={back:early(back,e),early:watch.map(function(g){return early(g,e)}),on:pressed(e.target)}},true);
+function asked(t){return t&&t.closest?t.closest("[data-decision-id]"):null}
+// Which of `watch` a press is for; 3: a comment's card (/comments.js); -1: none.
+function group(t,key){var el=asked(t),p=pressed(t),area=t&&t.tagName==="TEXTAREA",
+    i=el||p&&p.closest(".wcard")?0:p&&p.closest(REST)?2:p&&p.closest(".hovercard")?3:1;
+  return !t||area&&!key||!el&&(!p||i===1&&!p.closest("#comments")||p.closest(FREE)&&!area)?-1:i}
+document.addEventListener("click",function(e){
+  var t=e.target,el=asked(t),p=pressed(t),i=group(t);
+  if(i<0)return;
+  if(e.detail&&press?press.back:early(back,e)){stop(e,EARLY);return}
+  if(i===3)return;
+  if(!e.detail||(press?!press.early[i]&&(!p||press.on===p):!early(watch[i],e))){
+    refused=0;p=e.detail&&el&&el.querySelector(".lostpress");if(p)p.remove();return}
+  stop(e,++refused>2?"This page keeps moving. "+
+    (el&&el.id&&!el.hasAttribute("data-done")&&el.querySelector("form")?
+      "You can answer in your Inbox, on the start page, or with":"It works with")+
+    " a keyboard: Tab to the button, then Enter.":
+    (el?"This question":"This")+" had just moved. Please press again.");
+},true);
+function lifted(id){var el=!lost&&typeof id==="string"&&decisionEls.get(id);return el&&el.parentNode===sheet?el:null}
+function missed(el){
   var top=el.getBoundingClientRect().top,had=document.activeElement;
   if(top>window.innerHeight||top+el.offsetHeight<0)return;
   lost=true;try{localStorage.setItem(LOST,String(Date.now()))}catch(e){}
   if(!el.contains(had))had=null;
   place();
   for(var d=el;d;d=d.parentElement)if(d.tagName==="DETAILS")d.open=true;
-  var p=document.createElement("p"),f=el.querySelector("form");
-  p.className="lostpress";p.setAttribute("role","status");
-  p.textContent="Your press didn\u2019t arrive. Please press again.";
-  if(f)f.parentNode.insertBefore(p,f);else el.appendChild(p);
-  el.addEventListener("input",function(){p.remove()});
+  again(el,"Your press didn\u2019t arrive. Please press again.");
   window.scrollBy(0,el.getBoundingClientRect().top-top);
   if(had)had.focus({preventScroll:true});
 }
@@ -1624,7 +1941,7 @@ function isStatic(el){try{return window.getComputedStyle(el).position==="static"
 var renewals=0;
 function renew(){
   if(++renewals>3)return;
-  window.fetch(location.pathname+"/frame"+location.search,{credentials:"same-origin"})
+  window.fetch(location.pathname+"/frame"+location.search,{credentials:"same-origin",headers:asViewer({})})
     .then(function(r){return r.ok?r.json():null})
     .then(function(d){if(d&&typeof d.src==="string"&&new URL(d.src).origin===contentOrigin)iframe.src=d.src})
     .catch(function(){});
@@ -1641,7 +1958,7 @@ function viewPass(){
   passTimes=passTimes.filter(function(t){return now-t<60000});
   if(passTimes.length>=3)return;
   passTimes.push(now);passBusy=true;
-  window.fetch(location.pathname+"/view-pass",{method:"POST",credentials:"same-origin"})
+  window.fetch(location.pathname+"/view-pass",{method:"POST",credentials:"same-origin",headers:asViewer({})})
     .then(function(r){return r.ok?r.json():null})
     .then(function(d){if(d&&typeof d.pass==="string"&&iframe.contentWindow)iframe.contentWindow.postMessage({type:"artifact-view-pass",pass:d.pass},contentOrigin)})
     .catch(function(){})
@@ -1665,7 +1982,7 @@ function dbWrite(data){
   try{body=JSON.stringify({ops:data.ops})}catch(e){return}
   dbBusy++;
   window.fetch(location.pathname+"/db/batch",{method:"POST",credentials:"same-origin",
-    headers:{"Content-Type":"application/json","Idempotency-Key":data.key},body:body})
+    headers:asViewer({"Content-Type":"application/json","Idempotency-Key":data.key}),body:body})
     .then(function(r){return r.json().catch(function(){return null}).then(function(b){back(r.status,b)})})
     .catch(function(){back(0,null)})
     .then(function(){dbBusy--});
@@ -1677,27 +1994,31 @@ window.addEventListener("message",function(event){
     if(data&&data.type==="artifact-expired"){renew();return}
     if(data&&data.type==="artifact-view-renew"){viewPass();return}
     if(data&&data.type==="artifact-db-write"){dbWrite(data);return}
-    if(data&&data.type==="artifact-slot-press"){missed(data.id);return}
+    if(data&&data.type==="artifact-slot-press"){var el=lifted(data.id);if(el)watched(function(){missed(el)});return}
     if(!data||typeof data!=="object"||data.type!=="artifact-state")return;
-    renewals=0;
-    if((data.frame==="viewport")!==vp){vp=!vp;
-      try{if(vp)iframe.setAttribute("data-frame","viewport");else iframe.removeAttribute("data-frame")}catch(e){}}
-    if(vp){fits=true;sized=true;fitVp();frameScroll()}
-    else if(isNum(data.height)&&data.height>0){
-      fits=data.height<=100000;
-      if(data.height>=200){iframe.style.height=(fits?data.height:100000)+"px";sized=true}
-      wide=data.wide===true;frameScroll();
-    }
-    if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
+    watched(function(){report(data)});
   }catch(e){}
 });
+function report(data){
+  renewals=0;
+  if((data.frame==="viewport")!==vp){vp=!vp;
+    try{if(vp)iframe.setAttribute("data-frame","viewport");else iframe.removeAttribute("data-frame")}catch(e){}}
+  if(vp){fits=true;sized=true;fitVp();frameScroll()}
+  else if(isNum(data.height)&&data.height>0){
+    fits=data.height<=100000;
+    if(data.height>=200){iframe.style.height=(fits?data.height:100000)+"px";sized=true}
+    wide=data.wide===true;frameScroll();
+  }
+  if(Array.isArray(data.slots)&&data.slots.length<=64){slots=data.slots;place()}
+}
 function land(){
   if(since<0)return;
-  var goal=location.hash&&document.getElementById(location.hash.slice(1)),up=goal,on=document.activeElement;
+  var goal=location.hash&&document.getElementById(location.hash.slice(1)),up=goal,on=document.activeElement,r;
   while(up&&up!==sheet)up=up.parentNode;
   if(!since)since=Date.now();
-  if(Date.now()-since>5000||(stood!==null&&Math.abs(window.scrollY-stood)>2)||(on&&/^(INPUT|TEXTAREA)$/.test(on.tagName))){since=-1;return}
-  if(up){goal.scrollIntoView({block:"center"});stood=window.scrollY}
+  if(Date.now()-since>5000||(stood!==null&&Math.abs(window.scrollY-Math.min(stood,document.documentElement.scrollHeight-window.innerHeight))>2)
+    ||(on&&/^(INPUT|TEXTAREA)$/.test(on.tagName))){since=-1;return}
+  if(up){r=goal.getBoundingClientRect();window.scrollBy(0,r.top+(r.height-window.innerHeight)/2);stood=window.scrollY}
 }
 function place(){
       var seen=new Set();var sizes=[];
@@ -1715,9 +2036,12 @@ function place(){
         if(narrow&&slot.width<240){down(el);return}
         if(!homes.has(el))homes.set(el,el.parentNode);
         if(el.parentNode!==sheet)sheet.appendChild(el);
-        el.style.top=slot.top+"px";
-        el.style.left=slot.left+"px";
-        el.style.width=slot.width+"px";
+        // Inside the frame, whatever the page says: never over the gallery's own controls.
+        var W=iframe.clientWidth,H=iframe.clientHeight,w=slot.width,x=slot.left;
+        if(isNum(W)){w=Math.max(0,Math.min(w,W));x=Math.max(0,Math.min(x,W-w))}
+        el.style.left=x+"px";
+        el.style.width=w+"px";
+        el.style.top=(isNum(H)&&isNum(el.offsetHeight)?Math.max(0,Math.min(slot.top,H-el.offsetHeight)):slot.top)+"px";
         // Un-lifted by some rule anyway: put it back, report no size.
         if(isStatic(el)){down(el);return}
         var h=el.offsetHeight;if(isNum(h))sizes.push({id:slot.id,height:h});
@@ -1726,19 +2050,7 @@ function place(){
       if(lifting)homes.forEach(function(h,e){
         if(e.hasAttribute("data-hub")&&!seen.has(e.getAttribute("data-decision-id")))down(e)});
       if(lifting)land();
-      // Tell the page how tall each control it asked for actually turned out,
-      // so its slot can reserve exactly that room. Without this the control is
-      // positioned over content that never moved aside and the page reads as
-      // broken. This is the COMPLETE set of slots filled this round, not just
-      // the ones whose number moved: a slot the page still marks but nothing
-      // fills any more -- a withdrawn question, which is no longer anchorable --
-      // must collapse rather than leave a reserved gap, and the page can only
-      // know that from a list it can diff against its own marks.
-      //
-      // Sent only when the whole set differs from the last one sent, which is
-      // what keeps this from oscillating with the watcher on the page's side:
-      // the page reserves room, its height changes, it reports again, the
-      // controls measure the same, the set is identical, nothing is sent.
+      // The heights, for the page's slots: see the comment above this script.
       //
       // `above`: slots whose question stays in the block above the page (a phone), so
       // the page can say so at the empty place.
@@ -1773,12 +2085,8 @@ function place(){
         }
       });
 }
-// THE HUB'S QUESTIONS (25 Dec 2026). They are answered, changed and withdrawn elsewhere while
-// the page is open, so /live.js hands over their cards whenever one moved. A card that says
-// what it said is left alone, with what is marked and typed in it; a new one goes where its
-// place is, or above the page; one that is no longer served (changed: its successor is here)
-// goes. Words typed under a question that has just been answered stay, as a remark to send.
-document.addEventListener("ream-asks",function(e){try{
+// THE HUB'S QUESTIONS: see above this script.
+document.addEventListener("ream-asks",function(e){try{watched(function(){
   var now=new Set();
   (e.detail||[]).forEach(function(html){
     var t=document.createElement("template");t.innerHTML=html;
@@ -1804,7 +2112,7 @@ document.addEventListener("ream-asks",function(e){try{
   });
   document.dispatchEvent(new CustomEvent("ream-asked"));
   place();hello();
-}catch(x){}});
+})}catch(x){}});
 // Where the page is asked to make room for them: an element id or a heading's words, which
 // the page's own shim looks for and reports back as a slot like any other.
 function places(){
@@ -1826,7 +2134,43 @@ function hello(){
 hello();
 try{iframe.addEventListener("load",hello)}catch(e){}
 })();
-"""
+""".replace("/*WAIT*/\n", _WAIT_JS)
+    .replace("/*AGAIN*/\n", _AGAIN_JS)
+    .replace("/*BACK*/\n", _BACK_JS)
+)
+
+# The Inbox's script, served from 'self' at /inbox.js and loaded by the Inbox alone. The questions
+# there are the same forms as on a page (`_answer_form`), so a press on one waits in the same way
+# once the window has the focus again, by the same code (`_BACK_JS`; why and how: above
+# `_GALLERY_JS`, "THE WINDOW COMES BACK"). The Inbox frames no page, so `iframe` is nothing and
+# everything about the frame's focus never applies: every `blur` here is another window's.
+# So is every `focus`: here each one means that the window comes back, also after a `blur` during
+# which `document.hasFocus()` never said false, which in the gallery is the way to the frame.
+# What waits is an option and Send. The links in a card change nothing and never wait, and nor
+# does putting the cursor in the remark's box.
+_INBOX_JS = (
+    """(function(){
+"use strict";
+/*WAIT*/
+/*AGAIN*/
+var iframe,press=null,STILL=500,PARTS="label,button,input,textarea";
+// This window's `focus` always means it comes back, whatever was seen before it.
+window.addEventListener("focus",function(){away=true});
+/*BACK*/
+function asked(t){return t&&t.closest?t.closest(".ask"):null}
+// What a press is for: 0 an option or Send, -1 anything else (`group` in /gallery.js).
+function group(t,key){var p=pressed(t);
+  return p&&p.closest("form.choose")&&(key||p.tagName!=="TEXTAREA")?0:-1}
+document.addEventListener("pointerdown",function(e){here(1);press={back:early(back,e)}},true);
+document.addEventListener("click",function(e){if(group(e.target)<0)return;
+  if(e.detail&&press?press.back:early(back,e)){stop(e,EARLY);return}
+  var p=asked(e.target).querySelector(".lostpress");if(p)p.remove();
+},true);
+})();
+""".replace("/*WAIT*/\n", _WAIT_JS)
+    .replace("/*AGAIN*/\n", _AGAIN_JS)
+    .replace("/*BACK*/\n", _BACK_JS)
+)
 
 # The menus' script, served from 'self' at /menus.js and loaded by EVERY gallery page
 # (`_shell` adds it, so a new page gets it without anyone remembering to). It used to
@@ -1918,8 +2262,9 @@ try{Object.keys(localStorage).forEach(function(k){
 // UNSENT WORDS ARE ONE PERSON'S. With sign-in on the page says who is signed in, and what this
 // browser holds for anybody else goes: choices carry their person in the key, the comments'
 // unfinished words (/comments.js) and a form's (/forms.js), a tab's own, by who last used it. Signing out
-// deletes all of it, in every open tab.
-var U="ream.comments.unsent:",WHO="ream.viewer",OUT="ream-signed-out",
+// deletes all of it, in every open tab; somebody else signing in clears the tabs drawn for the
+// one before (what that person had begun in this browser went with the new page).
+var U="ream.comments.unsent:",WHO="ream.viewer",OUT="ream-signed-out",IN="ream-signed-in",
   viewer=document.body.getAttribute("data-viewer");
 function wipe(name,start,not){try{var s=window[name];Object.keys(s).forEach(function(k){
   if(k.indexOf(start)===0&&!(not&&k.indexOf(not)===0))s.removeItem(k)})}catch(e){}}
@@ -1927,16 +2272,18 @@ function tab(){[U,"artifact-form:"].forEach(function(k){wipe("sessionStorage",k)
 if(viewer){
   wipe("localStorage",P,P+viewer+":");
   try{if(sessionStorage.getItem(WHO)!==viewer){tab();sessionStorage.setItem(WHO,viewer)}}catch(e){}
+  try{localStorage.setItem(IN,viewer)}catch(e){}
 }
-function forget(){
+function forget(next){
   document.querySelectorAll("form").forEach(function(f){HTMLFormElement.prototype.reset.call(f)});
   document.dispatchEvent(new Event("ream-forget"));
-  wipe("localStorage",P);tab();wipe("sessionStorage",WHO);
+  if(!next)wipe("localStorage",P);tab();wipe("sessionStorage",WHO);
 }
 document.addEventListener("submit",function(e){
   if(e.target.getAttribute("action")!=="/signout")return;forget();
-  try{localStorage.setItem(OUT,String(Date.now()));localStorage.removeItem(OUT)}catch(x){}});
-window.addEventListener("storage",function(e){if(e.key===OUT&&e.newValue)forget()});
+  try{localStorage.setItem(OUT,String(Date.now()));localStorage.removeItem(OUT);localStorage.removeItem(IN)}catch(x){}});
+window.addEventListener("storage",function(e){if(e.key===OUT&&e.newValue)forget();
+  if(viewer&&e.key===IN&&e.newValue&&e.newValue!==viewer)forget(true)});
 // A remark's box is one line high and grows with its words. Enter is a new line in it: only
 // Send sends (or Ctrl+Enter). Measured again when its width changes, as when its question is
 // put in its place on the page.
@@ -1960,6 +2307,7 @@ document.addEventListener("click",function(e){
   if(!pressed||e.target!==pressed)return;pressed=null;e.target.checked=false;
   e.target.dispatchEvent(new Event("change",{bubbles:true}))});
 function words(d){return d?String(d.n||"").trim():""}
+function still(d){return (d.l?" Your mark is gone, your":" Your")+" words are still here."}
 // Words that join others go below them.
 function below(d,b){return words(d)?String(d.n).replace(/\\s+$/,"")+"\\n"+b.n:b.n}
 function put(k,d){try{localStorage.setItem(k,JSON.stringify(d));return true}catch(e){return false}}
@@ -1978,7 +2326,7 @@ function hold(f){
   else if(b){
     d={n:below(d,b),p:at,t:Date.now()};if(put(key,d))drop(from);
     var p=document.createElement("p");p.className="unsent on";p.setAttribute("role","status");
-    p.textContent="This question was answered. Your mark is gone, your words are still here.";f.after(p)}
+    p.textContent="This question was answered."+still(b);f.after(p)}
   function keep(){if(sent&&!t.value.trim())return;if(!t.value.trim()){drop(key);return}
     put(key,{n:t.value,p:at,sent:sent?1:0,t:Date.now()})}
   if(d&&!t.value)t.value=String(d.n||"");
@@ -2029,7 +2377,7 @@ function wire(f){
     if(m&&!moved)m.checked=true;
     if(moved&&!words(d))drop(key);else note.value=String(d.n||"");
   }
-  if(show()&&moved)say.textContent="This question was answered or has changed. Your mark is gone, your words are still here.";
+  if(show()&&moved)say.textContent="This question was answered or has changed."+still(d);
   f.addEventListener("change",changed);
   f.addEventListener("input",changed);
   f.addEventListener("reset",function(){setTimeout(show)});
@@ -3198,8 +3546,9 @@ def _people_section(
     return (
         "<section><h2>Share with a person</h2>"
         "<p>They get their own link by email. The first time they open it on a "
-        "device, they confirm with a code sent to the same address, so forwarding "
-        "the email doesn't let anyone else in.</p>"
+        "device, they press \u201cEmail me a code\u201d and confirm with the code "
+        "then sent to the same address, so forwarding the email doesn't let "
+        "anyone else in.</p>"
         f"{form}<h2>Who has access</h2>{listing}</section>"
     )
 
@@ -3341,6 +3690,9 @@ def _share_page(
 # page cannot make the line say anything but a true count of Jeremy's marks.
 _COMMENTS_JS = """(function(){
 "use strict";
+/*WAIT*/
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 var f=document.getElementById("artifact-frame");if(!f)return;
 var o;try{o=new URL(f.src).origin}catch(e){return}
 // The frame scrolls itself: in full screen, or for a page that asked for a frame the
@@ -3361,7 +3713,7 @@ function sendMarks(){if(sent||!marks.length)return;sent=true;
 if(document.addEventListener)document.addEventListener("ream-marks",function(e){
   var m=e&&e.detail;if(!Array.isArray(m))return;
   marks=m.filter(function(x){return x&&typeof x.id==="string"});known=Object.create(null);
-  marks.forEach(function(x){known[x.id]=1});sent=true;list();landed();sortPanel();resync();
+  marks.forEach(function(x){known[x.id]=1});sent=true;list();landed();sortPanel();resync();shifted();
   try{f.contentWindow.postMessage({type:"artifact-marks",marks:marks},o)}catch(x){}});
 function unplacedLine(ids,overflow){var p=document.getElementById("marks-unplaced");if(!p)return;
   var n=0,seen=Object.create(null);
@@ -3383,9 +3735,18 @@ window.addEventListener("message",function(e){try{
   if(!d||typeof d!=="object")return;
   if(d.type==="artifact-state")sendMarks();
   else if(d.type==="artifact-marks-placed"&&Array.isArray(d.unplaced)){
-    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();spots(d.rects);
+    order=Array.isArray(d.order)?d.order.slice(0,200).filter(function(id){return typeof id==="string"}):[];unplacedLine(d.unplaced,d.overflow);sortPanel();shifted();spots(d.rects);
     if(back&&order.indexOf(back)>=0){var bk=back;back=null;go(bk)}}
 }catch(x){}});
+// Something of the page's, or a refresh, may have moved what is pressed here: no pointer's press
+// on it for a moment (/gallery.js measures whether it did).
+function shifted(ms){try{document.dispatchEvent(new CustomEvent("ream-look",{detail:ms}))}catch(x){}}
+// The writing card changed or went, and not always in a press: an answer came, a picture was
+// read. Looked at once this turn is over, so that nobody's later press finds it as news.
+function later(){setTimeout(function(){shifted(350)},0)}
+// What the reader's own press brought up, once its answer came: taken in, and nothing waits for it.
+function ownAct(act){shifted(350);try{act()}finally{shifted(0)}}
+document.addEventListener("ream-say",function(e){var t=String(e.detail||"");hint(t,t.length>60?7000:0)});
 // THE DOCKED PANEL. Opened and closed by a class on <body>, never by the
 // fragment: no navigation, no history entry, nothing laid over the page. The
 // bar's button and the close control are intercepted; Escape closes; the
@@ -3451,8 +3812,9 @@ function asked(){var r=here(),seen=Object.create(null);if(!r)return;
 // A reply begun and not sent shows on its row.
 function begun(li){var d=box(li),t=li.querySelector(".clast"),w=wip[li.getAttribute("data-mark-id")];if(!d||!t)return;
   if(li.said===undefined)li.said=t.textContent;
-  var v=w&&li.querySelector("[name=body]")?(w.o+" "+w.t).trim()||(w.p.length?"a picture":""):"";
-  t.textContent=v?(w.sent?"Sending: ":"Not sent yet: ")+v:li.said;t.classList.toggle("unsent-row",!!v)}
+  var v=w&&li.querySelector(".creply [name=body]")?(w.o+" "+w.t).trim()||(w.p.length?"a picture":""):"";
+  var x=v?"":editing(li);
+  t.textContent=v?(w.sent?"Sending: ":"Not sent yet: ")+v:x?"Edit not sent yet: "+x:li.said;t.classList.toggle("unsent-row",!!(v||x))}
 function sift(){var w=find?find.value.trim().toLowerCase():"",any=0;
   function hit(e){var t=e.card?text(e)+" "+text(e.card):e.classList.contains("thread")?
       all(".cquote,.cwhole,.cmt p,.cwas,.clast",e).map(text).join(" "):text(e);
@@ -3474,7 +3836,7 @@ function count(){var r=here(),c=document.querySelector(".cbtn"),o=P.querySelecto
   if(!n){if(s)s.remove();c.classList.remove("has");return}
   if(!s){s=document.createElement("span");c.appendChild(s)}
   c.classList.add("has");s.className=y?"cn you":"cn";s.textContent=y?y+" for you":String(n)}
-function list(){Object.keys(wip).forEach(settle);if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
+function list(){Object.keys(wip).forEach(settle);Object.keys(eds).forEach(edShow);if(P)edRead(P);if(!P||!P.querySelectorAll||!P.querySelector(".cg"))return;asked();all("form.creply").forEach(asks);all("li.thread").forEach(begun);sift();count()}
 if(P&&B&&B.classList){
   B.classList.add("cjs");
   var x0=P.querySelector(".cclose");
@@ -3506,7 +3868,8 @@ if(P&&B&&B.classList){
   // Capture, so this runs before gallery.js: an open dialog or menu is what
   // Escape closes first, and the panel only when nothing else is open.
   window.addEventListener("keydown",function(e){
-    if(e.key==="Escape"&&hc){hide();if(e.stopPropagation)e.stopPropagation();return}
+    if(edEscape(e))return;
+    if(e.key==="Escape"&&hc){hide(true);if(e.stopPropagation)e.stopPropagation();return}
     if(e.key==="Escape"&&escHook&&!document.querySelector(".dlg:target,details.menu[open]")&&escHook()){
       if(e.stopPropagation)e.stopPropagation();return}
     if(e.key!=="Escape"||!isOpen()||document.querySelector(".dlg:target,details.menu[open]"))return;
@@ -3544,14 +3907,14 @@ var hc=null,hid=null,stay=false,hr=null,want=null,ht=0,hg=0,pend=null;
 // its release; a resync then waits (`rs`) and runs once the click has been delivered.
 var pr=false,rs=false;
 function host(){return document.fullscreenElement||document.body}
-function busy(){var i=hc&&hc.querySelector?hc.querySelector("[name=body]"):null;
-  return !!(i&&(document.activeElement===i||i.value||pick(hc)||begunHere(hid)))}
+function busy(){var i=hc&&hc.querySelector?hc.querySelector(".creply [name=body]"):null;
+  return !!(i&&(document.activeElement===i||i.value||pick(hc)||begunHere(hid)))||!!(hc&&hc.querySelector&&hc.querySelector(".cedit[open]"))}
 // A REPLY BEGUN is one record for each thread: its words, its mark with the question it belongs
 // to, its pictures, why it was not sent, and whether it is on its way. The card at the words and
 // the list's row only show it. So closing one, a refresh or a failure cannot lose a part of it,
 // a mark never moves to another question, and while it is on its way neither place can send or
 // change it.
-var wip=Object.create(null);
+var wip=Object.create(null),eds=Object.create(null);
 function root(fm){if(!fm||!/(^|\\s)creply(\\s|$)/.test(fm.className||""))return "";
   var n=fm;while(n&&!(n.getAttribute&&n.getAttribute("data-mark-id")))n=n.parentNode;
   return n?n.getAttribute("data-mark-id"):""}
@@ -3614,8 +3977,10 @@ function thread(id){if(!P||!P.querySelectorAll)return null;var ls=P.querySelecto
 function fin(v){return typeof v==="number"&&isFinite(v)}
 // A SHEET at the bottom of a narrow window: a toast stands above it, and what the sheet is
 // about is brought up out from under it. With no sheet, the toast has its own place back.
-function lift(e,q){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=document.querySelector(".ctoast");
-  if(T&&T.style)T.style.bottom=e?h+10+"px":"";
+// Drawn anew and lower than before (`low`, where the toast stood), it leaves the toast in its
+// place: Undo does not go from under a finger on its way.
+function lift(e,q,low){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=document.querySelector(".ctoast");
+  if(T&&T.style){T.style.bottom=e?Math.max(h+10,low||0)+"px":"";later()}
   if(!e||!q||own())return;
   var t=f.getBoundingClientRect().top+q.top,b=t+q.height,d=Math.min(b-(H-h-16),t-barH()-16);
   if(d>0&&window.scrollBy)window.scrollBy({top:d,behavior:"auto"})}
@@ -3624,7 +3989,7 @@ function lift(e,q){var h=e?e.offsetHeight||0:0,H=window.innerHeight||0,T=documen
 function grow(t){if(!t||!t.style)return;t.style.height="";
   var h=(t.scrollHeight||0)+(t.offsetHeight||0)-(t.clientHeight||0);
   if(t.value&&h>(t.offsetHeight||0))t.style.height=h+"px"}
-function ours(t){return t&&t.name==="body"&&t.tagName==="TEXTAREA"&&t.form&&/(^|\\s)(cnew|creply)(\\s|$)/.test(t.form.className||"")}
+function ours(t){return t&&t.name==="body"&&t.tagName==="TEXTAREA"&&t.form&&/(^|\\s)(cnew|creply|cedform)(\\s|$)/.test(t.form.className||"")}
 if(document.addEventListener){
   document.addEventListener("input",function(e){if(ours(e.target))grow(e.target)});
   document.addEventListener("keydown",function(e){var t=e.target;
@@ -3632,13 +3997,19 @@ if(document.addEventListener){
     e.preventDefault();var b=t.form.querySelector("button[type=submit]");
     if(e.repeat||(b&&b.disabled)||(!t.value.trim()&&!pics(t.form).length&&!pick(t.form.parentNode)))return;
     if(t.form.requestSubmit)t.form.requestSubmit(b||undefined);else t.form.submit()})}
-function hide(){clearTimeout(hg);hg=0;stay=false;if(hc){var li=thread(hid),fm=hc.querySelector("form.creply");if(fm&&!fm.dataset.busy)take(fm);drop(hc);hc=null;hid=null;if(li)begun(li);tellCard();lift(null)}pr=false;rs=false}
+// A card that goes uncovers what was under it, so the questions take no press just after
+// (`ream-moved`, in /gallery.js). The page chose the card's place, so a press on its own cross or
+// Resolve counts too: a second one would land below. Not Escape or a press beside it (`own`).
+function uncovers(){try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}}
+function hide(own){clearTimeout(hg);hg=0;stay=false;if(hc){
+  if(own!==true)uncovers();
+  var li=thread(hid),fm=hc.querySelector("form.creply");if(fm&&!fm.dataset.busy)take(fm);drop(hc);hc=null;hid=null;if(li)begun(li);tellCard();lift(null)}pr=false;rs=false}
 // The frame is told what the cards are open on, so it can draw that part's line thicker.
 var told="";
 function tellCard(){var w=bar&&!bar.hidden&&last?{quote:last.quote,anchor:last.anchor}:null,
     m={type:"artifact-comment-card",write:w,read:hid},k=JSON.stringify(m);
   if(k===told||(!told&&!w&&!hid))return;told=k;try{f.contentWindow.postMessage(m,o)}catch(x){}}
-function grace(){clearTimeout(hg);if(stay)return;hg=setTimeout(function(){hg=0;if(!busy())hide()},250)}
+function grace(){clearTimeout(hg);if(stay)return;hg=setTimeout(function(){hg=0;if(!busy()&&!(hc&&hc.matches&&hc.matches(":hover")))hide()},250)}
 // BACK AND FORWARD. The frame lists the placed marks top to bottom (`order` on
 // `artifact-marks-placed`); the sequence is those still open in the panel. Going
 // to one closes this card, scrolls the page there (the same `artifact-mark-show` /
@@ -3685,9 +4056,31 @@ function seq(){var ids=order.length?order:Array.prototype.map.call(
 function askMark(id){try{f.contentWindow.postMessage({type:"artifact-mark-show",id:id},o)}catch(x){}}
 function navSettle(){clearTimeout(navT);navT=setTimeout(function(){navT=0;if(nav){nav.ph=2;askMark(nav.id)}},150)}
 function go(id){hide();clearTimeout(ht);ht=0;pend=null;var mine=nav={id:id,ph:0};askMark(id);
-  // A mark the page cannot show never answers: do not hold the hover cards off for it.
-  setTimeout(function(){if(nav===mine&&mine.ph===0)nav=null},1500)}
-function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
+  // A mark the page cannot show never answers: do not hold the hover cards off for it. The
+  // page may only be slow, so an answer that comes later still opens the card, unless something
+  // else was pressed or shown meanwhile.
+  setTimeout(function(){if(nav===mine&&mine.ph===0)mine.late=true},1500)}
+function going(){return !!nav&&!nav.late}
+// NO POINTER'S PRESS ON A CARD THAT HAS JUST OPENED. The page says when a card opens, where and
+// on which comment, so for half a second after it opened, went to another comment or was drawn
+// anew with other words or in another place, a pointer's press in it does nothing and says so.
+// Also after a press on the page's own line: only the page tells of that one. Of a card the
+// reader stepped to (`go`), Back and Forward count at once: they settle nothing. As for the
+// questions, a press counts by where and when it began, and a key's press always.
+var CTL="button,a,summary,input,select,textarea",deaf={until:0,own:true},stepped=false,down=null;
+function hit(t){var l=t&&t.closest?t.closest("label"):null;return l?l.control||l:t&&t.closest?t.closest(CTL):null}
+function stood(c){try{return JSON.stringify([c.textContent].concat([c].concat(Array.prototype.slice.call(
+  c.querySelectorAll("label,"+CTL))).map(function(n){var r=n.getBoundingClientRect();return[r.left,r.top,r.width,r.height]})))}catch(x){return ""}}
+function opened(was){if(was&&was===stood(hc))return;wait(deaf,500);stepped=false}
+if(document.addEventListener){
+  document.addEventListener("pointerdown",function(e){down={early:early(deaf,e),on:hit(e.target)}},true);
+  document.addEventListener("click",function(e){var t=e.target,b;
+    if(!e.detail||!hc||!hc.contains||!hc.contains(t)||t.tagName==="TEXTAREA")return;
+    b=hit(t);if(stepped&&b&&b.parentNode&&b.parentNode.className==="hcnav")return;
+    if(down?!down.early&&(!b||down.on===b):!early(deaf,e))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(b)hint("This comment had just come up. Please press again.")},true)}
+function show(id,r,fo){var li=thread(id);if(!li)return;var was=hc&&hid===id?stood(hc):"",low=was&&tt?parseFloat(tt.style.bottom):0;hide();hr=r;
   var c=document.createElement("div");c.className="hovercard";c.setAttribute("role","dialog");
   c.setAttribute("aria-label","Comment");c.setAttribute("data-mark-id",id);
   var k=li.querySelector(".ckind"),lab=document.createElement("span");
@@ -3716,8 +4109,9 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
   if(li.querySelector("form.creopen"))btn("Reopen",function(b){act(id,"creopen",b)});
   if(row.children.length)c.appendChild(row);
   c.addEventListener("pointerenter",function(){clearTimeout(hg);hg=0});
-  c.addEventListener("pointerleave",grace);
-  host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));
+  // A finger lifted is not a pointer gone elsewhere: the card stays, and Undo above it.
+  c.addEventListener("pointerleave",function(e){if(e.pointerType!=="touch")grace()});
+  host().appendChild(c);hc=c;hid=id;tellCard();if(rf)fill(c.querySelector("form.creply"));edRead(c);edForms(c).forEach(function(x){edShow(edId(x))});
   // Stepped to by Back or Forward: focus lands on the card, so Tab goes to its own
   // controls rather than out into the page.
   if(fo&&c.focus){c.setAttribute("tabindex","-1");c.focus()}
@@ -3725,12 +4119,12 @@ function show(id,r,fo){var li=thread(id);if(!li)return;hide();hr=r;
     W=window.innerWidth||0,H=window.innerHeight||0,cw=c.offsetWidth||0,ch=c.offsetHeight||0,
     l=Math.max(0,Math.min(r.left,FW)),t=Math.max(0,Math.min(r.top,FH)),
     h=Math.max(0,Math.min(r.height,200,FH-t)),x=fr.left+l,y=fr.top+t+h+6;
-  if(W<640){c.classList.add("hsheet");lift(c,r);return}
+  if(W<640){c.classList.add("hsheet");lift(c,r,low);opened(was);return}
   if(y+ch>H-8)y=fr.top+t-ch-6;
   // Opened from the line at a part's edge: beside it, where there is room.
   if(fin(r.edge)&&r.edge>0&&fr.left+r.edge+cw+16<=Math.min(W,fr.left+FW)){x=fr.left+r.edge+6;y=fr.top+t-8}
   // Never past the frame's right edge: the docked panel is on the other side.
-  c.style.left=Math.max(8,Math.min(x,Math.min(W,fr.left+FW)-cw-8))+"px";c.style.top=Math.max(8,Math.min(y,H-ch-8))+"px"}
+  c.style.left=Math.max(8,Math.min(x,Math.min(W,fr.left+FW)-cw-8))+"px";c.style.top=Math.max(8,Math.min(y,H-ch-8))+"px";opened(was)}
 // RESOLVING AND REOPENING, from the card and from the panel: the panel's own form for that
 // thread, posted with fetch (its answer is a redirect, not read). The panel is then
 // refreshed (`ream-refresh`, answered by /live.js). After Resolve a toast offers Undo and the
@@ -3744,11 +4138,15 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
   if(typeof fetch!=="function"){plain(af);return}
   var card=!!hc&&hid===id,done=cls==="cresolve",to=done?(card?next(id):below(id)):id;
   if(b)b.disabled=true;
-  fetch(af.action,{method:"POST",redirect:"manual",credentials:"same-origin"})
-  .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
+  fetch(af.action,{method:"POST",headers:asViewer({}),redirect:"manual",credentials:"same-origin"})
+  .then(function(r){
+    if(r&&r.status===409){if(b)b.disabled=false;want=null;return refusal(r,"Not saved.").then(function(m){hint(m,9000)})}
+    if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");
     if(!done){if(!card)foc=id;refreshPanel(card?id:null);return}
+    // The card goes first: the toast comes up where nothing covers it, so Undo counts at once.
+    var gone=card&&hid===id;if(gone){dropToast();hide()}
     undoToast("Resolved","/c/"+id+"/reopen",function(){if(card)back=id;else foc=id;refreshPanel(null)});
-    if(card&&hid===id){hide();if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
+    if(gone){if(to)go(to);else{var cb=document.querySelector(".cbtn");if(cb&&cb.focus)cb.focus({preventScroll:true})}}
     else if(!card)foc=to;
     refreshPanel(null)})
   .catch(function(){if(b)b.disabled=false;want=null;plain(af)})}
@@ -3758,14 +4156,14 @@ function act(id,cls,b){var li=thread(id),af=li&&li.querySelector?li.querySelecto
 function resync(){try{if(!hc||!hid||!hr)return;if(pr){rs=true;return}var id=hid,li=thread(id),a=hc.querySelector("form.creply"),
     b=li&&li.querySelector("form.creply"),i=a&&words(a),fo=!!i&&document.activeElement===i,at=fo?[i.selectionStart,i.selectionEnd]:null,st=stay;
   if(!li){hide();return}
-  if(want!==id&&i&&(fo||i.value||pick(hc)||begunHere(id))&&(!b||asking(a)===asking(b)))return;want=null;
+  if(want!==id&&(i&&(fo||i.value||pick(hc)||begunHere(id))&&(!b||asking(a)===asking(b))||hc.querySelector(".cedit[open]")))return;want=null;
   show(id,hr);stay=st;var n=hc&&hc.querySelector("form.creply")&&words(hc.querySelector("form.creply"));
   if(n&&fo&&n.focus){n.focus();if(n.setSelectionRange)n.setSelectionRange(at[0],at[1])}}catch(x){}}
 window.addEventListener("message",function(e){try{
   if(e.source!==f.contentWindow||e.origin!==o)return;var d=e.data;
   if(!d||typeof d!=="object")return;
   var op=d.type==="artifact-mark-open";
-  if(!op&&d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||nav)return;
+  if(!op&&d.type!=="artifact-mark-leave"&&d.type!=="artifact-mark-hover"||busy()||going())return;
   // Nothing is shown over a comment being written because the pointer passed a mark.
   if(!op&&d.type==="artifact-mark-hover"&&bar&&!bar.hidden)return;
   if(d.type==="artifact-mark-leave"){clearTimeout(ht);ht=0;pend=null;if(hc)grace();return}
@@ -3776,12 +4174,14 @@ window.addEventListener("message",function(e){try{
     if(!hc||hid!==d.id)show(d.id,q,document.activeElement===f);stay=true;return}
   if(hc&&hid===d.id)return;
   if(pend&&pend.id===d.id){pend.r=q;return}
-  hide();pend={id:d.id,r:q};clearTimeout(ht);
+  nav=null;hide();pend={id:d.id,r:q};clearTimeout(ht);
   ht=setTimeout(function(){ht=0;var p=pend;pend=null;if(p)show(p.id,p.r)},150)
 }catch(x){}});
-window.addEventListener("scroll",function(){if(nav){if(nav.ph===1)navSettle();return}if(busy()||(hc&&hc.classList&&hc.classList.contains("hsheet")))return;clearTimeout(ht);ht=0;pend=null;hide()});
+window.addEventListener("scroll",function(){if(going()){if(nav.ph===1)navSettle();return}if(busy()||(hc&&hc.classList&&hc.classList.contains("hsheet")))return;clearTimeout(ht);ht=0;pend=null;hide()});
 if(document.addEventListener){
-  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}if(hc&&!(hc.contains&&hc.contains(e.target)))hide();
+  document.addEventListener("pointerdown",function(e){if(nav){nav=null;clearTimeout(navT)}
+    // Not for a press on the notice: it stands above a sheet and would move away under the finger.
+    if(hc&&!(hc.contains&&hc.contains(e.target))&&!(tt&&tt.contains&&tt.contains(e.target)))hide(true);
     else if(hc&&e.button===0)pr=true});
   var unpress=function(){if(!pr)return;pr=false;
     if(rs){rs=false;setTimeout(function(){if(!pr&&want===null)resync()},0)}};
@@ -3809,10 +4209,10 @@ var form=document.querySelector("form.cnew");
 // plain one: the control stays hidden (.cpics-on is set below).
 var MAXN=4,MAXB=5*1024*1024,MAXF=25*1024*1024,MAXS=4000,MAXP=16000000,MAXD=300000000,held=typeof WeakMap==="function"?new WeakMap():null;
 function pics(fm){var id=root(fm);if(id)return reply(id).p;var a=held&&held.get(fm);if(!a){a=[];if(held)held.set(fm,a)}return a}
-function tell(fm,t){var p=fm.querySelector?fm.querySelector(".cpics-say"):null;if(p&&p.textContent!==(t||""))p.textContent=t||""}
+function tell(fm,t){var p=fm.querySelector?fm.querySelector(".cpics-say"):null;if(p&&p.textContent!==(t||"")){p.textContent=t||"";later()}}
 function say(fm,t){var id=root(fm);if(id){reply(id).why=t||"";views(id).forEach(function(x){tell(x,t)})}tell(fm,t)}
 function paint(fm){var id=root(fm);(id&&views(id).length?views(id):[fm]).forEach(function(x){show1(x);if(id)asks(x)});
-  var li=id&&thread(id);if(li)begun(li)}
+  var li=id&&thread(id);if(li)begun(li);later()}
 function show1(fm){var s=fm.querySelector?fm.querySelector(".cpics"):null;if(!s)return;
   while(s.firstChild)s.removeChild(s.firstChild);
   pics(fm).forEach(function(p,i){
@@ -3891,7 +4291,7 @@ async function upload(fm,list){
   var ids=[];
   for(var i=0;i<list.length;i++){var p=list[i];
     if(!p.id){var d=new FormData();d.append("file",await shrink(p),"picture");
-      var r=await fetch(fm.action+"/image",{method:"POST",body:d,headers:{"Accept":"application/json"},credentials:"same-origin"});
+      var r=await fetch("/c/"+fm.action.split("/c/")[1].split("?")[0]+"/image",{method:"POST",body:d,headers:asViewer({"Accept":"application/json"}),credentials:"same-origin"});
       if(r.status!==201)throw new Error(await refusal(r));
       var j=await r.json();if(!j||typeof j.image_id!=="string")throw new Error("The picture was not accepted.");
       p.id=j.image_id}
@@ -3938,13 +4338,13 @@ function place(fm,html){
   // A new thread goes to the end of its list, a known one stays with its page.
   if(!old){file(li);list();return}
   var od=box(old),nd=box(li),g=old.closest?old.closest(".cgroup"):null;
-  old.parentNode.replaceChild(li,old);if(od&&nd)nd.open=od.open;file(li,g);list();sortPanel();
+  old.parentNode.replaceChild(li,old);if(od&&nd)nd.open=od.open;file(li,g);list();sortPanel();shifted();
   // A card open on it is drawn again from the thread as it now is.
   if(hc&&hid===id){var r=hr,st=stay;hide();show(id,r);stay=st;
-    var ni=inCard&&hc?hc.querySelector("[name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
+    var ni=inCard&&hc?hc.querySelector(".creply [name=body]"):null;if(ni&&!touch&&ni.focus)ni.focus()}}
 function cleared(fm){
   var b=fm.querySelector("[name=body]");if(b){b.value="";grow(b)}clearPics(fm);
-  if(fm===wf){last=null;bar.hidden=true;hint("Sent to the agent.")}}
+  if(fm===wf){last=null;bar.hidden=true;later();hint("Sent to the agent.")}}
 // NOT SENT. Nothing is ever posted a second time by itself, and the page is not left: the words,
 // the mark and the pictures stay where they are and the reason stands with them. If their card
 // has been closed, a new comment is under "Unfinished" and a reply is in the list.
@@ -3971,7 +4371,7 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   var mine=pics(fm).slice(),saved=false,body=new FormData(fm);setBusy(fm,true);
   function go(ids){
     ids.forEach(function(i){body.append("image",i)});
-    fetch(fm.action,{method:"POST",body:body,headers:{"Accept":"application/json"},credentials:"same-origin"})
+    fetch(fm.action,{method:"POST",body:body,headers:asViewer({"Accept":"application/json"}),credentials:"same-origin"})
     .then(function(r){
       if(r.status===201){saved=true;return r.json()}
       if(r.redirected||r.status===401)return "You are signed out. Sign in in another tab, then send it again.";
@@ -3997,11 +4397,74 @@ if(document.addEventListener)document.addEventListener("submit",function(e){
   upload(fm,mine).then(go,function(err){
     // A TypeError is the connection's; its words are the browser's own, not for a reader.
     refused(fm,err&&!(err instanceof TypeError)&&err.message||"The picture was not sent.")})});
+// CHANGING YOUR OWN COMMENT. One record for each comment being changed, as for a reply begun:
+// its box is in the list and in the card, both show the record, and a refresh, a closed card or
+// a failure loses nothing. It goes when it is sent or given up, or at a sign-out.
+function edForms(n){return n&&n.querySelectorAll?Array.prototype.slice.call(n.querySelectorAll("form.cedform")):[]}
+// "edited" opened to before and now stays open when the list or the card is drawn anew.
+var red={};
+function edRead(n){if(n.querySelectorAll)Array.prototype.forEach.call(n.querySelectorAll(".cedited"),function(d){if(red[d.getAttribute("data-c")])d.open=true})}
+function edNote(d,on){var c=d.getAttribute("data-c");if(on)red[c]=1;else delete red[c]}
+function edId(fm){return (fm.getAttribute("action")||"").split("/")[2]||""}
+function edViews(id){return edForms(document).filter(function(x){return edId(x)===id})}
+function editing(li){var v="";edForms(li).forEach(function(x){var w=eds[edId(x)];if(w&&!v&&w.t!==w.was)v=w.t.trim()||"no words"});return v}
+function edShow(id){var w=eds[id];edViews(id).forEach(function(x){var i=words(x),d=x.parentNode;if(!w)return;
+  if(i.value!==w.t)i.value=w.t;if(!d.open)d.open=true;grow(i);lock(x,w.sent);x.querySelector(".cedsay").textContent=w.why})}
+function edOpen(d){var x=d.querySelector("form.cedform"),id=edId(x),i=words(x);if(eds[id]){edShow(id);return}
+  eds[id]={t:i.value,was:i.value,seen:x.querySelector("[name=seen]").value,why:"",sent:false,era:era};edShow(id);
+  i.focus();if(i.setSelectionRange)i.setSelectionRange(i.value.length,i.value.length)}
+function edShut(id,x){var w=eds[id];delete eds[id];
+  edViews(id).forEach(function(y){var i=words(y),d=y.parentNode;lock(y,false);if(w)i.value=w.was;y.querySelector(".cedsay").textContent="";d.open=false;
+    var li=d.closest("li.thread");if(li&&P&&P.contains(li))begun(li);
+    if(y===x)d.querySelector("summary").focus({preventScroll:true})})}
+// Escape gives up a change nothing was typed for, and nothing else with it (the list and the
+// card ask here first); one with words in it stays, as a reply does.
+function edEscape(e){var x=e.key==="Escape"&&e.target&&e.target.form,w=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")&&eds[edId(x)];
+  if(!w||w.sent||w.t!==w.was)return false;e.preventDefault();e.stopImmediatePropagation();edShut(edId(x),x);return true}
+if(document.addEventListener){
+  // At the click: the browser tells of a toggle a moment later, and the list may be drawn anew
+  // in between, which would lose the press.
+  document.addEventListener("click",function(e){var s=e.target&&e.target.closest?e.target.closest("summary"):null,d=s&&s.parentNode;
+    if(!d||!d.classList||e.defaultPrevented)return;
+    if(d.classList.contains("cedited"))edNote(d,!d.open);
+    else if(d.classList.contains("cedit")&&!d.open){e.preventDefault();edOpen(d)}});
+  document.addEventListener("toggle",function(e){var d=e.target;
+    if(d&&d.classList&&d.classList.contains("cedited")){if(d.isConnected)edNote(d,d.open)}
+    if(d&&d.classList&&d.classList.contains("cedit")&&d.open&&d.isConnected)edOpen(d)},true);
+  document.addEventListener("input",function(e){var x=e.target.form,id=x&&/(^|\\s)cedform(\\s|$)/.test(x.className||"")?edId(x):"",w=id&&eds[id];
+    if(!w||w.sent)return;w.t=e.target.value;w.why="";edShow(id);edViews(id).forEach(function(y){var li=y.closest("li.thread");if(li)begun(li)})});
+  document.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest(".cedno"):null;if(b)edShut(edId(b.form),b.form)});
+  window.addEventListener("keydown",edEscape,true);
+  document.addEventListener("submit",function(e){var x=e.target;
+    if(!x||!/(^|\\s)cedform(\\s|$)/.test(x.className||"")||typeof fetch!=="function"||typeof FormData!=="function")return;
+    e.preventDefault();var id=edId(x),w=eds[id];if(!w||w.sent)return;
+    if(w.t===w.was){edShut(id,x);return}
+    var li=x.closest("li.thread,.hovercard"),tid=li?li.getAttribute("data-mark-id"):null,body=new FormData(),done=false;
+    body.append("body",w.t);if(w.seen!==null)body.append("seen",w.seen);
+    w.sent=true;w.why="";w.era=era;edShow(id);
+    fetch(x.action,{method:"POST",body:body,headers:asViewer({Accept:"application/json"}),credentials:"same-origin"})
+    .then(function(r){
+      if(r.ok&&!r.redirected){done=true;return ""}
+      if(r.redirected||r.status===401)return "You are signed out. Sign in in another tab, then send it again.";
+      if(r.status===404)return "This comment is gone.";
+      // Changed in another window: what it says there is what a second press replaces.
+      var c=r.clone();return c.json().catch(function(){return null}).then(function(j){
+        if(j&&j.code==="changed"){w.seen=null;return "You changed this comment in another window. Send again to replace that."}
+        return refusal(r,"The server could not save it. Try again in a moment.")})})
+    .catch(function(){return "The answer did not come back. Send it again."})
+    .then(function(why){
+      if(eds[id]!==w)return;
+      if(done){delete eds[id];edViews(id).forEach(function(y){lock(y,false);y.parentNode.open=false});
+        // Under a question the thread is part of the page, not of the list.
+        if(!tid){location.reload();return}
+        refreshPanel(tid);return}
+      w.sent=false;w.why="Not sent. "+why.charAt(0).toUpperCase()+why.slice(1)+(/[.!?]$/.test(why)?"":".");edShow(id);
+      if(!edViews(id).some(function(y){return y.getClientRects().length}))hint(w.why+" Your words are in the comments.",9000)})})}
 // DELETING YOUR OWN COMMENT: the Delete form in a bubble (the panel's, or the card's copy of
 // it) is posted with fetch, then the panel is refreshed like a settle; a toast offers Undo
 // for a few seconds (the server allows ten minutes). Any failure falls back to a plain submit.
 var tt=null,tm=0;
-function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode)tt.parentNode.removeChild(tt);tt=null}
+function dropToast(){clearTimeout(tm);tm=0;if(tt&&tt.parentNode){uncovers();ownAct(function(){tt.parentNode.removeChild(tt)})}tt=null}
 function fresh(){var ev={detail:{handled:false}};
   try{ev=new CustomEvent("ream-refresh",{detail:{handled:false}});document.dispatchEvent(ev)}catch(x){}
   return !!(ev.detail&&ev.detail.handled)}
@@ -4011,17 +4474,25 @@ function undoToast(did,url,then){dropToast();
   var s=document.createElement("span");s.textContent=did+" \\u00b7";t.appendChild(s);
   var u=document.createElement("button");u.type="button";u.textContent="Undo";
   u.addEventListener("click",function(){u.disabled=true;
-    fetch(url,{method:"POST",headers:{Accept:"application/json"},redirect:"manual",credentials:"same-origin"})
-    .then(function(r){if(!(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)))throw new Error("status");dropToast();then()})
-    .catch(function(){u.disabled=false;s.textContent="Could not undo \\u00b7"})});
-  t.appendChild(u);host().appendChild(t);tt=t;tm=setTimeout(dropToast,15000)}
+    fetch(url,{method:"POST",headers:asViewer({Accept:"application/json"}),redirect:"manual",credentials:"same-origin"})
+    .then(function(r){if(r&&(r.ok||r.type==="opaqueredirect"||r.status===303)){dropToast();then();return}
+      if(!r||r.status!==409||!r.json)throw new Error("status");
+      return r.json().then(function(j){if(!j||j.code!=="never_sent"||/send=1$/.test(url))throw new Error("status");
+        url+="?send=1";ownAct(function(){s.textContent="These words were never sent.";u.textContent="Undo and send"});u.disabled=false;
+        // Now it sends, in the same place: no press meant for Undo may count (`ream-wait`, /gallery.js).
+        document.dispatchEvent(new CustomEvent("ream-wait"));
+        if(tt===t){clearTimeout(tm);tm=setTimeout(dropToast,15000)}})})
+    .catch(function(){u.disabled=false;ownAct(function(){s.textContent="Could not undo \\u00b7"})})});
+  // Above a sheet at once, not only when that is drawn anew.
+  if(hc&&hc.classList.contains("hsheet"))t.style.bottom=hc.offsetHeight+10+"px";
+  t.appendChild(u);ownAct(function(){host().appendChild(t)});tt=t;tm=setTimeout(dropToast,15000)}
 if(document.addEventListener)document.addEventListener("submit",function(e){
   var fm=e.target;if(!fm||!/(^|\\s)cdel(\\s|$)/.test(fm.className||"")||typeof fetch!=="function")return;
   var cid=(fm.getAttribute("action")||"").split("/")[2];if(!cid)return;
   e.preventDefault();
   var th=fm,tid=null;while(th&&!(th.getAttribute&&th.getAttribute("data-mark-id")))th=th.parentNode;
   if(th)tid=th.getAttribute("data-mark-id");
-  fetch("/c/"+cid+"/delete",{method:"POST",headers:{Accept:"application/json"},credentials:"same-origin"})
+  fetch("/c/"+cid+"/delete",{method:"POST",headers:asViewer({Accept:"application/json"}),credentials:"same-origin"})
   .then(function(r){if(!r.ok)throw new Error("status");undoToast("Deleted","/c/"+cid+"/restore",function(){refreshPanel(tid)});refreshPanel(tid)})
   .catch(function(){location.reload()})});
 // Resolve and Reopen pressed in the panel stay in place too.
@@ -4065,6 +4536,8 @@ function wsync(){if(wb&&!(wf.dataset&&wf.dataset.busy))wb.disabled=!wi.value.tri
 wi.addEventListener("input",function(){if(last)last.hand=1;wsync()});
 function hint(t,ms){var h=document.querySelector(".cchordhint");
   if(!h){h=document.createElement("div");h.className="cchordhint";h.setAttribute("role","status")}
+  // Above a sheet at the bottom of the window, not over its buttons.
+  h.style.bottom=hc&&hc.classList.contains("hsheet")?hc.offsetHeight+10+"px":"";
   host().appendChild(h);h.textContent=t;h.hidden=false;clearTimeout(hint.t);hint.t=setTimeout(function(){h.hidden=true},ms||3000)}
 function onWay(){if(!wf.dataset||!wf.dataset.busy)return false;
   if(bar.hidden)hint("Your last comment is still being sent.");return true}
@@ -4107,14 +4580,14 @@ function putBy(){
   wi.value="";clearPics(wf);last=null}
 // Signed out, in this tab or another (/menus.js): nothing typed or attached here is kept, nor
 // what is on its way if it comes back.
-document.addEventListener("ream-forget",function(){ds=[];era++;
+document.addEventListener("ream-forget",function(){ds=[];era++;Object.keys(eds).forEach(function(id){edShut(id)});
   Object.keys(wip).forEach(function(id){var w=wip[id],li=thread(id);w.t=w.l=w.q=w.o=w.why="";w.p=[];w.about=null;
     views(id).forEach(fill);if(!w.sent)delete wip[id];if(li)begun(li)});
   if(!(wf.dataset&&wf.dataset.busy)){wi.value="";clearPics(wf)}
   last=null;shutCard();drafted()});
 // Closes the card. What was typed is kept, never sent and never lost; a card whose comment
 // is on its way only goes out of sight.
-shutCard=function(){if(bar.hidden)return false;bar.hidden=true;tellCard();if(!hc)lift(null);
+shutCard=function(){if(bar.hidden)return false;bar.hidden=true;later();tellCard();if(!hc)lift(null);
   if(wf.dataset&&wf.dataset.busy)return true;
   putBy();return true};
 function card(w,fo){
@@ -4141,7 +4614,7 @@ function put(up){var w=last;if(!w||bar.hidden||!rectOk(w.rect))return;
   else{left=x;top=y+q.height+10;if(top+ch>H-12&&y-ch-10>barH()+4)top=y-ch-10}
   top=Math.max(barH()+8,Math.min(top,H-ch-12));left=Math.max(8,Math.min(left,R-cw-8));
   st.position=fx?"fixed":"";st.top=(top+sy)+"px";st.left=(left+sx)+"px"}
-window.addEventListener("resize",function(){put()});
+window.addEventListener("resize",function(){put();later()});
 // Touch or pointer: how the page is being touched, not how wide the screen is. A
 // finger as the main pointer gets the touch layout at any size; a mouse or
 // trackpad gets the pointer layout, a touchscreen laptop included. Kept current.
@@ -4185,7 +4658,8 @@ window.addEventListener("message",function(e){
 function typedKey(d){var k=d.key,w=last;
   if(!w||!w.sel||bar.hidden||wi.readOnly||typeof k!=="string"||k.length!==1||k<"!"||(w.k=(w.k||0)+1)>4)return;
   if(w.at?Date.now()-w.at>400:wi.value||!fromPage())return;
-  if(!w.at)w.at=Date.now();
+  // It turns Send on, and the page chose when.
+  if(!w.at){w.at=Date.now();uncovers()}
   wi.value+=k;wi.placeholder="Comment";wsync();wi.focus({preventScroll:true})}
 // CTRL+SHIFT+M (Cmd+Shift+M on a Mac) is the one keyboard shortcut: with words
 // selected it puts the keyboard in the card (and opens it where selecting words offers none).
@@ -4264,8 +4738,8 @@ window.addEventListener("message",function(e){try{
   // page only brings the frame up under the bar.
   if(vpf()){if(nav&&nav.id===d.id)nav=null}
   else{if(nav&&nav.id===d.id&&nav.ph===2){var n2=nav;nav=null;
-    if(fin(q.left)&&fin(q.width)&&fin(q.height))show(n2.id,{top:q.top,left:q.left,width:q.width,height:q.height},true);return}
-  if(nav&&nav.id===d.id&&nav.ph===0){nav.ph=1;navSettle()}}
+    if(fin(q.left)&&fin(q.width)&&fin(q.height))show(n2.id,{top:q.top,left:q.left,width:q.width,height:q.height},true);stepped=true;return}
+  if(nav&&nav.id===d.id&&nav.ph===0){nav.ph=1;nav.late=false;navSettle()}}
   var fr=f.getBoundingClientRect(),y=window.scrollY+fr.top+(vpf()?-barH():q.top-(window.innerHeight||0)/3);
   if(window.scrollTo)window.scrollTo({top:Math.max(0,y),behavior:"smooth"})}catch(x){}});
 // THE CHANGED-SINCE STRIP (runcove-5t3oj.56). A part's name in the strip, or in a review
@@ -4317,6 +4791,10 @@ window.addEventListener("message",function(e){try{
   else if(d.type==="artifact-comment-press"){if(!mineNow())shutCard();if(d.mark!==true&&!busy())hide()}
   else if(d.type==="artifact-comment-type")typedKey(d);
 }catch(x){}});
+// The last one to hear a message: whatever it did here is done.
+window.addEventListener("message",function(e){var t=e.source===f.contentWindow&&e.data&&e.data.type;
+  // On another message no script acts, and after a press /gallery.js looks itself.
+  if(typeof t==="string"&&!t.indexOf("artifact-")&&t!=="artifact-slot-press")shifted()});
 })();
 // Full screen: the sheet, not the page, so the bar's own chrome drops away and
 // the framed page has the whole window. Shown only where the API exists.
@@ -4332,7 +4810,7 @@ b.addEventListener("click",function(){
   try{if(document.fullscreenElement)document.exitFullscreen();else s.requestFullscreen()}catch(e){}});
 document.addEventListener("fullscreenchange",paint);paint();
 })();
-"""
+""".replace("/*WAIT*/\n", _WAIT_JS)
 
 
 # LIVE COMMENTS (9 Nov 2026). The page's agent adds, answers and settles comments
@@ -4360,6 +4838,8 @@ document.addEventListener("fullscreenchange",paint);paint();
 #    answer refreshes the Back/Forward order.
 _LIVE_JS = """(function(){
 "use strict";
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 // THE VERSION WATCH (moved here from gallery.js, which holds no timer; runtime
 // bug .99). A newer version is OFFERED and never applied. It shares the one held read
 // below with the comments: a read that came back with nothing is renewed, a non-200
@@ -4382,17 +4862,30 @@ var offer=function(){
   no.addEventListener("click",function(){
     if(bar&&bar.parentNode)bar.parentNode.removeChild(bar);bar=null});
   bar.appendChild(t);bar.appendChild(go);bar.appendChild(no);
-  document.body.appendChild(bar)};
+  document.body.appendChild(bar);
+  // It came by itself: /gallery.js takes its place in now, so that no later press finds it as news.
+  document.dispatchEvent(new CustomEvent("ream-look",{detail:350}))};
 var P=document.getElementById("comments"),mk=document.getElementById("artifact-marks");
 var HAS=!!(P&&mk);
 var qsig=sh.getAttribute("data-qsig");
 var sig=sh.getAttribute("data-csig")||"",busy=false,fails=0,timer=0,ctl=null;
 var KEEP=/(^|\\s)(chead|cunplaced|cfoot|cdrafts)(\\s|$)/;
 function kept(el){return el.nodeType===1&&KEEP.test(el.className||"")}
-// The reply being written in the list: /comments.js has its words, this keeps the cursor.
+// The reply or the change being written in the list: /comments.js has its words, this keeps the
+// cursor (`f`: the form of a change, which /comments.js opens again).
 function cursor(){var i=document.activeElement,li=i&&i.name==="body"&&P.contains(i)&&i.closest("li.thread");
-  return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd}:null}
+  return li?{id:li.id,a:i.selectionStart,b:i.selectionEnd,f:i.form.className==="cedform"?i.form.getAttribute("action"):""}:null}
+// A press in the list is never drawn away from under the finger, as on the card: a click is a
+// press and a release on the same element. What came meanwhile is drawn once it is over, or
+// after a second, should the release never be told.
+var down=false,held=null,limit=0;
+function up(){clearTimeout(limit);limit=0;if(!down)return;down=false;
+  // Also when the next press has begun by then: it is held back again, never dropped.
+  setTimeout(function(){var d=held;held=null;if(d)apply(d)},0)}
+if(HAS&&P.addEventListener)P.addEventListener("pointerdown",function(e){clearTimeout(limit);limit=0;down=e.button===0});
+["pointerup","pointercancel"].forEach(function(n){window.addEventListener(n,up,true)});
 function apply(d){
+  if(down){held=d;if(!limit)limit=setTimeout(up,1000);return}held=null;
   var t=document.createElement("template");t.innerHTML=d.panel;
   var na=t.content&&t.content.firstElementChild;if(!na)return;
   // What is open in the list stays open.
@@ -4406,10 +4899,11 @@ function apply(d){
     if(kept(c))return;P.insertBefore(c,foot)});
   open.forEach(function(id){var li=document.getElementById(id),x=li&&li.querySelector("details");if(x)x.open=true});
   Array.prototype.forEach.call(P.querySelectorAll(".cpane-resolved"),function(x,i){if(done[i])x.open=true});
-  var li=at&&document.getElementById(at.id),i=li&&li.querySelector("[name=body]");
-  if(i&&i.focus)i.focus();
+  var li=at&&document.getElementById(at.id),i=li&&li.querySelector(at.f?'form[action="'+at.f+'"] [name=body]':".creply [name=body]");
+  if(i&&i.focus&&!at.f)i.focus();
   mk.textContent=JSON.stringify(d.marks||[]);
   document.dispatchEvent(new CustomEvent("ream-marks",{detail:d.marks||[]}));
+  if(i&&at.f)i.focus({preventScroll:true});
   if(i&&i.setSelectionRange)i.setSelectionRange(at.a,at.b)}
 // With all pages listed the panel asks for the same lot again, the newest or an older one.
 var scope=/(^|[?&])comments=all/.test(location.search)?"&comments=all"+((/[?&]older=[^&]*/.exec(location.search)||[""])[0].replace("?","&")):"";
@@ -4424,7 +4918,7 @@ function ask(w){
   window.fetch(location.pathname+"/live?since="+told+"&wait="+wait+
       (HAS?"&csig="+encodeURIComponent(sig)+scope:"")+
       (qsig!==null?"&qsig="+encodeURIComponent(qsig):""),
-      {credentials:"same-origin",signal:me&&me.signal})
+      {credentials:"same-origin",headers:asViewer({}),signal:me&&me.signal})
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){
       busy=false;fails=0;
@@ -4444,7 +4938,7 @@ function ask(w){
 // that does not wait, applied the same way. `handled` tells it this loop is here to answer.
 document.addEventListener("ream-refresh",function(e){
   if(e&&e.detail)e.detail.handled=true;
-  window.fetch(location.pathname+"/comments-live?since=&wait=0"+scope,{credentials:"same-origin"})
+  window.fetch(location.pathname+"/comments-live?since=&wait=0"+scope,{credentials:"same-origin",headers:asViewer({})})
     .then(function(r){if(!r.ok)throw new Error("status");return r.json()})
     .then(function(d){if(d&&typeof d.sig==="string"&&typeof d.panel==="string"){try{apply(d)}catch(x){}sig=d.sig}})
     .catch(function(){})});
@@ -5501,13 +5995,64 @@ def _version_block(row) -> str:
     )
 
 
+def _edited(row) -> str:
+    """Beside the time of a comment its writer changed: "edited", which opens to what went and
+    what came. Of several changes, the last."""
+    edits = getattr(row, "edits", None)
+    if not edits:
+        return ""
+    return (
+        f'<details class="cedited" data-c="{escape(row.id)}">'
+        '<summary>edited</summary><div class="cwas">'
+        f"<p>Before and now</p><p>{_before_after(edits[-1]['body'], row.body)}</p>"
+        "</div></details>"
+    )
+
+
+def _edit_form(row) -> str:
+    """The reader's own comment as a box in its own place. A <details>, so it opens with
+    scripts off too; /comments.js posts it in place and keeps what is typed."""
+    held = getattr(row, "held", False)
+    seen = row.edited_at or "first"
+    # A comment nobody has got yet keeps no earlier words.
+    stay = (
+        ""
+        if held
+        else '<p class="cedstay">Everyone can still see the earlier words. '
+        "To remove them, delete the comment.</p>"
+    )
+    return (
+        '<details class="cedit"><summary>Edit</summary>'
+        f'<form class="cedform" method="post" action="/c/{escape(row.id)}/edit">'
+        f'<input type="hidden" name="seen" value="{escape(seen)}">'
+        f'<textarea name="body" rows="1" aria-label="Your comment">\n{escape(row.body)}</textarea>'
+        f'<div class="cedrow"><button type="submit">{"Save" if held else "Send"}</button>'
+        '<button type="button" class="cedno">Cancel</button>'
+        f'<p class="cedsay" role="status"></p></div>{stay}</form></details>'
+    )
+
+
 def _bubble(
-    row, tokens: dict[str, str] | None = None, options: list | None = None
+    row,
+    tokens: dict[str, str] | None = None,
+    options: list | None = None,
+    reader: str | None = None,
+    left: bool = False,
+    name: str | None = None,
+    late: str = "",
+    resolved: bool = False,
 ) -> str:
     """One message in a thread: who, via which session, when, and what. With `tokens` (one
     per picture id, minted together by the caller), the pictures it carries. `options` are
-    those of the question it answers, if it chose one."""
-    who = "Jeremy" if row.author_kind == "human" else escape(row.author) + " (agent)"
+    those of the question it answers, if it chose one. `reader` (the owner when not named) is
+    who may delete it, if they wrote it; `left`: held, and no verdict of theirs will send it. `name` is the
+    person who wrote it, when that is not the owner; `late` says why the answer in it no longer
+    counts as one; a `resolved` thread's comments are not edited."""
+    who = (
+        escape(name or "Jeremy")
+        if row.author_kind == "human"
+        else escape(row.author) + " (agent)"
+    )
     # The office is the part of the caller's session label before the first
     # "/", and only what the caller said: a key several offices share cannot
     # tell them apart, so it reads "via session", never as a fact.
@@ -5531,8 +6076,16 @@ def _bubble(
     # not a rendering of anything anyone said, so a bodiless mark gets no
     # paragraph at all; what it IS is already the tag on its quote, in
     # `quoted()` below (final review, Item 4a).
-    note = f"<p>{escape(_said_in(row, options))}</p>" if _said_in(row, options) else ""
-    held = '<span class="htag">held</span>' if getattr(row, "held", False) else ""
+    said = escape(_said_in(row, options))
+    note = f"<p>{said}</p>" if said else ""
+    if note and (edited := _edited(row)):
+        note = f'<div class="cwords">{note}{edited}</div>'
+    waits = getattr(row, "edit_waits", False)
+    held = (
+        f'<span class="htag">{"edit " if waits else ""}{"not sent" if left else "held"}</span>'
+        if waits or getattr(row, "held", False)
+        else ""
+    )
     if getattr(row, "deleted_at", None):
         # Its author took it back out; replies under it keep the thread whole. No words,
         # no pictures, no actions.
@@ -5540,12 +6093,12 @@ def _bubble(
             f'<li class="cmt gone {escape(row.author_kind)}">'
             "<p>Comment deleted</p></li>"
         )
-    # Delete is his own comments only (the route answers 404 to anything else).
-    # An answer is final, so it has none.
+    # Delete is the reader's own comments only (the route answers 404 to anything else).
+    # An answer is final once it is sent, so it has none; one that no verdict will send has.
     own = (
         row.author_kind == "human"
-        and row.author == settings.owner_id()
-        and not getattr(row, "answer", None)
+        and row.author == (reader or settings.owner_id())
+        and (left or not getattr(row, "answer", None))
     )
     delete = (
         f'<form class="cdel" method="post" action="/c/{escape(row.id)}/delete">'
@@ -5553,13 +6106,17 @@ def _bubble(
         if own
         else ""
     )
+    # An answer's words are part of the answer: they stay, or go with it.
+    if own and row.body and not getattr(row, "answer", None) and not resolved:
+        delete = _edit_form(row) + delete
     return (
         f'<li class="cmt {escape(row.author_kind)}">'
         f'<span class="cwho">{who}</span>'
         f"{via}"
         f'<span class="cwhen">{escape(when)}</span>'
         f"{held}{delete}"
-        f"{note}{_version_block(row)}{_pictures(row, tokens)}</li>"
+        f"{note}{f'<p class="clate">{escape(late)}</p>' if late else ''}"
+        f"{_version_block(row)}{_pictures(row, tokens)}</li>"
     )
 
 
@@ -5596,6 +6153,28 @@ def _before_after(was: str, now: str) -> str:
     return " ".join(out) if same >= 0.6 * max(1, len(old)) else _whole(old, new)
 
 
+# Why comments wait for their writer to send them (`holds.why_unsent`), by reason.
+_UNSENT_WHY = {
+    "theirs": "The review on this page is somebody else\u2019s, so its verdict will not send"
+    " what you write.",
+    "ended": "The review ended before you sent them.",
+    "live": "The review now sends comments as they are written; these are from before.",
+}
+
+
+def _unsent_note(artifact_id: str, count: int, why: str) -> str:
+    """Above the list: how many of the reader's own comments are not sent, why, and the button
+    that sends them."""
+    one = count == 1
+    return (
+        '<div class="cunsent"><p><b>'
+        f"{count} comment{'' if one else 's'} of yours {'is' if one else 'are'} not sent."
+        f"</b> {_UNSENT_WHY[why]} Only you see {'it' if one else 'them'}.</p>"
+        f'<form method="post" action="/a/{escape(artifact_id)}/comments/send">'
+        f'<button type="submit">Send {"it" if one else "them"} now</button></form></div>'
+    )
+
+
 def _render_comments(
     rows: list,
     artifact_id: str,
@@ -5603,6 +6182,7 @@ def _render_comments(
     only_thread: str | None = None,
     db: Database | None = None,
     comments_default: str | None = None,
+    reader: str | None = None,
 ) -> str:
     """The conversation on a page: threads, replies, and a box to start one --
     and, with `everywhere`, every page's conversations in the same drawer.
@@ -5625,6 +6205,9 @@ def _render_comments(
 
     `only_thread` (a root id) returns just that one thread's <li>, rendered by
     the very same helper the drawer uses, for the in-place post.
+
+    `reader` is whom it is drawn for (the owner when not named): the comments they may
+    delete, and what they still have to send.
     """
     roots = [r for r in rows if r.thread_root is None]
     replies: dict[str, list] = {}
@@ -5647,8 +6230,81 @@ def _render_comments(
     def options_of(row) -> list | None:
         return asked.get(getattr(row, "answer_to", None))
 
+    # Why the reader's unsent comments on a page wait for them, "" when they do not.
+    why: dict[str, str] = {}
+    if db is not None and reader is not None:
+        waiting_on = {
+            r.artifact_id
+            for r in [*rows, *(r for page in everywhere or [] for r in page.rows)]
+            if (r.held or r.edit_waits) and not r.deleted_at
+        }
+        if waiting_on:
+            with db.connect() as conn:
+                why = {
+                    page: holds.why_unsent(conn, page, reader) for page in waiting_on
+                }
+
+    def left(row) -> bool:
+        return bool(
+            (getattr(row, "held", False) or getattr(row, "edit_waits", False))
+            and why.get(row.artifact_id)
+        )
+
+    # The people but the owner who wrote here, by the name each is shown under.
+    others = {
+        r.author
+        for r in [*rows, *(r for page in everywhere or [] for r in page.rows)]
+        if r.author_kind == "human" and r.author != settings.owner_id()
+    }
+    names: dict[str, str] = {}
+    if others:
+        names = {who: agents.person_label(who, None) for who in others}
+        if db is not None:
+            with db.connect() as conn:
+                found = conn.execute(
+                    f"select id, name from person where id in {in_list(others)}",  # noqa: S608 -- placeholders only
+                    tuple(others),
+                ).fetchall()
+            names |= {r[0]: agents.person_label(r[0], r[1]) for r in found}
+
+    def late(row) -> str:
+        """Why an answer that is not sent yet will go as a remark: somebody else ended the
+        question first, or the agent took it back (`holds.release` is the rule), or ""."""
+        if not getattr(row, "held", False) or not getattr(row, "answer", None):
+            return ""
+        first = next(
+            (
+                r
+                for r in replies.get(row.thread_root, [])
+                if r.answer_to == row.answer_to and not r.held and not r.deleted_at
+            ),
+            None,
+        )
+        if first is not None:
+            who = names.get(first.author) or settings.owner_name()
+            did = "answered" if first.answer else "wrote under"
+            return f"{who} {did} this question first, so yours goes as a remark."
+        if options_of(row) is None:
+            return "The agent took this question back, so yours goes as a remark."
+        return ""
+
+    settled_ids = {
+        r.id
+        for r in [*rows, *(r for page in everywhere or [] for r in page.rows)]
+        if r.thread_root is None and r.resolved_at is not None
+    }
+
     def bubble(row) -> str:
-        return _bubble(row, tokens, options_of(row))
+        return _bubble(
+            row,
+            tokens,
+            options_of(row),
+            reader,
+            left(row),
+            names.get(row.author) if row.author_kind == "human" else None,
+            late(row),
+            (row.thread_root or row.id) in settled_ids,
+        )
 
     def question(root):
         """The question with options that waits in this thread, or None: the person's next
@@ -5667,6 +6323,11 @@ def _render_comments(
             ),
             None,
         )
+
+    def asks_reader(root) -> bool:
+        """Whether the reader is the person a question in this thread is put to
+        (`comments.NotAsked`): whoever wrote the comment it stands under."""
+        return root.author == (reader or settings.owner_id())
 
     def element_spot(pin: dict) -> str:
         """What an element pin is on, in the page's terms and escaped: a cell by
@@ -5775,13 +6436,38 @@ def _render_comments(
         said = [r for r in [root, *replies.get(root.id, [])]]
         return [r for r in said if not getattr(r, "deleted_at", None)] or said[:1]
 
-    def waits(root) -> bool:
-        """An agent wrote last, so the thread waits for the person."""
-        return messages(root)[-1].author_kind != "human"
+    def last_said(root):
+        """What was said last: a comment edited since the agent's reply is with the agent
+        again (`comments.marks_for_page` reads the same)."""
+        return max(
+            enumerate(messages(root)),
+            key=lambda x: (
+                (
+                    x[1].edited_at
+                    if x[1].author_kind == "human" and not x[1].edit_waits
+                    else None
+                )
+                or x[1].created_at,
+                x[0],
+            ),
+        )[1]
 
-    def choices(asks) -> str:
+    def waits(root) -> bool:
+        """An agent wrote last or asks something, or something in it is theirs to send: it
+        waits for the person."""
+        return (
+            last_said(root).author_kind != "human"
+            or (question(root) is not None and asks_reader(root))
+            or any(left(r) for r in messages(root))
+        )
+
+    def choices(asks, theirs: bool) -> str:
         """The options, on top of the thread's own reply box: marking one sends nothing, Send
-        sends it with the remark. A remark alone is a plain reply."""
+        sends it with the remark. A remark alone is a plain reply. Only to be read by anybody
+        the question is not put to, as the server takes no choice of theirs."""
+        if not theirs:
+            shown = "".join(_option(o, None, None, "disabled") for o in asks.options)
+            return f'<div class="opts">{shown}</div>'
         rows_ = "".join(_option(o, None, None) for o in asks.options)
         return (
             f'<input type="hidden" name="answer_to" value="{escape(asks.id)}">'
@@ -5795,7 +6481,7 @@ def _render_comments(
         kids = "".join(bubble(r) for r in replies.get(root.id, []))
         resolved = root.resolved_at is not None
         yours = not resolved and waits(root)
-        last = messages(root)[-1]
+        last = last_said(root)
         ask = comments.LABEL.get(getattr(last, "kind", "comment"), "")
         done = getattr(last, "changed", None)
         words = (
@@ -5806,10 +6492,15 @@ def _render_comments(
         )
         line = escape(words or ask or "A picture")
         waiting = None if resolved else question(root)
+        theirs = waiting is not None and asks_reader(root)
         state_line = (
             "Resolved"
             if resolved
+            else "Not sent yet"
+            if any(left(r) for r in messages(root))
             else "Needs your answer"
+            if theirs
+            else f"Waits for {escape(names.get(root.author) or settings.owner_name())}"
             if waiting
             else "The agent answered"
             if yours
@@ -5824,7 +6515,7 @@ def _render_comments(
                 '<button type="submit">Resolve</button></form>'
             )
         )
-        prompt = "Add a remark (optional)" if waiting else "Reply"
+        prompt = "Add a remark (optional)" if theirs else "Reply"
         reply = (
             ""
             if resolved
@@ -5835,11 +6526,11 @@ def _render_comments(
             else (
                 f'<form class="creply" method="post" action="/c/{escape(root.artifact_id)}">'
                 f'<input type="hidden" name="thread_root" value="{escape(root.id)}">'
-                + (choices(waiting) if waiting else "")
+                + (choices(waiting, theirs) if waiting else "")
                 + f'<textarea name="body" rows="1" placeholder="{prompt}"'
                 f' aria-label="{prompt}"></textarea>'
                 f'<button type="submit">Send</button>{_ATTACH}'
-                + ('<p class="unsent" role="status"></p>' if waiting else "")
+                + ('<p class="unsent" role="status"></p>' if theirs else "")
                 + "</form>"
             )
         )
@@ -5938,6 +6629,9 @@ def _render_comments(
             '<p class="cunplaced" id="marks-unplaced" hidden></p>'
         )
     ]
+    if why.get(artifact_id):
+        mine_left = sum(1 for r in rows if left(r) and not r.deleted_at)
+        out.append(_unsent_note(artifact_id, mine_left, why[artifact_id]))
     # Whether this page offers a comment on what is selected or pointed at
     # (/comments.js; remembered in the browser).
     offer = (
@@ -6076,6 +6770,33 @@ def _profile() -> str:
     return _PROFILE.replace("</div></details>", out + "</div></details>")
 
 
+_POST_FORM = re.compile(r'<form\b[^>]*\smethod="post"[^>]*>')
+_POST_TO = re.compile(r'\saction="(?!/signout")[^"]*')
+
+
+def _for_viewer(markup: str) -> str:
+    """Our own `markup`, every form in it that writes carrying whom it was drawn for (`?viewer=`),
+    so that it cannot write as somebody who signed in since (`signin.not_theirs`; the scripts
+    send a header). Unchanged with sign-in off. Anything an agent or a person wrote is escaped
+    in it, so no form of theirs is ever matched."""
+    viewer = people.VIEWER.get()
+    if not viewer:
+        return markup
+
+    def carry(found: re.Match[str]) -> str:
+        return f"{found[0]}{'&amp;' if '?' in found[0] else '?'}viewer={viewer}"
+
+    markup = _POST_FORM.sub(lambda form: _POST_TO.sub(carry, form[0]), markup)
+    return re.sub(r'\sformaction="[^"]*', carry, markup)
+
+
+def _fragment(request: Request, markup: str) -> str:
+    """`markup` for a page that is open already: `_for_viewer` when the request said whom that
+    page was drawn for (the gate let it through, so it is who is signed in). One that did not
+    say gets forms that do not either, and the gate refuses what they send."""
+    return _for_viewer(markup) if signin.VIEWER_HEADER in request.headers else markup
+
+
 def _shell(
     title: str,
     body: str,
@@ -6139,7 +6860,7 @@ def _shell(
     # account menu: that request still came in with a session.
     viewer = people.VIEWER.get() if profile else None
     whose = f' data-viewer="{escape(viewer)}"' if viewer else ""
-    return (
+    return _for_viewer(
         '<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(tab)}</title>"
@@ -7136,7 +7857,7 @@ def _render_decisions(
         )
         html = (
             f'<div class="nthread" id="note-{escape(row.id)}"><p class="nhead">{head}</p>'
-            f'<ul class="bubbles">{"".join(_bubble(m) for m in thread)}</ul>'
+            f'<ul class="bubbles">{"".join(_bubble(m, reader=person) for m in thread)}</ul>'
             f"{form}</div>"
         )
         return html, fresh
@@ -8882,6 +9603,7 @@ def gallery_router(db: Database) -> APIRouter:
                 )
                 + slack_status,
                 meta=meta,
+                scripts='<script src="/inbox.js" defer></script>',
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
@@ -9567,6 +10289,7 @@ def gallery_router(db: Database) -> APIRouter:
 
     @router.get("/a/{artifact_id}/comments-live")
     def comments_live(
+        request: Request,
         artifact_id: str,
         since: str = "",
         wait: float = Query(0, ge=0, le=_MAX_WATCH_SECONDS),
@@ -9608,11 +10331,12 @@ def gallery_router(db: Database) -> APIRouter:
         if since and sig == since:
             return {"same": True, "sig": sig}
         return _comments_payload(
-            artifact_id, row[0], comments_scope, comments_older, sig, person
+            request, artifact_id, row[0], comments_scope, comments_older, sig, person
         )
 
     @router.get("/a/{artifact_id}/live")
     def page_live(
+        request: Request,
         artifact_id: str,
         since: int = -1,
         csig: str | None = None,
@@ -9693,7 +10417,7 @@ def gallery_router(db: Database) -> APIRouter:
             out["asks"] = {
                 "sig": hubpage.signature(hub),
                 "cards": [
-                    card
+                    _fragment(request, card)
                     for _, card in _hub_cards(
                         hub, artifact_id, datetime.now(UTC), person.id
                     )
@@ -9714,11 +10438,18 @@ def gallery_router(db: Database) -> APIRouter:
         return {
             **out,
             **_comments_payload(
-                artifact_id, drow[0], comments_scope, comments_older, sig, person
+                request,
+                artifact_id,
+                drow[0],
+                comments_scope,
+                comments_older,
+                sig,
+                person,
             ),
         }
 
     def _comments_payload(
+        request: Request,
         artifact_id: str,
         comments_default,
         comments_scope: str,
@@ -9740,8 +10471,16 @@ def gallery_router(db: Database) -> APIRouter:
         )
         return {
             "sig": sig,
-            "panel": _render_comments(
-                rows, artifact_id, everywhere, db=db, comments_default=comments_default
+            "panel": _fragment(
+                request,
+                _render_comments(
+                    rows,
+                    artifact_id,
+                    everywhere,
+                    db=db,
+                    comments_default=comments_default,
+                    reader=person.id,
+                ),
             ),
             "open": sum(
                 1 for c in rows if c.thread_root is None and c.resolved_at is None
@@ -10137,12 +10876,18 @@ def gallery_router(db: Database) -> APIRouter:
             for c in comment_rows
             if not c.deleted_at
         }
+        # Threads with something in them the reader still has to send (as the list says).
+        to_send = {c.thread_root or c.id for c in comment_rows if c.held}
+        if to_send:
+            with db.connect() as conn:
+                if not holds.why_unsent(conn, artifact_id, person.id):
+                    to_send = set()
         for_him = sum(
             1
             for c in comment_rows
             if c.thread_root is None
             and c.resolved_at is None
-            and last_by.get(c.id) == "agent"
+            and (last_by.get(c.id) == "agent" or c.id in to_send)
         )
         # Only when he asks for it. `across_pages` reads the CURRENT BODY of
         # every page that has a quoting comment, to say whether each quote is
@@ -10204,7 +10949,7 @@ def gallery_router(db: Database) -> APIRouter:
                 # about a page is read once you have read the page; putting it
                 # above would be the mistake Jeremy already named about the
                 # questions -- "it feels odd to have the questions at the top".
-                f"{_render_comments(comment_rows, artifact_id, everywhere, db=db, comments_default=row[8])}"
+                f"{_render_comments(comment_rows, artifact_id, everywhere, db=db, comments_default=row[8], reader=person.id)}"
                 f"{_rename_dialog(artifact_id, row[0])}"
                 f"{_link_dialog(artifact_id)}"
                 # The open marks /comments.js posts into the frame to be
@@ -10511,9 +11256,13 @@ def gallery_router(db: Database) -> APIRouter:
                 textvars.render("{{Owner_name}} has shared a page with you: ")
                 + f"{row[0]}\n\n"
                 + f"Open it here: {link}\n\n"
-                "The first time you open it on a device, you'll be asked for a code "
-                "we email to this address. The link is yours: forwarding this email "
-                "won't let anyone else open it.",
+                "The first time you open it on a device:\n"
+                "1. Open the link above.\n"
+                '2. Press "Email me a code".\n'
+                "3. Type the code from the second email. It works for "
+                f"{email_share.CODE_MINUTES} minutes.\n\n"
+                "The link is yours: forwarding this email won't let anyone else "
+                "open it.",
             )
         except mail.MailFailed:
             email_share.withdraw(db, artifact_id, share.id)
@@ -10888,6 +11637,14 @@ def gallery_router(db: Database) -> APIRouter:
                 ),
             ),
             headers={**gallery_headers(), "cache-control": "no-store"},
+        )
+
+    @router.get("/inbox.js")
+    def inbox_script() -> Response:
+        return Response(
+            _INBOX_JS,
+            media_type="text/javascript; charset=utf-8",
+            headers={**gallery_headers(), "cache-control": "no-cache"},
         )
 
     @router.get("/live.js")
@@ -11391,7 +12148,7 @@ def gallery_router(db: Database) -> APIRouter:
     ):
         try:
             artifact_id, _released = holds.set_review_mode(
-                db, decision_id, mode, person.id
+                db, decision_id, mode, person.id, person_id=people.verified_id(person)
             )
         except ValueError as exc:
             raise HTTPException(422, "mode is held or live") from exc
@@ -11653,12 +12410,19 @@ def gallery_router(db: Database) -> APIRouter:
                 kind=kind,
                 image_ids=image,
                 answer=answer,
+                person_id=people.verified_id(person),
             )
         except comments.QuestionGone as exc:
             raise HTTPException(
                 409,
-                "this question no longer waits for an answer: you answered it or wrote "
-                "under it already, or the agent took it back.",
+                "this question no longer waits for an answer: somebody answered it or "
+                "wrote under it already, or the agent took it back.",
+            ) from exc
+        except comments.NotAsked as exc:
+            raise HTTPException(
+                403,
+                "this question is put to the person who wrote the comment: only they choose"
+                " an option. You can write a reply without one.",
             ) from exc
         except decisions.InvalidAnswer as exc:
             raise HTTPException(422, "not one of this question's options") from exc
@@ -11710,8 +12474,10 @@ def gallery_router(db: Database) -> APIRouter:
                     db, artifact_id, include_resolved=True, unsent_of=person.id
                 )
                 payload = {
-                    "html": _render_comments(
-                        rows, artifact_id, only_thread=root, db=db
+                    "html": _for_viewer(
+                        _render_comments(
+                            rows, artifact_id, only_thread=root, db=db, reader=person.id
+                        )
                     ),
                     "thread_root": root,
                     "marks": comments.marks_for_page(
@@ -11765,6 +12531,17 @@ def gallery_router(db: Database) -> APIRouter:
             raise HTTPException(404, "no such comment") from exc
         return RedirectResponse(f"/a/{row.artifact_id}#comments", status_code=303)
 
+    @router.post("/a/{artifact_id}/comments/send")
+    def send_comments(
+        artifact_id: str,
+        person: people.Person = people.CURRENT,
+        _guard: None = Depends(_same_origin_write),
+    ):
+        """The reader sends their own comments still held on this page (`holds.send`)."""
+        access.require_page_read(db, person, artifact_id)
+        holds.send(db, artifact_id, person.id, person_id=people.verified_id(person))
+        return RedirectResponse(f"/a/{artifact_id}#comments", status_code=303)
+
     @router.post("/c/{comment_id}/reopen")
     def reopen_comment(
         comment_id: str,
@@ -11802,18 +12579,76 @@ def gallery_router(db: Database) -> APIRouter:
             ) from exc
         return _delete_answer(request, row)
 
+    @router.post("/c/{comment_id}/edit")
+    def edit_comment(
+        request: Request,
+        comment_id: str,
+        body: str = Form(""),
+        seen: str | None = Form(None),
+        person: people.Person = people.CURRENT,
+        _guard: None = Depends(_same_origin_write),
+    ):
+        """The reader changes the words of their own comment (`comments.edit`)."""
+        access.require_row_read(db, person, "comment", comment_id)
+        try:
+            row = comments.edit(
+                db,
+                comment_id,
+                body.replace("\r\n", "\n"),
+                author_kind="human",
+                author=person.id,
+                seen=seen,
+                person_id=people.verified_id(person),
+            )
+        except store.NotFound as exc:
+            raise HTTPException(404, "no such comment") from exc
+        except comments.AnswerFinal as exc:
+            raise HTTPException(
+                409, "an answer stays: write a reply if it has changed"
+            ) from exc
+        except comments.EditRefused as exc:
+            return JSONResponse(
+                {"code": exc.code, "detail": exc.detail}, status_code=409
+            )
+        except store.BodyTooLarge as exc:
+            raise HTTPException(413, f"{exc.field} exceeds the size limit") from exc
+        except store.InvalidText as exc:
+            raise HTTPException(422, f"{exc.field} is not valid UTF-8") from exc
+        except store.SecretFound as exc:
+            raise HTTPException(
+                422, f"{exc.field} looks like it contains a secret"
+            ) from exc
+        except store.ScanFailed as exc:
+            raise HTTPException(503, _SCAN_FAILED_DETAIL) from exc
+        if "application/json" in request.headers.get("accept", ""):
+            return {"id": row.id, "edited": bool(row.edits), "waits": row.edit_waits}
+        note = (row.anchor or {}).get("decision_id")
+        return RedirectResponse(
+            f"/a/{row.artifact_id}#{f'note-{note}' if note else 'comments'}",
+            status_code=303,
+        )
+
     @router.post("/c/{comment_id}/restore")
     def restore_comment(
         request: Request,
         comment_id: str,
+        send: bool = False,
         person: people.Person = people.CURRENT,
         _guard: None = Depends(_same_origin_write),
     ):
         access.require_row_read(db, person, "comment", comment_id)
         try:
             row = comments.restore(
-                db, comment_id, author_kind="human", author=person.id
+                db,
+                comment_id,
+                author_kind="human",
+                author=person.id,
+                send=send,
+                person_id=people.verified_id(person),
             )
+        except comments.NeverSent:
+            # The page asks, and sends `send=1` with the second press.
+            return JSONResponse({"code": "never_sent"}, status_code=409)
         except store.NotFound as exc:
             raise HTTPException(404, "no such comment") from exc
         except comments.RestoreExpired as exc:

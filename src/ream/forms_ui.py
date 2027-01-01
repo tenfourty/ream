@@ -289,6 +289,8 @@ function load(f){try{var s=sessionStorage.getItem(key(f));if(!s)return null;
   return Object.keys(d).length?d:null}catch(e){return null}}
 // Signing out deletes what this tab holds (`_ASKS_JS`), so nothing is written after it.
 var over=false;document.addEventListener("ream-forget",function(){over=true});
+// Every request says whom this page was drawn for: the server refuses it for anybody else (`signin.not_theirs`).
+function asViewer(h){var v=document.body&&document.body.getAttribute&&document.body.getAttribute("data-viewer");if(v)h["X-Ream-Viewer"]=v;return h}
 function save(f){if(over)return;try{sessionStorage.setItem(key(f),JSON.stringify(f.values));sessionStorage.setItem(key(f)+":v",String(f.version))}catch(e){}}
 // What the page's controls are filled with on load: his own stored answers (carried over a
 // republish included), and over them any non-blank value of the tab's draft. Relayed answers
@@ -306,6 +308,9 @@ function counts(f){var done=0,missing=false;
   return{done:done,total:f.fields.length,missing:missing}}
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;
   if(text!==undefined)e.textContent=text;return e}
+// Buttons here may have moved: /gallery.js measures, and holds a pointer's press back for `ms`
+// (0: the reader's own act; nothing said: the page's, half a second).
+function moved(ms){try{document.dispatchEvent(new CustomEvent("ream-look",{detail:ms}))}catch(x){}}
 function refresh(f){var c=counts(f);
   // Once sent, the bar says so plainly and Submit becomes "Send again": a quiet
   // "last sent" suffix read as nothing having happened (Jeremy, 2 Nov 2026).
@@ -372,30 +377,34 @@ function sheet(f){
   no.type="button";go.type="button";btns.appendChild(no);btns.appendChild(go);
   [h,dl,err,btns].forEach(function(n){box.appendChild(n)});scrim.appendChild(box);
   function close(){scrim.remove();document.removeEventListener("keydown",esc,true);
-    if(f.closeSheet===close)f.closeSheet=null}
-  f.closeSheet=close;
+    if(f.closeSheet===shut)f.closeSheet=null}
+  // It uncovers what lay under it, at a moment or in a place the page may have chosen, so
+  // /gallery.js holds a pointer's next press back; Escape makes nothing wait.
+  function shut(){try{document.dispatchEvent(new CustomEvent("ream-moved"))}catch(x){}close()}
+  f.closeSheet=shut;
   function esc(e){if(e.key==="Escape"){e.preventDefault();close()}}
   document.addEventListener("keydown",esc,true);
-  no.addEventListener("click",close);
-  scrim.addEventListener("click",function(e){if(e.target===scrim)close()});
+  no.addEventListener("click",shut);
+  scrim.addEventListener("click",function(e){if(e.target===scrim)shut()});
   go.addEventListener("click",function(){go.disabled=true;err.hidden=true;
     fetch("/a/"+encodeURIComponent(data.artifact_id)+"/forms/"+encodeURIComponent(f.form),{
-      method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","Accept":"application/json"},
+      method:"POST",credentials:"same-origin",headers:asViewer({"Content-Type":"application/json","Accept":"application/json"}),
       body:JSON.stringify({version:f.version,values:sent})})
     .then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{r:r,j:j}})})
-    .then(function(x){
+    .then(function(x){moved(350);
       if(x.r.ok){f.answered={answered_at:x.j.answered_at};f.carried=sent;f.editing=false;refresh(f);sync(f,false);
         // Say it was sent, in the sheet he is looking at, and leave it open until he closes it.
         h.textContent="\u2713 Sent \u2014 "+f.title;
         var okp=el("p","fok","Your answers were sent"+(x.j.answered_at?" at "+when(x.j.answered_at):"")+". Use Change answers on the page to edit them.");
         box.insertBefore(okp,dl);no.remove();go.remove();
-        var done=el("button","fgo","Close");done.type="button";done.addEventListener("click",function(){close();sync(f,true)});
+        var done=el("button","fgo","Close");done.type="button";done.addEventListener("click",function(){shut();sync(f,true)});
         btns.appendChild(done);done.focus();return}
       var lab="";f.fields.forEach(function(s){if(s.name===x.j.field)lab=s.label||s.name});
       err.textContent=(lab?lab+": ":"")+(x.j.detail||("It was not sent ("+x.r.status+")"));
       err.hidden=false;go.disabled=false})
-    .catch(function(){err.textContent="It was not sent: the gallery could not be reached.";
-      err.hidden=false;go.disabled=false})});
+    .catch(function(){moved(350);err.textContent="It was not sent: the gallery could not be reached.";
+      err.hidden=false;go.disabled=false})
+    .then(function(){moved(0)})});
   document.body.appendChild(scrim);go.focus()}
 // A form that turned up after the page loaded: the page's snapshot names a form this bar has
 // no data for, so ask the gallery for the page's current open forms (stored fields, never the
@@ -418,15 +427,17 @@ function addForm(f){
 data.forms.forEach(addForm);
 function fetchForms(then){
   if(asking||typeof fetch!=="function")return;asking=true;
-  fetch("/a/"+encodeURIComponent(data.artifact_id)+"/forms.json",{credentials:"same-origin",headers:{"Accept":"application/json"}})
+  fetch("/a/"+encodeURIComponent(data.artifact_id)+"/forms.json",{credentials:"same-origin",headers:asViewer({"Accept":"application/json"})})
   .then(function(r){return r.ok?r.json():null})
   .then(function(j){asking=false;var added=false;
     if(j&&Array.isArray(j.forms))j.forms.forEach(function(f){if(addForm(f))added=true});
-    if(added)then()})
+    if(added){then();moved()}})
   .catch(function(){asking=false})}
 addEventListener("message",function(e){
   if(e.source!==frame.contentWindow||e.origin!==origin)return;
-  handle(e.data,true)});
+  // Of any other message nothing here moves: it is not measured.
+  var d=e.data;if(!d||typeof d.form!=="string"||!by[d.form]){handle(d,true);return}
+  moved(350);handle(d,true);moved()});
 function handle(d,again){
   if(!d||typeof d!=="object"||typeof d.form!=="string")return;
   if(d.type==="artifact-form-edit"){var g=by[d.form];

@@ -284,6 +284,8 @@ def public(row: DecisionRow) -> dict:
     if out.get("answers") is None:
         out.pop("answers", None)
     out["audience"] = out["for"] = out.pop("for_offices")
+    # Who the owner is, so a reader can tell the owner's answer from another person's.
+    out["owner_id"] = settings.owner_id()
     return out
 
 
@@ -1606,13 +1608,14 @@ def _lock_review_and_settle_letter(
     decision_id: str,
     artifact_id: str,
     letter: str,
+    person: str,
     asked_round: int | None = None,
 ) -> str:
     """First step of a review verdict's transaction. Takes the decision row
     `for update`, so a flip to live (which takes the same lock) and a verdict
     serialise on it, then re-tests the row under the lock. Approved becomes
-    Approved-with-notes when marks of his are still held: his marks reach the
-    agent with the verdict, so an Approved that carried them must not read as
+    Approved-with-notes when marks of `person`, whose verdict it is, are still held: they
+    reach the agent with the verdict, so an Approved that carried them must not read as
     "nothing to say".
 
     `asked_round` is the round the verdict was given for (the form's hidden
@@ -1632,7 +1635,7 @@ def _lock_review_and_settle_letter(
         now = current_round(conn, decision_id)
         if now is not None and now.n != asked_round:
             raise _already(conn, current, asked_round)
-    return holds.approved_letter(conn, artifact_id, letter)
+    return holds.approved_letter(conn, artifact_id, letter, person)
 
 
 def _close_round(
@@ -1991,7 +1994,7 @@ def record_elsewhere(
             _require_live_page(conn, decision_id, artifact_id)
             if row[_KIND_IDX] == "review":
                 letter = _lock_review_and_settle_letter(
-                    conn, decision_id, artifact_id, letter, round
+                    conn, decision_id, artifact_id, letter, said_by, round
                 )
             label = next(o["label"] for o in options if o["letter"] == letter)
             summary = f"{letter}: {label} (relayed from {source})"[:200]
@@ -2051,10 +2054,13 @@ def record_elsewhere(
             receipts.void(conn, decision_id)
             if row[_KIND_IDX] == "review":
                 _close_round(conn, decision_id, letter)
-                # His verdict carries every mark in its message, so releasing
-                # the held ones writes no events of their own.
-                holds.release(conn, artifact_id, emit=False, emissions=emissions)
+                # The verdict carries every mark in its message, so releasing the held
+                # ones of whoever gave it writes no events of their own.
+                holds.release(
+                    conn, artifact_id, said_by, emit=False, emissions=emissions
+                )
             else:
+                emissions.extend(_take_back(conn, row))
                 emissions.append(
                     events.emit(
                         conn,
@@ -2244,7 +2250,7 @@ def answer(
             _require_live_page(conn, decision_id, artifact_id)
             if row[_KIND_IDX] == "review":
                 letter = _lock_review_and_settle_letter(
-                    conn, decision_id, artifact_id, letter, round
+                    conn, decision_id, artifact_id, letter, by, round
                 )
             label = next(
                 option["label"] for option in options if option["letter"] == letter
@@ -2326,10 +2332,18 @@ def answer(
             receipts.void(conn, decision_id)
             if row[_KIND_IDX] == "review":
                 _close_round(conn, decision_id, letter, version)
-                # His verdict carries every mark in its message, so releasing
-                # the held ones writes no events of their own.
-                holds.release(conn, artifact_id, emit=False, emissions=emissions)
+                # The verdict carries every mark in its message, so releasing the held
+                # ones of whoever gave it writes no events of their own.
+                holds.release(
+                    conn,
+                    artifact_id,
+                    by,
+                    emit=False,
+                    emissions=emissions,
+                    person_id=people.verified_id(person),
+                )
             else:
+                emissions.extend(_take_back(conn, row))
                 # A changed answer is a new version: the partner keeps the latest.
                 emissions.append(
                     events.emit(
@@ -2486,6 +2500,16 @@ def get_owned_with_round(
     )
 
 
+def _take_back(conn, row) -> list[events.Emission]:
+    """Before a first answer to the question `row` (raw, from `_COLUMNS`) is told: if somebody
+    else has to answer it and the partner still has it, it is withdrawn there, since the
+    partner is not told the answer (`partner.take_back_question`)."""
+    if row[6] is not None or not partner.enabled():  # answer
+        return []
+    emission = partner.take_back_question(conn, row[0])
+    return [] if emission is None else [emission]
+
+
 def _close_row(
     conn,
     agent: str,
@@ -2527,7 +2551,11 @@ def _close_row(
         # Closed with no answer: withdrawn, or replaced by the question that
         # took its place. An answered question that is then closed is the
         # agent finishing its work, which the partner has no use for.
-        if replaced_by is not None:
+        if replaced_by is not None and not (
+            # A partner that has the old one is never pointed at one it is not told of.
+            partner.would_enqueue(conn, row[0], "withdrawn")
+            and not all(partner.for_the_owner(conn, q) for q in (row[0], replaced_by))
+        ):
             kind = "replaced"
             body = {
                 "replaced_by": replaced_by,
@@ -2548,10 +2576,10 @@ def _close_row(
             ),
         )
     if row[_KIND_IDX] == "review" and holds.page_mode(conn, row[1]) != "held":
-        # The review is over, so his held marks would never be
-        # seen -- unless another open review on the page still
-        # holds them.
-        holds.release(conn, row[1], emit=True, emissions=emissions)
+        # The review is over without a verdict, so what the person it was for still holds
+        # would never be seen -- unless another open review on the page still holds it.
+        person = holds.review_person(conn, row[1], row[_ADDRESSED_TO_IDX])
+        holds.release(conn, row[1], person, emit=True, emissions=emissions)
     return emission
 
 

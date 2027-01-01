@@ -86,6 +86,7 @@ from ream import (
     scan,
     scanslots,
     sections,
+    settings,
     shots,
     store,
     templates,
@@ -478,6 +479,10 @@ class ReceiptBody(BaseModel):
 class ReplyBody(BaseModel):
     """A reply under the note he left when answering a decision."""
 
+    body: str
+
+
+class CommentEditBody(BaseModel):
     body: str
 
 
@@ -2018,6 +2023,12 @@ def restore_page(db: Database, agent: str, artifact_id: str) -> dict:
     return store.get_owned(db, agent, artifact_id).__dict__
 
 
+def comment_view(row: comments.CommentRow) -> dict:
+    """A listed comment, with who the owner is (`owner_id`), so a reader can tell the owner's
+    words from another person's: `author_kind` is `human` for both."""
+    return {**row.__dict__, "owner_id": settings.owner_id()}
+
+
 def comment_resolve(db: Database, agent: str, comment_id: str) -> dict:
     """POST /comments/{id}/resolve, for the route and the MCP `comment` tool."""
     try:
@@ -2068,6 +2079,33 @@ def _deleted_view(row: comments.CommentRow) -> dict:
     return out
 
 
+# The first level of `ream` whose `wait` knows `comment_edited`.
+EDITED_LEVEL = 29
+
+
+def _as_reopened(db: Database, rows: list[dict]) -> list[dict]:
+    """A `comment_edited` as an older `ream wait` understands it: `thread_reopened` on the
+    thread, which it prints whoever wrote last. Such a tool updates itself at its next call; one
+    that cannot must not sleep through the change."""
+    ids = sorted({r["ref_id"] for r in rows if r["kind"] == "comment_edited"})
+    if not ids:
+        return rows
+    with db.connect() as conn:
+        roots = dict(
+            conn.execute(
+                "select id, coalesce(thread_root, id) from comment"  # noqa: S608 -- only placeholders
+                f" where id in ({', '.join(['%s'] * len(ids))})",
+                tuple(ids),
+            ).fetchall()
+        )
+    return [
+        {**r, "kind": "thread_reopened", "ref_id": roots.get(r["ref_id"], r["ref_id"])}
+        if r["kind"] == "comment_edited"
+        else r
+        for r in rows
+    ]
+
+
 def comment_delete(db: Database, agent: str, comment_id: str) -> dict:
     """DELETE /comments/{id}, for the route and the MCP `comment` tool. Soft, and only a
     comment this agent wrote: someone else's and a missing one answer alike (404)."""
@@ -2080,6 +2118,42 @@ def comment_delete(db: Database, agent: str, comment_id: str) -> dict:
             409, "this question was answered, so it stays with its answer"
         ) from exc
     return _deleted_view(row)
+
+
+def comment_edit(
+    db: Database, agent: str, comment_id: str, body: str, later: list
+) -> dict:
+    """PATCH /comments/{id}, for the route and the MCP `comment` tool: new words for a comment
+    this agent wrote. `later` as for `add_comment`: an agent's words get their second scan."""
+    try:
+        row = comments.edit(db, comment_id, body, author_kind="agent", author=agent)
+    except store.NotFound as exc:
+        raise HTTPException(404, "no such comment") from exc
+    except comments.EditRefused as exc:
+        raise HTTPException(409, {"code": exc.code, "detail": exc.detail}) from exc
+    except store.BodyTooLarge as exc:
+        raise HTTPException(
+            413,
+            {
+                "field": exc.field,
+                "size": exc.size,
+                "detail": f"{exc.field} exceeds the size limit",
+            },
+        ) from exc
+    except store.InvalidText as exc:
+        raise HTTPException(
+            422, {"field": exc.field, "detail": f"{exc.field} is not valid UTF-8"}
+        ) from exc
+    except store.SecretFound as found:
+        raise HTTPException(
+            422, _refused_detail(found.field, found.findings)
+        ) from found
+    except store.ScanFailed as exc:
+        raise HTTPException(
+            503, {"field": exc.field, "detail": _SCAN_FAILED_DETAIL}
+        ) from exc
+    later.append(partial(comments.second_scan, db, row.id))
+    return row.__dict__
 
 
 def comment_restore(db: Database, agent: str, comment_id: str) -> dict:
@@ -3866,7 +3940,7 @@ def agent_router(
         rows = comments.list_for_artifact(
             db, artifact_id, include_resolved=include_resolved
         )
-        return [row.__dict__ for row in rows if _in_state(row, anchor_state)]
+        return [comment_view(row) for row in rows if _in_state(row, anchor_state)]
 
     @router.post("/artifacts/{artifact_id}/comments", status_code=201)
     def create_comment(
@@ -3967,6 +4041,22 @@ def agent_router(
         left disappears."""
         return comment_delete(db, agent, comment_id)
 
+    @router.patch("/comments/{comment_id}")
+    def edit_comment(
+        comment_id: str,
+        payload: CommentEditBody,
+        background: BackgroundTasks,
+        agent: str = Depends(caller),
+    ):
+        """Change the words of a comment you wrote (any page you can still read). Whoever was
+        told of the comment is told of the change (`comment_edited`); the earlier words stay in
+        `edits`. 409 for a question with options, or in a resolved thread."""
+        later: list = []
+        out = comment_edit(db, agent, comment_id, payload.body, later)
+        for task in later:
+            background.add_task(task)
+        return out
+
     @router.post("/comments/{comment_id}/restore")
     def restore_comment(comment_id: str, agent: str = Depends(caller)):
         return comment_restore(db, agent, comment_id)
@@ -3975,20 +4065,39 @@ def agent_router(
     def list_all_comments(
         include_resolved: bool = False,
         anchor_state: str | None = None,
+        after: str = Query("", max_length=200),
+        thread: str = Query("", max_length=64),
+        response: Response = None,
         agent: str = Depends(caller),
     ):
         """Every comment across the pages the caller owns, newest first.
         Threads under his decision notes (`anchor.kind == "decision"`) are
         included on purpose; `artifacts-decide` labels them. `anchor_state` as
-        on a page's comments."""
+        on a page's comments.
+
+        The 500 threads spoken in last, each whole. Paged as GET /decisions:
+        `X-Ream-Truncated` on every response, and `X-Ream-Next` when there are older ones,
+        to pass as `after`. `thread` (the id of its first comment) answers that one alone,
+        however old; an empty list when it is not on a page of yours, or is resolved."""
         _check_anchor_state(anchor_state)
-        return [
-            row.__dict__
-            for row in comments.list_for_agent(
-                db, agent, include_resolved=include_resolved
+        try:
+            rows = comments.list_for_agent(
+                db,
+                agent,
+                include_resolved=include_resolved,
+                older=after,
+                thread=thread,
             )
-            if _in_state(row, anchor_state)
-        ]
+        except ValueError as exc:
+            raise HTTPException(
+                422, {"field": "after", "detail": "no such place to go on from"}
+            ) from exc
+        response.headers.update(
+            _both_headers({"x-ream-truncated": "true" if rows.older else "false"})
+        )
+        if rows.older:
+            response.headers.update(_both_headers({"x-ream-next": rows.older}))
+        return [comment_view(row) for row in rows if _in_state(row, anchor_state)]
 
     @router.post("/artifacts/{artifact_id}/reviews", status_code=201)
     def ask_review(
@@ -4249,7 +4358,7 @@ def agent_router(
                             else {}
                         ),
                         "outcomes": [o.__dict__ for o in outcomes.get(row.id, [])],
-                        "replies": [r.__dict__ for r in notes.get(row.id, [])],
+                        "replies": [comment_view(r) for r in notes.get(row.id, [])],
                     }
                     for row in shown
                 ]
@@ -4810,6 +4919,7 @@ def agent_router(
         ),
         agent: str = Depends(caller),
         seat_session: str | None = Depends(session),
+        tool: str | None = Header(None, alias=clientlevel.CLIENT_HEADER),
     ):
         # The mechanism a nudge is only ever an optimisation on top of (the
         # doorbell, a plug-in's after-commit sink since step 9d): an agent anywhere with a key -- not just one
@@ -4913,6 +5023,8 @@ def agent_router(
             }
             for row in rows
         ]
+        if 0 < clientlevel.level_of(tool) < EDITED_LEVEL:
+            cleaned = _as_reopened(db, cleaned)
         return JSONResponse(
             jsonable_encoder(cleaned),
             headers=_both_headers(

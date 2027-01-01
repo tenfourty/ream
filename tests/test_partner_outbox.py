@@ -20,7 +20,18 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from ream import admin, decisions, partner, serve, store
+from ream import (
+    admin,
+    agents,
+    decisions,
+    keys,
+    listening,
+    owner,
+    partner,
+    serve,
+    settings,
+    store,
+)
 from ream.db import Database
 
 PAGE = (
@@ -118,7 +129,7 @@ def page(db):
 def _ask(db, page, **kwargs):
     return decisions.ask(
         db,
-        agent="owner",
+        agent=kwargs.pop("agent", "owner"),
         artifact_id=page.id,
         question="Which?",
         options=OPTIONS,
@@ -933,3 +944,260 @@ def test_a_run_of_401_and_403_is_counted_and_drains_once_fixed(
     assert partner.deliver_due(db, bridge, fake, clock) == (2, 0)
     assert first.id in {e["question"] for e in fake.envelopes()}
     assert partner.status(db, clock())["auth_errors"] == 0
+
+
+# --- a question somebody other than the owner has to answer --------------------------
+
+
+@pytest.fixture()
+def signed(db, bridge):
+    """People sign in, and the database knows its owner, as after any server start."""
+    owner.check(db, settings.owner_id())
+    with settings.override(gallery_sign_in="on"):
+        yield bridge
+
+
+def _anns(db, agent="owner"):
+    """From now on the agent's pages, and so its questions, are Ann's."""
+    with db.connect() as conn:
+        conn.execute(
+            "insert into person (id, name) values ('ann', 'Ann') on conflict do nothing"
+        )
+    keys.mint(db, agent=agent)
+    agents.set_person(db, agent, "ann", by="jeremy")
+
+
+def _counter(db, decision_id):
+    with db.connect() as conn:
+        return conn.execute(
+            "select partner_version from decision where id = %s", (decision_id,)
+        ).fetchone()[0]
+
+
+def _sent(db, config):
+    fake = FakePartner()
+    partner.deliver_due(db, config, fake)
+    return [(e["kind"], e["question"]) for e in fake.envelopes()]
+
+
+def test_the_owners_question_still_goes_out_where_people_sign_in(db, page, signed):
+    q = _ask(db, page)
+    assert _sent(db, signed) == [("asked", q.id)]
+    decisions.answer(db, q.id, letter="a", by="jeremy")
+    assert _sent(db, signed) == [("answered", q.id)]
+    with db.connect() as conn:
+        conn.execute(
+            "update decision set addressed_to = 'jeremy' where id = %s", (q.id,)
+        )
+        assert partner.for_the_owner(conn, q.id)
+    assert _kinds(db, q.id) == [(1, "asked"), (2, "answered")]
+
+
+def test_a_new_question_for_somebody_else_is_not_sent(db, page, signed):
+    _anns(db)
+    q = _ask(db, page)
+    store.set_archived(db, page.id, True, agent="owner")
+    store.set_archived(db, page.id, False, agent="owner")
+    decisions.answer(db, q.id, letter="a", by="ann")
+    assert _rows(db) == [] and _sent(db, signed) == []
+    assert _counter(db, q.id) == 0
+    route = listening.for_decision(db, "owner", q.id)
+    assert route is not None and not route.announced
+
+
+def test_with_sign_in_off_every_question_goes_out(db, page, bridge):
+    owner.check(db, settings.owner_id())
+    _anns(db)
+    q = _ask(db, page)
+    assert _sent(db, bridge) == [("asked", q.id)]
+    decisions.close(db, "owner", q.id)
+    assert _sent(db, bridge) == [("withdrawn", q.id)]
+
+
+def test_a_question_asked_again_for_somebody_else_is_not_sent(db, page, signed):
+    """The old one leaves the partner; it is not pointed at one it is never told of."""
+    old = _ask(db, page)
+    _sent(db, signed)
+    _anns(db)
+    new = _ask(db, page, replaces=old.id)
+    assert _sent(db, signed) == [("withdrawn", old.id)]
+    assert _kinds(db, new.id) == [] and _counter(db, new.id) == 0
+
+
+def test_an_old_row_waiting_for_the_partner_is_dropped(db, page, signed):
+    q = _ask(db, page)
+    _anns(db)
+    assert _sent(db, signed) == []
+    assert _rows(db, q.id) == [] and _counter(db, q.id) == -1
+    decisions.close(db, "owner", q.id)  # nothing to take back: it never heard of it
+    assert _sent(db, signed) == []
+
+
+def test_a_row_is_not_claimed_when_the_reader_changes_during_a_pass(
+    db, page, signed, monkeypatch
+):
+    q = _ask(db, page)
+    _anns(db)
+    monkeypatch.setattr(partner, "take_back_others", lambda db: 0)
+    assert _sent(db, signed) == []
+    assert _kinds(db, q.id) == [(1, "asked")]
+
+
+def test_a_failed_attempt_is_not_tried_again_but_withdrawn(db, page, signed):
+    q = _ask(db, page)
+    partner.deliver_due(db, signed, FakePartner(partner.DeliveryFailed("timed out")))
+    _anns(db)
+    assert _sent(db, signed) == [("withdrawn", q.id)]
+    assert _sent(db, signed) == []
+
+
+def _changes_reader(db, outcome):
+    """An attempt during which the question gets another reader and is taken back."""
+    fake = FakePartner()
+
+    def post(url, body, headers, timeout):
+        fake(url, body, headers, timeout)
+        if len(fake.calls) == 1:
+            _anns(db)
+            assert partner.take_back_others(db) == 1
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+        return 200
+
+    post.kinds = lambda: [e["kind"] for e in fake.envelopes()]
+    return post
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        503,
+        400,  # refused for good: parked, it would hold the withdrawal back
+        partner.DeliveryFailed("could not connect"),
+        partner.DeliveryFailed("timed out"),  # it may have arrived
+    ],
+    ids=["503", "400", "not-connected", "timed-out"],
+)
+def test_taken_back_during_a_failed_attempt_only_the_withdrawal_goes_out(
+    db, page, signed, outcome
+):
+    q = _ask(db, page)
+    post = _changes_reader(db, outcome)
+    assert partner.deliver_due(db, signed, post) == (1, 1)
+    clock = Clock()
+    clock.advance(hours=1)
+    assert partner.deliver_due(db, signed, post, clock) == (0, 0)
+    assert post.kinds() == ["asked", "withdrawn"]
+    assert _kinds(db, q.id) == [(2, "withdrawn")]
+
+
+def test_taken_back_during_an_attempt_that_arrives_the_withdrawal_follows(
+    db, page, signed
+):
+    q = _ask(db, page)
+    post = _changes_reader(db, 200)
+    assert partner.deliver_due(db, signed, post) == (2, 0)
+    assert post.kinds() == ["asked", "withdrawn"]
+    assert _kinds(db, q.id) == [(1, "asked"), (2, "withdrawn")]
+
+
+def _cut_off(db, config):
+    """The sender ends in the middle of an attempt: nobody records how it went."""
+    with pytest.raises(KeyboardInterrupt):
+        partner.deliver_due(db, config, _changes_reader(db, KeyboardInterrupt()))
+
+
+def test_an_attempt_nobody_recorded_is_not_made_again_once_taken_back(db, page, signed):
+    q = _ask(db, page)
+    _cut_off(db, signed)
+    assert _sent(db, signed) == []  # its lease still runs
+    clock, fake = Clock(), FakePartner()
+    clock.advance(seconds=partner.LEASE_SECONDS + 1)
+    partner.deliver_due(db, signed, fake, clock)
+    assert [e["kind"] for e in fake.envelopes()] == ["withdrawn"]
+    assert _kinds(db, q.id) == [(2, "withdrawn")]
+
+
+def test_a_plug_in_gets_and_gives_back_only_the_withdrawal(db, page, signed):
+    q = _ask(db, page)
+    _cut_off(db, signed)
+    later = datetime.now(UTC) + timedelta(seconds=partner.LEASE_SECONDS + 1)
+    with db.connect() as conn, conn.transaction():
+        (row,) = partner.hand_over(conn, later).rows
+        assert (row["version"], row["kind"]) == (2, "withdrawn")
+        old = {**row, "event_id": "old", "version": 1, "kind": "asked"}
+        partner.take_back(conn, [{**old, "parked_at": later}, row])
+    assert _kinds(db, q.id) == [(2, "withdrawn")]
+
+
+def test_a_failed_attempt_is_still_retried_when_nothing_was_taken_back(
+    db, page, signed
+):
+    """The owner's question, and the withdrawal of one that was taken back."""
+    q, clock, fake = _ask(db, page), Clock(), FakePartner(503, 200, 503, 200)
+    for want in ((0, 1), (1, 0)):
+        assert partner.deliver_due(db, signed, fake, clock) == want
+        clock.advance(minutes=1)
+    _anns(db)
+    for want in ((0, 1), (1, 0)):
+        assert partner.deliver_due(db, signed, fake, clock) == want
+        clock.advance(minutes=1)
+    sent = [(e["event_id"], e["kind"]) for e in fake.envelopes()]
+    assert [k for _, k in sent] == ["asked", "asked", "withdrawn", "withdrawn"]
+    assert sent[0] == sent[1] and sent[2] == sent[3]
+    assert _kinds(db, q.id) == [(1, "asked"), (2, "withdrawn")]
+
+
+def test_a_question_the_partner_has_is_withdrawn_once_and_stays_open(db, page, signed):
+    q = _ask(db, page)
+    mine = _ask(db, store.publish(db, "other", "Mine", PAGE), agent="other")
+    _sent(db, signed)
+    _anns(db)
+    assert _sent(db, signed) == [("withdrawn", q.id)]
+    assert _rows(db, q.id)[-1][3] == {"reason": partner.TAKEN_BACK}
+    row = decisions.get_any(db, q.id)
+    assert row.closed_at is None and row.answer is None
+    assert _sent(db, signed) == []
+    decisions.answer(db, q.id, letter="a", by="ann")
+    decisions.close(db, "owner", q.id)
+    assert _sent(db, signed) == []
+    decisions.close(db, "other", mine.id)
+    assert _sent(db, signed) == [("withdrawn", mine.id)]
+
+
+def test_an_answer_before_the_next_pass_withdraws_the_question(db, page, signed):
+    q = _ask(db, page)
+    _sent(db, signed)
+    _anns(db)
+    decisions.answer(db, q.id, letter="a", by="ann", note="for ann only")
+    assert _sent(db, signed) == [("withdrawn", q.id)]
+
+
+def test_a_question_addressed_to_somebody_else_is_withdrawn(db, page, signed):
+    q = _ask(db, page)
+    _sent(db, signed)
+    with db.connect() as conn:
+        conn.execute("update decision set addressed_to = 'ann' where id = %s", (q.id,))
+    assert _sent(db, signed) == [("withdrawn", q.id)]
+
+
+def test_a_review_and_options_under_a_comment_never_go_to_the_partner(db, page, signed):
+    """Neither has a way out of its own; this holds that nobody adds one past the rule."""
+    from ream import comments
+
+    root = comments.add(
+        db, artifact_id=page.id, author_kind="human", author="ann", body="which one?"
+    )
+    comments.add(
+        db,
+        artifact_id=page.id,
+        author_kind="agent",
+        author="owner",
+        agent="owner",
+        body="this?",
+        thread_root=root.id,
+        options=OPTIONS,
+    )
+    decisions.ask_review(db, agent="owner", artifact_id=page.id)
+    assert _rows(db) == [] and _sent(db, signed) == []
