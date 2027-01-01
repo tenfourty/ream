@@ -1516,6 +1516,23 @@ def test_a_key_right_after_such_a_line_end_in_one_piece_of_text_is_on_its_own_li
     assert found and set(found) <= {3, 4}, found
 
 
+@pytest.mark.parametrize("end", ["\f", "\v", "\x85", "\u2028"])
+def test_a_key_a_table_joins_after_such_line_ends_is_found_on_too_early_a_line(end):
+    """A named limit (`scan`'s NAMED LIMITS): never a miss, only the wrong line. If this fails
+    because the line is now right (3), take the limit out."""
+    joined = f"<table>{AWS[:4]}<tr><td>x</td></tr>{AWS[4:]}</table>"
+
+    def lines(page):
+        found = scan._scan(page, None)
+        return [f.line for f in found if f.shape == "aws_access_key_id"]
+
+    assert lines(f"a{end}{end}{joined}") == [1]
+    assert lines(f"a\n\n{joined}") == [3]  # line feeds are counted
+    # A key the source holds whole has its own line as well.
+    whole = f"<table><tr><td>x</td></tr>w</table>a{end}{end}{AWS}"
+    assert lines(whole) == [1, 3]
+
+
 def test_a_form_feed_inside_a_header_is_still_a_space_to_the_exact_path():
     header = "-----BEGIN RSA PRIV" + "ATE KEY-----"
     page = "a\fb\n" + UNDECIDED.replace(AWS, header.replace("BEGIN RSA", "BEGIN\fRSA"))
