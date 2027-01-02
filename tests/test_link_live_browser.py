@@ -130,6 +130,15 @@ def test_a_board_opened_by_a_share_link_follows_live_then_stops_when_withdrawn(
     write(db, page, "second")
     _wait_text(pg, frame, "second", 15000)
 
+    # the part after # is the secret here: the page never sees it, nor anything put there later
+    assert frame.evaluate("location.hash") == ""
+    pg.evaluate("location.hash = '#tab/one'")
+    write(db, page, "moved")
+    _wait_text(pg, frame, "moved", 15000)
+    assert "#" not in frame.url and frame.evaluate("location.hash") == ""
+    write(db, page, "second")
+    _wait_text(pg, frame, "second", 15000)
+
     # a share link never writes: refused in the frame's own relay, nothing sent to the host
     frame.evaluate(
         "window.__p = window.__db.doc('notes/a').set({text: 'mine'})"

@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2027-01-02a",
+        "A link to a page can name a place in it: `/a/<page id>#tab/two` gives your page `#tab/two` as its own `location.hash` when it loads, and a later change reaches it as `hashchange`. 1 to 200 letters, digits and `._/-`; anything else is dropped. A share link passes nothing on.",
+    ),
+    (
         "2026-12-28b",
         "In the Inbox too, a press on an option or Send counts once the window has had the focus for half a second (a key's press: 0.8 seconds). Before that it does nothing, and the question says `That was a little early. Please press again.` Links and the remark's box never wait. Nothing to install.",
     ),

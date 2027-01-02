@@ -14,7 +14,7 @@ const ok = (c, m) => { c ? passes++ : (fails++, console.log("FAIL: " + m)); if (
 const tick = () => new Promise((r) => setImmediate(r));
 const ORIGIN = "https://abc.tenfourty.com";
 
-function build() {
+function build({ hash = "", search = "", ids = [], path = "/a/abc" } = {}) {
   const frameCalls = [];
   let reply = { src: ORIGIN + "/p/fresh/" };
   const listeners = {};
@@ -24,7 +24,7 @@ function build() {
   const doc = {
     hidden: true,  // keeps the republish watch quiet; this file is about the frame
     body: { appendChild() {}, removeChild() {} },
-    getElementById: (id) => (id === "artifact-frame" ? iframe : id === "artifact-sheet" ? sheet : null),
+    getElementById: (id) => (id === "artifact-frame" ? iframe : id === "artifact-sheet" ? sheet : ids.includes(id) ? {} : null),
     querySelectorAll: () => [], querySelector: () => null, addEventListener() {},
     createElement: () => ({ style: {}, appendChild() {}, addEventListener() {} }),
   };
@@ -40,7 +40,7 @@ function build() {
   new Function("document", "window", "URL", "Map", "Set", "isFinite", "navigator",
                "history", "location", src)(
     doc, win, URL, Map, Set, isFinite, {}, { replaceState() {} },
-    { pathname: "/a/abc", search: "", reload() {} });
+    { pathname: path, search, hash, reload() {} });
   const send = async (data, { source = iframe.contentWindow, origin = ORIGIN } = {}) => {
     (listeners.message || []).forEach((f) => f({ source, origin, data }));
     await tick(); await tick(); await tick();
@@ -87,6 +87,24 @@ function build() {
   await g.send({ type: "artifact-state", height: 900, slots: [] });
   await g.send({ type: "artifact-expired" });
   ok(g.frameCalls.length === 4, "a real state message means the next expiry is a fresh start");
+}
+// 6. the part after # reaches the page on a fresh pass, as the hash of the gallery's own address
+for (const hash of ["#epic/one", "#//evil.example/x", "#" + "a".repeat(200), "#q-3", "#note-3"]) {
+  const g = build({ hash });
+  await tick(); await tick(); await tick();
+  ok(g.iframe.src === ORIGIN + "/p/fresh/" + hash, "passed on: " + hash.slice(0, 30));
+}
+// 7. the gallery's own parts, one that is too long and a marks view are left alone
+const ID = "a".repeat(26);
+for (const o of [{ hash: "" }, { hash: "#_" }, { hash: "#comments" }, { hash: "#sent-abc" },
+                 { hash: "#note-" + ID }, { hash: "#q-" + ID }, { hash: "#thread-" + ID },
+                 { hash: "#q-qd-rv_1" }, { hash: "#rename", ids: ["rename"] },
+                 { hash: "#" + "a".repeat(201) }, { hash: "#a=b" },
+                 { hash: "#%3Cb%3E" }, { hash: "#a:b" }, { hash: "#one", path: "/l/abc" }, { hash: "#one", search: "?marks=2" }]) {
+  const g = build(o);
+  await tick(); await tick(); await tick();
+  ok(g.frameCalls.length === 0 && g.iframe.src === ORIGIN + "/p/first/",
+     "not passed on: " + (o.hash.slice(0, 30) || "no hash") + (o.search || o.path || ""));
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);

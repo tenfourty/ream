@@ -45,7 +45,7 @@ function run({ hash = "", stored = null, answers = [] }) {
     g, g.location, g.history, g.document, undefined, g.sessionStorage,
     URL, Date, JSON, Array, RegExp, Promise, Object, Math);
   const send = (data) => listeners.message({ source: iframe.contentWindow, origin: "https://" + ID + ".tenfourty.com", data });
-  return { store, calls, posted, replaced, body, send, iframe };
+  return { store, calls, posted, replaced, body, send, iframe, g, listeners };
 }
 const PASS = { status: 200, body: { frame: FRAME, pass: "p1", level: "interact" } };
 
@@ -111,6 +111,21 @@ await tick();
 for (let i = 0; i < 6; i++) { r.send({ type: "artifact-expired" }); await tick(); }
 ok(r.calls.length === 1 + 3, "with no frame ever loading, reframes stop at 3");
 ok(r.calls.slice(1).every((c) => c.headers["X-Ream-Renew"] === "1"), "a reframe is marked a renewal too");
+
+// the part after # is the secret here: the frame never gets it, nor anything put there later
+for (const hash of [TOKEN, "tab/one"]) {
+  r = run({ hash, stored: TOKEN, answers: [PASS] });
+  await tick();
+  ok(r.iframe.src === FRAME, "the frame's address has no part after #: " + hash);
+  r.g.location.hash = "#tab/two";
+  if (r.listeners.hashchange) r.listeners.hashchange({});
+  await tick();
+  ok(r.iframe.src === FRAME, "nor after the address changes");
+  r.send({ type: "artifact-expired" });
+  await tick();
+  ok(r.calls.length === 2 && r.iframe.src === FRAME, "nor when the frame is opened again");
+  ok(!JSON.stringify(r.posted).includes(hash), "nor in a message");
+}
 
 console.log(`${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);
