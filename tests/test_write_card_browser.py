@@ -6,6 +6,7 @@ phone."""
 import zlib
 
 import pytest
+from playwright.sync_api import expect
 from test_comment_images import png
 from test_panel_browser import (  # noqa: F401  (fixtures)
     _forward,
@@ -198,8 +199,11 @@ def test_on_a_phone_the_card_is_a_sheet_at_the_bottom(browser, served, db, plan)
             "() => document.activeElement === document.querySelector('.wcard input')"
         )  # no keyboard over the words before it is asked for
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        _card(pg).locator("[name=body]").tap()
+        body = _card(pg).locator("[name=body]")
+        body.tap()
+        expect(body).to_be_focused(timeout=20_000)  # typed words go where the focus is
         pg.keyboard.type("from the train")
+        expect(body).to_have_value("from the train", timeout=20_000)
         _card(pg).get_by_role("button", name="Send").tap()
         row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
         assert (row.body, row.quote) == ("from the train", "Paragraph 1")
