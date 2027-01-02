@@ -1485,6 +1485,15 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
             " png_512 blob not null)"
         ),
     ),
+    # 2 Jan 2027: the picture an agent uploaded as its page's icon (`icons.py`).
+    56: (
+        (
+            "create table if not exists icon_picture ("
+            " artifact_id text primary key references artifact(id) on delete cascade,"
+            " sha256 text not null,"
+            " png blob not null)"
+        ),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

@@ -1,5 +1,6 @@
-"""A page's own icon, for a phone's home screen and the browser's tab: the emoji and colour its
-agent chose, else the emoji, letter or digit its title begins with, on a colour from the page's id.
+"""A page's own icon, for a phone's home screen and the browser's tab: the picture its agent
+uploaded, else the emoji and colour it chose, else the emoji, letter or digit its title begins
+with, on a colour from the page's id.
 
 Drawn as PNG (iOS takes no SVG) in the background by the browser that draws thumbnails, and kept
 in `icon_image` by what is drawn. The page and its manifest carry it as `data:`, never an address:
@@ -10,16 +11,18 @@ would tell a stranger about the page (docs/decisions.md, 1 Jan 2027).
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 import logging
 import re
+import struct
 import threading
 import time
 import unicodedata
 from html import escape
 
-from ream import thumbs
+from ream import renderwire, thumbs
 
 log = logging.getLogger("ream.icons")
 
@@ -52,7 +55,11 @@ COLOURS = (
 )
 BLANK = "\u25cf"  # a title with no letter the renderer can draw
 
-# What is drawn: a symbol and the colour behind it.
+PICTURE_MAX_BYTES = 300 * 1024
+PICTURE_SIDE = (180, 1024)
+PICTURE = "picture"  # a look's symbol when it is a picture: beside it stands the sha256
+
+# What is drawn: a symbol and the colour behind it, or PICTURE and the picture's sha256.
 Look = tuple[str, str]
 
 
@@ -72,8 +79,38 @@ def clean_colour(value: str) -> str:
     return value
 
 
+def clean_picture(value: str) -> bytes:
+    """The PNG in base64 `value`, or b"" for none. It is only ever drawn again, never served."""
+    value = "".join(value.split())
+    if len(value) > 4 * (PICTURE_MAX_BYTES // 3):
+        raise ValueError(f"icon_picture is at most {PICTURE_MAX_BYTES // 1024} KB")
+    try:
+        png = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("icon_picture is a PNG in base64") from exc
+    if not png:
+        return b""
+    if len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+        raise ValueError("icon_picture is a PNG, and this is not one")
+    width, height = struct.unpack(">II", png[16:24])
+    low, high = PICTURE_SIDE
+    if width != height or not low <= width <= high:
+        raise ValueError(
+            f"icon_picture is square, {low} to {high} pixels a side;"
+            f" this one is {width} x {height}"
+        )
+    try:
+        return renderwire.validate_png(png, width, height)
+    except renderwire.RenderAnswerInvalid as exc:
+        raise ValueError(f"icon_picture is a broken PNG: {exc}") from exc
+
+
 def looks(
-    artifact_id: str, title: str, icon: str | None, colour: str | None
+    artifact_id: str,
+    title: str,
+    icon: str | None,
+    colour: str | None,
+    picture: str | None = None,
 ) -> tuple[Look, ...]:
     """What this page's icon may be, best first: a later one stands in while an earlier one is
     not drawn yet, or cannot be (a renderer with no emoji font)."""
@@ -83,7 +120,8 @@ def looks(
     emoji = icon or (begins[0] if begins else "")
     letter = next((c for c in title if c.isalnum()), "")
     letter = letter.upper() if len(letter.upper()) == 1 else letter
-    found = [(emoji, colour or _pale(own))] if emoji else []
+    found = [(PICTURE, picture)] if picture else []
+    found += [(emoji, colour or _pale(own))] if emoji else []
     found += [(s, colour or own) for s in (letter, BLANK) if s]
     return tuple(found)
 
@@ -121,6 +159,24 @@ var d=ink(document.querySelector("span").textContent);
 if(same(d,ink("\\u{10fffe}")))throw Error("no glyph");
 if(EMOJI&&!d.some(function(v,i){return i%4<3&&v>40}))throw Error("no colour emoji");
 """
+
+
+# Throws when the renderer could not read the picture, or nothing in it can be seen.
+_SEEN = """
+function seen(i){var c=document.createElement("canvas").getContext("2d");
+c.drawImage(i,0,0,80,80);
+if(!c.getImageData(0,0,80,80).data.some(Boolean))throw Error("nothing in the picture")}
+"""
+
+
+def _picture_html(png: bytes) -> str:
+    """The picture over the whole square; what it leaves open is white."""
+    return (
+        '<!doctype html><html><head><meta charset="utf-8"><style>'
+        "body{margin:0;background:#fff;overflow:hidden}"
+        f"img{{display:block;width:100vw;height:100vh}}</style><script>{_SEEN}</script></head>"
+        f'<body><img onload="seen(this)" onerror="seen(this)" src="{_data(png)}"></body></html>'
+    )
 
 
 def _html(look: Look) -> str:
@@ -176,9 +232,19 @@ def draw(db, wanted: tuple[Look, ...]) -> bool:
             if threw:
                 continue
             return False
+        if look[0] == PICTURE:
+            with db.connect() as conn:
+                row = conn.execute(
+                    "select png from icon_picture where sha256 = %s limit 1", (look[1],)
+                ).fetchone()
+            if row is None:  # taken back since
+                continue
+            markup = _picture_html(bytes(row[0]))
+        else:
+            markup = _html(look)
         pngs = []
         for size in SIZES:
-            png, errors = thumbs.render_report(_html(look), size, size)
+            png, errors = thumbs.render_report(markup, size, size)
             if png is None or errors:
                 _not_drawn(key, threw=bool(errors))
                 log.warning("icon not drawn: %s", errors or "no picture")
@@ -265,8 +331,9 @@ def _page(db, artifact_id: str) -> tuple[str, tuple[bytes, ...] | None] | None:
     its best look has none. None: no such page. The CALLER has checked who may read it."""
     with db.connect() as conn:
         row = conn.execute(
-            "select title, icon, icon_colour from artifact"
-            " where id = %s and deleted_at is null",
+            "select a.title, a.icon, a.icon_colour, p.sha256 from artifact a"
+            " left join icon_picture p on p.artifact_id = a.id"
+            " where a.id = %s and a.deleted_at is null",
             (artifact_id,),
         ).fetchone()
         if row is None:
@@ -284,7 +351,9 @@ def draw_every_page(db) -> None:
     RETRY_SECONDS, START_TRIES times in all, by the one thread that draws."""
     with db.connect() as conn:
         rows = conn.execute(
-            "select id, title, icon, icon_colour from artifact where deleted_at is null"
+            "select a.id, a.title, a.icon, a.icon_colour, p.sha256 from artifact a"
+            " left join icon_picture p on p.artifact_id = a.id"
+            " where a.deleted_at is null"
         ).fetchall()
     for row in rows:
         wanted = looks(*row)

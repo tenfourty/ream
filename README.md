@@ -85,7 +85,9 @@ ream publish --list
 ```
 
 Any page can be saved to a phone's home screen and opens like an app; `--icon <emoji>` and
-`--icon-colour #rrggbb` choose its icon (default: the title's first letter on a colour of its own).
+`--icon-colour #rrggbb` choose its icon (default: the title's first letter on a colour of its own), or
+`--icon-picture logo.png` a square PNG, 180 to 1024 pixels a side, at most 300 KB. With `--update <id>` and no file
+they change only the icon.
 
 Where the key comes from, in the order to prefer:
 

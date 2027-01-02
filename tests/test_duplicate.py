@@ -71,6 +71,24 @@ def test_a_copy_keeps_the_chosen_icon_and_colour(db):
     assert tuple(kept) == chosen
 
 
+def test_a_copy_keeps_the_icon_picture_or_the_lack_of_one(db):
+    def pictures(page_id):
+        with db.connect() as conn:
+            return [
+                (sha, bytes(png))
+                for sha, png in conn.execute(
+                    "select sha256, png from icon_picture where artifact_id = %s",
+                    (page_id,),
+                )
+            ]
+
+    for picture in (b"a picture", None):
+        original = store.publish(db, "seat", "Board", PAGE, icon_picture=picture)
+        copy, _ = store.duplicate(db, original.id, agent="seat")
+        assert pictures(copy.id) == pictures(original.id)
+        assert len(pictures(copy.id)) == (picture is not None)
+
+
 def test_a_copy_never_carries_an_answer_he_gave_about_the_original(db):
     """THE ONE THAT MATTERS. An answered decision is a record of something he
     said. On a copy it would be a record of him answering a question he has

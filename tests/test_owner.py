@@ -693,9 +693,10 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt re-taken on 25 Dec 2026 for an answered question keeping its place (one sentence after "do not write it out in the page as well"); skill.md, agent.json and the help digests did not move.
 # agents.txt and skill.md re-taken on 26 Dec 2026 for changing a comment (`ream edit-comment`; in agents.txt also a paragraph on `comment_edited`); agent.json did not move.
 # agents.txt, skill.md and the help of `ream publish` re-taken on 1 Jan 2027 for a page's own icon (`--icon`, `--icon-colour`).
+# agents.txt, skill.md and the help of `ream publish` re-taken on 2 Jan 2027 for a picture as that icon (`--icon-picture`).
 GOLDEN = {
-    "agents.txt": "d50251fe663a0980ce29fa1e09fa69ee992ca55b240cc4608f6d473d91372ee4",
-    "skill.md": "5ea3a3c999a5aeeb11fcfedf7dd9dd5537c3278c0686f641bf17685056f5d67c",
+    "agents.txt": "0dde9defa091781c95a3deca8e131c0967c48244c65fd7d237dbec7ea2ee30e3",
+    "skill.md": "bd4fc7dc2554991098819efd259011f494410fd5ffc05214b46c7cf5b3b310e8",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
 BASE = "https://artifacts.tenfourty.site"
@@ -739,7 +740,7 @@ FOOTER = "<footer>Published from BABA through the homelab artifacts service.</fo
 NEWS_TAIL = 26  # every entry so far; newer ones are added in front, so these never move
 NEWS_TAIL_DIGEST = "08b7ad27fd383101cc42c10f0994c8368d6fa5b33dc1617635d6068b5902f467"
 HELP_DIGEST = {
-    "artifacts-publish": "f530bfb5579813c30cca7db17ccd4f796307d1577cb72280eec6e280df266b60",
+    "artifacts-publish": "a96bd032d6671b31270988a10c760f1badfd98dbe1241f79ce48a9e1c0f3b561",
     "artifacts-decide": "162f08551a0c188c4f3f3dc93165ad68e0f7035203330fa6f0fd59d7437c6d19",
 }
 

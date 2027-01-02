@@ -190,7 +190,8 @@ words and nothing inviting a comment; the reader can still turn commenting on fo
 their choice wins. Change it later with `ream publish --update <page-id> --comments on|off`.
 
 A person can save any page to a phone's home screen. `--icon <emoji>` on a publish or update gives
-it an icon of its own there (`--icon-colour #rrggbb` the colour; `icon`, `icon_colour` in the API).
+it an icon of its own there (`--icon-colour #rrggbb` the colour; `icon`, `icon_colour` in the API), and
+`--icon-picture FILE.png` a picture (a square PNG; `icon_picture`, in base64).
 
 ## After a publish: the render check
 
@@ -1187,7 +1188,8 @@ The service refuses (422) a new page that does not say; a tool that does not kno
 the flag needs reinstalling (the tools update themselves).
 
 A person can save any page to a phone's home screen. `--icon <emoji>` on a publish or update gives
-it an icon of its own there (`--icon-colour #rrggbb` the colour; `icon`, `icon_colour` in the API).
+it an icon of its own there (`--icon-colour #rrggbb` the colour; `icon`, `icon_colour` in the API), and
+`--icon-picture FILE.png` a picture (a square PNG; `icon_picture`, in base64).
 
 ## The loop
 
