@@ -42,7 +42,7 @@ function el(attrs = {}, offsetHeight = 88) {
 // can only show that by letting the media query and the pixel width disagree.
 // `position` is what `getComputedStyle` reports for a block once it is on the
 // sheet, which is how the script notices a rule un-lifted it anyway.
-function build(innerWidth = 1280, { media = null, position = "absolute", innerHeight = 800, barHeight = null, noWindow = false } = {}) {
+function build(innerWidth = 1280, { media = null, position = "absolute", innerHeight = 800, barHeight = null, noWindow = false, above = null, below = 0 } = {}) {
   const iframe = el(); iframe.src = "https://abc.tenfourty.com/";
   iframe.setAttribute = (k, v) => { iframe._attrs[k] = String(v); };
   iframe.removeAttribute = (k) => { delete iframe._attrs[k]; };
@@ -60,6 +60,20 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
     postMessage: (m, o) => (m && m.type === "artifact-hello" ? hellos : posted).push([m, o]) };
   if (noWindow) iframe.contentWindow = null;
   const sheet = el(); sheet.appendChild = function (c) { c.parentNode = sheet; };
+  // What stands in the gallery's flow above and below the page, in px; `above` null: the
+  // sheet stands alone, as in every case that does not ask. `_position` is a neighbour's own.
+  const body = { style: {} };
+  const near = { above: null, below: null };
+  if (above !== null) {
+    const part = (h) => ({ className: "", style: {}, _position: "static", height: h,
+      getBoundingClientRect() { return { height: this.height }; } });
+    near.above = part(above); near.below = part(below);
+    const top = () => (barHeight || 0) + near.above.height;
+    const bottom = () => top() + parseFloat(iframe.style.height || "0");
+    sheet.getBoundingClientRect = () => ({ top: top(), bottom: bottom() });
+    sheet.parentNode = { children: [near.above, sheet, near.below],
+      parentNode: { style: {}, getBoundingClientRect: () => ({ bottom: bottom() + near.below.height }) } };
+  }
   const d1 = el({ "data-decision-id": "dec1" });
   // A real original parent, so "put it back where it came from" is observable
   // rather than silently doing nothing against a null.
@@ -95,6 +109,7 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   // is what `.dlg:target` returns in a real document.
   const dlg = { el: null, replaced: 0, pushed: 0 };
   const doc = {
+    body,
     getElementById: (id) => id === "artifact-frame" ? iframe
       : id === "artifact-sheet" ? sheet : id === "open-asks" ? asks : null,
     // Selector-aware, because the script now asks for three different things
@@ -115,9 +130,9 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
                             textContent: "", type: "", className: "" }),
   };
   const queried = [], winListeners = {};
-  const win = { innerWidth, innerHeight,
+  const win = { innerWidth, innerHeight, scrollY: 0,
                 addEventListener: (t, fn) => t === "message" ? listeners.push(fn) : t === "resize" ? resizers.push(fn) : (winListeners[t] ||= []).push(fn),
-                getComputedStyle: () => ({ position }) };
+                getComputedStyle: (n) => ({ position: n && n._position || position }) };
   // `media === null` means "this browser has no matchMedia", which is the
   // fallback path; otherwise it is the answer the stylesheet's own query gives.
   if (media !== null) {
@@ -142,7 +157,7 @@ function build(innerWidth = 1280, { media = null, position = "absolute", innerHe
   const fire = (t, e) => (docListeners[t] || []).forEach((fn) => fn(e));
   const winFire = (t, e) => (winListeners[t] || []).forEach((fn) => fn(e));
   const resize = (h) => { win.innerHeight = h; resizers.forEach((fn) => fn({})); };
-  return { fetches, iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, winFire, doc };
+  return { fetches, iframe, sheet, d1, d2, send, posted, hellos, frameLoads, asks, menus, fire, dlg, queried, home, resize, winFire, doc, near };
 }
 
 const good = (over = {}) => ({
@@ -665,26 +680,39 @@ navigatorStub = {};
 // 16. ON A PHONE THE FRAME LEAVES A STRIP OF THE GALLERY (17 Nov 2026). An iPhone sends a
 // swipe over a frame that scrolls to the frame and never on to the gallery, so a frame
 // filling everything under the bar left the questions above it reachable only from the
-// bar. On a coarse pointer or a narrow window the frame is 96px shorter.
+// bar. On a coarse pointer or a narrow window the frame is 96px shorter, where the gallery
+// has that much above or below it (2 Jan 2027: with nothing there the strip was empty).
 {
   const vpMsg = (g) => good({ source: g.iframe.contentWindow,
     data: { type: "artifact-state", height: 1200, frame: "viewport", slots: [] } });
-  const phone = build(390, { innerHeight: 800, barHeight: 48 });
+  const phone = build(390, { innerHeight: 800, barHeight: 48, above: 300 });
   phone.send(vpMsg(phone));
   ok(phone.iframe.style.height === "656px", "a narrow window leaves a 96px strip of the gallery: " + phone.iframe.style.height);
   phone.resize(600);
   ok(phone.iframe.style.height === "456px", "and keeps it as the window changes: " + phone.iframe.style.height);
-  const tablet = build(1280, { innerHeight: 800, barHeight: 48, media: (q) => q === "(pointer:coarse)" || q === "(min-width:56rem)" });
+  const tablet = build(1280, { innerHeight: 800, barHeight: 48, below: 300, above: 0, media: (q) => q === "(pointer:coarse)" || q === "(min-width:56rem)" });
   tablet.send(vpMsg(tablet));
   ok(tablet.iframe.style.height === "656px", "a wide touch screen leaves it too: " + tablet.iframe.style.height);
   ok(tablet.queried.includes("(pointer:coarse)"), "asked by the pointer media query");
-  const desk = build(1280, { innerHeight: 800, barHeight: 48, media: (q) => q === "(min-width:56rem)" });
+  const desk = build(1280, { innerHeight: 800, barHeight: 48, above: 300, media: (q) => q === "(min-width:56rem)" });
   desk.send(vpMsg(desk));
   ok(desk.iframe.style.height === "752px", "a wide window with a mouse fills everything under the bar: " + desk.iframe.style.height);
-  const narrowMouse = build(1280, { innerHeight: 800, barHeight: 48, media: () => false });
+  const narrowMouse = build(1280, { innerHeight: 800, barHeight: 48, above: 300, media: () => false });
   narrowMouse.send(vpMsg(narrowMouse));
   ok(narrowMouse.iframe.style.height === "656px", "a window below the breakpoint by the stylesheet's own query leaves the strip: " + narrowMouse.iframe.style.height);
-  const tiny = build(390, { innerHeight: 250, barHeight: 48 });
+  const alone = build(390, { innerHeight: 800, barHeight: 48, above: 0 });
+  alone.send(vpMsg(alone));
+  ok(alone.iframe.style.height === "752px", "with nothing beside it the frame ends where the window ends: " + alone.iframe.style.height);
+  const line = build(390, { innerHeight: 800, barHeight: 48, above: 40 });
+  line.send(vpMsg(line));
+  ok(line.iframe.style.height === "712px", "less than 96px beside it gets its own height: " + line.iframe.style.height);
+  line.near.above.height = 0; line.resize(800);
+  ok(line.iframe.style.height === "752px", "and nothing once it has gone: " + line.iframe.style.height);
+  const over = build(390, { innerHeight: 800, barHeight: 48, above: 0, below: 300 });
+  over.near.below._position = "fixed";
+  over.send(vpMsg(over));
+  ok(over.iframe.style.height === "752px", "what lies over the window keeps no strip: " + over.iframe.style.height);
+  const tiny = build(390, { innerHeight: 250, barHeight: 48, above: 300 });
   tiny.send(vpMsg(tiny));
   ok(tiny.iframe.style.height === "200px", "never below the 200px floor");
 }

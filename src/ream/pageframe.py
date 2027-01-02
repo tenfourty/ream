@@ -9,10 +9,11 @@ its own HTML:
 
     <meta name="ream-frame" content="viewport">
 
-and the gallery then keeps the frame at the visible height under its bar (96px less on
-a touch or narrow screen, so a swipe always has some gallery to land on), lets the
-frame scroll, and ignores the page's height reports. The value is read without case
-or surrounding white space; any other value (or none) is the default, `content`.
+and the gallery then keeps the frame at the visible height under its bar (up to 96px
+less on a touch or narrow screen when something of the gallery stands above or below
+it, so a swipe has some gallery to land on), lets the frame scroll, and ignores the
+page's height reports. The value is read without case or surrounding white space; any
+other value (or none) is the default, `content`.
 
 The name is published: it sits in stored pages and never changes. It is a new name,
 so it says Ream; there is no `artifacts-` spelling, because no page ever used one

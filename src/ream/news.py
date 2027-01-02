@@ -21,6 +21,10 @@ from ream import envnames, plugin_cli, textvars
 
 NEWS: tuple[tuple[str, str], ...] = (
     (
+        "2027-01-02b",
+        'On a phone, a page with `<meta name="ream-frame" content="viewport">` now reaches the window\'s lower edge, so tabs at its foot sit there and not 96px above it. Where a question or another part of the gallery stands above or below the page, up to 96px are still left to swipe, and where the page has a form it ends above the Submit bar. Nothing to change in your page.',
+    ),
+    (
         "2027-01-02a",
         "A link to a page can name a place in it: `/a/<page id>#tab/two` gives your page `#tab/two` as its own `location.hash` when it loads, and a later change reaches it as `hashchange`. 1 to 200 letters, digits and `._/-`; anything else is dropped. A share link passes nothing on.",
     ),

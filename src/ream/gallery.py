@@ -1693,10 +1693,21 @@ function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePr
 # onto it (page coordinates move as it scrolls): they stay above the page, and the
 # page is told to reserve no room. Full screen still wins (100vh, !important).
 # On a touch screen or a narrow one (`touchy`: a coarse pointer, or below the lifting
-# breakpoint) the frame is 96px shorter than that, so wherever the gallery is scrolled
-# a strip of the gallery shows beside it: an iPhone sends a swipe over a frame that
-# scrolls to the frame, and it does not pass the swipe on, so with nothing but frame
-# under the bar the questions above it could be reached only from the 48px bar.
+# breakpoint) the frame leaves up to 96px of that to what the gallery has above and below
+# it (`strip`), so wherever the gallery is scrolled a strip of it shows beside the frame: an
+# iPhone sends a swipe over a frame that scrolls to the frame, and it does not pass the
+# swipe on, so with nothing but frame under the bar the questions above it could be reached
+# only from the 48px bar. Only what stands in the page's flow counts (a question, the strip
+# of changes, the settled questions); the comments panel, the cards and the toasts lie over
+# the window and need no swipe. With less than 96px of it the strip is as high as that, and
+# with nothing there is no strip and the frame ends where the window ends (2 Jan 2027: the
+# strip was there always, and empty on most pages). The room the gallery keeps at its own
+# foot, and above questions that are not there, then goes as well. A form's Submit bar is
+# fixed to the window's foot, so the frame ends above it and not under it.
+#
+# A question, a form or a line can come and go while the page is open: the sizes of <main> and
+# of the Submit bar are watched. What is measured is never the frame's own height, so the
+# new height gives the same answer again and there is no loop.
 #
 # `land`: after Send, or by a link to a question, the card has only now got its place, and
 # the page still grows for a moment, so one jump would end short of it. The view goes along
@@ -1955,10 +1966,34 @@ function missed(el){
 var sized=false,wide=false,vp=false;
 function frameScroll(){try{iframe.setAttribute("scrolling",sized&&fits&&!wide&&!vp&&!document.fullscreenElement?"no":"auto")}catch(e){}}
 document.addEventListener("fullscreenchange",frameScroll);
-function fitVp(){if(!vp)return;var b=document.querySelector(".bar.bleed"),bh=0;
-  try{bh=b?b.getBoundingClientRect().height:0}catch(e){}
-  if(!isNum(bh)||bh<0)bh=0;
-  iframe.style.height=Math.max(200,Math.floor((window.innerHeight||0)-bh-(touchy()?96:0)))+"px"}
+function tall(n){try{var h=n?n.getBoundingClientRect().height:0;return isNum(h)&&h>0?h:0}catch(e){return 0}}
+// Something of the gallery that stands in the page's flow and can be seen.
+function stands(n){return Array.prototype.some.call(/(^| )col( |$)/.test(n.className)?n.children:[n],function(c){
+  return tall(c)>0&&!/fixed|absolute/.test(window.getComputedStyle(c).position)})}
+// What a touch screen's frame leaves of the window under the bar: see above this script.
+function strip(bh){
+  var on=vp&&touchy(),main=sheet.parentNode,wrap=main&&main.parentNode,below=false,past=false,foot=0,s;
+  if(!wrap)return 0;
+  Array.prototype.forEach.call(main.children,function(n){
+    if(n===sheet){past=true;return}
+    var full=stands(n);
+    if(past)below=below||full;
+    else n.style.paddingTop=on&&!full?"0":""});
+  if(on&&!below)foot=tall(formsBar);
+  wrap.style.paddingBottom=on&&!below?"0":"";
+  document.body.style.paddingBottom=foot?foot+"px":"";
+  if(!on)return 0;
+  s=sheet.getBoundingClientRect();
+  return foot+Math.min(96,Math.max(0,s.top+window.scrollY-bh+(below?wrap.getBoundingClientRect().bottom-s.bottom:0)))}
+function vpHeight(){var bh=tall(document.querySelector(".bar.bleed"));
+  return Math.max(200,Math.floor((window.innerHeight||0)-bh-strip(bh)))+"px"}
+function fitVp(){if(vp)iframe.style.height=vpHeight()}
+// In the next frame, so that a new height is never set while sizes are being told.
+var formsBar=document.getElementById("artifact-forms-bar");
+if(typeof ResizeObserver==="function"&&sheet.parentNode){
+  var resized=new ResizeObserver(function(){requestAnimationFrame(function(){
+    if(vp&&vpHeight()!==iframe.style.height)watched(fitVp)})});
+  resized.observe(sheet.parentNode);if(formsBar)resized.observe(formsBar)}
 function touchy(){try{if(window.matchMedia)return window.matchMedia("(pointer:coarse)").matches||!roomy()}catch(e){}return !roomy()}
 window.addEventListener("resize",fitVp);
 function roomy(){try{if(window.matchMedia)return window.matchMedia("(min-width:56rem)").matches}catch(e){}return window.innerWidth>=896}
@@ -2038,7 +2073,8 @@ window.addEventListener("message",function(event){
 function report(data){
   renewals=0;
   if((data.frame==="viewport")!==vp){vp=!vp;
-    try{if(vp)iframe.setAttribute("data-frame","viewport");else iframe.removeAttribute("data-frame")}catch(e){}}
+    try{if(vp)iframe.setAttribute("data-frame","viewport");else iframe.removeAttribute("data-frame")}catch(e){}
+    if(!vp)strip(0)}
   if(vp){fits=true;sized=true;fitVp();frameScroll()}
   else if(isNum(data.height)&&data.height>0){
     fits=data.height<=100000;
