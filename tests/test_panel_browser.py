@@ -150,6 +150,14 @@ def press(target, touch=False):
     target.tap() if touch else target.click()
 
 
+def press_enter(target):
+    """Enter as a person presses it. A key counts once the window has had the focus and the
+    card has stood for 0.8 seconds; before that it does nothing, by design."""
+    page = getattr(target, "page", target)
+    page.wait_for_timeout(1000)
+    (target if page is not target else page.keyboard).press("Enter")
+
+
 def _frame_height_settled(pg):
     """Wait until the gallery has sized the frame to what the page reports."""
     pg.wait_for_function(

@@ -13,6 +13,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _point,
     browser,
     press,
+    press_enter,
     pytestmark,
     served,
 )
@@ -85,7 +86,7 @@ def test_pointing_at_a_part_offers_a_line_and_pressing_it_a_comment(
         _card(pg).wait_for(state="visible")
         assert "Ann Writes the plan" in _card(pg).locator(".wabout").inner_text()
         pg.keyboard.type("is this still so?")  # the box has the keyboard
-        pg.keyboard.press("Enter")
+        press_enter(pg)
         row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
         assert (row.body, row.quote, row.kind) == (
             "is this still so?",
@@ -282,7 +283,7 @@ def test_a_chart_far_down_by_its_line_and_from_the_keyboard(browser, served, db)
         pg.wait_for_function(
             "low => document.activeElement.offsetHeight > low * 2", arg=low
         )
-        pg.keyboard.press("Enter")
+        press_enter(pg)
         row = _wait_for(pg, lambda: _mine(db, page.id))[0]
         assert row.body == "line 0\nline 1\nline 2\nlast"
         assert row.anchor["id"] == "chart"
@@ -461,7 +462,7 @@ def test_an_unfinished_comment_keeps_a_dashed_line(browser, served, db, plan):
         # Off the line: a pointer resting on it opens the comment's card a moment after it is
         # sent, and the line is then drawn as the open one.
         pg.mouse.move(2, 60)
-        _card(pg).locator("[name=body]").press("Enter")
+        press_enter(_card(pg).locator("[name=body]"))
         assert _wait_for(pg, lambda: _mine(db, plan.id))[0].body == "half a thought"
         solid = [["", "Comment here"]]
         assert _wait_for(pg, lambda: [1] * (_states(frame) == solid)), _states(frame)

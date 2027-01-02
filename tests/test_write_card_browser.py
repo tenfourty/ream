@@ -16,6 +16,7 @@ from test_panel_browser import (  # noqa: F401  (fixtures)
     _rest_on,
     browser,
     press,
+    press_enter,
     pytestmark,
     served,
 )
@@ -102,7 +103,7 @@ def test_select_and_type_sends_a_comment_beside_the_words(browser, served, db, p
         i = _card(pg).locator("[name=body]")
         assert i.input_value() == "why this one?"
         assert _mine(db, plan.id) == []
-        pg.keyboard.press("Enter")
+        press_enter(pg)
         row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
         assert (row.body, row.quote, row.kind) == (
             "why this one?",
@@ -168,7 +169,7 @@ def test_words_typed_and_left_are_kept_as_unfinished(browser, served, db, plan):
         assert _mine(db, plan.id) == []
         pg.locator(".cdrafts button").click()
         i.fill("a whole thought")
-        i.press("Enter")
+        press_enter(i)
         row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
         assert (row.body, row.quote) == ("a whole thought", "Paragraph 1")
         assert pg.locator(".cdrafts").is_hidden()
@@ -204,7 +205,7 @@ def test_on_a_phone_the_card_is_a_sheet_at_the_bottom(browser, served, db, plan)
         expect(body).to_be_focused(timeout=20_000)  # typed words go where the focus is
         pg.keyboard.type("from the train")
         expect(body).to_have_value("from the train", timeout=20_000)
-        _card(pg).get_by_role("button", name="Send").tap()
+        press(_card(pg).get_by_role("button", name="Send"), touch=True)
         row = _wait_for(pg, lambda: _mine(db, plan.id))[0]
         assert (row.body, row.quote) == ("from the train", "Paragraph 1")
     finally:
@@ -400,7 +401,7 @@ def test_a_picture_refused_after_the_card_closed_loses_nothing(
         i = card.locator("[name=body]")
         assert i.input_value() == "" and i.is_editable()
         i.fill("my second words")
-        i.press("Enter")
+        press_enter(i)
         (row,) = _wait_for(pg, lambda: _mine(db, plan.id))
         assert (row.body, row.quote, len(row.images)) == (
             "my second words",
@@ -486,7 +487,7 @@ def test_a_reply_whose_card_is_gone_goes_to_the_panel_when_its_picture_fails(
         _rest_on(pg, 1)
         card = pg.locator(".hovercard")
         _with_picture(card, "half an answer")
-        card.locator(".creply [name=body]").press("Enter")
+        press_enter(card.locator(".creply [name=body]"))
         _until(pg, lambda: go.held)
         pg.keyboard.press("Escape")
         assert card.count() == 0
