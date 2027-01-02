@@ -9,6 +9,7 @@ import json
 import re
 import threading
 import time
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -252,6 +253,99 @@ def test_the_command_line_sends_a_picture_and_an_icon_alone(monkeypatch, tmp_pat
     assert len(sent) == 2
 
 
+NOT_WITH_AN_ICON_ALONE = [
+    ("--title", "T"),
+    ("--title", ""),
+    ("--list",),
+    ("--folder", "plans"),
+    ("--move", "q"),
+    ("--folder-title", "Plans"),
+    ("--rename-folder", "plans"),
+    ("--archive-folder", "plans"),
+    ("--unarchive-folder", "plans"),
+    ("--confirm",),
+    ("--no-folder",),
+    ("--folders",),
+    ("--all",),
+    ("--check", "p.html"),
+    ("--preview", "p.png"),
+    ("--width", "500"),
+    ("--archive", "q"),
+    ("--unarchive", "q"),
+    ("--rename", "q"),
+    ("--touch", "q"),
+    ("--status", "ok"),
+    ("--refresh-every", "30m"),
+    ("--no-refresh",),
+    ("--comments", "on"),
+    ("--pin", "q"),
+    ("--unpin", "q"),
+    ("--duplicate", "q"),
+    ("--delete", "q"),
+    ("--restore", "q"),
+    ("--deleted",),
+    ("--give", "q"),
+    ("--to", "other"),
+    ("--closed-to-agents",),
+    ("--readers", "other"),
+    ("--db", "{}"),
+    ("--close-to-agents", "q"),
+    ("--open-to-agents", "q"),
+    ("--versions", "q"),
+    ("--changes", "q"),
+    ("--from", "1"),
+    ("--changes-to", "2"),
+    ("--at-version", "1"),
+    ("--matches", "q"),
+    ("--fetch", "q"),
+    ("--section", "s"),
+    ("--replace", "s.html"),
+    ("--append", "s.html"),
+    ("--prepend", "s.html"),
+    ("--remove",),
+    ("--if-revision", "1"),
+    ("--if-section", "abc"),
+    ("--notify",),
+    ("--note", "why"),
+    ("--answers", "c1"),
+]
+
+
+@pytest.fixture()
+def calls(monkeypatch):
+    """Every call the command line makes, the one for a new key included."""
+    made = []
+
+    def call(name, answer):
+        return lambda *args, **kwargs: made.append((name, *args)) or answer
+
+    monkeypatch.setattr(cli, "_resolve_key", lambda args: "k")
+    monkeypatch.setattr(cli, "maybe_rotate", call("rotate", "k"))
+    monkeypatch.setattr(cli, "_request", call("request", {"id": "p"}))
+    return made
+
+
+@pytest.mark.parametrize("option", NOT_WITH_AN_ICON_ALONE, ids=" ".join)
+def test_an_icon_alone_refuses_an_option_it_would_not_send(calls, capsys, option):
+    assert cli.main(["--update", "p", "--icon", SPROUT, *option]) == 2
+    said = capsys.readouterr().err
+    assert f"does not go with {option[0]};" in said and "no FILE" in said
+    assert calls == []
+
+
+def test_an_icon_alone_takes_only_what_says_who_is_asking(calls):
+    who = {"--session": "s", "--key-file": "k", "--key-fd": "3"}
+    given = [word for pair in who.items() for word in pair]
+    assert cli.main(["--update", "p", "--icon-colour", "#112233", *given]) == 0
+    assert [call[0] for call in calls] == ["rotate", "request"]
+    known = {
+        a.option_strings[0] for a in cli.build_parser()._actions if a.dest != "file"
+    }
+    icon = {"--update", "--icon", "--icon-colour", "--icon-picture"}
+    refused = {option[0] for option in NOT_WITH_AN_ICON_ALONE}
+    assert known - {"-h", "--version"} - icon - set(who) == refused
+
+
 # --- a picture --------------------------------------------------------------------------------
 
 
@@ -360,6 +454,98 @@ def test_a_picture_that_cannot_be_drawn_or_is_gone_gives_way(db, monkeypatch):
         with db.connect() as conn:
             assert icons._stored(conn, wanted)[0] == 1
         store.set_deleted(db, page, True, agent="seat")
+
+
+def _drawn_pictures(db):
+    with db.connect() as conn:
+        rows = conn.execute("select look from icon_image").fetchall()
+    return {look for (look,) in rows if look.startswith("picture ")}
+
+
+def _purge(db, page):
+    store.set_deleted(db, page, True, agent="seat")
+    assert store.purge_expired(db, window=timedelta(seconds=-1)) == [page]
+
+
+WAYS_TO_LOSE_A_PICTURE = {
+    "destroyed": lambda db, page: store.destroy(db, page, agent="seat"),
+    "past the thirty days": _purge,
+    "taken away": lambda db, page: store.set_icon(
+        db, page, None, None, b"", agent="seat"
+    ),
+    "replaced": lambda db, page: store.set_icon(
+        db, page, None, None, png(300, 300), agent="seat"
+    ),
+}
+
+
+@pytest.mark.parametrize("way", WAYS_TO_LOSE_A_PICTURE)
+def test_what_was_drawn_goes_with_the_last_page_that_has_the_picture(db, way):
+    lose = WAYS_TO_LOSE_A_PICTURE[way]
+    page = store.publish(db, "seat", "Budget", PAGE, icon_picture=PICTURE).id
+    copy = store.duplicate(db, page, agent="seat")[0].id
+    _draw(db, page)
+    lose(db, page)
+    assert _drawn_pictures(db) == {f"picture {SHA}"}  # the copy's
+    lose(db, copy)
+    assert _drawn_pictures(db) == set()
+
+
+@pytest.mark.parametrize("way", WAYS_TO_LOSE_A_PICTURE)
+def test_a_picture_lost_while_it_is_drawn_is_not_put_back(db, monkeypatch, way):
+    page = store.publish(db, "seat", "Budget", PAGE, icon_picture=PICTURE).id
+
+    def render(markup, width, height):
+        if "<img" in markup and width == icons.SIZES[-1]:
+            WAYS_TO_LOSE_A_PICTURE[way](db, page)
+        return b"PNG", []
+
+    monkeypatch.setattr(thumbs, "render_report", render)
+    icons.draw(db, icons.looks(page, "Budget", None, None, SHA))
+    assert _drawn_pictures(db) == set()
+
+
+def test_two_pages_that_lose_one_picture_at_once_leave_nothing_drawn(db):
+    page = store.publish(db, "seat", "Budget", PAGE, icon_picture=PICTURE).id
+    copy = store.duplicate(db, page, agent="seat")[0].id
+    _draw(db, page)
+    other = threading.Thread(
+        target=store.destroy, args=(db, copy), kwargs={"agent": None}
+    )
+    with db.connect() as conn, conn.transaction():
+        store._write_icon(conn, page, None, None, b"")
+        other.start()
+        other.join(0.5)  # it waits: this page's picture is not gone yet
+    other.join(60)
+    assert not other.is_alive()
+    assert _drawn_pictures(db) == set()
+
+
+@pytest.mark.parametrize("emoji", [None, SPROUT])
+def test_a_picture_with_no_answer_gives_way_and_is_tried_again(db, monkeypatch, emoji):
+    asked, down = [], [True]
+
+    def render(markup, width, height):
+        picture = "<img" in markup
+        asked.append(PICTURE if picture else re.search("<span>(.*?)<", markup)[1])
+        if picture and down[0]:
+            return None, None
+        return b"PNG", ["no colour emoji"] if SPROUT in markup else []
+
+    monkeypatch.setattr(thumbs, "render_report", render)
+    page = store.publish(db, "seat", "Budget", PAGE, icon_picture=PICTURE).id
+    wanted = icons.looks(page, "Budget", emoji, None, SHA)
+    instead = [emoji] if emoji else []
+    for _ in range(2):  # the second time is too soon to ask for the picture again
+        assert icons.draw(db, wanted) is False
+        assert asked == [PICTURE, *instead, "B", "B", "B"]
+        with db.connect() as conn:
+            assert icons._stored(conn, wanted)[0] == len(instead) + 1  # the letter
+    down[0] = False
+    monkeypatch.setattr(icons, "RETRY_SECONDS", 0.0)
+    assert icons.draw(db, wanted) is True
+    with db.connect() as conn:
+        assert icons._stored(conn, wanted)[0] == 0
 
 
 # --- drawing ----------------------------------------------------------------------------------

@@ -2918,7 +2918,8 @@ itself: with no glyph or no colour font the title's letter stands in, then a dot
 
 **An agent may upload a picture instead (2 Jan 2027):** `icon_picture`, a square PNG of 180 to 1024 pixels a side and at most
 300 KB. The bytes sent are never served: the same browser draws them to the same sizes, kept by the picture's sha256, and
-the emoji or letter stands in when it cannot. What the picture leaves open is white. Never an address, which Ream would have to
+the emoji or letter stands in when it cannot, and when the browser gives no answer the picture is tried again later. What is
+drawn goes with the last page that has the picture. What the picture leaves open is white. Never an address, which Ream would have to
 fetch, and no SVG, which is a document. Not over MCP: a model would have to write the picture out as base64.
 
 **Known limit:** without a browser there are no icons and the phone makes its own. A letter the image has no font for (Chinese,

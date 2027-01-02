@@ -2699,9 +2699,39 @@ def _touch_misuse(args) -> str | None:
     return None
 
 
+def _icon_alone_misuse(args, parser) -> str | None:
+    """`--update ID` with an icon and no FILE sends the icon and nothing else, so any other
+    option is refused (exit 2) rather than ignored: the sentence to print, or None. Read off
+    the parser, so that an option added later is refused too."""
+    icon = ("icon", "icon_colour", "icon_picture")
+    if (
+        not args.update
+        or args.file
+        or all(getattr(args, name) is None for name in icon)
+    ):
+        return None
+    sent = {*icon, "update", "file", "session", "key_file", "key_fd"}
+    other = [
+        "--" + {"changes_from": "from"}.get(name, name.replace("_", "-"))
+        for name, value in vars(args).items()
+        if name not in sent and value != parser.get_default(name)
+    ]
+    if not other:
+        return None
+    return (
+        "--update ID with --icon, --icon-colour or --icon-picture and no FILE changes only"
+        f" the icon, so it does not go with {', '.join(other)}; nothing was sent"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv if argv is not None else sys.argv[1:])
+    parser = build_parser()
+    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
     use_session(session_label(args.session))
+    misuse = _icon_alone_misuse(args, parser)
+    if misuse:
+        print(misuse, file=sys.stderr)
+        return 2
     # BEFORE the key is read, because this is the one thing here that needs
     # none. Half the value of a pre-publish check is being able to run it in
     # CI, or on a machine that has never been given a key, or on a page nobody
@@ -2863,11 +2893,7 @@ def main(argv: list[str] | None = None) -> int:
             print("--icon-picture: the file is empty", file=sys.stderr)
             return 2
         icon["icon_picture"] = base64.b64encode(png).decode()
-    if icon and (
-        args.section
-        or not (args.file or args.update)
-        or (not args.file and args.comments)
-    ):
+    if icon and (args.section or not (args.file or args.update)):
         print(
             "--icon, --icon-colour and --icon-picture go with FILE (publish, or --update ID),"
             " or with --update ID alone to change only the icon",

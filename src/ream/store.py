@@ -1433,6 +1433,24 @@ def _write_icon(
         )
     elif icon_picture is not None:
         conn.execute("delete from icon_picture where artifact_id = %s", (artifact_id,))
+    if icon_picture is not None:
+        _forget_unused_pictures(conn)  # the one it had before
+
+
+# Taken to store a drawn picture and to delete one (`_forget_unused_pictures`).
+PICTURES_LOCK_KEY = 0x69636F6E_73000001  # "icons" + 1
+
+
+def _forget_unused_pictures(conn) -> None:
+    """Delete the drawn copies of pictures no page has any more (the copies of a page share
+    one). Runs in the transaction that took a picture from a page, or the page itself, after
+    it did. The lock makes another such transaction, or a drawing being stored, wait for this
+    one: without it each would still see what the other is about to change."""
+    conn.advisory_lock(PICTURES_LOCK_KEY)
+    conn.execute(
+        "delete from icon_image where look like 'picture %'"
+        " and look not in (select 'picture ' || sha256 from icon_picture)"
+    )
 
 
 def set_icon(
@@ -3051,6 +3069,8 @@ def destroy(db: Database, artifact_id: str, *, agent: str | None) -> bool:
             params,
         )
         done = conn.execute(f"delete from artifact {where}", params)  # noqa: S608 -- see _scoped
+        # Its picture went with the row; the icons drawn from it are kept by what is drawn.
+        _forget_unused_pictures(conn)
         return done.rowcount > 0
 
 
@@ -3160,6 +3180,7 @@ def purge_expired(db: Database, *, window: timedelta = DELETE_WINDOW) -> list[st
             " returning id",
             (cutoff,),
         ).fetchall()
+        _forget_unused_pictures(conn)  # as in `destroy`
     _fire_all(emissions)
     return [row[0] for row in rows]
 

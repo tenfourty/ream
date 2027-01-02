@@ -22,7 +22,7 @@ import time
 import unicodedata
 from html import escape
 
-from ream import renderwire, thumbs
+from ream import renderwire, store, thumbs
 
 log = logging.getLogger("ream.icons")
 
@@ -220,16 +220,21 @@ def _not_drawn(key: str, threw: bool) -> None:
 def draw(db, wanted: tuple[Look, ...]) -> bool:
     """Draw and keep the first of `wanted` the renderer can draw, unless it is there already.
 
-    Only a look whose own check threw gives way to the next. False: the renderer gave no
-    answer (down, busy, too slow), so nothing is kept and the same look is for later."""
+    A look whose own check threw gives way to the next. False: the renderer gave no answer
+    (down, busy, too slow) for a look, which is for later. An emoji or a letter then waits; a
+    picture, which may itself be what the renderer fails on, lets the next look stand in."""
+    answered = True
     for look in wanted:
         key = " ".join(look)
         with db.connect() as conn:
             if _stored(conn, (look,)):
-                return True
+                return answered
         at, threw = _failed.get(key, (-RETRY_SECONDS, False))
         if time.monotonic() - at < RETRY_SECONDS:
             if threw:
+                continue
+            answered = False
+            if look[0] == PICTURE:
                 continue
             return False
         if look[0] == PICTURE:
@@ -249,18 +254,34 @@ def draw(db, wanted: tuple[Look, ...]) -> bool:
                 _not_drawn(key, threw=bool(errors))
                 log.warning("icon not drawn: %s", errors or "no picture")
                 if not errors:
-                    return False
+                    answered = False
+                    if look[0] != PICTURE:
+                        return False
                 break
             pngs.append(png)
         else:
             _failed.pop(key, None)
-            with db.connect() as conn:
-                conn.execute(
-                    "insert into icon_image (look, png_180, png_192, png_512)"
-                    " values (%s, %s, %s, %s) on conflict (look) do nothing",
-                    (key, *pngs),
-                )
-            return True
+            if _keep(db, look, pngs):
+                return answered
+    return answered
+
+
+def _keep(db, look: Look, pngs: list[bytes]) -> bool:
+    """Store a drawn look. False for a picture no page has any more: it was taken away while
+    it was drawn, and `store._forget_unused_pictures` has been and gone."""
+    with db.connect() as conn, conn.transaction():
+        if look[0] == PICTURE:
+            conn.advisory_lock(store.PICTURES_LOCK_KEY)
+            used = conn.execute(
+                "select 1 from icon_picture where sha256 = %s limit 1", (look[1],)
+            ).fetchone()
+            if used is None:
+                return False
+        conn.execute(
+            "insert into icon_image (look, png_180, png_192, png_512)"
+            " values (%s, %s, %s, %s) on conflict (look) do nothing",
+            (" ".join(look), *pngs),
+        )
     return True
 
 
