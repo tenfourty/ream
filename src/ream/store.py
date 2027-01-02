@@ -701,9 +701,11 @@ def publish(
     db_rules: dict | None = None,
     icon: str | None = None,
     icon_colour: str | None = None,
+    icon_picture: bytes | None = None,
 ) -> Published:
-    """`icon` and `icon_colour` are the page's own icon, already checked (`icons.clean_icon`,
-    `clean_colour`); None or "" leaves it to the title and the page's id.
+    """`icon`, `icon_colour` and `icon_picture` are the page's own icon, already checked
+    (`icons.clean_icon`, `clean_colour`, `clean_picture`); None or "" leaves it to the title and
+    the page's id.
 
     `db_rules`, a declaration (`{}` is the defaults), gives the page a database: its rules are
     stored as version 1's row in the same transaction (`_db_rules_arg`; `dbrules.RulesError`
@@ -812,6 +814,7 @@ def publish(
             "update artifact set current_version = 1, updated_at = %s where id = %s",
             (now, artifact_id),
         )
+        _write_icon(conn, artifact_id, None, None, icon_picture)
         walltile.upsert(conn, artifact_id, 1, body, session, None, False)
         forms.sync(conn, artifact_id, 1, parsed_forms, session)
         if db_rules is not None:
@@ -1015,10 +1018,11 @@ def patch(
     db_rules: dict | None | _Keep = KEEP,
     icon: str | None = None,
     icon_colour: str | None = None,
+    icon_picture: bytes | None = None,
 ) -> Published:
     """`comments` omitted keeps the page's setting; "on" or "off" sets it.
 
-    `icon` and `icon_colour` (already checked, as for `publish`): None keeps, "" takes it back
+    `icon`, `icon_colour`, `icon_picture` (checked, as for `publish`): None keeps, "" takes it back
     to the title's own. A shelf fact: no version.
 
     `db_rules` omitted keeps the page's declaration; a dict declares (`{}`: the defaults), None
@@ -1124,7 +1128,7 @@ def patch(
                     )
                 _record_check(conn, artifact_id, interval)
                 _write_comments(conn, artifact_id, comments)
-                _write_icon(conn, artifact_id, icon, icon_colour)
+                _write_icon(conn, artifact_id, icon, icon_colour, icon_picture)
             return Published(
                 folder=filed,
                 id=artifact_id,
@@ -1251,7 +1255,7 @@ def patch(
                 )
                 _record_check(conn, artifact_id, interval)
                 _write_comments(conn, artifact_id, comments)
-                _write_icon(conn, artifact_id, icon, icon_colour)
+                _write_icon(conn, artifact_id, icon, icon_colour, icon_picture)
                 # A version was minted: tell the agents that watch the page (watches.py).
                 # Looked up at call time, as `decisions` is: watches imports this module.
                 from ream import watches
@@ -1411,13 +1415,61 @@ def _write_comments(conn, artifact_id: str, comments) -> None:
         )
 
 
-def _write_icon(conn, artifact_id: str, icon, icon_colour) -> None:
+def _write_icon(
+    conn, artifact_id: str, icon, icon_colour, icon_picture: bytes | None
+) -> None:
     if icon is not None or icon_colour is not None:
         conn.execute(
             "update artifact set icon = coalesce(%s, icon),"
             " icon_colour = coalesce(%s, icon_colour) where id = %s",
             (icon, icon_colour, artifact_id),
         )
+    if icon_picture:
+        conn.execute(
+            "insert into icon_picture (artifact_id, sha256, png) values (%s, %s, %s)"
+            " on conflict (artifact_id) do update"
+            " set sha256 = excluded.sha256, png = excluded.png",
+            (artifact_id, hashlib.sha256(icon_picture).hexdigest(), icon_picture),
+        )
+    elif icon_picture is not None:
+        conn.execute("delete from icon_picture where artifact_id = %s", (artifact_id,))
+    if icon_picture is not None:
+        _forget_unused_pictures(conn)  # the one it had before
+
+
+# Taken to store a drawn picture and to delete one (`_forget_unused_pictures`).
+PICTURES_LOCK_KEY = 0x69636F6E_73000001  # "icons" + 1
+
+
+def _forget_unused_pictures(conn) -> None:
+    """Delete the drawn copies of pictures no page has any more (the copies of a page share
+    one). Runs in the transaction that took a picture from a page, or the page itself, after
+    it did. The lock makes another such transaction, or a drawing being stored, wait for this
+    one: without it each would still see what the other is about to change."""
+    conn.advisory_lock(PICTURES_LOCK_KEY)
+    conn.execute(
+        "delete from icon_image where look like 'picture %'"
+        " and look not in (select 'picture ' || sha256 from icon_picture)"
+    )
+
+
+def set_icon(
+    db: Database,
+    artifact_id: str,
+    icon: str | None,
+    icon_colour: str | None,
+    icon_picture: bytes | None,
+    *,
+    agent: str,
+) -> bool:
+    """Set only the icon of one of `agent`'s own pages, as `patch` does. A shelf fact: no
+    version. False if nothing matched (a missing page and "not yours" are one answer)."""
+    where, params = _scoped(artifact_id, agent)
+    with db.connect() as conn, conn.transaction():
+        found = conn.execute(f"select 1 from artifact {where}", params).fetchone()  # noqa: S608 -- see _scoped
+        if found is not None:
+            _write_icon(conn, artifact_id, icon, icon_colour, icon_picture)
+        return found is not None
 
 
 def set_comments(db: Database, artifact_id: str, comments: str, *, agent: str) -> bool:
@@ -1797,7 +1849,7 @@ def patch_edits(
     write, this re-reads and re-applies -- unless the caller pinned `expected_revision`
     (the revision hash, a prefix of it, or the version number), in which case the page
     moving IS the refusal it asked for (`PageChanged`). `kept` is `patch`'s title, folder,
-    folder_title, refresh_every, comments, icon, icon_colour and on_version. Returns the write and the new body.
+    folder_title, refresh_every, comments, icon, icon_colour, icon_picture and on_version. Returns the write and the new body.
 
     An edit that removes the slot of a question still open is refused
     (`OpenDecisionDropped`), as a section update is: the page is read as a browser reads
@@ -2895,14 +2947,15 @@ def duplicate(
 
     The copy keeps the original's answer to "can other agents read it": a copy of a page
     closed to agents is closed from its first version, not open until someone remembers.
-    It keeps the icon and the colour its agent chose, too.
+    It keeps the icon, the colour and the picture its agent chose, too.
     """
     scope = "" if agent is None else " and a.agent = %s"
     params = (artifact_id,) if agent is None else (artifact_id, agent)
     with db.connect() as conn:
         row = conn.execute(
-            "select a.title, a.agent, v.body, a.agents_can_read, a.icon, a.icon_colour from artifact a"  # noqa: S608 -- `scope` is a fixed clause with a placeholder, never caller text
+            "select a.title, a.agent, v.body, a.agents_can_read, a.icon, a.icon_colour, p.png from artifact a"  # noqa: S608 -- `scope` is a fixed clause with a placeholder, never caller text
             " join version v on v.artifact_id = a.id and v.n = a.current_version"
+            " left join icon_picture p on p.artifact_id = a.id"
             f" where a.id = %s and a.deleted_at is null{scope}",
             params,
         ).fetchone()
@@ -2935,6 +2988,7 @@ def duplicate(
             db_rules=rules,
             icon=row[4],
             icon_colour=row[5],
+            icon_picture=None if row[6] is None else bytes(row[6]),
         ),
         body,
     )
@@ -3015,6 +3069,8 @@ def destroy(db: Database, artifact_id: str, *, agent: str | None) -> bool:
             params,
         )
         done = conn.execute(f"delete from artifact {where}", params)  # noqa: S608 -- see _scoped
+        # Its picture went with the row; the icons drawn from it are kept by what is drawn.
+        _forget_unused_pictures(conn)
         return done.rowcount > 0
 
 
@@ -3124,6 +3180,7 @@ def purge_expired(db: Database, *, window: timedelta = DELETE_WINDOW) -> list[st
             " returning id",
             (cutoff,),
         ).fetchall()
+        _forget_unused_pictures(conn)  # as in `destroy`
     _fire_all(emissions)
     return [row[0] for row in rows]
 

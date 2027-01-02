@@ -21,6 +21,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+import zlib
 from datetime import UTC, datetime
 from html import escape
 from urllib.parse import parse_qs, quote, urlsplit
@@ -28,6 +29,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 import pytest
 from playwright import sync_api
 from test_client import _LiveServer
+from test_comment_images import png
 from test_oidc import provider  # noqa: F401 -- provider is a fixture
 
 from ream import events, icons, owner, settings, signin, store, thumbs
@@ -267,3 +269,33 @@ def test_chromium_takes_the_page_as_an_app_with_its_own_icon(
         assert [r for r in refused if "manifest" in r or "data:" in r] == []
     finally:
         ctx.close()
+
+
+def test_an_uploaded_picture_is_drawn_over_the_whole_square(browser, db):
+    """By the real renderer, in each size; one with nothing to read in it is not kept."""
+    row = b"\x00" + b"\xff\x00\x00" * 100 + b"\x00\x00\xff" * 100
+    good, bad = png(200, 200, idat=zlib.compress(row * 200)), png(200, 200, idat=b"no")
+    shown = {}
+    for picture in (good, bad):
+        page = store.publish(db, "seat", "Board", PAGE, icon_picture=picture).id
+        with db.connect() as conn:
+            (sha,) = conn.execute(
+                "select sha256 from icon_picture where artifact_id = %s", (page,)
+            ).fetchone()
+        wanted = icons.looks(page, "Board", None, None, sha)
+        icons.draw(db, wanted[:1])
+        with db.connect() as conn:
+            shown[picture] = icons._stored(conn, wanted[:1])
+    assert shown[bad] is None
+    tab = browser.new_page()
+    for size, drawn in zip(icons.SIZES, shown[good][1], strict=True):
+        got = tab.evaluate(
+            """async (src) => { const i = new Image(); i.src = src; await i.decode();
+            const n = i.naturalWidth, c = document.createElement("canvas");
+            c.width = c.height = n; const x = c.getContext("2d"); x.drawImage(i, 0, 0);
+            const at = (a, b) => [...x.getImageData(a, b, 1, 1).data].slice(0, 3);
+            return [n, at(1, 1), at(1, n - 2), at(n - 2, 1), at(n - 2, n - 2)] }""",
+            icons._data(drawn),
+        )
+        red, blue = [255, 0, 0], [0, 0, 255]
+        assert got == [size, red, red, blue, blue]

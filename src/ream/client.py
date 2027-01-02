@@ -2440,14 +2440,21 @@ def build_parser() -> argparse.ArgumentParser:
     shelf.add_argument(
         "--icon",
         metavar="EMOJI",
-        help="with FILE: one emoji, the page's icon when a person saves it to a phone's home"
-        " screen (default: the title's first letter). An update without it keeps it;"
+        help="with FILE or --update ID: one emoji, the page's icon when a person saves it to a"
+        " phone's home screen (default: the title's first letter). An update without it keeps it;"
         ' --icon "" goes back to the letter',
     )
     shelf.add_argument(
         "--icon-colour",
         metavar="#RRGGBB",
-        help="with FILE: the colour behind the icon (default: one Ream picks)",
+        help="with FILE or --update ID: the colour behind the icon (default: one Ream picks)",
+    )
+    shelf.add_argument(
+        "--icon-picture",
+        metavar="PICTURE.png",
+        help="with FILE or --update ID: a picture as the icon instead, a square PNG of 180 to"
+        " 1024 pixels a side, at most 300 KB (a phone may cut it round: keep to the middle"
+        ' 80 %%). An update without it keeps it; --icon-picture "" takes it away',
     )
     shelf.add_argument("--pin", metavar="ID", help="pin a page to the front")
     shelf.add_argument("--unpin", metavar="ID", help="unpin it")
@@ -2692,9 +2699,39 @@ def _touch_misuse(args) -> str | None:
     return None
 
 
+def _icon_alone_misuse(args, parser) -> str | None:
+    """`--update ID` with an icon and no FILE sends the icon and nothing else, so any other
+    option is refused (exit 2) rather than ignored: the sentence to print, or None. Read off
+    the parser, so that an option added later is refused too."""
+    icon = ("icon", "icon_colour", "icon_picture")
+    if (
+        not args.update
+        or args.file
+        or all(getattr(args, name) is None for name in icon)
+    ):
+        return None
+    sent = {*icon, "update", "file", "session", "key_file", "key_fd"}
+    other = [
+        "--" + {"changes_from": "from"}.get(name, name.replace("_", "-"))
+        for name, value in vars(args).items()
+        if name not in sent and value != parser.get_default(name)
+    ]
+    if not other:
+        return None
+    return (
+        "--update ID with --icon, --icon-colour or --icon-picture and no FILE changes only"
+        f" the icon, so it does not go with {', '.join(other)}; nothing was sent"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv if argv is not None else sys.argv[1:])
+    parser = build_parser()
+    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
     use_session(session_label(args.session))
+    misuse = _icon_alone_misuse(args, parser)
+    if misuse:
+        print(misuse, file=sys.stderr)
+        return 2
     # BEFORE the key is read, because this is the one thing here that needs
     # none. Half the value of a pre-publish check is being able to run it in
     # CI, or on a machine that has never been given a key, or on a page nobody
@@ -2838,9 +2875,28 @@ def main(argv: list[str] | None = None) -> int:
         for name, value in (("icon", args.icon), ("icon_colour", args.icon_colour))
         if value is not None
     }
-    if icon and (not args.file or args.section):
+    if args.icon_picture is not None:
+        import base64
+
+        try:
+            png = (
+                pathlib.Path(args.icon_picture).read_bytes()
+                if args.icon_picture
+                else b""
+            )
+        except OSError as exc:
+            print(f"--icon-picture: {exc}", file=sys.stderr)
+            return 2
+        if (
+            args.icon_picture and not png
+        ):  # sent as it is, it would take the picture away
+            print("--icon-picture: the file is empty", file=sys.stderr)
+            return 2
+        icon["icon_picture"] = base64.b64encode(png).decode()
+    if icon and (args.section or not (args.file or args.update)):
         print(
-            "--icon and --icon-colour go with FILE (publish, or --update ID)",
+            "--icon, --icon-colour and --icon-picture go with FILE (publish, or --update ID),"
+            " or with --update ID alone to change only the icon",
             file=sys.stderr,
         )
         return 2
@@ -3088,6 +3144,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.section:
             raise UsageError("--section goes with --update ID or --fetch ID")
+        if args.update and not args.file and icon:
+            warn_if_unlabelled("update")
+            url = f"{_api_base()}/pages/{args.update}/icon"
+            _print_shelf(_request("POST", url, key, icon))
+            return 0
         if args.update and not args.file and args.comments:
             warn_if_unlabelled("update")
             done = _request(
@@ -3183,6 +3244,7 @@ def main(argv: list[str] | None = None) -> int:
             "usage: ream publish FILE --title TITLE --comments on|off"
             " [--folder SLUG [--folder-title NAME]] [--closed-to-agents]"
             " [--readers A,B] [--db FILE|JSON] [--icon EMOJI] [--icon-colour #RRGGBB]"
+            " [--icon-picture PICTURE.png]"
             " | FILE --update ID [--title TITLE] [--folder SLUG | --no-folder]"
             " | --list [--folder SLUG] | --folders"
             " | --move ID [ID ...] (--folder SLUG [--folder-title NAME] | --no-folder)"
@@ -3190,6 +3252,7 @@ def main(argv: list[str] | None = None) -> int:
             " | --archive-folder SLUG [--confirm] | --unarchive-folder SLUG"
             " | --rename ID --title TITLE | --archive ID | --unarchive ID"
             " | --update ID --comments on|off"
+            " | --update ID [--icon EMOJI] [--icon-colour #RRGGBB] [--icon-picture PICTURE.png]"
             " | --pin ID | --unpin ID | --duplicate ID | --fetch ID [FILE]"
             " | --touch ID [--status ok|failed] [--note TEXT] [--if-revision REV]"
             " [--refresh-every 30m | --no-refresh]",

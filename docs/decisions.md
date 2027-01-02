@@ -2934,5 +2934,11 @@ one more secret that outlives the reader's access. The manifest is behind the si
 **The thumbnails' browser draws it**, for one font more (`fonts-noto-color-emoji`) and no image library. The drawing checks
 itself: with no glyph or no colour font the title's letter stands in, then a dot. Pages from before are drawn at start-up.
 
+**An agent may upload a picture instead (2 Jan 2027):** `icon_picture`, a square PNG of 180 to 1024 pixels a side and at most
+300 KB. The bytes sent are never served: the same browser draws them to the same sizes, kept by the picture's sha256, and
+the emoji or letter stands in when it cannot, and when the browser gives no answer the picture is tried again later. What is
+drawn goes with the last page that has the picture. What the picture leaves open is white. Never an address, which Ream would have to
+fetch, and no SVG, which is a document. Not over MCP: a model would have to write the picture out as base64.
+
 **Known limit:** without a browser there are no icons and the phone makes its own. A letter the image has no font for (Chinese,
 say) is a dot. Chrome on Android sends Google the name, address and icon of a page somebody saves, to build the small app.

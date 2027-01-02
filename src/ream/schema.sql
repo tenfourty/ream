@@ -1722,3 +1722,12 @@ create table if not exists icon_image (
     png_192  bytea not null,
     png_512  bytea not null
 );
+
+-- The picture an agent uploaded as its page's icon (`icons.py`): the source `icon_image` is drawn
+-- from, itself never served. A table of its own, so that no read or write of `artifact` carries it.
+-- SQLite: step 56. An older image ignores it.
+create table if not exists icon_picture (
+    artifact_id text  primary key references artifact(id) on delete cascade,
+    sha256      text  not null,
+    png         bytea not null
+);

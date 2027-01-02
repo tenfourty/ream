@@ -460,6 +460,7 @@ def _seed(database: Database) -> None:
             "look, png_180, png_192, png_512",
             ["\U0001f331 #aabbcc", b"\x89PNG\x00", b"\x00\xff", b"3"],
         ),
+        ("icon_picture", "artifact_id, sha256, png", ["a1", "ab12", b"\x89PNG\x00"]),
         (
             "page_reader",
             "artifact_id, agent, granted_at, granted_by",

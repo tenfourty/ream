@@ -217,6 +217,15 @@ Icon = Annotated[str, AfterValidator(icons.clean_icon)]
 IconColour = Annotated[str, AfterValidator(icons.clean_colour)]
 
 
+def _icon_picture(value: str | None) -> bytes | None:
+    """`icon_picture` as bytes, or a 422 that says what is wrong with it (a validator's own words
+    do not reach the caller)."""
+    try:
+        return None if value is None else icons.clean_picture(value)
+    except ValueError as exc:
+        raise HTTPException(422, {"field": "icon_picture", "detail": str(exc)}) from exc
+
+
 class PublishBody(BaseModel):
     # Optional only for markdown, whose first `#` heading names the page when
     # no title is given; an HTML publish without one is refused as before.
@@ -256,6 +265,8 @@ class PublishBody(BaseModel):
     # Omitted: Ream takes the title's first letter and a colour of its own (`icons.py`).
     icon: Icon | None = None
     icon_colour: IconColour | None = None
+    # A picture instead: a square PNG in base64, 180 to 1024 pixels a side, at most 300 KB.
+    icon_picture: str | None = None
 
 
 _BAD_SLUG = {
@@ -344,6 +355,7 @@ class PatchBody(BaseModel):
     # Omitted (or null) keeps the page's icon; "" goes back to the one Ream makes.
     icon: Icon | None = None
     icon_colour: IconColour | None = None
+    icon_picture: str | None = None
     answers: Answers = Field(default_factory=list)
 
     @model_validator(mode="before")
@@ -378,6 +390,14 @@ class PatchBody(BaseModel):
 
 class CommentsBody(BaseModel):
     comments: Literal["on", "off"]
+
+
+class IconBody(BaseModel):
+    """As on an update: omitted keeps, "" takes it back."""
+
+    icon: Icon | None = None
+    icon_colour: IconColour | None = None
+    icon_picture: str | None = None
 
 
 class TouchBody(BaseModel):
@@ -1257,6 +1277,7 @@ def publish_page(
             db_rules=payload.db,
             icon=payload.icon,
             icon_colour=payload.icon_colour,
+            icon_picture=_icon_picture(payload.icon_picture),
         )
         icons.ready(db, published.id)  # drawn now, before anybody opens the page
         # After the write, never inside it: a publish must not wait on a
@@ -1428,6 +1449,7 @@ def update_page(
             db_rules=(payload.db if "db" in payload.model_fields_set else store.KEEP),
             icon=payload.icon,
             icon_colour=payload.icon_colour,
+            icon_picture=_icon_picture(payload.icon_picture),
         )
         icons.ready(db, published.id)
         # After the write, never inside it: a publish must not wait on a
@@ -1619,6 +1641,7 @@ def update_page_edits(
             on_version=answering.on_version,
             icon=payload.icon,
             icon_colour=payload.icon_colour,
+            icon_picture=_icon_picture(payload.icon_picture),
         )
         icons.ready(db, published.id)
     except comments.BadAnswers as exc:
@@ -3814,6 +3837,18 @@ def agent_router(
         The reader's own choice for that page wins. A page that is not the caller's answers
         exactly as a missing one."""
         return comments_page(db, agent, artifact_id, payload.comments)
+
+    @router.post("/artifacts/{artifact_id}/icon")
+    def set_icon(artifact_id: str, payload: IconBody, agent: str = Depends(caller)):
+        """Set only the icon of one of this agent's own pages, without sending the page. A page
+        that is not the caller's answers exactly as a missing one."""
+        picture = _icon_picture(payload.icon_picture)
+        if not store.set_icon(
+            db, artifact_id, payload.icon, payload.icon_colour, picture, agent=agent
+        ):
+            raise HTTPException(404, "no such page")
+        icons.ready(db, artifact_id)
+        return store.get_owned(db, agent, artifact_id).__dict__
 
     @router.post("/artifacts/{artifact_id}/touch")
     def touch(
