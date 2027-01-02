@@ -79,6 +79,7 @@ ROUTES = [
     ("GET", "/render", None),
     ("GET", "/forms", None),
     ("POST", "/comments-setting", {"comments": "off"}),
+    ("POST", "/icon", {"icon": "\U0001f331"}),
     ("POST", "/touch", {}),
     ("POST", "/destroy", {"confirm": "destroy"}),
     ("POST", "/comment-images", UPLOAD),
