@@ -1152,6 +1152,328 @@ def test_a_page_that_asks_for_a_window_high_frame_gets_one_and_never_grows_it(
     assert errors == []
 
 
+_TABS = (
+    '<!doctype html><html><head><title>T</title><meta name="viewport" '
+    'content="width=device-width"><meta name="ream-frame" content="viewport"></head>'
+    '<body style="margin:0"><p>Words to comment on.</p>'
+    '<p id="more">And some more of them.</p><div style="height:1500px"></div>%s'
+    '<nav id="tabs" style="position:fixed;bottom:0;left:0;right:0;height:50px;'
+    'background:#ccc">Tabs</nav></body></html>'
+)
+
+# In the gallery's window: where the frame ends, and how far the gallery can be scrolled.
+_ENDS = """() => {
+  const f = document.getElementById('artifact-frame').getBoundingClientRect();
+  return {top: f.top, bottom: f.bottom, window: innerHeight,
+          bar: document.querySelector('.bar.bleed').getBoundingClientRect().height,
+          spare: document.documentElement.scrollHeight - innerHeight};
+}"""
+
+
+def _tabs_phone(browser, origin, ident, width=393, height=803, touch=True):
+    ctx = browser.new_context(
+        viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch
+    )
+    ctx.route("https://*.tenfourty.com/**", _forward(origin))
+    pg = ctx.new_page()
+    pg.errors = []
+    pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+    pg.goto(f"{origin}/a/{ident}")
+    pg.wait_for_function(
+        "() => document.getElementById('artifact-frame')"
+        ".getAttribute('data-frame') === 'viewport'",
+        timeout=10000,
+    )
+    pg.wait_for_timeout(500)
+    return ctx, pg
+
+
+def _ends(pg):
+    """`_ENDS`, and where the page's own tabs end in the gallery's window."""
+    got = pg.evaluate(_ENDS)
+    got["tabs"] = got["top"] + pg.frames[1].evaluate(
+        "() => document.getElementById('tabs').getBoundingClientRect().bottom"
+    )
+    return got
+
+
+def _ends_as(pg, good):
+    """`_ends` once `good` holds: the gallery follows a change with the next drawn frame,
+    which a busy machine draws late. After five seconds it has to hold."""
+    for _ in range(50):
+        if good(_ends(pg)):
+            return
+        pg.wait_for_timeout(100)
+    got = _ends(pg)
+    assert good(got), got
+
+
+def _near(a, b):
+    return abs(a - b) <= 1
+
+
+def _fills(pg, foot=0):
+    """The frame and the page's tabs end at the window's edge (or `foot` above it), the
+    frame starts under the bar, and the gallery has nothing left to scroll to."""
+    _ends_as(
+        pg,
+        lambda got: (
+            _near(got["top"], got["bar"])
+            and _near(got["bottom"], got["window"] - foot)
+            and _near(got["tabs"], got["window"] - foot)
+            and got["spare"] <= 1
+        ),
+    )
+
+
+def _leaves_a_strip(pg):
+    """Wherever the gallery is scrolled, 96px beside the bar and the frame are the gallery's."""
+    _ends_as(
+        pg,
+        lambda got: (
+            _near(got["bottom"] - got["top"], got["window"] - got["bar"] - 96)
+            and got["spare"] > 1
+        ),
+    )
+
+
+def test_on_a_phone_a_window_high_frame_ends_where_the_window_ends(browser, served, db):
+    """2 Jan 2027: with nothing of the gallery beside the page, the strip kept for a swipe
+    was empty, and the page's own tabs stood 96px above the window's edge. Comments do not
+    count: they are in a panel over the window, which the bar opens."""
+    origin, _ = served
+    page = store.publish(db, "seat", "Tabs", _TABS % "")
+    ctx, pg = _tabs_phone(browser, origin, page.id)
+    try:
+        _fills(pg)
+        pg.set_viewport_size({"width": 393, "height": 700})
+        pg.wait_for_timeout(300)
+        _fills(pg)
+        # A comment that comes while the page is open takes no room from it ...
+        comments.add(
+            db,
+            artifact_id=page.id,
+            author="jeremy",
+            author_kind="human",
+            body="A remark",
+            quote="Words to comment on.",
+            anchor={"kind": "quote"},
+        )
+        pg.locator("li.thread").wait_for(state="attached", timeout=15000)
+        pg.wait_for_timeout(300)
+        _fills(pg)
+        # ... and is a tap on the bar away.
+        pg.locator(".cbtn").tap()
+        pg.locator("li.thread").wait_for(state="visible")
+        pg.wait_for_timeout(400)  # it slides in
+        panel = pg.locator("#comments").bounding_box()
+        assert abs(panel["y"] + panel["height"] - 700) <= 1, panel
+        pg.locator(".cclose").tap()
+        # Words chosen in the page bring up the card to write one, at the window's foot over
+        # the frame, and it can be filled in and sent there.
+        pg.frames[1].evaluate(
+            "() => getSelection().selectAllChildren(document.getElementById('more'))"
+        )
+        card = pg.locator(".wcard")
+        card.wait_for(state="visible")
+        pg.wait_for_timeout(300)
+        box = card.bounding_box()
+        assert abs(box["y"] + box["height"] - 700) <= 1, box
+        _fills(pg)
+        body = card.locator("[name=body]")
+        body.tap()
+        body.fill("from the phone")
+        press(card.get_by_role("button", name="Send"), touch=True)
+        mine = []
+        for _ in range(100):
+            mine = [
+                c
+                for c in comments.list_for_artifact(db, page.id, unsent_of="jeremy")
+                if c.body == "from the phone"
+            ]
+            if mine:
+                break
+            pg.wait_for_timeout(100)
+        assert [c.quote for c in mine] == ["And some more of them."]
+        assert pg.errors == []
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_what_stands_beside_a_window_high_frame_stays_in_reach(
+    browser, served, db
+):
+    """A swipe over the frame stays in the frame, so a strip of the gallery is left where
+    it has something to scroll to, and only there, also when that comes or goes while the
+    page is open."""
+    from ream import decisions
+
+    origin, _ = served
+    page = store.publish(db, "seat", "Tabs", _TABS % "")
+    asked = decisions.ask(
+        db,
+        agent="seat",
+        artifact_id=page.id,
+        question="Which?",
+        options=[{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+        recommended="a",
+    )
+    # A question above the page: scrolled past it, the frame ends at the window's edge and
+    # the strip is between the bar and the frame.
+    ctx, pg = _tabs_phone(browser, origin, page.id)
+    try:
+        assert pg.locator(f"#q-{asked.id}").is_visible()
+        _leaves_a_strip(pg)
+        pg.evaluate("() => scrollTo(0, 1e6)")
+        pg.wait_for_timeout(300)
+        got = _ends(pg)
+        assert abs(got["tabs"] - got["window"]) <= 1, got
+        assert abs(got["top"] - got["bar"] - 96) <= 1, got
+        # It goes while the page is open, and comes back.
+        pg.evaluate("() => {document.getElementById('open-asks').hidden = true}")
+        _fills(pg)
+        pg.evaluate("() => {document.getElementById('open-asks').hidden = false}")
+        _leaves_a_strip(pg)
+        assert pg.errors == []
+    finally:
+        ctx.close()
+    # Settled, it stands below the page.
+    decisions.answer(db, asked.id, letter="a", by="jeremy")
+    ctx, pg = _tabs_phone(browser, origin, page.id)
+    try:
+        _leaves_a_strip(pg)
+        pg.evaluate("() => scrollTo(0, 1e6)")
+        pg.wait_for_timeout(300)
+        settled = pg.locator(".settled-list").bounding_box()
+        assert settled["y"] + settled["height"] <= 803, settled
+        # One line of the gallery above the page, less than the strip: it gets its own height.
+        pg.evaluate(
+            """() => {document.querySelector('.settled-list').remove();
+              const d = document.createElement('div'); d.id = 'line';
+              d.style.height = '40px';
+              const s = document.getElementById('artifact-sheet');
+              s.parentNode.insertBefore(d, s)}"""
+        )
+        _ends_as(
+            pg,
+            lambda got: (
+                _near(got["top"], got["bar"] + 40)
+                and _near(got["tabs"], got["window"])
+                and got["spare"] <= 1
+            ),
+        )
+        assert pg.errors == []
+    finally:
+        ctx.close()
+
+
+def test_on_a_phone_a_window_high_frame_ends_above_the_submit_bar(browser, served, db):
+    """A form's Submit bar is fixed to the window's foot: it would lie over the page's tabs."""
+    origin, _ = served
+    form = (
+        '<form data-artifact-form="f"><label>Why <input type="text" name="why">'
+        "</label></form>"
+    )
+    page = store.publish(db, "seat", "Tabs", _TABS % form)
+    ctx, pg = _tabs_phone(browser, origin, page.id)
+    try:
+        pg.locator("#artifact-forms-bar .fbar").wait_for(state="visible")
+        pg.wait_for_timeout(300)
+        foot = pg.locator("#artifact-forms-bar").bounding_box()["height"]
+        assert foot > 20
+        _fills(pg, foot)
+        assert pg.errors == []
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize(
+    "width,height", [(393, 803), (800, 420), (800, 330)], ids=["tall", "wide", "low"]
+)
+def test_on_a_phone_a_tall_submit_bar_leaves_the_tabs_free_with_an_answer_below(
+    browser, served, db, width, height
+):
+    """Three forms make the Submit bar higher than the strip kept for a settled question
+    below the page: the frame ends above the bar all the same when the page opens. In a
+    window too low for that it keeps its 200px, and a scroll brings the tabs out."""
+    from ream import decisions
+
+    origin, _ = served
+    forms = "".join(
+        f'<form data-artifact-form="f{n}"><label>Why <input type="text" name="why">'
+        "</label></form>"
+        for n in range(3)
+    )
+    page = store.publish(db, "seat", "Tabs", _TABS % forms)
+    asked = decisions.ask(
+        db,
+        agent="seat",
+        artifact_id=page.id,
+        question="Which?",
+        options=[{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+        recommended="a",
+    )
+    decisions.answer(db, asked.id, letter="a", by="jeremy")
+    ctx, pg = _tabs_phone(browser, origin, page.id, width, height)
+    try:
+        pg.locator("#artifact-forms-bar .fbar").nth(2).wait_for(state="visible")
+        foot = pg.locator("#artifact-forms-bar").bounding_box()["height"]
+        assert foot > 96
+        free = height - foot
+        high = max(200, free - 48)
+        _ends_as(
+            pg,
+            lambda got: (
+                _near(got["top"], got["bar"])
+                and _near(got["bottom"] - got["top"], high)
+                and _near(got["tabs"], got["bottom"])
+                and got["spare"] > 1
+            ),
+        )
+        if high > 200:
+            assert _ends(pg)["tabs"] <= free + 1
+        # The height stays when it is worked out again.
+        pg.evaluate(
+            "() => {for (let i = 0; i < 5; i++) dispatchEvent(new Event('resize'))}"
+        )
+        pg.wait_for_timeout(300)
+        got = _ends(pg)
+        assert _near(got["bottom"] - got["top"], high), got
+        # Scrolled on, the tabs are clear of the bar, and the answer below comes into view.
+        pg.evaluate("() => scrollTo(0, 1e6)")
+        pg.wait_for_timeout(300)
+        assert _ends(pg)["tabs"] <= free + 1
+        settled = pg.locator(".settled-list").bounding_box()
+        assert settled["y"] < free, settled
+        assert pg.errors == []
+    finally:
+        ctx.close()
+
+
+def test_in_a_wide_window_with_a_mouse_a_window_high_frame_is_as_it_was(
+    browser, served, db
+):
+    """The window less the bar, whatever stands beside it, and the gallery's own room at
+    its foot."""
+    origin, _ = served
+    page = store.publish(db, "seat", "Tabs", _TABS % "")
+    ctx, pg = _tabs_phone(browser, origin, page.id, 1400, 800, touch=False)
+    try:
+        for spare in (56, 96):
+            got = _ends(pg)
+            assert abs(got["bottom"] - 800) <= 1 and abs(got["tabs"] - 800) <= 1, got
+            assert abs(got["spare"] - spare) <= 1, got
+            pg.evaluate(
+                """() => {const d = document.createElement('div');
+                  d.style.height = '40px';
+                  document.getElementById('artifact-sheet').after(d)}"""
+            )
+            pg.wait_for_timeout(300)
+        assert pg.errors == []
+    finally:
+        ctx.close()
+
+
 def test_a_frame_whose_reports_came_before_the_gallery_script_still_gets_sized(
     browser, served, db
 ):

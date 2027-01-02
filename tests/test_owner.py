@@ -694,8 +694,9 @@ def test_the_cli_prints_each_column_and_says_what_to_set(db, monkeypatch, capsys
 # agents.txt and skill.md re-taken on 26 Dec 2026 for changing a comment (`ream edit-comment`; in agents.txt also a paragraph on `comment_edited`); agent.json did not move.
 # agents.txt, skill.md and the help of `ream publish` re-taken on 1 Jan 2027 for a page's own icon (`--icon`, `--icon-colour`).
 # agents.txt, skill.md and the help of `ream publish` re-taken on 2 Jan 2027 for a picture as that icon (`--icon-picture`).
+# agents.txt re-taken on 2 Jan 2027 for the window-high frame on a phone (96px shorter only where something stands beside it; above the Submit bar); skill.md, agent.json and the help digests did not move.
 GOLDEN = {
-    "agents.txt": "0dde9defa091781c95a3deca8e131c0967c48244c65fd7d237dbec7ea2ee30e3",
+    "agents.txt": "24af43a98cbcf730a308612d04621e9d87129c04bf8af18e3cd7251339fe57f4",
     "skill.md": "bd4fc7dc2554991098819efd259011f494410fd5ffc05214b46c7cf5b3b310e8",
     "agent.json": "b76330a193944bf723193bbedbf986847c542b3a2f838067f247cfd6d380d6a4",
 }
