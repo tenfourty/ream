@@ -1207,6 +1207,8 @@ with a mouse is as it was.
 
 - Comments keep no strip: their panel and the card to write one lie over the window, and the bar opens the panel.
 - A form's Submit bar is fixed to the window's foot, so the frame ends above it; otherwise it would cover the page's tabs.
+  The one exception: the frame is never under 200px, so in a very low window with a tall bar (three forms on a phone held
+  sideways) the bar covers its end until the reader scrolls.
 - The gallery does not ask for the whole screen (`viewport-fit=cover`), so a phone keeps it out of the unsafe areas
   itself, and the window's edge is the edge of the safe area. With `cover` every page would have to leave room for the
   home indicator, and a page in a frame cannot be relied on to learn how much.

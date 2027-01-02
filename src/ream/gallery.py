@@ -1703,7 +1703,9 @@ function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePr
 # with nothing there is no strip and the frame ends where the window ends (2 Jan 2027: the
 # strip was there always, and empty on most pages). The room the gallery keeps at its own
 # foot, and above questions that are not there, then goes as well. A form's Submit bar is
-# fixed to the window's foot, so the frame ends above it and not under it.
+# fixed to the window's foot, so the frame ends above it and not under it. With something below
+# the page the bar lies over the strip, so the higher of the two counts. The frame is never under
+# 200px: in a window too low for that and a tall bar, a scroll brings its end out from under it.
 #
 # A question, a form or a line can come and go while the page is open: the sizes of <main> and
 # of the Submit bar are watched. What is measured is never the frame's own height, so the
@@ -1979,12 +1981,13 @@ function strip(bh){
     var full=stands(n);
     if(past)below=below||full;
     else n.style.paddingTop=on&&!full?"0":""});
-  if(on&&!below)foot=tall(formsBar);
+  if(on)foot=tall(formsBar);
   wrap.style.paddingBottom=on&&!below?"0":"";
-  document.body.style.paddingBottom=foot?foot+"px":"";
+  document.body.style.paddingBottom=foot&&!below?foot+"px":"";
   if(!on)return 0;
   s=sheet.getBoundingClientRect();
-  return foot+Math.min(96,Math.max(0,s.top+window.scrollY-bh+(below?wrap.getBoundingClientRect().bottom-s.bottom:0)))}
+  s=Math.min(96,Math.max(0,s.top+window.scrollY-bh+(below?wrap.getBoundingClientRect().bottom-s.bottom:0)));
+  return below?Math.max(foot,s):foot+s}
 function vpHeight(){var bh=tall(document.querySelector(".bar.bleed"));
   return Math.max(200,Math.floor((window.innerHeight||0)-bh-strip(bh)))+"px"}
 function fitVp(){if(vp)iframe.style.height=vpHeight()}

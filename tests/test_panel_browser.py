@@ -1387,6 +1387,69 @@ def test_on_a_phone_a_window_high_frame_ends_above_the_submit_bar(browser, serve
         ctx.close()
 
 
+@pytest.mark.parametrize(
+    "width,height", [(393, 803), (800, 420), (800, 330)], ids=["tall", "wide", "low"]
+)
+def test_on_a_phone_a_tall_submit_bar_leaves_the_tabs_free_with_an_answer_below(
+    browser, served, db, width, height
+):
+    """Three forms make the Submit bar higher than the strip kept for a settled question
+    below the page: the frame ends above the bar all the same when the page opens. In a
+    window too low for that it keeps its 200px, and a scroll brings the tabs out."""
+    from ream import decisions
+
+    origin, _ = served
+    forms = "".join(
+        f'<form data-artifact-form="f{n}"><label>Why <input type="text" name="why">'
+        "</label></form>"
+        for n in range(3)
+    )
+    page = store.publish(db, "seat", "Tabs", _TABS % forms)
+    asked = decisions.ask(
+        db,
+        agent="seat",
+        artifact_id=page.id,
+        question="Which?",
+        options=[{"letter": "a", "label": "A"}, {"letter": "b", "label": "B"}],
+        recommended="a",
+    )
+    decisions.answer(db, asked.id, letter="a", by="jeremy")
+    ctx, pg = _tabs_phone(browser, origin, page.id, width, height)
+    try:
+        pg.locator("#artifact-forms-bar .fbar").nth(2).wait_for(state="visible")
+        foot = pg.locator("#artifact-forms-bar").bounding_box()["height"]
+        assert foot > 96
+        free = height - foot
+        high = max(200, free - 48)
+        _ends_as(
+            pg,
+            lambda got: (
+                _near(got["top"], got["bar"])
+                and _near(got["bottom"] - got["top"], high)
+                and _near(got["tabs"], got["bottom"])
+                and got["spare"] > 1
+            ),
+        )
+        if high > 200:
+            assert _ends(pg)["tabs"] <= free + 1
+        # The height stays when it is worked out again.
+        pg.evaluate(
+            "() => {for (let i = 0; i < 5; i++) dispatchEvent(new Event('resize'))}"
+        )
+        pg.wait_for_timeout(300)
+        got = _ends(pg)
+        assert _near(got["bottom"] - got["top"], high), got
+        # Scrolled on, the tabs are clear of the bar, and the answer below comes into view.
+        pg.evaluate("() => scrollTo(0, 1e6)")
+        pg.wait_for_timeout(300)
+        assert _ends(pg)["tabs"] <= free + 1
+        settled = pg.locator(".settled-list").bounding_box()
+        assert settled["y"] < free, settled
+        assert pg.errors == []
+    finally:
+        ctx.close()
+
+
 def test_in_a_wide_window_with_a_mouse_a_window_high_frame_is_as_it_was(
     browser, served, db
 ):
