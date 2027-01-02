@@ -6,6 +6,8 @@ import base64
 import html
 import json
 import re
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +16,7 @@ from test_gallery_sign_in import provider, sign_in, web  # noqa: F401 -- fixture
 
 from ream import client as cli
 from ream import db as dbmod
-from ream import frame_pass, icons, keys, people, store, thumbs
+from ream import frame_pass, icons, keys, people, renderwire, store, thumbs
 from ream.app import create_content_app, create_gallery_app
 
 PAGE = "<!doctype html><html><head><title>t</title></head><body>hello</body></html>"
@@ -32,7 +34,8 @@ def drawn(monkeypatch):
         return b"PNG %d" % width, []
 
     monkeypatch.setattr(thumbs, "render_report", render)
-    icons._failed.clear()
+    for kept in (icons._failed, icons._waiting, icons._tries, icons._later):
+        kept.clear()
     return asked
 
 
@@ -229,6 +232,127 @@ def test_what_cannot_be_drawn_gives_way_and_is_not_tried_at_once_again(db, monke
     assert len(tried) == 1 + 3
     with db.connect() as conn:
         assert icons._stored(conn, wanted)[0] == 1  # the letter
+
+
+def test_a_renderer_of_its_own_takes_every_size():
+    for size in icons.SIZES:
+        got = renderwire.parse_request_query(f"w={size}&h={size}&check=1")
+        assert got == (size, size, True)
+
+
+@pytest.mark.parametrize("symbol", ["B", SPROUT])
+def test_a_renderer_that_gave_no_answer_is_asked_for_the_same_look_again(
+    db, monkeypatch, symbol
+):
+    asked, answers = [], [(None, None)]
+
+    def render(markup, width, height):
+        asked.append(re.search(r"<span>(.*?)</span>", markup)[1])
+        return answers.pop() if answers else (b"PNG", [])
+
+    monkeypatch.setattr(thumbs, "render_report", render)
+    wanted = icons.looks("p", "Budget", symbol if symbol == SPROUT else None, None)
+    assert icons.draw(db, wanted) is False
+    assert icons.draw(db, wanted) is False  # too soon: not asked, and no other look
+    assert asked == [symbol]
+    with db.connect() as conn:
+        assert icons._stored(conn, wanted) is None
+    monkeypatch.setattr(icons, "RETRY_SECONDS", 0.0)
+    assert icons.draw(db, wanted) is True
+    assert asked == [symbol] * 4
+    with db.connect() as conn:
+        assert icons._stored(conn, wanted)[0] == 0
+
+
+def test_what_was_not_drawn_is_forgotten_after_a_while(monkeypatch):
+    icons._not_drawn("old", True)
+    icons._not_drawn("new", True)
+    assert set(icons._failed) == {"old", "new"}
+    icons._failed["old"] = (time.monotonic() - icons.RETRY_SECONDS, True)
+    icons._not_drawn("newer", False)
+    assert set(icons._failed) == {"new", "newer"}
+
+
+def _wait_for_the_drawing_thread():
+    for thread in threading.enumerate():
+        if thread.name == "page-icons":
+            thread.join(60)
+            assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("down", [3, 10**6])
+def test_the_start_up_pass_asks_again_but_not_for_ever(db, monkeypatch, down):
+    for title in ("One", "Two"):
+        store.publish(db, "seat", title, PAGE)
+    asked, threads = [], set()
+
+    def render(markup, width, height):
+        asked.append(width)
+        threads.add(threading.current_thread())
+        return (None, None) if len(asked) <= down else (b"PNG", [])
+
+    monkeypatch.setattr(thumbs, "available", lambda: True)
+    monkeypatch.setattr(thumbs, "render_report", render)
+    monkeypatch.setattr(icons, "RETRY_SECONDS", 0.2)
+    icons.draw_every_page(db)
+    _wait_for_the_drawing_thread()
+    assert len(threads) == 1 and not icons._working
+    assert not (icons._waiting or icons._tries or icons._later)
+    with db.connect() as conn:
+        drawn = {look[0] for (look,) in conn.execute("select look from icon_image")}
+    if down == 3:
+        assert drawn == {"O", "T"} and len(asked) == 3 + 2 * 3
+    else:
+        assert not drawn and len(asked) == 2 * icons.START_TRIES
+
+
+def test_with_no_thread_to_be_had_the_next_call_starts_one(db, monkeypatch):
+    monkeypatch.setattr(thumbs, "available", lambda: True)
+    start = threading.Thread.start
+
+    def refuse(thread):
+        raise RuntimeError("can't start new thread")
+
+    wanted = icons.looks("p", "Budget", None, None)
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    icons.draw_in_background(db, wanted)
+    assert not icons._working
+    monkeypatch.setattr(threading.Thread, "start", start)
+    icons.draw_in_background(db, wanted)
+    _wait_for_the_drawing_thread()
+    with db.connect() as conn:
+        assert icons._stored(conn, wanted)[0] == 0
+
+
+@pytest.mark.parametrize("broken", ["_stored", "draw_in_background"])
+def test_an_icon_that_fails_never_fails_what_is_stored_or_read(
+    gallery, db, auth, monkeypatch, caplog, broken
+):
+    def fail(*args):
+        raise RuntimeError("icons are broken")
+
+    monkeypatch.setattr(icons, broken, fail)
+
+    def logged(got, status=200):
+        assert got.status_code == status, got.text
+        assert "icons are broken" in caplog.text
+        caplog.clear()
+        return got
+
+    new = {"title": "T", "body": PAGE}
+    page = logged(gallery.post("/api/v1/pages", json=new, headers=auth), 201).json()
+    for change in (
+        {"body": PAGE + "<!-- 2 -->"},
+        {"edits": [{"old_str": "hello", "new_str": "bye"}]},
+    ):
+        now = gallery.get(f"/api/v1/pages/{page['id']}", headers=auth).json()
+        sent = {"expected_revision": now["revision"], **change}
+        logged(gallery.patch(f"/api/v1/pages/{page['id']}", json=sent, headers=auth))
+    name = f"/api/v1/pages/{page['id']}/rename"
+    logged(gallery.post(name, json={"title": "Other"}, headers=auth))
+    form = {"data": {"title": "Third"}, "headers": {"sec-fetch-site": "same-origin"}}
+    logged(gallery.post(f"/a/{page['id']}/rename", follow_redirects=False, **form), 303)
+    assert "Third" in logged(gallery.get(f"/a/{page['id']}")).text
 
 
 def test_every_page_from_before_gets_one(db, monkeypatch):

@@ -58,9 +58,10 @@ CHECK_MAX = 10**7
 # The picture, decoded.
 PNG_MAX_BYTES = 8 * 1024 * 1024
 PNG_BASE64_MAX_CHARS = 4 * ((PNG_MAX_BYTES + 2) // 3)
-# The viewport a render may ask for (the preview's own bounds).
-WIDTH_MIN, WIDTH_MAX = 320, 1600
-HEIGHT_MIN, HEIGHT_MAX = 320, 4000
+# The viewport a render may ask for: from the smallest icon (`icons.SIZES`) to the preview's
+# largest.
+WIDTH_MIN, WIDTH_MAX = 180, 1600
+HEIGHT_MIN, HEIGHT_MAX = 180, 4000
 QUERY_MAX_CHARS = 256
 # The header every render request carries, and the renderer requires (a fixed value,
 # not a secret: a request a browser could be made to send never carries it).

@@ -25,6 +25,7 @@ log = logging.getLogger("ream.icons")
 
 SIZES = (180, 192, 512)  # iOS, then the two Android asks for
 RETRY_SECONDS = 600.0
+START_TRIES = 6  # how often the start-up pass asks a renderer that gives no answer
 
 # One emoji: a flag, a keycap, or a picture with its skin tone and joined parts. A little wider
 # than Unicode's list on purpose: the renderer says what it cannot draw.
@@ -149,24 +150,40 @@ def _stored(conn, wanted: tuple[Look, ...]) -> tuple[int, tuple[bytes, ...]] | N
     return None
 
 
-_failed: dict[str, float] = {}
+# When a look was last not drawn, and whether its own check threw (`_CHECK`).
+_failed: dict[str, tuple[float, bool]] = {}
 
 
-def draw(db, wanted: tuple[Look, ...]) -> None:
-    """Draw and keep the first of `wanted` the renderer can draw, unless it is there already."""
+def _not_drawn(key: str, threw: bool) -> None:
+    now = time.monotonic()
+    for old in [k for k, (at, _) in _failed.items() if now - at >= RETRY_SECONDS]:
+        del _failed[old]
+    _failed[key] = (now, threw)
+
+
+def draw(db, wanted: tuple[Look, ...]) -> bool:
+    """Draw and keep the first of `wanted` the renderer can draw, unless it is there already.
+
+    Only a look whose own check threw gives way to the next. False: the renderer gave no
+    answer (down, busy, too slow), so nothing is kept and the same look is for later."""
     for look in wanted:
         key = " ".join(look)
         with db.connect() as conn:
             if _stored(conn, (look,)):
-                return
-        if time.monotonic() - _failed.get(key, -RETRY_SECONDS) < RETRY_SECONDS:
-            continue
+                return True
+        at, threw = _failed.get(key, (-RETRY_SECONDS, False))
+        if time.monotonic() - at < RETRY_SECONDS:
+            if threw:
+                continue
+            return False
         pngs = []
         for size in SIZES:
             png, errors = thumbs.render_report(_html(look), size, size)
             if png is None or errors:
-                _failed[key] = time.monotonic()
+                _not_drawn(key, threw=bool(errors))
                 log.warning("icon not drawn: %s", errors or "no picture")
+                if not errors:
+                    return False
                 break
             pngs.append(png)
         else:
@@ -177,11 +194,15 @@ def draw(db, wanted: tuple[Look, ...]) -> None:
                     " values (%s, %s, %s, %s) on conflict (look) do nothing",
                     (key, *pngs),
                 )
-            return
+            return True
+    return True
 
 
 _waiting: dict[tuple[Look, ...], object] = {}
-_lock = threading.Lock()
+# The start-up pass: the tries each of its icons has left, and when the next one is due.
+_tries: dict[tuple[Look, ...], int] = {}
+_later: dict[tuple[Look, ...], tuple[float, object]] = {}
+_lock = threading.Condition()
 _working = False
 
 
@@ -191,29 +212,55 @@ def draw_in_background(db, wanted: tuple[Look, ...]) -> None:
     if not thumbs.available():
         return
     with _lock:
+        if wanted in _later:  # asked for again when it is due
+            return
         _waiting[wanted] = db
         if _working:
+            _lock.notify()
             return
-        _working = True
-    threading.Thread(target=_work, name="page-icons", daemon=True).start()
+        try:
+            threading.Thread(target=_work, name="page-icons", daemon=True).start()
+            _working = True
+        except RuntimeError:  # no thread to be had: the next call tries again
+            log.warning("icon not drawn now: no thread")
 
 
 def _work() -> None:
     global _working
     while True:
         with _lock:
+            now = time.monotonic()
+            for wanted in [w for w, (due, _) in _later.items() if due <= now]:
+                _waiting[wanted] = _later.pop(wanted)[1]
             if not _waiting:
-                _working = False
-                return
+                if not _later:
+                    _working = False
+                    return
+                _lock.wait(min(due for due, _ in _later.values()) - now)
+                continue
             wanted = next(iter(_waiting))
             db = _waiting.pop(wanted)
+        done = False
         try:
-            draw(db, wanted)
+            done = draw(db, wanted)
         except Exception:
             log.exception("icon could not be drawn or stored")
+        with _lock:
+            left = _tries.pop(wanted, 1) - 1
+            if left and not done:
+                _tries[wanted] = left
+                _later[wanted] = (time.monotonic() + RETRY_SECONDS, db)
 
 
-def ready(db, artifact_id: str) -> tuple[str, tuple[bytes, ...] | None] | None:
+def ready(db, artifact_id: str) -> None:
+    """Ask for a page's icon once the page is stored. Never raises: the page is there."""
+    try:
+        _page(db, artifact_id)
+    except Exception:
+        log.exception("icon could not be asked for")
+
+
+def _page(db, artifact_id: str) -> tuple[str, tuple[bytes, ...] | None] | None:
     """(title, the PNGs or None while none is drawn) of a live page, asking for a drawing when
     its best look has none. None: no such page. The CALLER has checked who may read it."""
     with db.connect() as conn:
@@ -233,13 +280,17 @@ def ready(db, artifact_id: str) -> tuple[str, tuple[bytes, ...] | None] | None:
 
 def draw_every_page(db) -> None:
     """At start-up: the icons of pages from before there were any, so that the first reader of
-    an old page finds one."""
+    an old page finds one. One the renderer gives no answer for is asked for again every
+    RETRY_SECONDS, START_TRIES times in all, by the one thread that draws."""
     with db.connect() as conn:
         rows = conn.execute(
             "select id, title, icon, icon_colour from artifact where deleted_at is null"
         ).fetchall()
     for row in rows:
-        draw_in_background(db, looks(*row))
+        wanted = looks(*row)
+        with _lock:
+            _tries[wanted] = START_TRIES
+        draw_in_background(db, wanted)
 
 
 def _data(png: bytes) -> str:
@@ -251,8 +302,13 @@ def _name(title: str) -> str:
 
 
 def head_html(db, artifact_id: str) -> str:
-    """What the page's own address carries in its head, or "" for a page that is gone."""
-    page = ready(db, artifact_id)
+    """What the page's own address carries in its head, or "" for a page that is gone. Never
+    raises: a page opens without its icon."""
+    try:
+        page = _page(db, artifact_id)
+    except Exception:
+        log.exception("icon could not be read")
+        return ""
     if page is None:
         return ""
     title, pngs = page
@@ -277,7 +333,7 @@ def manifest(db, artifact_id: str) -> str | None:
     The scope is the page's own address and what is under it, never the whole gallery: Android
     takes an installed page for any address in its scope, so with "/" a second page could not
     be saved beside the first."""
-    page = ready(db, artifact_id)
+    page = _page(db, artifact_id)
     if page is None:
         return None
     title, pngs = page

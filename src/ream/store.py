@@ -2895,12 +2895,13 @@ def duplicate(
 
     The copy keeps the original's answer to "can other agents read it": a copy of a page
     closed to agents is closed from its first version, not open until someone remembers.
+    It keeps the icon and the colour its agent chose, too.
     """
     scope = "" if agent is None else " and a.agent = %s"
     params = (artifact_id,) if agent is None else (artifact_id, agent)
     with db.connect() as conn:
         row = conn.execute(
-            "select a.title, a.agent, v.body, a.agents_can_read from artifact a"  # noqa: S608 -- `scope` is a fixed clause with a placeholder, never caller text
+            "select a.title, a.agent, v.body, a.agents_can_read, a.icon, a.icon_colour from artifact a"  # noqa: S608 -- `scope` is a fixed clause with a placeholder, never caller text
             " join version v on v.artifact_id = a.id and v.n = a.current_version"
             f" where a.id = %s and a.deleted_at is null{scope}",
             params,
@@ -2932,6 +2933,8 @@ def duplicate(
             body,
             agents_can_read=agents_can_read,
             db_rules=rules,
+            icon=row[4],
+            icon_colour=row[5],
         ),
         body,
     )
