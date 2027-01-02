@@ -54,6 +54,7 @@ from ream import (
     holds,
     hosts,
     hubpage,
+    icons,
     idempotency,
     image_store,
     images,
@@ -161,6 +162,18 @@ def gallery_headers() -> dict[str, str]:
         # no-top-navigation restriction just by one extra hop.
         "cross-origin-opener-policy": "same-origin",
     }
+
+
+def _saveable_headers() -> dict[str, str]:
+    """`gallery_headers` for a page's own address, which a phone may save: its manifest from this
+    origin, and its icon as `data:` (a picture cannot send anything anywhere)."""
+    headers = gallery_headers()
+    policy = headers["content-security-policy"]
+    headers["content-security-policy"] = (
+        policy.replace("img-src 'self' ", "img-src 'self' data: ", 1)
+        + "; manifest-src 'self'"
+    )
+    return headers
 
 
 # The gallery's own look. It carries the SAME token names as the page design
@@ -6833,6 +6846,7 @@ def _shell(
     full: bool = False,
     actions: str = "",
     profile: bool = True,
+    head: str = "",
 ) -> str:
     """Every gallery page, wrapped the same way: one narrow bar carrying the way
     back, the title and a timestamp, then the body. Deliberately quiet -- the
@@ -6840,7 +6854,8 @@ def _shell(
     it. `scripts` (default empty) is raw `<script src=...>` tag markup, never inline
     -- only `detail()` passes one, for the one page that has an iframe to size and
     decisions to place; it lands right before `</body>`, after everything it acts on
-    already exists in the DOM."""
+    already exists in the DOM. `head` is raw markup for the document's head (`icons.head_html`);
+    a tab icon in it takes the place of Ream's own."""
     # The way back is an ICON on a page, a labelled pill on the index. On a
     # page the title carries the actions and the bar has to stay narrow.
     back = (
@@ -6883,12 +6898,13 @@ def _shell(
     # account menu: that request still came in with a session.
     viewer = people.VIEWER.get() if profile else None
     whose = f' data-viewer="{escape(viewer)}"' if viewer else ""
+    if ' rel="icon"' not in head:
+        head += '<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">'
     return _for_viewer(
         '<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(tab)}</title>"
-        '<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">'
-        f"<style>{_css()}{logo.PAGE_CSS}</style></head><body{whose}>"
+        f"{head}<style>{_css()}{logo.PAGE_CSS}</style></head><body{whose}>"
         f"{top}"
         # The controls are their OWN row beneath the title, as the reference
         # has it: a 48px title row, 16px, then a 32px row of controls. They
@@ -9880,6 +9896,7 @@ def gallery_router(db: Database) -> APIRouter:
             ) from None
         if not found:
             raise HTTPException(404, "no such page")
+        icons.ready(db, artifact_id)  # its letter may be another now
         return RedirectResponse(f"/a/{artifact_id}", status_code=303)
 
     # ---- Folder controls (docs/agent/specs/2026-11-02-folders-design.md 3.3). His, so unscoped,
@@ -11007,7 +11024,23 @@ def gallery_router(db: Database) -> APIRouter:
                 ),
                 bleed=True,
                 full=True,
+                head=icons.head_html(db, artifact_id),
             ),
+            headers={**_saveable_headers(), "cache-control": "no-store"},
+        )
+
+    @router.get("/a/{artifact_id}/manifest.json")
+    def page_manifest(
+        artifact_id: str, person: people.Person = people.CURRENT
+    ) -> Response:
+        """What a phone reads to save this page as an app: for a reader of the page only."""
+        access.require_page_read(db, person, artifact_id)
+        body = icons.manifest(db, artifact_id)
+        if body is None:
+            raise HTTPException(404, "no such page")
+        return Response(
+            body,
+            media_type="application/manifest+json",
             headers={**gallery_headers(), "cache-control": "no-store"},
         )
 

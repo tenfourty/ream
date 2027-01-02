@@ -699,8 +699,13 @@ def publish(
     agents_can_read: bool = True,
     readers: list[str] | None = None,
     db_rules: dict | None = None,
+    icon: str | None = None,
+    icon_colour: str | None = None,
 ) -> Published:
-    """`db_rules`, a declaration (`{}` is the defaults), gives the page a database: its rules are
+    """`icon` and `icon_colour` are the page's own icon, already checked (`icons.clean_icon`,
+    `clean_colour`); None or "" leaves it to the title and the page's id.
+
+    `db_rules`, a declaration (`{}` is the defaults), gives the page a database: its rules are
     stored as version 1's row in the same transaction (`_db_rules_arg`; `dbrules.RulesError`
     stores nothing). None declares none.
 
@@ -768,8 +773,8 @@ def publish(
             "insert into artifact"
             " (id, title, agent, read_token, current_version, session,"
             "  created_at, updated_at, refresh_every, checked_at, check_status,"
-            "  comments_default, agents_can_read)"
-            " values (%s, %s, %s, %s, null, %s, %s, %s, %s, %s, 'ok', %s, %s)",
+            "  comments_default, agents_can_read, icon, icon_colour)"
+            " values (%s, %s, %s, %s, null, %s, %s, %s, %s, %s, 'ok', %s, %s, %s, %s)",
             (
                 artifact_id,
                 title,
@@ -782,6 +787,8 @@ def publish(
                 now,
                 comments,
                 agents_can_read,
+                icon,
+                icon_colour,
             ),
         )
         conn.execute(
@@ -1006,8 +1013,13 @@ def patch(
     comments: str | None | _Keep = KEEP,
     on_version=None,
     db_rules: dict | None | _Keep = KEEP,
+    icon: str | None = None,
+    icon_colour: str | None = None,
 ) -> Published:
     """`comments` omitted keeps the page's setting; "on" or "off" sets it.
+
+    `icon` and `icon_colour` (already checked, as for `publish`): None keeps, "" takes it back
+    to the title's own. A shelf fact: no version.
 
     `db_rules` omitted keeps the page's declaration; a dict declares (`{}`: the defaults), None
     removes it (the data stays, unreachable). A declaration that differs from the one in force is
@@ -1112,6 +1124,7 @@ def patch(
                     )
                 _record_check(conn, artifact_id, interval)
                 _write_comments(conn, artifact_id, comments)
+                _write_icon(conn, artifact_id, icon, icon_colour)
             return Published(
                 folder=filed,
                 id=artifact_id,
@@ -1238,6 +1251,7 @@ def patch(
                 )
                 _record_check(conn, artifact_id, interval)
                 _write_comments(conn, artifact_id, comments)
+                _write_icon(conn, artifact_id, icon, icon_colour)
                 # A version was minted: tell the agents that watch the page (watches.py).
                 # Looked up at call time, as `decisions` is: watches imports this module.
                 from ream import watches
@@ -1394,6 +1408,15 @@ def _write_comments(conn, artifact_id: str, comments) -> None:
         conn.execute(
             "update artifact set comments_default = %s where id = %s",
             (comments, artifact_id),
+        )
+
+
+def _write_icon(conn, artifact_id: str, icon, icon_colour) -> None:
+    if icon is not None or icon_colour is not None:
+        conn.execute(
+            "update artifact set icon = coalesce(%s, icon),"
+            " icon_colour = coalesce(%s, icon_colour) where id = %s",
+            (icon, icon_colour, artifact_id),
         )
 
 
@@ -1774,7 +1797,7 @@ def patch_edits(
     write, this re-reads and re-applies -- unless the caller pinned `expected_revision`
     (the revision hash, a prefix of it, or the version number), in which case the page
     moving IS the refusal it asked for (`PageChanged`). `kept` is `patch`'s title, folder,
-    folder_title, refresh_every, comments and on_version. Returns the write and the new body.
+    folder_title, refresh_every, comments, icon, icon_colour and on_version. Returns the write and the new body.
 
     An edit that removes the slot of a question still open is refused
     (`OpenDecisionDropped`), as a section update is: the page is read as a browser reads
@@ -2872,12 +2895,13 @@ def duplicate(
 
     The copy keeps the original's answer to "can other agents read it": a copy of a page
     closed to agents is closed from its first version, not open until someone remembers.
+    It keeps the icon and the colour its agent chose, too.
     """
     scope = "" if agent is None else " and a.agent = %s"
     params = (artifact_id,) if agent is None else (artifact_id, agent)
     with db.connect() as conn:
         row = conn.execute(
-            "select a.title, a.agent, v.body, a.agents_can_read from artifact a"  # noqa: S608 -- `scope` is a fixed clause with a placeholder, never caller text
+            "select a.title, a.agent, v.body, a.agents_can_read, a.icon, a.icon_colour from artifact a"  # noqa: S608 -- `scope` is a fixed clause with a placeholder, never caller text
             " join version v on v.artifact_id = a.id and v.n = a.current_version"
             f" where a.id = %s and a.deleted_at is null{scope}",
             params,
@@ -2909,6 +2933,8 @@ def duplicate(
             body,
             agents_can_read=agents_can_read,
             db_rules=rules,
+            icon=row[4],
+            icon_colour=row[5],
         ),
         body,
     )

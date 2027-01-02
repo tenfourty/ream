@@ -1696,6 +1696,18 @@ _COMMENTS = {
     ),
 }
 
+_ICON = {
+    "type": "string",
+    "description": (
+        "One emoji: the page's icon when a person saves the page to a phone's home screen "
+        '(default: the title\'s first letter; "" on an update goes back to it).'
+    ),
+}
+_ICON_COLOUR = {
+    "type": "string",
+    "description": "The colour behind the icon, #rrggbb (default: one of Ream's own).",
+}
+
 _AGENTS_CAN_READ = {
     "type": "boolean",
     "description": (
@@ -1808,6 +1820,8 @@ _DB = {
             "folder_title": _FOLDER_TITLE,
             "refresh_every": _REFRESH,
             "comments": _COMMENTS,
+            "icon": _ICON,
+            "icon_colour": _ICON_COLOUR,
             "agents_can_read": _AGENTS_CAN_READ,
             "readers": _READERS,
             "db": _DB,
@@ -1827,6 +1841,8 @@ def _publish_page(call: Call, arguments: dict[str, Any]) -> dict:
             "folder_title",
             "refresh_every",
             "comments",
+            "icon",
+            "icon_colour",
             "agents_can_read",
             "readers",
             "db",
@@ -1850,6 +1866,8 @@ _PAGE_FIELDS = {
         "folder_title",
         "refresh_every",
         "comments",
+        "icon",
+        "icon_colour",
         "edits",
         "db",
         "answers",
@@ -1926,6 +1944,8 @@ _SECTION_FIELDS = {
             "folder_title": _FOLDER_TITLE,
             "refresh_every": _REFRESH,
             "comments": _COMMENTS,
+            "icon": _ICON,
+            "icon_colour": _ICON_COLOUR,
             "db": _DB,
             "answers": {
                 "type": "array",

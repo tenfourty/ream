@@ -16,10 +16,12 @@ Needs the system's headless browser; without one it skips, except where REAM_REQ
 (CI) makes a missing browser fail the run at start (tests/conftest.py).
 """
 
+import json
 import os
 import re
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from html import escape
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -28,7 +30,7 @@ from playwright import sync_api
 from test_client import _LiveServer
 from test_oidc import provider  # noqa: F401 -- provider is a fixture
 
-from ream import events, owner, settings, signin, store, thumbs
+from ream import events, icons, owner, settings, signin, store, thumbs
 from ream.app import create_app
 
 pytestmark = [
@@ -216,3 +218,52 @@ def test_the_session_cookie_never_reaches_the_content_domain(served, provider, b
     gallery = [jar for host, jar in sent if host == GALLERY_HOST]
     assert any(signin.SESSION_COOKIE in jar for jar in gallery), gallery
     ctx.close()
+
+
+def test_chromium_takes_the_page_as_an_app_with_its_own_icon(
+    served, browser, db, monkeypatch
+):
+    """The manifest is fetched by the browser itself, with the session's cookie or not at all,
+    and the icons in it, drawn by the real renderer, are ones it accepts. Loopback, with no
+    routing: nothing adds a header the browser would not send."""
+    live, page = served
+    monkeypatch.setenv("REAM_GALLERY_ORIGIN", live)
+    wanted = icons.looks(page, "Board", None, None)
+    icons.draw(db, wanted)
+    with db.connect() as conn:
+        assert icons._stored(conn, wanted)[0] == 0, "the title's letter was drawn"
+    ctx = browser.new_context()
+    try:
+        ctx.add_cookies(
+            [
+                {
+                    "name": signin.SESSION_COOKIE,
+                    "value": signin.open_session(db, "jeremy", datetime.now(UTC)),
+                    "domain": "127.0.0.1",
+                    "path": "/",
+                    "secure": True,
+                }
+            ]
+        )
+        tab = ctx.new_page()
+        refused = []
+        tab.on("console", lambda m: refused.append(m.text) if "Policy" in m.text else 0)
+        tab.goto(f"{live}/a/{page}", wait_until="domcontentloaded")
+        cdp = ctx.new_cdp_session(tab)
+        got = cdp.send("Page.getAppManifest")
+        assert got["errors"] == []
+        said = json.loads(got["data"])
+        assert said["name"] == "Board" and len(said["icons"]) == 2
+        errors = cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
+        # A whole Chromium checks the icons too (a headless shell reports nothing here); a
+        # context of a test's own counts as a private window.
+        assert {e["errorId"] for e in errors} <= {"in-incognito"}, errors
+        size = tab.evaluate(
+            """async () => { const i = new Image();
+            i.src = document.querySelector('link[rel=apple-touch-icon]').href;
+            await i.decode(); return [i.naturalWidth, i.naturalHeight] }"""
+        )
+        assert size == [180, 180]
+        assert [r for r in refused if "manifest" in r or "data:" in r] == []
+    finally:
+        ctx.close()

@@ -272,12 +272,16 @@ def test_a_chart_far_down_by_its_line_and_from_the_keyboard(browser, served, db)
         pg.mouse.click(x, y)
         card.wait_for(state="visible")
         # The box grows with its words; Shift+Enter is a new line and Enter sends.
+        # On a slow machine the card shows before the box has the keys.
+        pg.wait_for_function("() => document.activeElement?.name === 'body'")
         low = card.locator("[name=body]").bounding_box()["height"]
         for n in range(3):
             pg.keyboard.type(f"line {n}")
             pg.keyboard.press("Shift+Enter")
         pg.keyboard.type("last")
-        assert card.locator("[name=body]").bounding_box()["height"] > low * 2
+        pg.wait_for_function(
+            "low => document.activeElement.offsetHeight > low * 2", arg=low
+        )
         pg.keyboard.press("Enter")
         row = _wait_for(pg, lambda: _mine(db, page.id))[0]
         assert row.body == "line 0\nline 1\nline 2\nlast"

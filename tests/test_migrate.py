@@ -456,6 +456,11 @@ def _seed(database: Database) -> None:
             ["a1", 1, "head é", "beta/ü", "part é", True, True],
         ),
         (
+            "icon_image",
+            "look, png_180, png_192, png_512",
+            ["\U0001f331 #aabbcc", b"\x89PNG\x00", b"\x00\xff", b"3"],
+        ),
+        (
             "page_reader",
             "artifact_id, agent, granted_at, granted_by",
             ["a1", "beta é", T0, "owner/ü"],

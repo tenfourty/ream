@@ -1537,9 +1537,14 @@ def test_the_gallery_origin_serves_no_picture_bytes(client, db, seats, page):
 def test_the_gallery_csp_allows_the_content_origin_wildcard_for_images_and_nothing_more(
     client, page
 ):
+    # A page's own address carries its icon as `data:` (icons.py), for pictures only; no other
+    # address of the gallery allows it.
     csp = client.get(f"/a/{page.id}").headers["content-security-policy"]
-    assert "img-src 'self' https://*.tenfourty.com;" in csp
-    assert "data:" not in csp and "blob:" not in csp
+    assert "img-src 'self' data: https://*.tenfourty.com;" in csp
+    assert csp.count("data:") == 1 and "blob:" not in csp
+    wall = client.get("/").headers["content-security-policy"]
+    assert "img-src 'self' https://*.tenfourty.com;" in wall
+    assert "data:" not in wall and "blob:" not in wall
     assert "script-src 'self';" in csp and "default-src 'none'" in csp
     assert "connect-src 'self';" in csp
 

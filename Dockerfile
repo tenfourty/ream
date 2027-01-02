@@ -151,6 +151,8 @@ FROM base AS full
 # fonts-dejavu-core is not optional. The shipped pages ask for the reader's own
 # sans, serif and mono (fonts from other sites are blocked; a page may embed its own as data:
 # URLs), so a container with no fonts at all renders every thumbnail as boxes. DejaVu supplies all three.
+# fonts-noto-color-emoji draws the emoji of a page's icon (icons.py); without it an icon falls
+# back to the title's first letter.
 # A thumbnail will therefore not be letter-for-letter what Jeremy sees in his
 # own browser, which is inherent to rendering anywhere but on his machine.
 # The chromium layer is the slowest step (~2 min) and the biggest push (~70 s),
@@ -162,7 +164,7 @@ FROM base AS full
 ARG CHROMIUM_REFRESH=unset
 USER root
 RUN echo "chromium layer for ${CHROMIUM_REFRESH}" && apt-get update \
- && apt-get install -y --no-install-recommends chromium fonts-dejavu-core \
+ && apt-get install -y --no-install-recommends chromium fonts-dejavu-core fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
 USER 10001:10001
 

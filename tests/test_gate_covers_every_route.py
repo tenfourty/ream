@@ -54,6 +54,7 @@ GATED = {
     "/a/{artifact_id}/forms/{form}",
     "/a/{artifact_id}/frame",
     "/a/{artifact_id}/history",
+    "/a/{artifact_id}/manifest.json",
     "/a/{artifact_id}/move",
     "/a/{artifact_id}/pdf",
     "/a/{artifact_id}/pin",

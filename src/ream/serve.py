@@ -8,11 +8,13 @@ import logging
 import os
 import signal
 import sys
+import threading
 
 from ream import (
     comments,
     envnames,
     events,
+    icons,
     internal_port,
     mail,
     maintenance,
@@ -274,6 +276,9 @@ def app_from_env():
     if envnames.get("MAINTENANCE") != "off":
         maintenance.start(db)
         maintenance.start_image_sweep(db)
+        threading.Thread(
+            target=icons.draw_every_page, args=(db,), name="old-icons", daemon=True
+        ).start()
     # The backfill of old versions into deltas, in the background, only when asked for
     # (REAM_PACK_VERSIONS=startup): the first run is watched, not automatic
     # (docs/agent/specs/2026-10-26-delta-versions-design.md, rollout step 2).
