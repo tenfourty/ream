@@ -699,7 +699,11 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     # 22784 on 2 Jan 2027 (22016): the part after # in a page's address reaches the page. About
     # 750 bytes keep the gallery's own parts and anything unusual back, open the frame with the
     # rest and follow a later change without a load. The argument lives above `_GALLERY_JS`.
-    assert len(text.encode()) < 22784
+    #
+    # 24576 on 2 Jan 2027 (22784): a window-high frame leaves a strip of a phone's window only
+    # where the gallery has something beside it. About 1500 bytes measure what stands above and
+    # below and the Submit bar, and follow a change. The argument lives above `_GALLERY_JS`.
+    assert len(text.encode()) < 24576
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text
@@ -750,7 +754,9 @@ def test_gallery_js_never_polls(db):
     until it is looked at again. A `setInterval` here would be the "poll hard
     enough to matter" the bead rules out, arriving by the back door."""
     text = TestClient(create_gallery_app(db)).get("/gallery.js").text
-    assert "ResizeObserver" not in text  # that lives in the content shim, not here
+    # One observer, since 2 Jan 2027, and it asks nobody anything: what stands beside a
+    # window-high frame can come and go (`strip`). The page's own lives in the content shim.
+    assert text.count("new ResizeObserver(") == 1
     assert "setInterval" not in text
     # One timer, since 28 Dec 2026, and it asks nobody anything: while the page's frame has the
     # focus, whether this window still has it can only be looked up (`beat`, `_GALLERY_JS`).

@@ -1169,7 +1169,8 @@ advice, 16 Nov 2026, no hold.
 A page that sizes itself from its window declares it in its head: `<meta name="ream-frame"
 content="viewport">` (`src/ream/pageframe.py`). The shim reports `frame: "viewport"` with every
 height report; the gallery then keeps the page's frame at the window's height less the gallery bar's
-(and 96px less on a touch or narrow screen, so an iPhone always has a strip of gallery to swipe),
+(and up to 96px less on a touch or narrow screen where the gallery has something above or below it, so an
+iPhone has a strip of gallery to swipe; changed 2 Jan 2027, below),
 follows the window, lets the frame scroll, and ignores the page's height reports. The frame carries
 `data-frame="viewport"` and the comments script treats it as it treats full screen (the pill is placed
 from where the frame shows the words, no pin badges, and jumping to a comment only brings the frame up
@@ -1196,6 +1197,23 @@ without case or surrounding white space and any other value is the default, so a
 **Evidence:** the claude.ai page that grew its frame to the cap (16 Nov 2026); the opt-in's tests in
 `tests/js/shim.test.mjs`, `viewer.test.mjs`, `comments.test.mjs`, `tests/test_shots.py` and
 `tests/test_panel_browser.py`.
+
+**Changed 2 Jan 2027: the strip is there only when it leads somewhere.** The 96px were taken off on every touch or
+narrow screen, also when the gallery had nothing above or below the page. The strip was then empty, and a page with tabs
+at its foot showed them 96px above the window's edge. Now the frame leaves the height of what stands in the page's flow
+beside it (a question, the strip of changes, the settled questions), 96px at most, and with nothing there it ends where
+the window ends. Sizes are watched, so a question that comes or goes changes it while the page is open. A wide window
+with a mouse is as it was.
+
+- Comments keep no strip: their panel and the card to write one lie over the window, and the bar opens the panel.
+- A form's Submit bar is fixed to the window's foot, so the frame ends above it; otherwise it would cover the page's tabs.
+  The one exception: the frame is never under 200px, so in a very low window with a tall bar (three forms on a phone held
+  sideways) the bar covers its end until the reader scrolls.
+- The gallery does not ask for the whole screen (`viewport-fit=cover`), so a phone keeps it out of the unsafe areas
+  itself, and the window's edge is the edge of the safe area. With `cover` every page would have to leave room for the
+  home indicator, and a page in a frame cannot be relied on to learn how much.
+- Not known: how it looks on a real iPhone, in Safari with its toolbar shown and hidden and from the home screen. The
+  tests run in Chromium; the phone ones were also run once in WebKit for Linux, which has neither.
 
 ## Hosting a claude.ai canvas page, and the full-screen frame (16-18 Nov 2026)
 
