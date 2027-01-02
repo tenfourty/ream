@@ -845,11 +845,16 @@ def test_a_press_waits_once_the_window_has_the_focus_again(browser, served, db, 
                 pg.keyboard.press(how)
 
         pg.evaluate(_SEEN)
-        # From the page's own frame straight to the option: that counts.
+        # From the page's own frame straight to the option: that counts. Both are in view
+        # first, since what has just moved takes no press either.
+        pg.frames[-1].locator("p").first.scroll_into_view_if_needed()
+        option = form.locator("label.opt").nth(1)
+        option.scroll_into_view_if_needed()
+        pg.wait_for_timeout(600)
         pg.frames[-1].locator("p").first.click()
         pg.wait_for_timeout(200)
-        form.locator("label.opt").nth(1).click()
-        assert form.locator("input[value=b]").is_checked()
+        option.click()
+        expect(form.locator("input[value=b]")).to_be_checked()
         for _ in range(6):  # until the press came soon enough, on a slow machine
             pg.frames[-1].locator("p").first.click()
             other = ctx.new_page()
