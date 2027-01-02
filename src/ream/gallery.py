@@ -1806,6 +1806,18 @@ function stop(e,say){var el=asked(e.target);e.preventDefault();e.stopImmediatePr
 # `missed`: the page can send this whenever it likes, so it does one thing, once, and only for a
 # control that is on the screen: the controls go above the page, and the view goes along.
 # Moving the element keeps what is marked and typed in it.
+#
+# THE PART AFTER # (`/a/<id>#tab`). It never reaches the server, and the frame is already loading
+# when this script runs, so at opening the frame is pointed at a fresh pass that carries it: only
+# then does the page find it in its own `location.hash` while it loads. A later change moves
+# the loaded frame without a load (same address, another fragment; `#` when it is gone, since an
+# address with no fragment at all would load again, with a spent pass), and by `replace`, so
+# Back has the gallery's entry only. It is a stranger's text: only ever the `hash` of an address the
+# gallery made, and dropped unless it is 1 to 200 letters, digits and `._/-`. Only from `/a/<id>`:
+# on a share link (`linkview.py`) the part after # is the secret that lets somebody in, and the
+# framed page never sees it. What the gallery itself uses (`OURS`, or the id of
+# anything on it) stays here and leaves the frame as it is. `/frame` knows no `?marks=`: such a
+# view opens without it, rather than lose its marks.
 _GALLERY_JS = (
     """(function(){
 "use strict";
@@ -1943,9 +1955,20 @@ function renew(){
   if(++renewals>3)return;
   window.fetch(location.pathname+"/frame"+location.search,{credentials:"same-origin",headers:asViewer({})})
     .then(function(r){return r.ok?r.json():null})
-    .then(function(d){if(d&&typeof d.src==="string"&&new URL(d.src).origin===contentOrigin)iframe.src=d.src})
+    .then(function(d){if(d&&typeof d.src==="string"&&new URL(d.src).origin===contentOrigin){at=d.src;if(tail)aim();else iframe.src=at}})
     .catch(function(){});
 }
+// THE PART AFTER # (see above this script): the page's own, unless it is one of the gallery's.
+var at=iframe.src,tail="",OURS=/^#(_|comments|sent-.*|q-qd-.*|(note|q|thread)-[a-z0-9]{26})$/;
+function part(){var h=location.hash||"";
+  return location.pathname.indexOf("/a/")||!/^#[A-Za-z0-9._/-]{1,200}$/.test(h)||OURS.test(h)||
+    document.getElementById(h.slice(1))?"":h}
+function aim(){var u=new URL(at);u.hash=tail||"#";
+  try{iframe.contentWindow.location.replace(u.href)}catch(e){iframe.src=u.href}}
+window.addEventListener("hashchange",function(){var h=part();
+  if(h===tail||(!h&&location.hash))return;
+  tail=h;aim()});
+if(!/[?&]marks=/.test(location.search)&&(tail=part()))renew();
 // The frame's runtime asks for a fresh LIVE pass to renew its view token (live pages slice 2):
 // a bare pass, posted back to the content origin the frame already has, never to the frame's
 // own say-so (only `iframe.contentWindow` from `contentOrigin` is believed, above).

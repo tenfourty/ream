@@ -695,7 +695,11 @@ def test_gallery_js_is_served_from_self_with_no_dependency(db):
     # a press by when it was made and start the pause again once the move is drawn (`_WAIT_JS`).
     # Unchanged on 28 Dec 2026, when a press came to wait for its window as well: about 1900 bytes,
     # paid for by moving two of the script's comments above `_GALLERY_JS`.
-    assert len(text.encode()) < 22016
+    #
+    # 22784 on 2 Jan 2027 (22016): the part after # in a page's address reaches the page. About
+    # 750 bytes keep the gallery's own parts and anything unusual back, open the frame with the
+    # rest and follow a later change without a load. The argument lives above `_GALLERY_JS`.
+    assert len(text.encode()) < 22784
     assert "http://" not in text and "https://" not in text  # no CDN, nothing fetched
     assert "eval(" not in text
     assert "new Function(" not in text

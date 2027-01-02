@@ -24,6 +24,7 @@ import urllib.request
 
 import pytest
 from playwright import sync_api
+from playwright.sync_api import expect
 from test_client import _LiveServer
 
 from ream import comments, events, store, thumbs
@@ -1359,5 +1360,60 @@ def test_an_agents_comments_appear_on_the_open_page_without_a_reload(
 
         assert pg.evaluate("window.__same_document") is True, "the page reloaded"
         assert errors == []
+    finally:
+        ctx.close()
+
+
+def _tabs_page(db):
+    """A page that chooses its tab from the address while it loads, as an agent's page does."""
+    return store.publish(
+        db,
+        "seat",
+        "Tabs",
+        "<!doctype html><html><head><title>Tabs</title></head><body>"
+        "<p id='at'></p><section id='two'>Two</section>"
+        "<script>document.getElementById('at').textContent='at ['+location.hash+']'</script>"
+        "</body></html>",
+    ).id
+
+
+def _frame_hash(pg):
+    inner = pg.locator("#artifact-frame").element_handle().content_frame()
+    return inner.evaluate("() => location.hash")
+
+
+def test_the_part_after_the_hash_reaches_the_page(browser, served, db):
+    """The page finds it at load; a later change, Back and Forward move the same loaded
+    page, and no step adds an entry of its own to the history."""
+    origin, _ = served
+    ident = _tabs_page(db)
+    ctx, pg, errors = _open_page(browser, origin, ident, 1200, hash_="#tab/one")
+    try:
+        frame = pg.frame_locator("#artifact-frame")
+        expect(frame.locator("#at")).to_have_text("at [#tab/one]", timeout=30000)
+        frame.locator("body").evaluate("() => {window.kept = true}")
+        entries = pg.evaluate("history.length")
+
+        def follows(act, want):
+            act()
+            for _ in range(200):
+                if _frame_hash(pg) == want:
+                    break
+                pg.wait_for_timeout(100)
+            assert _frame_hash(pg) == want
+            assert frame.locator("body").evaluate("() => window.kept") is True
+
+        follows(lambda: pg.evaluate("location.hash = '#two'"), "#two")
+        assert pg.evaluate("history.length") == entries + 1
+        follows(lambda: pg.evaluate("history.back()"), "#tab/one")
+        assert pg.evaluate("location.hash") == "#tab/one"
+        follows(lambda: pg.evaluate("history.forward()"), "#two")
+        # The gallery's own: the panel's links and a place on the gallery's page.
+        for own in ("#_", "#comments", "#artifact-sheet"):
+            pg.evaluate("h => {location.hash = h}", own)
+            pg.wait_for_timeout(200)
+            assert _frame_hash(pg) == "#two", own
+        follows(lambda: pg.evaluate("location.hash = ''"), "")
+        assert not errors, errors
     finally:
         ctx.close()

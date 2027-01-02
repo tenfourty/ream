@@ -93,7 +93,7 @@ def test_a_spent_frame_pass_is_renewed_when_actually_run(tmp_path, monkeypatch):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "0 failed" in result.stdout
     passed = int(result.stdout.rsplit("\n", 2)[-2].split(" passed")[0].strip())
-    assert passed >= 7, result.stdout
+    assert passed >= 27, result.stdout
 
 
 _CODEBOXES = Path(__file__).parent / "js" / "codeboxes.test.mjs"
