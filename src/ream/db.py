@@ -1473,6 +1473,18 @@ _SQLITE_STEPS: dict[int, tuple[str, ...]] = {
         lambda conn: _add_column_once(conn, "comment", "edited_at", "timestamptz"),
         lambda conn: _add_column_once(conn, "comment", "edit_held", "jsonb"),
     ),
+    # 1 Jan 2027: a page's own icon, and the icons drawn so far (`icons.py`).
+    55: (
+        lambda conn: _add_column_once(conn, "artifact", "icon", "text"),
+        lambda conn: _add_column_once(conn, "artifact", "icon_colour", "text"),
+        (
+            "create table if not exists icon_image ("
+            " look text primary key,"
+            " png_180 blob not null,"
+            " png_192 blob not null,"
+            " png_512 blob not null)"
+        ),
+    ),
 }
 SQLITE_SCHEMA_VERSION = max(_SQLITE_STEPS)
 

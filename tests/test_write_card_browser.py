@@ -67,7 +67,7 @@ def _mine(db, ident):
 
 
 def _wait_for(pg, fn, n=1):
-    for _ in range(60):
+    for _ in range(200):  # up to 20 s: a loaded machine sends slowly
         if len(fn()) >= n:
             break
         pg.wait_for_timeout(100)

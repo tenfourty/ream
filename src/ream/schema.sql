@@ -1709,3 +1709,16 @@ create index if not exists partner_question_page on partner_question (page_id)
 alter table comment add column if not exists edits jsonb;
 alter table comment add column if not exists edited_at timestamptz;
 alter table comment add column if not exists edit_held jsonb;
+
+-- A page's own icon (`icons.py`): the emoji and the colour its agent chose (null or '': Ream takes
+-- them from the title and the page's id), and the icons drawn so far, by what is drawn and not by
+-- page. SQLite: step 55. An older image ignores the columns and the table, which can be emptied at
+-- any time: what is missing is drawn again.
+alter table artifact add column if not exists icon text;
+alter table artifact add column if not exists icon_colour text;
+create table if not exists icon_image (
+    look     text primary key,
+    png_180  bytea not null,
+    png_192  bytea not null,
+    png_512  bytea not null
+);

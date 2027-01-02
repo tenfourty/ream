@@ -84,6 +84,9 @@ ream publish page.html --update <id>   # after editing page.html
 ream publish --list
 ```
 
+Any page can be saved to a phone's home screen and opens like an app; `--icon <emoji>` and
+`--icon-colour #rrggbb` choose its icon (default: the title's first letter on a colour of its own).
+
 Where the key comes from, in the order to prefer:
 
 ```bash

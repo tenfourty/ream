@@ -58,6 +58,19 @@ def test_a_copy_has_the_body_and_its_own_address(db):
     assert store.get_owned(db, "seat", copy.id).title == "Board (copy)"
 
 
+def test_a_copy_keeps_the_chosen_icon_and_colour(db):
+    chosen = ("\U0001f331", "#112233")
+    original = store.publish(
+        db, "seat", "Board", PAGE, icon=chosen[0], icon_colour=chosen[1]
+    )
+    copy, _ = store.duplicate(db, original.id, agent="seat")
+    with db.connect() as conn:
+        kept = conn.execute(
+            "select icon, icon_colour from artifact where id = %s", (copy.id,)
+        ).fetchone()
+    assert tuple(kept) == chosen
+
+
 def test_a_copy_never_carries_an_answer_he_gave_about_the_original(db):
     """THE ONE THAT MATTERS. An answered decision is a record of something he
     said. On a copy it would be a record of him answering a question he has

@@ -2901,3 +2901,20 @@ did not mean, and a page that wants no answer can as well not ask.
 **Known limit:** a flood of `artifact-...` messages with ids nobody knows is still measured twice a message, since scripts here act
 on that kind. It makes the page slow and lets no wrong press through, and a page can make itself unusable anyway by moving its
 questions.
+
+## A page on the home screen (1 Jan 2027)
+
+Any page can be saved to a phone's home screen with an icon of its own; no offline mode, service worker or notifications.
+
+**The icon travels inside the page, as `data:`.** WebKit fetches an icon without cookies (`IconLoader.cpp`), so one behind the
+sign-in would never arrive. **Not chosen:** an open address by page id, which tells a stranger about the page; a signed address,
+one more secret that outlives the reader's access. The manifest is behind the sign-in and fetched with the cookie.
+
+**Its scope is the page's own address, not the gallery.** Chrome on Android asks the phone which installed app opens an address
+(`WebApkValidator.java`), so with the scope `/` the first page saved would claim every other page.
+
+**The thumbnails' browser draws it**, for one font more (`fonts-noto-color-emoji`) and no image library. The drawing checks
+itself: with no glyph or no colour font the title's letter stands in, then a dot. Pages from before are drawn at start-up.
+
+**Known limit:** without a browser there are no icons and the phone makes its own. A letter the image has no font for (Chinese,
+say) is a dot. Chrome on Android sends Google the name, address and icon of a page somebody saves, to build the small app.
